@@ -1,3 +1,4 @@
+import { LayoutGroup } from 'motion/react'
 import { useLayout } from '@/context/layout-provider'
 import {
   Sidebar,
@@ -18,9 +19,11 @@ export function AppSidebar() {
         <AppTitle />
       </SidebarHeader>
       <SidebarContent>
-        {sidebarData.navGroups.map((props) => (
-          <NavGroup key={props.title} {...props} />
-        ))}
+        <LayoutGroup id='app-sidebar-nav'>
+          {sidebarData.navGroups.map((props) => (
+            <NavGroup key={props.title} {...props} />
+          ))}
+        </LayoutGroup>
       </SidebarContent>
       <SidebarRail />
     </Sidebar>

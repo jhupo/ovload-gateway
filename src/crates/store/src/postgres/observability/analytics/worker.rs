@@ -344,11 +344,10 @@ pub(super) const COLLECTION_COLUMNS: &[(&str, &[&str])] = &[
 pub(super) fn collections(
     row: &sqlx::postgres::PgRow,
 ) -> StoreResult<Vec<(&'static str, Vec<String>)>> {
-    let mut result = vec![(forecast::COLLECTION, forecast::dimensions(row)?)];
-    // 预测保留原始完成状态，包括被恢复的请求；其他统计继续排除恢复记录
     if get::<Option<DateTime<Utc>>>(row, "recovered_at")?.is_some() {
-        return Ok(result);
+        return Ok(Vec::new());
     }
+    let mut result = Vec::with_capacity(COLLECTION_COLUMNS.len());
     for &(collection, columns) in COLLECTION_COLUMNS {
         let dimensions = columns
             .iter()

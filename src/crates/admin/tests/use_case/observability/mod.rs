@@ -1352,6 +1352,8 @@ fn total_record(
         error_code: None,
         error_message: None,
         client_status_code: None,
+        upstream_status_code: None,
+        request_kind: None,
         outcome: ovload_admin::model::observability::RequestOutcome::Succeeded,
         client_api_key_name: Some("Production".to_owned()),
         id: id.to_owned(),

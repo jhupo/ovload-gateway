@@ -924,6 +924,8 @@ async fn usage_route_should_expose_table_facts_without_detail_payload() {
             error_code: None,
             error_message: None,
             client_status_code: None,
+            upstream_status_code: None,
+            request_kind: None,
             outcome: ovload_admin::model::observability::RequestOutcome::Succeeded,
             client_api_key_name: Some("Production".to_owned()),
             id: "request_endpoint".to_owned(),

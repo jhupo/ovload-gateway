@@ -227,7 +227,7 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
       <div
         ref={viewportRef}
         data-testid='users-table-viewport'
-        className='@container min-h-0 flex-1 overflow-hidden rounded-md border [&>[data-slot=table-container]]:h-full [&>[data-slot=table-container]]:overflow-auto'
+        className='@container min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card [&>[data-slot=table-container]]:overflow-visible'
       >
         {isMobile ? (
           <div
@@ -256,7 +256,7 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
                       key={header.id}
                       colSpan={header.colSpan}
                       className={cn(
-                        'bg-background group-hover/row:bg-muted',
+                        'bg-background',
                         header.column.columnDef.meta?.className,
                         header.column.columnDef.meta?.thClassName
                       )}

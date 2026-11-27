@@ -1,7 +1,20 @@
+import { useRef, type ChangeEvent } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Camera, Loader2, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { ApiError } from '@/api/errors'
+import {
+  ALLOWED_AVATAR_MIME_TYPES,
+  MAX_AVATAR_UPLOAD_BYTES,
+  deleteProfileAvatar,
+  uploadProfileAvatar,
+  type ProfileAvatarMetadata,
+} from '@/api/profile-avatar'
 import { formatUsd } from '@/lib/usd'
 import { useWallet } from '@/hooks/use-wallet'
 import { useWorkspaceProfile } from '@/hooks/use-workspace-profile'
+import { Button } from '@/components/ui/button'
 import {
   Tooltip,
   TooltipContent,
@@ -11,9 +24,68 @@ import { ProfileAvatar } from './profile-avatar'
 
 export function ProfileSummary() {
   const { t, i18n } = useTranslation()
-  const { profile } = useWorkspaceProfile()
+  const queryClient = useQueryClient()
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const { profile, avatarMeta, avatarQueryKey, audience, isAvatarLoading } =
+    useWorkspaceProfile()
   const wallet = useWallet()
   const unknown = t('featureAvailability.unknown')
+
+  const handleAvatarError = (err: unknown) => {
+    if (err instanceof ApiError && err.status === 409) {
+      void queryClient.invalidateQueries({ queryKey: avatarQueryKey })
+    }
+    toast.error(
+      err instanceof Error ? err.message : t('personalProfile.avatarError')
+    )
+  }
+
+  const uploadMutation = useMutation({
+    mutationFn: async (file: File) => {
+      if (!audience || !avatarMeta) throw new Error(t('auth.error'))
+      return uploadProfileAvatar(audience, file, avatarMeta.revision)
+    },
+    onSuccess: (updated: ProfileAvatarMetadata) => {
+      queryClient.setQueryData(avatarQueryKey, updated)
+      toast.success(t('personalProfile.avatarUpdated'))
+    },
+    onError: handleAvatarError,
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      if (!audience || !avatarMeta) throw new Error(t('auth.error'))
+      return deleteProfileAvatar(audience, avatarMeta.revision)
+    },
+    onSuccess: (updated: ProfileAvatarMetadata) => {
+      queryClient.setQueryData(avatarQueryKey, updated)
+      toast.success(t('personalProfile.avatarRemoved'))
+    },
+    onError: handleAvatarError,
+  })
+
+  const busy = uploadMutation.isPending || deleteMutation.isPending
+  const avatarReady = Boolean(audience && avatarMeta && !isAvatarLoading)
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (
+      !ALLOWED_AVATAR_MIME_TYPES.includes(
+        file.type as (typeof ALLOWED_AVATAR_MIME_TYPES)[number]
+      )
+    ) {
+      toast.error(t('personalProfile.avatarFormatError'))
+      return
+    }
+    if (file.size > MAX_AVATAR_UPLOAD_BYTES) {
+      toast.error(t('personalProfile.avatarSizeError'))
+      return
+    }
+    uploadMutation.mutate(file)
+  }
+
   const stats = [
     [
       t('personalProfile.balance'),
@@ -36,28 +108,45 @@ export function ProfileSummary() {
     <section
       aria-label={t('personalProfile.account')}
       data-testid='profile-summary'
-      className='grid min-w-0 items-center gap-6 @3xl/profile:grid-cols-[minmax(0,14rem)_max-content] @3xl/profile:gap-8'
+      className='grid min-w-0 items-center gap-6 @3xl/profile:grid-cols-[minmax(0,16rem)_max-content] @3xl/profile:gap-8'
     >
       <div className='flex min-w-0 items-center gap-4'>
+        <input
+          ref={fileInputRef}
+          type='file'
+          accept={ALLOWED_AVATAR_MIME_TYPES.join(',')}
+          tabIndex={-1}
+          aria-hidden='true'
+          className='sr-only'
+          onChange={handleFileChange}
+        />
         <Tooltip>
           <TooltipTrigger asChild>
             <button
               type='button'
+              disabled={!avatarReady || busy}
               aria-label={t('personalProfile.chooseAvatar')}
-              aria-disabled='true'
-              className='size-14 shrink-0 cursor-not-allowed rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+              onClick={() => fileInputRef.current?.click()}
+              className='group relative size-14 shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-60'
             >
               <ProfileAvatar
                 username={profile.username}
-                avatar={null}
+                avatar={profile.avatar}
                 className='size-14 text-base'
               />
+              <span
+                aria-hidden='true'
+                className='absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100'
+              >
+                {busy ? (
+                  <Loader2 className='size-4 animate-spin' />
+                ) : (
+                  <Camera className='size-4' />
+                )}
+              </span>
             </button>
           </TooltipTrigger>
-          <TooltipContent>
-            {t('personalProfile.chooseAvatar')} ·{' '}
-            {t('featureAvailability.unavailable')}
-          </TooltipContent>
+          <TooltipContent>{t('personalProfile.chooseAvatar')}</TooltipContent>
         </Tooltip>
         <div className='min-w-0 space-y-1'>
           <h2 className='text-base font-semibold break-all'>
@@ -66,6 +155,19 @@ export function ProfileSummary() {
           <p className='text-sm break-all text-muted-foreground'>
             {profile.email}
           </p>
+          {avatarMeta?.has_avatar && (
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              disabled={busy}
+              onClick={() => deleteMutation.mutate()}
+              className='h-6 px-1.5 text-xs text-muted-foreground hover:text-destructive'
+            >
+              <Trash2 className='me-1 size-3' />
+              {t('personalProfile.removeAvatar')}
+            </Button>
+          )}
         </div>
       </div>
       <dl className='grid min-w-0 gap-x-8 gap-y-4 @xl/profile:grid-cols-[auto_auto_auto]'>

@@ -6,8 +6,7 @@ import { useIdentitySession } from '@/stores/identity-session'
 import { formatUsd } from '@/lib/usd'
 import { useErrorToast } from '@/hooks/use-error-toast'
 import { Button } from '@/components/ui/button'
-import { DataTableColumnHeader } from '@/components/data-table'
-import { DataTableFrame } from '@/components/data-table'
+import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
 import { QueryState } from '@/components/query-state'
 
 export type RankingRow = {

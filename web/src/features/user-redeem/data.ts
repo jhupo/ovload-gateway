@@ -7,5 +7,3 @@ export type PersonalRedemption = {
   days: number | null
   redeemedAt: string
 }
-
-export const personalRedemptions: PersonalRedemption[] = []

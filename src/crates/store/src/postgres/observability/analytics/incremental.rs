@@ -101,7 +101,6 @@ pub(super) async fn update_summaries(
             let outcome: String = get(row, "outcome")?;
             let mut state = MetricState::default();
             state.add_row(row)?;
-            let forecast = forecast::state(row)?;
             let mut hour_pending = progress.range(hour..hour + TimeDelta::hours(1)).peekable();
             let hour_ready = hour_pending.peek().is_none();
             let hour_owner =
@@ -122,15 +121,10 @@ pub(super) async fn update_summaries(
                         continue;
                     }
                     let change = changes[index].entry(key).or_default();
-                    let state = if collection == forecast::COLLECTION {
-                        &forecast
-                    } else {
-                        &state
-                    };
                     if adding {
-                        change.current.merge(state)?;
+                        change.current.merge(&state)?;
                     } else {
-                        change.previous.merge(state)?;
+                        change.previous.merge(&state)?;
                     }
                 }
             }
@@ -213,8 +207,7 @@ async fn apply_changes(
                 "outcome": key.3,
             }));
         } else {
-            // 预测状态只有可加计数和美元总额，零金额无需修复币种存在性
-            if needs_rebuild && key.1 != forecast::COLLECTION {
+            if needs_rebuild {
                 rebuild.push(key);
                 continue;
             }

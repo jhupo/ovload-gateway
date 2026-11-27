@@ -21,9 +21,11 @@ src/
     admin/                         # control-plane models, use cases, ports
     api/                           # HTTP, WS, SSE, auth, static frontend
     host/                          # process, network, workers, updates
-    protocol/                      # pure OpenAI wire/SSE codecs
+    protocol/                      # pure OpenAI and Gemini wire/SSE codecs
     store/                         # PostgreSQL, Redis, backup adapters
     providers/
+      gemini/                      # dedicated native Gemini (Antigravity / GeminiCLI) provider
+      http/                        # standard API-key & Claude OAuth HTTP provider
       openai/                      # separate Codex and standard Responses products
       xai/                         # imported Grok Build provider contract
     plugin/
@@ -131,11 +133,14 @@ financial mutation paths.
 capacity leases; `AttemptCoordinator` validates account/tenant authority and
 owns dispatch/retry decisions. `protocol::openai::chat` owns the pure directional
 text/function-tool codec. `api::openai` applies that conversion at the existing
-Responses boundary. `providers/http` is the shared HTTP upstream runtime and
-explicitly registers the `openai_api`, Claude, Gemini and `xai_api` adapters;
-it has no Codex provider registration. `providers/openai` remains responsible
-for Codex profile/OAuth and WebSocket behavior. See
-[ADR 0027](adr/0027-standard-api-and-chat-conversion.md).
+Responses boundary. Each upstream provider family owns a dedicated crate under
+`src/crates/providers/`: `providers/openai` registers Codex and `openai_api`;
+`providers/claude` registers `claude`; `providers/gemini` registers `gemini`;
+and `providers/xai` registers `xai` and `xai_api`. All four provider crates
+depend solely on `ovload-core`, `ovload-protocol`, and `ovload-admin` with zero
+cross-provider dependencies. See
+[ADR 0027](adr/0027-standard-api-and-chat-conversion.md) and
+[ADR 0032](adr/0032-native-gemini-antigravity-provider.md).
 
 Provider-cost pricing and budgets remain separate. Execution integration for
 wallet reservations, subscription reservations and broader protocol coverage

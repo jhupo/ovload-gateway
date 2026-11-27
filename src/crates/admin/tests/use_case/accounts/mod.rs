@@ -54,7 +54,6 @@ use ovload_admin::{
             ProviderQuotaWindow, ProviderResetCreditResult, ProviderSubscription,
             QuotaLocalUsageAttribution,
         },
-        quota_forecast_sampling::{QuotaForecastHistory, QuotaForecastUsage},
         settings::{
             AdminApiKey, AdminApiKeyMutation, ReplaceRuntimeSettings, RotationStrategy,
             RuntimeSettings,
@@ -560,21 +559,6 @@ impl ProviderAdmin for FakeProviderAdmin {
         })
     }
 
-    fn quota_forecast_observation(
-        &self,
-        document: &ProviderDocument,
-        _: &ProviderQuotaWindow,
-    ) -> Option<ovload_admin::model::quota_forecast_sampling::QuotaForecastObservation> {
-        let fields = document.expose_to_provider().expose_to_provider();
-        Some(
-            ovload_admin::model::quota_forecast_sampling::QuotaForecastObservation {
-                used_percent: fields.get("percent")?.as_f64()?,
-                reset_at: fields.get("reset")?.as_str()?.parse().ok()?,
-                plan_type: fields.get("plan")?.as_str().map(str::to_owned),
-            },
-        )
-    }
-
     async fn models(
         &self,
         _: &ProviderAccountId,
@@ -622,7 +606,6 @@ pub(super) struct FakeAccountStore {
     import_settings: Mutex<Vec<Option<ovload_admin::model::accounts::AccountImportSettings>>>,
     quota_window_usage: Mutex<Vec<AccountUsageWindowResult>>,
     quota_window_queries: Mutex<Vec<AccountUsageWindowQuery>>,
-    quota_forecast_history: Mutex<QuotaForecastHistory>,
     update_commands: Mutex<Vec<UpdateAccount>>,
     automations: Mutex<
         BTreeMap<String, ovload_admin::model::reset_credit_automation::ResetCreditAutomation>,
@@ -646,7 +629,6 @@ impl FakeAccountStore {
             import_settings: Mutex::new(Vec::new()),
             quota_window_usage: Mutex::new(Vec::new()),
             quota_window_queries: Mutex::new(Vec::new()),
-            quota_forecast_history: Mutex::new(QuotaForecastHistory::default()),
             update_commands: Mutex::new(Vec::new()),
             lowered_limits: Mutex::new(Vec::new()),
             automations: Mutex::default(),
@@ -844,17 +826,6 @@ impl AccountStore for FakeAccountStore {
                     .cloned()
             })
             .collect())
-    }
-
-    async fn load_quota_forecast_history(
-        &self,
-        window: &AccountUsageWindowQuery,
-    ) -> AdminStoreResult<QuotaForecastHistory> {
-        self.quota_window_queries
-            .lock()
-            .unwrap()
-            .push(window.clone());
-        Ok(self.quota_forecast_history.lock().unwrap().clone())
     }
 
     async fn credential_details(
@@ -2386,351 +2357,6 @@ async fn accounts_list_should_not_derive_exhaustion_from_provider_quota_view() {
         page.items.first().expect("account item").projection.status,
         ovload_admin::model::accounts::AccountStatus::Normal,
     );
-}
-
-#[tokio::test]
-async fn quota_forecast_reads_raw_snapshot_and_limits_usage_to_observation_time() {
-    let provider = FakeProviderAdmin::new("openai", events());
-    let now = Utc::now();
-    let observed = now - TimeDelta::hours(1);
-    let reset = now + TimeDelta::days(1);
-    provider.set_quota(ProviderQuota {
-        credits: None,
-        observed_at: Some(observed),
-        limit_reached: true,
-        windows: vec![ProviderQuotaWindow {
-            key: "week".to_owned(),
-            group: "shortTerm".to_owned(),
-            label: "周额度".to_owned(),
-            limit_id: None,
-            limit_name: None,
-            role: None,
-            local_usage_attribution: QuotaLocalUsageAttribution::AccountWide,
-            window_seconds: Some(7 * 86_400),
-            used_percent: Some(20.0),
-            reset_at: Some(reset),
-            limit_reached: true,
-            // Provider 自带的统计不保证与快照同一时间，预测必须重新采样
-            local_usage: Some(quota_local_usage("acct_test", 999_999)),
-            provider_data: None,
-        }],
-        ..empty_quota()
-    });
-    let mut account = account_record("openai");
-    account.created_at = now - TimeDelta::days(60);
-    let store = FakeAccountStore::with_account(account, events());
-    store.set_quota_window_usage(vec![AccountUsageWindowResult {
-        account_id: "acct_test".to_owned(),
-        key: "week".to_owned(),
-        usage: quota_local_usage("acct_test", 1_000),
-    }]);
-    store.quota_forecast_history.lock().unwrap().usage = QuotaForecastUsage {
-        request_count: 10,
-        tokens: 1_000,
-        known_cost_count: 10,
-        ..Default::default()
-    };
-    let report = accounts_service(provider.clone(), store.clone())
-        .await
-        .accounts()
-        .quota_forecast(&ProviderAccountId::new("acct_test").unwrap())
-        .await
-        .expect("quota forecast");
-    assert_eq!(report.account_id, "acct_test");
-    assert_eq!(report.forecasts[0].estimated_tokens, Some(5_000));
-    assert_eq!(
-        report.forecasts[0].source.as_ref().unwrap().observed_at,
-        Some(observed)
-    );
-    assert_eq!(
-        report.forecasts[1].source.as_ref().unwrap().label,
-        report.forecasts[0].source.as_ref().unwrap().label,
-        "缺少月窗口时两个展示周期复用同一周窗口"
-    );
-    let queries = store.quota_window_queries();
-    assert_eq!(queries.len(), 1);
-    assert_eq!(queries[0].range.start, reset - TimeDelta::days(7));
-    assert_eq!(queries[0].range.end, observed);
-    let requests = provider.quota_requests.lock().unwrap();
-    assert_eq!(requests.len(), 1);
-    assert!(!requests[0].refresh);
-    assert!(requests[0].rolling_usage.is_none());
-}
-
-#[tokio::test]
-async fn quota_forecast_does_not_query_usage_without_a_current_snapshot() {
-    let provider = FakeProviderAdmin::new("openai", events());
-    let store = FakeAccountStore::new("openai", events());
-    let report = accounts_service(provider.clone(), store.clone())
-        .await
-        .accounts()
-        .quota_forecast(&ProviderAccountId::new("acct_test").unwrap())
-        .await
-        .expect("empty forecast");
-    assert!(
-        report
-            .forecasts
-            .iter()
-            .all(|item| item.estimated_tokens.is_none())
-    );
-    assert!(store.quota_window_queries().is_empty());
-    assert!(!provider.quota_requests.lock().unwrap()[0].refresh);
-}
-
-#[tokio::test]
-async fn quota_forecast_only_queries_the_two_selected_source_windows() {
-    let provider = FakeProviderAdmin::new("openai", events());
-    let now = Utc::now();
-    let observed = now - TimeDelta::minutes(1);
-    let reset = now + TimeDelta::days(1);
-    let windows = (0..64)
-        .map(|index| {
-            let monthly = index % 2 == 1;
-            ProviderQuotaWindow {
-                key: if monthly {
-                    format!("month-{index}")
-                } else {
-                    format!("week-{index}")
-                },
-                group: if monthly { "monthly" } else { "shortTerm" }.to_owned(),
-                label: format!("window-{index}"),
-                limit_id: None,
-                limit_name: None,
-                role: None,
-                local_usage_attribution: QuotaLocalUsageAttribution::AccountWide,
-                window_seconds: Some(if monthly { 30 } else { 7 } * 86_400),
-                used_percent: Some(20.0),
-                reset_at: Some(reset),
-                limit_reached: false,
-                local_usage: None,
-                provider_data: None,
-            }
-        })
-        .collect();
-    provider.set_quota(ProviderQuota {
-        plan_type: Some("pro".to_owned()),
-        observed_at: Some(observed),
-        windows,
-        ..empty_quota()
-    });
-    let mut account = account_record("openai");
-    account.created_at = now - TimeDelta::days(60);
-    let store = FakeAccountStore::with_account(account, events());
-    let report = accounts_service(provider, store.clone())
-        .await
-        .accounts()
-        .quota_forecast(&ProviderAccountId::new("acct_test").unwrap())
-        .await
-        .expect("quota forecast");
-
-    let queries = store.quota_window_queries();
-    assert_eq!(
-        queries
-            .iter()
-            .map(|query| query.key.as_str())
-            .collect::<Vec<_>>(),
-        ["week-0", "month-1"]
-    );
-    assert_eq!(
-        report.forecasts[0].source.as_ref().unwrap().label,
-        "window-0"
-    );
-    assert_eq!(
-        report.forecasts[1].source.as_ref().unwrap().label,
-        "window-1"
-    );
-}
-
-#[tokio::test]
-async fn quota_forecast_same_window_reversal_keeps_recorded_usage_in_the_report() {
-    use ovload_admin::model::quota_forecast_sampling::QuotaForecastHistoryPoint;
-
-    for (percents, tokens, expected_tokens, expected_usd) in [
-        ([32.0, 30.0, 35.0], [100, 120, 140], 400, 0.4),
-        (
-            [100.0, 99.0, 99.5],
-            [10_000, 10_010, 10_020],
-            10_070,
-            10.02 / 0.995,
-        ),
-    ] {
-        let now = Utc::now();
-        let observed = now - TimeDelta::minutes(1);
-        let reset = now + TimeDelta::days(1);
-        let provider = FakeProviderAdmin::new("openai", events());
-        provider.set_quota(ProviderQuota {
-            plan_type: Some("pro".to_owned()),
-            observed_at: Some(observed),
-            windows: vec![ProviderQuotaWindow {
-                key: "week".to_owned(),
-                group: "shortTerm".to_owned(),
-                label: "周额度".to_owned(),
-                limit_id: None,
-                limit_name: None,
-                role: None,
-                local_usage_attribution: QuotaLocalUsageAttribution::AccountWide,
-                window_seconds: Some(604_800),
-                used_percent: Some(percents[2]),
-                reset_at: Some(reset),
-                limit_reached: false,
-                local_usage: None,
-                provider_data: None,
-            }],
-            ..empty_quota()
-        });
-        let mut account = account_record("openai");
-        account.created_at = now - TimeDelta::days(7);
-        let store = FakeAccountStore::with_account(account, events());
-        let usage = |requests, tokens| QuotaForecastUsage {
-            request_count: requests,
-            tokens,
-            input_tokens: tokens,
-            known_cost_count: requests,
-            usd: tokens as f64 / 1_000.0,
-            ..Default::default()
-        };
-        *store.quota_forecast_history.lock().unwrap() = QuotaForecastHistory {
-            points: [(3, percents[0], tokens[0]), (2, percents[1], tokens[1])]
-                .into_iter()
-                .enumerate()
-                .map(
-                    |(index, (minutes, percent, tokens))| QuotaForecastHistoryPoint {
-                        started_at: now - TimeDelta::minutes(5),
-                        completed_at: now - TimeDelta::minutes(minutes),
-                        usage: usage(index as u64 + 1, tokens),
-                        provider_observation: ProviderDocument::new(OpaqueProviderData::new(
-                            serde_json::json!({
-                                "percent": percent, "reset": reset.to_rfc3339(), "plan": "pro",
-                            })
-                            .as_object()
-                            .unwrap()
-                            .clone(),
-                        )),
-                    },
-                )
-                .collect(),
-            usage: usage(3, tokens[2]),
-            pending_request_count: 0,
-        };
-        let services = accounts_service(provider, store).await;
-        let result = services
-            .accounts()
-            .quota_forecast(&ProviderAccountId::new("acct_test").unwrap())
-            .await
-            .unwrap();
-        let forecast = &result.forecasts[0];
-        let source = forecast.source.as_ref().unwrap();
-        assert_eq!(source.tokens, Some(tokens[2]));
-        assert!((source.usd.unwrap() - tokens[2] as f64 / 1_000.0).abs() < 1e-10);
-        assert_eq!(forecast.estimated_tokens, Some(expected_tokens));
-        assert!((forecast.estimated_usd.unwrap() - expected_usd).abs() < 1e-10);
-        assert!(forecast.unavailable_reason.is_none());
-    }
-}
-
-#[tokio::test]
-async fn quota_forecast_mid_cycle_sampling_accepts_small_reset_jitter_but_not_a_changed_bucket() {
-    use ovload_admin::model::quota_forecast_sampling::QuotaForecastHistoryPoint;
-    let now = Utc::now();
-    let observed = now - TimeDelta::minutes(1);
-    let reset = now + TimeDelta::days(1);
-    let added = now - TimeDelta::hours(5);
-    let provider = FakeProviderAdmin::new("openai", events());
-    provider.set_quota(ProviderQuota {
-        credits: None,
-        plan_type: Some("pro".to_owned()),
-        observed_at: Some(observed),
-        windows: vec![ProviderQuotaWindow {
-            key: "week".to_owned(),
-            group: "shortTerm".to_owned(),
-            label: "周额度".to_owned(),
-            limit_id: None,
-            limit_name: None,
-            role: None,
-            local_usage_attribution: QuotaLocalUsageAttribution::AccountWide,
-            window_seconds: Some(604_800),
-            used_percent: Some(40.0),
-            reset_at: Some(reset),
-            limit_reached: false,
-            local_usage: None,
-            provider_data: None,
-        }],
-        ..empty_quota()
-    });
-    let mut account = account_record("openai");
-    account.created_at = added;
-    let store = FakeAccountStore::with_account(account, events());
-    let make_point = |hours, percent, tokens, delta| {
-        QuotaForecastHistoryPoint {
-        started_at: now - TimeDelta::hours(hours) - TimeDelta::seconds(10),
-        completed_at: now - TimeDelta::hours(hours),
-        usage: QuotaForecastUsage { request_count: tokens / 100, tokens, ..Default::default() },
-        provider_observation: ProviderDocument::new(OpaqueProviderData::new(serde_json::json!({
-            "percent": percent, "reset": (reset + TimeDelta::seconds(delta)).to_rfc3339(), "plan": "pro",
-        }).as_object().unwrap().clone())),
-    }
-    };
-    *store.quota_forecast_history.lock().unwrap() = QuotaForecastHistory {
-        points: vec![
-            make_point(3, 20.0, 1_000, 1),
-            make_point(2, 30.0, 1_500, -1),
-        ],
-        usage: QuotaForecastUsage {
-            request_count: 20,
-            tokens: 2_000,
-            ..Default::default()
-        },
-        pending_request_count: 1,
-    };
-    let services = accounts_service(provider, store.clone()).await;
-    let result = services
-        .accounts()
-        .quota_forecast(&ProviderAccountId::new("acct_test").unwrap())
-        .await
-        .unwrap();
-    assert!(result.forecasts[0].unavailable_reason.is_none());
-    assert_eq!(result.forecasts[0].estimated_tokens, Some(5_000));
-    assert_eq!(store.quota_window_queries()[0].range.start, added);
-    store
-        .quota_forecast_history
-        .lock()
-        .unwrap()
-        .points
-        .push(make_point(1, 35.0, 1_700, 3_600));
-    let result = services
-        .accounts()
-        .quota_forecast(&ProviderAccountId::new("acct_test").unwrap())
-        .await
-        .unwrap();
-    assert!(result.forecasts[0].estimated_tokens.is_none());
-    assert!(
-        result.forecasts[0]
-            .unavailable_reason
-            .unwrap()
-            .contains("不连续")
-    );
-    // 新额度段已有足够观测后恢复预测，但总量不能带回重置前的累计用量
-    let mut first = make_point(1, 5.0, 1_750, 0);
-    first.completed_at = now - TimeDelta::minutes(45);
-    first.started_at = first.completed_at - TimeDelta::seconds(10);
-    let mut next = make_point(1, 20.0, 1_900, 0);
-    next.completed_at = now - TimeDelta::minutes(20);
-    next.started_at = next.completed_at - TimeDelta::seconds(10);
-    store
-        .quota_forecast_history
-        .lock()
-        .unwrap()
-        .points
-        .extend([first, next]);
-    let result = services
-        .accounts()
-        .quota_forecast(&ProviderAccountId::new("acct_test").unwrap())
-        .await
-        .unwrap();
-    let cycle = &result.forecasts[0];
-    assert!(cycle.unavailable_reason.is_none());
-    assert_eq!(cycle.source.as_ref().unwrap().tokens, Some(250));
-    assert_eq!(cycle.estimated_tokens, Some(679));
 }
 
 #[tokio::test]

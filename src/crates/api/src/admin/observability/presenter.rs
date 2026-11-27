@@ -243,7 +243,7 @@ pub(crate) fn billing_view(billing: Option<&domain::UsageBilling>) -> Option<Bil
                 format!("{:.2}x", f64::from(value.multiplier_percent) / 100.0)
             } else {
                 format!(
-                    "档位 {:.2}x · 自定义 {:.4}x",
+                    "Tier {:.2}x · Custom {:.4}x",
                     f64::from(value.multiplier_percent) / 100.0,
                     f64::from(value.custom_multiplier_bps) / 10_000.0
                 )
@@ -287,6 +287,9 @@ pub(crate) fn usage_list_record_view(
         service_tier: record.service_tier,
         client_transport: record.client_transport,
         upstream_transport: record.upstream_transport,
+        client_status_code: record.client_status_code.map(i64::from),
+        upstream_status_code: record.upstream_status_code.map(i64::from),
+        request_kind: record.request_kind,
         reasoning_effort: record.reasoning_effort,
         reasoning_preset: record.reasoning_preset,
         subagent_kind: record.subagent_kind,
@@ -686,6 +689,8 @@ pub(crate) fn trend_point_view(
         output_tokens_value: point.metrics.output_tokens,
         cached_input_tokens: format_compact_number(point.metrics.cached_input_tokens),
         cached_input_tokens_value: point.metrics.cached_input_tokens,
+        cache_write_input_tokens: format_compact_number(point.metrics.cache_write_input_tokens),
+        cache_write_input_tokens_value: point.metrics.cache_write_input_tokens,
         cache_hit_rate_value: point.cached_token_rate,
         tokens_value: point.metrics.total_tokens,
         errors: format_compact_number(point.service_failure_count),

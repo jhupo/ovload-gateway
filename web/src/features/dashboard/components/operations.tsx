@@ -15,11 +15,6 @@ import type {
   TrendKind,
 } from '@/api/observability'
 import { Card } from '@/components/ui/card'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { TelemetryChart, type ChartPalette } from '@/components/telemetry-chart'
 
 const cardClassName =
@@ -321,7 +316,7 @@ export function UsageTrend({
             key: 'cacheWrite',
             color: 4,
             rate: false,
-            values: points.map(() => null),
+            values: points.map((point) => point.cacheWriteInputTokensValue),
           },
           {
             key: 'cacheRead',
@@ -413,7 +408,7 @@ export function UsageTrend({
       },
     ],
     series: series
-      .filter((item) => item.key !== 'cacheWrite' && !hidden.includes(item.key))
+      .filter((item) => !hidden.includes(item.key))
       .map((item) => ({
         id: item.key,
         name: label(item.key),
@@ -446,15 +441,7 @@ export function UsageTrend({
             key={item.key}
             type='button'
             aria-label={t('dashboard.toggleSeries', { name: label(item.key) })}
-            aria-pressed={
-              item.key !== 'cacheWrite' && !hidden.includes(item.key)
-            }
-            disabled={item.key === 'cacheWrite'}
-            title={
-              item.key === 'cacheWrite'
-                ? t('featureAvailability.unavailable')
-                : undefined
-            }
+            aria-pressed={!hidden.includes(item.key)}
             onClick={() =>
               setHidden((current) =>
                 current.includes(item.key)
@@ -486,58 +473,5 @@ export function UsageTrend({
         </div>
       )}
     </div>
-  )
-}
-
-export function RequestHealth({
-  timeline,
-}: {
-  timeline: DashboardSummary['healthTimeline']
-}) {
-  const { t } = useTranslation()
-  return (
-    <Card className={`gap-4 p-5 ${cardClassName}`}>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h2 className='text-sm font-semibold'>{t('dashboard.health')}</h2>
-        <span className='text-sm font-semibold tabular-nums'>
-          {timeline.reliabilityDisplay}
-        </span>
-      </div>
-      <div className='flex gap-[3px]'>
-        {timeline.points.map((point) => (
-          <Tooltip key={point.bucketStart}>
-            <TooltipTrigger asChild>
-              <button
-                aria-label={`${point.time} · ${point.reliabilityDisplay}`}
-                className='h-5 min-w-0 flex-1 rounded-[3px] transition-transform outline-none hover:scale-y-125 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none'
-                style={{
-                  background:
-                    point.status === 'stable'
-                      ? 'var(--telemetry-2)'
-                      : point.status === 'unstable' ||
-                          point.status === 'unavailable'
-                        ? 'var(--telemetry-4)'
-                        : 'var(--muted)',
-                }}
-              />
-            </TooltipTrigger>
-            <TooltipContent>
-              <div className='space-y-1 text-xs'>
-                <div>{point.time}</div>
-                <div>
-                  {t('dashboard.success')} {point.reliabilityDisplay}
-                </div>
-                <div>
-                  {t('dashboard.requests')} {point.successRequests}
-                </div>
-                <div>
-                  {t('dashboard.errors')} {point.failedRequests}
-                </div>
-              </div>
-            </TooltipContent>
-          </Tooltip>
-        ))}
-      </div>
-    </Card>
   )
 }

@@ -22,6 +22,8 @@ pub(super) const WORKSPACE_MEMBERS: &[&str] = &[
     "src/crates/plugin/sdk",
     "src/crates/protocol",
     "src/crates/store",
+    "src/crates/providers/claude",
+    "src/crates/providers/gemini",
     "src/crates/providers/openai",
     "src/crates/providers/xai",
 ];
@@ -62,6 +64,8 @@ fn gateway_core_depends_on_no_http_db_redis_or_provider_crate() {
             "redis",
             "ovload-host",
             "ovload-store",
+            "provider-claude",
+            "provider-gemini",
             "provider-openai",
             "provider-xai",
         ],
@@ -292,8 +296,22 @@ fn plugin_sdk_has_no_workspace_dependencies() {
 
 #[test]
 fn provider_crates_do_not_depend_on_each_other() {
-    assert_no_dependency("src/crates/providers/openai", &["provider-xai"]);
-    assert_no_dependency("src/crates/providers/xai", &["provider-openai"]);
+    assert_no_dependency(
+        "src/crates/providers/claude",
+        &["provider-gemini", "provider-openai", "provider-xai"],
+    );
+    assert_no_dependency(
+        "src/crates/providers/gemini",
+        &["provider-claude", "provider-openai", "provider-xai"],
+    );
+    assert_no_dependency(
+        "src/crates/providers/openai",
+        &["provider-claude", "provider-gemini", "provider-xai"],
+    );
+    assert_no_dependency(
+        "src/crates/providers/xai",
+        &["provider-claude", "provider-gemini", "provider-openai"],
+    );
 }
 
 #[test]
@@ -313,6 +331,8 @@ const PACKAGE_TO_MEMBER: &[(&str, &str)] = &[
     ("ovload-plugin-sdk", "src/crates/plugin/sdk"),
     ("ovload-protocol", "src/crates/protocol"),
     ("ovload-store", "src/crates/store"),
+    ("provider-claude", "src/crates/providers/claude"),
+    ("provider-gemini", "src/crates/providers/gemini"),
     ("provider-openai", "src/crates/providers/openai"),
     ("provider-xai", "src/crates/providers/xai"),
 ];
@@ -321,7 +341,7 @@ const PACKAGE_TO_MEMBER: &[(&str, &str)] = &[
 const ADAPTER_PUBLIC_MODULES: &[(&str, &[&str])] = &[
     ("src/crates/plugin/sdk", &["call", "client"]),
     ("src/crates/plugin/runtime", &[]),
-    ("src/crates/api", &["admin", "auth", "openai"]),
+    ("src/crates/api", &["admin", "auth", "claude", "gemini", "openai"]),
     (
         "src/crates/host",
         &[
@@ -340,6 +360,11 @@ const ADAPTER_PUBLIC_MODULES: &[(&str, &[&str])] = &[
         ],
     ),
     ("src/crates/store", &["backup", "postgres", "redis"]),
+    (
+        "src/crates/providers/gemini",
+        &["config", "credential", "transport"],
+    ),
+    ("src/crates/providers/claude", &[]),
     (
         "src/crates/providers/openai",
         &["config", "credential", "transport"],
@@ -362,6 +387,8 @@ const ALLOWED_INTERNAL_EDGES: &[(&str, &str)] = &[
     ("ovload-gateway", "ovload-host"),
     ("ovload-gateway", "ovload-plugin-runtime"),
     ("ovload-gateway", "ovload-store"),
+    ("ovload-gateway", "provider-claude"),
+    ("ovload-gateway", "provider-gemini"),
     ("ovload-gateway", "provider-openai"),
     ("ovload-gateway", "provider-xai"),
     ("ovload-admin", "ovload-core"),
@@ -377,6 +404,12 @@ const ALLOWED_INTERNAL_EDGES: &[(&str, &str)] = &[
     ("ovload-plugin-runtime", "ovload-protocol"),
     ("ovload-store", "ovload-admin"),
     ("ovload-store", "ovload-core"),
+    ("provider-gemini", "ovload-admin"),
+    ("provider-gemini", "ovload-core"),
+    ("provider-gemini", "ovload-protocol"),
+    ("provider-claude", "ovload-admin"),
+    ("provider-claude", "ovload-core"),
+    ("provider-claude", "ovload-protocol"),
     ("provider-openai", "ovload-admin"),
     ("provider-openai", "ovload-core"),
     ("provider-openai", "ovload-protocol"),

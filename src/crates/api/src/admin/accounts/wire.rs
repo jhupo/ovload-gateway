@@ -357,45 +357,6 @@ impl From<ovload_admin::model::accounts::ProviderAccountCapabilities> for Accoun
     }
 }
 
-/// 容量估算仅供管理端展示；金额不是订阅账单或可消费余额
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountQuotaForecastData {
-    pub account_id: String,
-    pub generated_at: String,
-    pub forecasts: Vec<AccountQuotaForecastView>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountQuotaForecastView {
-    pub period: &'static str,
-    pub target_days: f64,
-    pub extrapolated: bool,
-    pub source: Option<QuotaForecastSourceView>,
-    pub unavailable_reason: Option<&'static str>,
-    pub low_sample: bool,
-    pub incomplete_cost: bool,
-    pub incomplete_tokens: bool,
-    pub estimated_tokens: Option<u64>,
-    pub estimated_tokens_display: String,
-    pub estimated_usd: Option<f64>,
-    pub estimated_usd_display: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QuotaForecastSourceView {
-    pub label: String,
-    pub used_percent: Option<f64>,
-    pub used_percent_display: String,
-    pub observed_at: Option<String>,
-    pub observed_at_display: String,
-    pub reset_at: String,
-    pub tokens_display: String,
-    pub usd_display: String,
-}
-
 pub use crate::admin::account_groups::AccountGroupRefView;
 
 /// Provider quota 安全视图
@@ -670,6 +631,8 @@ pub struct AccountTestQuery {
     pub prompt: Option<String>,
     #[serde(default = "regular_test_mode")]
     pub mode: String,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 fn regular_test_mode() -> String {
     "regular".to_owned()
@@ -679,6 +642,14 @@ impl AccountTestQuery {
     pub fn validate(&self) -> Result<(), WireValidationError> {
         if !matches!(self.mode.as_str(), "regular" | "compact") {
             return Err(WireValidationError::new("mode"));
+        }
+        if let Some(effort) = self.reasoning_effort.as_deref()
+            && !matches!(
+                effort,
+                "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+            )
+        {
+            return Err(WireValidationError::new("reasoningEffort"));
         }
         require_account_id(&self.account_id, "accountId")?;
         if self

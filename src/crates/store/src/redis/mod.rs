@@ -16,6 +16,7 @@ mod oauth_pending;
 mod provider_session_affinity;
 mod provider_session_exclusion;
 mod runtime_change;
+mod thought_signature;
 pub(crate) mod worker_lease;
 
 pub use admin_account_runtime::*;
@@ -32,6 +33,7 @@ pub use oauth_pending::*;
 pub use provider_session_affinity::*;
 pub use provider_session_exclusion::*;
 pub use runtime_change::*;
+pub use thought_signature::*;
 
 use crate::{StoreError, StoreResult, require_nonempty};
 

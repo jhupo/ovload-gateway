@@ -472,57 +472,6 @@ async fn personal_info_requires_admin_and_a_valid_account_query() {
 }
 
 #[tokio::test]
-async fn quota_forecast_requires_admin_and_valid_account_query() {
-    let fixture = AdminTestFixture::new().await;
-    fixture.insert_management_session();
-    for (uri, authenticated, expected) in [
-        (
-            "/api/admin/accounts/quota-forecast?accountId=acct_test",
-            false,
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            "/api/admin/accounts/quota-forecast",
-            true,
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            "/api/admin/accounts/quota-forecast?accountId=bad",
-            true,
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            "/api/admin/accounts/quota-forecast?accountId=acct_test&refresh=true",
-            true,
-            StatusCode::BAD_REQUEST,
-        ),
-    ] {
-        let mut request = Request::builder()
-            .uri(uri)
-            .header("x-request-id", "req_forecast");
-        if authenticated {
-            request = request
-                .header(header::COOKIE, crate::admin::MANAGEMENT_COOKIE)
-                .header("origin", crate::admin::MANAGEMENT_ORIGIN)
-                .header("x-csrf-token", crate::admin::management_csrf());
-        }
-        let response = admin::router::<AdminTestState>()
-            .with_state(fixture.state())
-            .with_browser_policy()
-            .oneshot(request.body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), expected, "{uri}");
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-        let body = to_bytes(response.into_body(), 8192).await.unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert!(value["data"].is_null());
-        assert!(value["errorKey"].is_string());
-        assert!(value["params"].is_object());
-    }
-}
-
-#[tokio::test]
 async fn concurrency_details_require_admin_validate_paging_and_report_lease_time() {
     let fixture = AdminTestFixture::new().await;
     fixture.insert_management_session();

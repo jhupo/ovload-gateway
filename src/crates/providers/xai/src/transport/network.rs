@@ -60,9 +60,17 @@ const TRUSTED_DOH_URL: &str = "https://dns.google/resolve";
 const MAX_DOH_RESPONSE_BYTES: usize = 64 * 1024;
 const DNS_RECORD_A: u16 = 1;
 const DNS_RECORD_AAAA: u16 = 28;
-const TRUSTED_DOH_BOOTSTRAP: [SocketAddr; 2] = [
+const TRUSTED_DOH_BOOTSTRAP: [SocketAddr; 4] = [
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 443),
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)), 443),
+    SocketAddr::new(
+        IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888)),
+        443,
+    ),
+    SocketAddr::new(
+        IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8844)),
+        443,
+    ),
 ];
 
 tokio::task_local! {
@@ -704,10 +712,10 @@ fn build_official_client(
         .tcp_nodelay(true)
         .https_only(true);
     if let Some(proxy) = proxy {
-        // 保留 reqwest 的代理解析语义（socks5 本地解析、socks5h 远端解析）；
-        // 只允许官方 host 的直连 resolver 不能用于解析代理端点
+        // 统一将 socks5:// 提升为 socks5h:// 远端代理解析，杜绝宿主机 DNS 泄露与污染
+        let proxy_url = normalize_remote_dns_proxy(proxy.expose_url());
         builder = builder.proxy(
-            reqwest::Proxy::all(proxy.expose_url())
+            reqwest::Proxy::all(proxy_url.as_ref())
                 .map_err(|_| GrokReqwestTransportBuildError::ClientInitialization)?,
         );
     } else {
@@ -715,6 +723,32 @@ fn build_official_client(
     }
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
+    }
+    build_client_with_optional_custom_ca(builder)
+}
+
+pub(crate) fn normalize_remote_dns_proxy(raw: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = raw
+        .strip_prefix("socks5://")
+        .or_else(|| raw.strip_prefix("SOCKS5://"))
+    {
+        std::borrow::Cow::Owned(format!("socks5h://{rest}"))
+    } else {
+        std::borrow::Cow::Borrowed(raw)
+    }
+}
+
+pub(crate) fn build_client_with_optional_custom_ca(
+    mut builder: reqwest::ClientBuilder,
+) -> Result<Client, GrokReqwestTransportBuildError> {
+    if let Ok(path) = std::env::var("OVLOAD_SSL_CERT_FILE")
+        && !path.trim().is_empty()
+    {
+        let pem = std::fs::read(&path)
+            .map_err(|_| GrokReqwestTransportBuildError::ClientInitialization)?;
+        let cert = reqwest::Certificate::from_pem(&pem)
+            .map_err(|_| GrokReqwestTransportBuildError::ClientInitialization)?;
+        builder = builder.add_root_certificate(cert);
     }
     builder
         .build()
@@ -851,7 +885,8 @@ struct TrustedDohResolver {
 
 impl TrustedDohResolver {
     fn new() -> Result<Self, GrokReqwestTransportBuildError> {
-        let client = Client::builder()
+        let builder = Client::builder()
+            .use_rustls_tls()
             .redirect(Policy::none())
             .no_proxy()
             .https_only(true)
@@ -859,9 +894,8 @@ impl TrustedDohResolver {
             .timeout(OAUTH_REQUEST_TIMEOUT)
             .pool_idle_timeout(POOL_IDLE_TIMEOUT)
             .tcp_nodelay(true)
-            .resolve_to_addrs(TRUSTED_DOH_HOST, &TRUSTED_DOH_BOOTSTRAP)
-            .build()
-            .map_err(|_| GrokReqwestTransportBuildError::ClientInitialization)?;
+            .resolve_to_addrs(TRUSTED_DOH_HOST, &TRUSTED_DOH_BOOTSTRAP);
+        let client = build_client_with_optional_custom_ca(builder)?;
         Ok(Self { client })
     }
 
@@ -869,10 +903,34 @@ impl TrustedDohResolver {
         &self,
         requested_host: &str,
     ) -> Result<Vec<IpAddr>, Box<dyn std::error::Error + Send + Sync>> {
+        let (v4, v6) = tokio::join!(
+            self.query_record(requested_host, "A"),
+            self.query_record(requested_host, "AAAA"),
+        );
+        let mut addresses = Vec::new();
+        if let Ok(mut list) = v4 {
+            addresses.append(&mut list);
+        }
+        if let Ok(mut list) = v6 {
+            addresses.append(&mut list);
+        }
+        if addresses.is_empty() {
+            return Err(safe_dns_error("trusted DNS lookup returned no addresses"));
+        }
+        addresses.sort_unstable();
+        addresses.dedup();
+        Ok(addresses)
+    }
+
+    async fn query_record(
+        &self,
+        requested_host: &str,
+        record_type: &str,
+    ) -> Result<Vec<IpAddr>, Box<dyn std::error::Error + Send + Sync>> {
         let response = self
             .client
             .get(TRUSTED_DOH_URL)
-            .query(&[("name", requested_host), ("type", "A")])
+            .query(&[("name", requested_host), ("type", record_type)])
             .header("accept", "application/json")
             .send()
             .await

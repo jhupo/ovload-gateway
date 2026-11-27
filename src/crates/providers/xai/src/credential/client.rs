@@ -61,12 +61,10 @@ impl GrokOAuthClient {
     /// transport 失败、非成功状态、JSON 非法、issuer 不匹配、端点跨 origin、
     /// 缺少 JWKS 或算法不安全时返回错误
     pub async fn discover(&self) -> Result<DiscoveryDocument, OAuthError> {
-        let response = self
-            .execute(
-                OAuthOperation::Discovery,
-                OAuthHttpRequest::get(self.config.discovery_url()),
-            )
-            .await?;
+        let mut request = OAuthHttpRequest::get(self.config.discovery_url());
+        request.add_header(self.user_agent_header());
+        request.add_header(HttpHeader::new("accept", "application/json"));
+        let response = self.execute(OAuthOperation::Discovery, request).await?;
         if !is_success(&response) {
             return Err(OAuthError::HttpStatus {
                 operation: OAuthOperation::Discovery,
@@ -106,7 +104,7 @@ impl GrokOAuthClient {
         let (code, redirect_uri, code_verifier, nonce) = grant.into_parts();
         let request = OAuthHttpRequest::post(
             discovery.token_endpoint().clone(),
-            vec![self.version_header()],
+            self.token_headers(),
             vec![
                 FormField::public("grant_type", "authorization_code"),
                 FormField::secret("code", code),
@@ -263,7 +261,7 @@ impl GrokOAuthClient {
                 OAuthOperation::RefreshToken,
                 OAuthHttpRequest::post(
                     discovery.token_endpoint().clone(),
-                    vec![self.version_header()],
+                    self.token_headers(),
                     form,
                 ),
             )
@@ -288,6 +286,18 @@ impl GrokOAuthClient {
 
     fn version_header(&self) -> HttpHeader {
         HttpHeader::new("x-grok-client-version", self.wire_profile.client_version())
+    }
+
+    fn user_agent_header(&self) -> HttpHeader {
+        HttpHeader::new("user-agent", self.wire_profile.user_agent())
+    }
+
+    fn token_headers(&self) -> Vec<HttpHeader> {
+        vec![
+            self.version_header(),
+            self.user_agent_header(),
+            HttpHeader::new("accept", "application/json"),
+        ]
     }
 }
 

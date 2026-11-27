@@ -165,7 +165,7 @@ pub(crate) const USAGE_LIST_RECORD_SELECT: &str =
             end as funding_source,
             case when usage_settlement.state='settled' then
               case when usage_reserved.operation_id is not null then usage_reserved.subscription_id::text
-              else usage_execution.subscription_id::text end end as usage_subscription_id, mr.id, mr.routing_group_refs, mr.routing_group_names_snapshot, mr.outcome, mr.provider_error_code as error_code, mr.error_message, mr.client_status_code, mr.client_api_key_name_snapshot as client_api_key_name, mr.endpoint, mr.client_transport, mr.requested_model_id,
+              else usage_execution.subscription_id::text end end as usage_subscription_id, mr.id, mr.routing_group_refs, mr.routing_group_names_snapshot, mr.outcome, mr.provider_error_code as error_code, mr.error_message, mr.client_status_code, mr.upstream_status_code, mr.request_kind, mr.client_api_key_name_snapshot as client_api_key_name, mr.endpoint, mr.client_transport, mr.requested_model_id,
             mr.provider_kind, mr.provider_account_ref,
             mr.provider_account_name_snapshot as provider_account_name,
             mr.provider_account_email_snapshot as provider_account_email,

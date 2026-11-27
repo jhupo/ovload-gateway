@@ -24,10 +24,7 @@ use crate::model::provider_credentials::{
     ProviderQuotaRequest, ProviderResetCreditResult, ProviderResetCredits, ProviderSubscription,
     explicit_plan_type,
 };
-use crate::model::{
-    provider_credentials::{ProviderDocument, ProviderQuotaWindow},
-    quota_forecast_sampling::QuotaForecastObservation,
-};
+use crate::model::provider_credentials::ProviderDocument;
 
 /// 按原生 Token 口径计算的报价输入，额外费用由调用方处理
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,7 +147,7 @@ pub trait ProviderAdmin: Send + Sync {
     > {
         Err(ovload_core::settings::privacy::PrivacyError {
             rule_index: 0,
-            reason: "Provider 不支持隐私策略",
+            reason: "provider does not support privacy policy",
         })
     }
 
@@ -163,7 +160,7 @@ pub trait ProviderAdmin: Send + Sync {
     > {
         Err(ovload_core::settings::privacy::PrivacyError {
             rule_index: 0,
-            reason: "Provider 不支持隐私策略",
+            reason: "provider does not support privacy policy",
         })
     }
 
@@ -236,6 +233,17 @@ pub trait ProviderAdmin: Send + Sync {
         upstream_model: &UpstreamModelId,
         input_text: &str,
     ) -> Result<Operation, ProviderAdminError>;
+
+    /// 带可选思考等级的连接测试 operation（默认回退到 `connection_test_operation`）
+    async fn connection_test_operation_with_reasoning(
+        &self,
+        upstream_model: &UpstreamModelId,
+        input_text: &str,
+        _reasoning_effort: Option<&str>,
+    ) -> Result<Operation, ProviderAdminError> {
+        self.connection_test_operation(upstream_model, input_text)
+            .await
+    }
 
     fn supports_compact_test(&self) -> bool { false }
 
@@ -332,15 +340,6 @@ pub trait ProviderAdmin: Send + Sync {
             .await
         }))
         .await
-    }
-
-    /// 历史观测的协议字段仅由具体 Provider 解释；不支持时保留累计估算
-    fn quota_forecast_observation(
-        &self,
-        _document: &ProviderDocument,
-        _window: &ProviderQuotaWindow,
-    ) -> Option<QuotaForecastObservation> {
-        None
     }
 
     /// 查询 Provider 官方个人资料统计；不支持该能力的 Provider 使用默认拒绝

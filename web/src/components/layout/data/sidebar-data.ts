@@ -194,7 +194,6 @@ export function useSidebarData(): SidebarData {
           {
             title: t('sidebar.settings'),
             icon: Settings,
-            defaultOpen: true,
             items: [
               {
                 title: t('generalSettings.title'),

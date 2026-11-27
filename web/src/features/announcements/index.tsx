@@ -423,17 +423,17 @@ export function Announcements() {
             </div>
           </DataTableToolbarLayout>
           <div
-            className='min-h-0 flex-1 overflow-hidden rounded-md border'
+            className='min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card'
             data-testid='announcements-list'
           >
-            <div className='hidden h-full overflow-auto xl:block [&>[data-slot=table-container]]:overflow-visible'>
+            <div className='hidden xl:block [&>[data-slot=table-container]]:overflow-visible'>
               <Table
                 className='table-fixed'
                 aria-label={t('announcements.title')}
               >
                 <TableHeader className='sticky top-0 z-10 bg-background'>
                   {table.getHeaderGroups().map((group) => (
-                    <TableRow key={group.id} className='transition-none'>
+                    <TableRow key={group.id}>
                       {group.headers.map((header) => (
                         <TableHead
                           key={header.id}
@@ -453,7 +453,7 @@ export function Announcements() {
                 </TableHeader>
                 <TableBody>
                   {table.getRowModel().rows.map((row) => (
-                    <TableRow key={row.id} className='transition-none'>
+                    <TableRow key={row.id}>
                       {row.getVisibleCells().map((cell) => (
                         <TableCell
                           key={cell.id}
@@ -480,7 +480,7 @@ export function Announcements() {
                 </TableBody>
               </Table>
             </div>
-            <div className='h-full divide-y overflow-auto xl:hidden'>
+            <div className='divide-y xl:hidden'>
               {table.getRowModel().rows.map(({ original: item }) => (
                 <article key={item.id} className='space-y-3 p-4'>
                   <div className='flex items-start justify-between gap-2'>

@@ -36,7 +36,7 @@ function MonitoringContent() {
   const [provider, setProvider] = useState('all')
   const [group, setGroup] = useState('all')
   const [activePage, setActivePage] = useState(0)
-  const [activePageSize, setActivePageSize] = useState(20)
+  const [activePageSize, setActivePageSize] = useState(10)
   const groups = useSettingsGroups()
   useEffect(() => {
     const timer = setInterval(() => {
@@ -62,7 +62,6 @@ function MonitoringContent() {
     enabled: canRead,
     retry: false,
     placeholderData: keepPreviousData,
-    gcTime: 0,
   })
   const params = new URLSearchParams({
     startTime: snapshotParams.get('from')!,
@@ -80,7 +79,6 @@ function MonitoringContent() {
     enabled: canRead,
     retry: false,
     placeholderData: keepPreviousData,
-    gcTime: 0,
   })
   const errorParams = new URLSearchParams(params)
   errorParams.delete('kind')
@@ -97,7 +95,6 @@ function MonitoringContent() {
     enabled: canRead,
     retry: false,
     placeholderData: keepPreviousData,
-    gcTime: 0,
   })
   return (
     <>
@@ -115,7 +112,7 @@ function MonitoringContent() {
               {t('monitoring.title')}
             </h1>
           </div>
-          <div className='flex items-center gap-2'>
+          <div className='flex w-full items-center gap-2 sm:w-auto'>
             <MonitoringFilters
               provider={provider}
               group={group}
@@ -139,6 +136,7 @@ function MonitoringContent() {
             <Button
               size='icon'
               variant='outline'
+              className='shrink-0'
               aria-label={t('adminObservability.refresh')}
               disabled={!canRead || summary.isFetching || usage.isFetching}
               onClick={() => setAsOf(Date.now())}
@@ -150,7 +148,10 @@ function MonitoringContent() {
         {!canRead ? (
           <p role='alert'>{t('adminObservability.forbidden')}</p>
         ) : (
-          <div data-testid='monitoring-content' className='grid gap-4 sm:gap-5'>
+          <div
+            data-testid='monitoring-content'
+            className='flex min-w-0 flex-col gap-4 sm:gap-5'
+          >
             {snapshot.isError && (
               <LoadError
                 message={snapshot.error.message}
@@ -169,10 +170,8 @@ function MonitoringContent() {
                 retry={() => void summary.refetch()}
               />
             )}
-            <div className='min-w-0 xl:col-span-2'>
-              <RequestOverview data={usage.data} snapshot={snapshot.data} />
-            </div>
-            <div className='grid min-w-0 gap-4 sm:gap-5 xl:col-span-2 xl:grid-cols-[minmax(360px,1fr)_minmax(460px,1.65fr)]'>
+            <RequestOverview data={usage.data} snapshot={snapshot.data} />
+            <div className='grid min-w-0 grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-[minmax(360px,1fr)_minmax(460px,1.65fr)]'>
               <ActiveRequests
                 rows={snapshot.data?.active}
                 summary={snapshot.data?.activeSummary}
@@ -190,17 +189,13 @@ function MonitoringContent() {
               />
               <ProviderThroughput data={snapshot.data} />
             </div>
-            <div className='min-w-0 xl:col-span-2'>
-              <SystemStatus capacity={summary.data?.capacityInfo} />
-            </div>
-            <div className='min-w-0 xl:col-span-2'>
-              <SystemLogs
-                key={`${window}:${provider}:${group}`}
-                owner={session?.id}
-                params={errorParams}
-                enabled={canRead}
-              />
-            </div>
+            <SystemStatus capacity={summary.data?.capacityInfo} />
+            <SystemLogs
+              key={`${window}:${provider}:${group}`}
+              owner={session?.id}
+              params={errorParams}
+              enabled={canRead}
+            />
           </div>
         )}
       </Main>

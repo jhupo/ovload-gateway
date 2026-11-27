@@ -235,13 +235,8 @@ async fn connect_websocket(
         }
         .map_err(tungstenite::Error::Io)?;
         connection.revalidate_model_attempt().await?;
-        // 保留原生直连握手，显式出口不继承全局代理
-        if connection.outbound_proxy.is_none()
-            && matches!(
-                tungstenite::proxy::ProxyConfig::from_env(request.uri()),
-                Ok(None)
-            )
-        {
+        // 显式出口与直连路径绝不继承宿主环境变量代理，与 HTTP .no_proxy() 严格一致
+        if connection.outbound_proxy.is_none() {
             let (websocket, response) = connect_async_tls_with_config(
                 request,
                 Some(websocket_config(connection)),
@@ -337,7 +332,8 @@ async fn dial_account(
     } else {
         MaybeTlsStream::Plain(tcp)
     };
-    // 固定的 tungstenite 分支对两种 SOCKS 协议均把域名交给代理解析
+    // 固定的 tungstenite 分支对两种 SOCKS 协议均把域名交给代理解析，
+    // 这里保持 socks5 本地解析与 socks5h 远端解析的显式语义一致
     let target = if proxy_url.scheme() == "socks5" {
         lookup_host((dns_host.as_str(), port))
             .await?
@@ -350,9 +346,6 @@ async fn dial_account(
     } else {
         host.to_owned()
     };
-    // 依赖分两次写入 SOCKS 方法协商，再显式 flush；部分代理会提前拒绝半包
-    // 仅在代理握手期间合并写入，不缓冲读取，也不改变后续 TLS/WS 的发送方式
-    // 这只是兼容措施，不能保证网络层不再拆分 TCP 数据
     tokio_tungstenite::proxy::connect_via_proxy(BufWriter::new(stream), &config, &target, port)
         .await
         .map(BufWriter::into_inner)

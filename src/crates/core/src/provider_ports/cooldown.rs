@@ -83,6 +83,8 @@ impl ProviderCooldown {
 pub enum ProviderCooldownScope {
     /// 只阻止同一账号调用指定上游模型
     UpstreamModel(UpstreamModelId),
+    /// 按归一化模型配额组隔离冷却（例如 `claude-antigravity` 与 `gemini-2.5-pro` 互不阻断）
+    ModelGroup(String),
 }
 
 impl ProviderCooldownScope {
@@ -92,9 +94,15 @@ impl ProviderCooldownScope {
     }
 
     #[must_use]
+    pub fn model_group(group: impl Into<String>) -> Self {
+        Self::ModelGroup(group.into())
+    }
+
+    #[must_use]
     pub const fn kind(&self) -> &'static str {
         match self {
             Self::UpstreamModel(_) => "model",
+            Self::ModelGroup(_) => "model_group",
         }
     }
 
@@ -102,6 +110,7 @@ impl ProviderCooldownScope {
     pub fn value(&self) -> &str {
         match self {
             Self::UpstreamModel(model) => model.as_str(),
+            Self::ModelGroup(group) => group.as_str(),
         }
     }
 }

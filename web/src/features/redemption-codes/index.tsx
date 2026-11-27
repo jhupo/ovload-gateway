@@ -484,7 +484,6 @@ export function RedemptionCodes() {
                     <TableRow
                       key={r.id}
                       data-state={r.getIsSelected() && 'selected'}
-                      className='transition-none'
                     >
                       {r.getVisibleCells().map((c) => (
                         <TableCell

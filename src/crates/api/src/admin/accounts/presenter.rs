@@ -3,7 +3,6 @@
 //! Admin 领域结果到安全 HTTP wire 的展示投影
 
 use super::*;
-use ovload_admin::model::quota_forecast::{AccountQuotaForecast, AccountQuotaForecastReport};
 
 pub(super) fn account_page_data(
     result: AccountDirectoryPage,
@@ -145,63 +144,6 @@ pub(super) fn account_view(
         quota,
         usage,
     }
-}
-
-impl From<(AccountQuotaForecastReport, crate::time::TimePresenter)> for AccountQuotaForecastData {
-    fn from((report, time): (AccountQuotaForecastReport, crate::time::TimePresenter)) -> Self {
-        Self {
-            account_id: report.account_id,
-            generated_at: time.rfc3339(&report.generated_at),
-            forecasts: report
-                .forecasts
-                .into_iter()
-                .map(|value| quota_forecast_view(value, time))
-                .collect(),
-        }
-    }
-}
-
-fn quota_forecast_view(
-    forecast: AccountQuotaForecast,
-    time: crate::time::TimePresenter,
-) -> AccountQuotaForecastView {
-    AccountQuotaForecastView {
-        period: match forecast.period {
-            AccountUsagePeriod::Weekly => "weekly",
-            AccountUsagePeriod::Monthly => "monthly",
-        },
-        target_days: forecast.target_seconds as f64 / 86_400.0,
-        extrapolated: forecast.extrapolated,
-        source: forecast.source.map(|source| QuotaForecastSourceView {
-            label: source.label,
-            used_percent: source.used_percent,
-            used_percent_display: source
-                .used_percent
-                .map_or_else(|| "—".to_owned(), |value| format!("{value:.1}%")),
-            observed_at: source.observed_at.map(|value| time.rfc3339(&value)),
-            observed_at_display: source
-                .observed_at
-                .map_or_else(|| "—".to_owned(), |value| time.datetime(&value)),
-            reset_at: time.rfc3339(&source.reset_at),
-            tokens_display: display_optional_tokens(source.tokens),
-            usd_display: forecast_usd_display(source.usd),
-        }),
-        unavailable_reason: forecast.unavailable_reason,
-        low_sample: forecast.low_sample,
-        incomplete_cost: forecast.incomplete_cost,
-        incomplete_tokens: forecast.incomplete_tokens,
-        estimated_tokens: forecast.estimated_tokens,
-        estimated_tokens_display: display_optional_tokens(forecast.estimated_tokens),
-        estimated_usd: forecast.estimated_usd,
-        estimated_usd_display: forecast_usd_display(forecast.estimated_usd),
-    }
-}
-
-fn forecast_usd_display(value: Option<f64>) -> String {
-    value.map_or_else(
-        || "—".to_owned(),
-        |value| format_decimal_currency(&format!("{value:.10}"), "USD"),
-    )
 }
 
 pub(super) fn account_quota_view(
@@ -509,7 +451,7 @@ pub(super) fn empty_account_usage() -> AccountUsageView {
 }
 
 pub(super) fn map_wire_error(error: WireValidationError) -> AdminError {
-    AdminError::bad_request(format!("{} 字段不合法", error.field()))
+    AdminError::bad_request(format!("invalid field: {}", error.field()))
 }
 
 pub(super) fn map_service_error(error: AdminServiceError) -> AdminError {

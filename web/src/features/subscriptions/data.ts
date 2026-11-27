@@ -33,8 +33,6 @@ export type Subscription = {
   notes: string
 }
 export const day = 86_400_000
-export const plans: Plan[] = []
-export const subscriptions: Subscription[] = []
 export function statusOf(row: Subscription, now: number) {
   return row.revoked
     ? 'revoked'

@@ -18,7 +18,6 @@ export type Order = {
   created: string
   settled: string | null
 }
-export const orders: Order[] = []
 export const amount = (cents: number, currency = 'USD') =>
   new Intl.NumberFormat('en-US', {
     style: 'currency',
@@ -50,7 +49,7 @@ export function filterOrders(
 export function paymentSummary(
   from: string,
   to: string,
-  records: Order[] = orders,
+  records: Order[] = [],
   timeZone: string
 ) {
   const paid = records.filter(

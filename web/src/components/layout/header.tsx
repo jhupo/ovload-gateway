@@ -46,7 +46,7 @@ export function Header({ className, fixed, children, ...props }: HeaderProps) {
         )}
       >
         <SidebarTrigger
-          className='size-9 rounded-full md:hidden'
+          className='me-auto size-9 rounded-full md:hidden'
           aria-label={t('admin.open_navigation')}
         />
         <AnnouncementInbox />

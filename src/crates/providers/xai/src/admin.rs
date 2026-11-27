@@ -12,8 +12,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use ovload_admin::model::accounts::AccountRecord;
 use ovload_admin::model::observability::{
     CalculatedBillingBreakdown, CurrencyCost, DashboardDesktopRelease, DashboardWireAttribute,
-    DashboardWireProfile, DashboardWireTarget, DecimalAmount, DesktopReleaseStatus,
-    ProviderBillingInput,
+    DashboardWireProfile, DashboardWireTarget, DesktopReleaseStatus, ProviderBillingInput,
 };
 use ovload_admin::model::provider_credentials::{
     AuthorizationCommitGuard, AuthorizationMutationTarget, AuthorizationOwner,
@@ -126,7 +125,7 @@ impl AuthorizationCommitGuard for XaiAuthorizationCommitGuard {
             OAuthPendingReleaseOutcome::NotFound
             | OAuthPendingReleaseOutcome::OwnerMismatch
             | OAuthPendingReleaseOutcome::ClaimMismatch => Err(AdminError::unavailable(
-                "xAI 授权处理状态暂时无法释放，请先检查授权状态",
+                "xAI authorization state could not be released; check authorization status first",
             )),
         }
     }
@@ -411,7 +410,16 @@ impl ProviderAdmin for XaiAdminProvider {
         upstream_model: &UpstreamModelId,
         input_text: &str,
     ) -> Result<Operation, ProviderAdminError> {
-        build_connection_test_operation(upstream_model, input_text)
+        build_connection_test_operation(upstream_model, input_text, None)
+    }
+
+    async fn connection_test_operation_with_reasoning(
+        &self,
+        upstream_model: &UpstreamModelId,
+        input_text: &str,
+        reasoning_effort: Option<&str>,
+    ) -> Result<Operation, ProviderAdminError> {
+        build_connection_test_operation(upstream_model, input_text, reasoning_effort)
     }
 
     fn dashboard_wire_profile(&self) -> Option<DashboardWireProfile> {
@@ -714,7 +722,7 @@ impl ProviderAdmin for XaiAdminProvider {
             .map_err(map_store_error)?;
         if !account_matches_record(&current.account, &command.account) {
             return Err(provider_error(ProviderAdminErrorKind::Conflict)
-                .with_public_message("账号凭据已被更新，请刷新账号列表后重试"));
+                .with_public_message("Account credentials have changed; refresh the account list and retry"));
         }
         let rotation: RotationDocument = serde_json::from_value(Value::Object(
             command.provider_material.into_provider_data().into_inner(),
@@ -768,7 +776,7 @@ impl ProviderAdmin for XaiAdminProvider {
             .map_err(map_store_error)?;
         if !account_matches_record(&current.account, &command.account) {
             return Err(provider_error(ProviderAdminErrorKind::Conflict)
-                .with_public_message("账号凭据已被更新，请刷新账号列表后重试"));
+                .with_public_message("Account credentials have changed; refresh the account list and retry"));
         }
         let prepared = self
             .refresh
@@ -1425,14 +1433,7 @@ fn valid_pending_text(value: &str) -> bool {
 }
 
 fn currency_cost(money: Money) -> Result<CurrencyCost, ProviderAdminError> {
-    Ok(CurrencyCost {
-        currency: money.currency().as_str().to_owned(),
-        amount: money
-            .amount()
-            .to_string()
-            .parse::<DecimalAmount>()
-            .map_err(|_| provider_error(ProviderAdminErrorKind::Internal))?,
-    })
+    CurrencyCost::from_money(money).ok_or_else(|| provider_error(ProviderAdminErrorKind::Internal))
 }
 
 fn provider_error(kind: ProviderAdminErrorKind) -> ProviderAdminError {
@@ -1442,6 +1443,7 @@ fn provider_error(kind: ProviderAdminErrorKind) -> ProviderAdminError {
 fn build_connection_test_operation(
     upstream_model: &UpstreamModelId,
     input_text: &str,
+    reasoning_effort: Option<&str>,
 ) -> Result<Operation, ProviderAdminError> {
     let mut body = Map::new();
     body.insert(
@@ -1458,6 +1460,15 @@ fn build_connection_test_operation(
     );
     body.insert("stream".to_owned(), Value::Bool(true));
     body.insert("store".to_owned(), Value::Bool(false));
+    if let Some(effort) = reasoning_effort
+        .map(str::trim)
+        .filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case("default"))
+    {
+        body.insert(
+            "reasoning".to_owned(),
+            serde_json::json!({ "effort": effort.to_ascii_lowercase() }),
+        );
+    }
     let payload = ProtocolPayload::json_object("openai", body)
         .map_err(|_| provider_error(ProviderAdminErrorKind::Invalid))?;
     Ok(Operation::Generate(GenerateRequest::from_protocol_payload(
@@ -1511,7 +1522,7 @@ fn map_pending_claim_settlement_error(error: ProviderStoreError) -> AdminError {
             AdminError::conflict("xAI OAuth pending claim conflicts with current state")
         }
         ProviderStoreErrorKind::Unavailable => {
-            AdminError::unavailable("xAI 授权状态存储暂不可用，请稍后重试")
+            AdminError::unavailable("xAI authorization state store is temporarily unavailable; retry later")
         }
     }
 }
@@ -1551,26 +1562,26 @@ fn map_refresh_error(error: GrokCredentialRefreshError) -> ProviderAdminError {
     let (kind, message) = match error {
         Error::Repository(error) => return map_repository_error(error),
         Error::Lease(error) => return map_provider_store_error(error),
-        Error::LeaseBusy => (Kind::Conflict, "令牌刷新繁忙，请等待当前刷新完成后重试"),
+        Error::LeaseBusy => (Kind::Conflict, "Token refresh is in progress; wait and retry"),
         Error::InvalidRefreshResponse => (
             Kind::Ambiguous,
-            "xAI 返回的刷新凭据无效，请先核对账号状态，不要立即重复刷新",
+            "xAI returned invalid refresh credentials; inspect account status before retrying",
         ),
-        Error::Preparation => (Kind::Unavailable, "xAI 令牌刷新服务尚未就绪，请稍后重试"),
+        Error::Preparation => (Kind::Unavailable, "xAI token refresh service is not ready; retry later"),
         Error::ManualFailure(failure) => match failure {
             Failure::Transient => (
                 Kind::Unavailable,
-                "xAI 令牌刷新连接失败，请检查出站连接后重试",
+                "xAI token refresh connection failed; check outbound connectivity and retry",
             ),
             Failure::Ambiguous => (
                 Kind::Ambiguous,
-                "令牌刷新结果未知，请先核对账号状态，不要立即重复刷新",
+                "Token refresh outcome is ambiguous; inspect account status before retrying",
             ),
-            Failure::InvalidGrant => (Kind::Invalid, "刷新令牌已失效，请重新授权"),
-            Failure::Banned => (Kind::Invalid, "xAI 账号已被停用，请检查账号状态"),
+            Failure::InvalidGrant => (Kind::Invalid, "Refresh token has expired; reauthorize the account"),
+            Failure::Banned => (Kind::Invalid, "xAI account is suspended; inspect account status"),
             Failure::Rejected => (
                 Kind::BadGateway,
-                "xAI 未能完成令牌刷新，请检查授权配置与上游服务",
+                "xAI rejected token refresh; check authorization settings and upstream service",
             ),
         },
     };
@@ -1581,16 +1592,17 @@ fn map_quota_error(error: GrokQuotaError) -> ProviderAdminError {
     use GrokQuotaError as Error;
     use ProviderAdminErrorKind as Kind;
     let (kind, message) = match error {
-        Error::AccountUnavailable => (Kind::NotFound, "没有可用于查询 xAI 额度的账号"),
-        Error::StaleCredentialSnapshot => {
-            (Kind::Conflict, "账号凭据已被更新，请刷新账号列表后重试")
-        }
-        Error::InvalidData => (Kind::Invalid, "xAI 额度数据无效，请检查账号授权"),
+        Error::AccountUnavailable => (Kind::NotFound, "No eligible account available for xAI quota query"),
+        Error::StaleCredentialSnapshot => (
+            Kind::Conflict,
+            "Account credentials have changed; refresh the account list and retry",
+        ),
+        Error::InvalidData => (Kind::Invalid, "xAI quota payload is invalid; check account authorization"),
         Error::Upstream => (
             Kind::Unavailable,
-            "xAI 额度查询失败，请检查出站连接与上游服务",
+            "xAI quota query failed; check outbound connectivity and upstream service",
         ),
-        Error::Store => (Kind::Unavailable, "xAI 额度查询的依赖服务暂不可用"),
+        Error::Store => (Kind::Unavailable, "xAI quota storage dependency is temporarily unavailable"),
     };
     provider_error(kind).with_public_message(message)
 }
@@ -1599,17 +1611,21 @@ fn map_catalog_error(error: GrokCredentialCatalogError) -> ProviderAdminError {
     use GrokCredentialCatalogError as Error;
     use ProviderAdminErrorKind as Kind;
     let (kind, message) = match error {
-        Error::InvalidCredentialData => (Kind::Invalid, "xAI 模型查询凭据无效，请检查账号授权"),
-        Error::ConflictingModelFacts => (Kind::Invalid, "xAI 模型目录信息不一致，请重新查询"),
-        Error::NoEligibleCredential => (Kind::NotFound, "没有可用于查询 xAI 模型的账号"),
-        Error::StaleCredentialSnapshot => {
-            (Kind::Conflict, "账号凭据已被更新，请刷新账号列表后重试")
-        }
+        Error::InvalidCredentialData => (
+            Kind::Invalid,
+            "xAI credentials are invalid for model discovery; check account authorization",
+        ),
+        Error::ConflictingModelFacts => (Kind::Invalid, "xAI model catalog facts are inconsistent; retry query"),
+        Error::NoEligibleCredential => (Kind::NotFound, "No eligible account available for xAI model query"),
+        Error::StaleCredentialSnapshot => (
+            Kind::Conflict,
+            "Account credentials have changed; refresh the account list and retry",
+        ),
         Error::Upstream => (
             Kind::Unavailable,
-            "xAI 模型查询失败，请检查出站连接与上游服务",
+            "xAI model query failed; check outbound connectivity and upstream service",
         ),
-        Error::Cache | Error::Store => (Kind::Unavailable, "xAI 模型查询的依赖服务暂不可用"),
+        Error::Cache | Error::Store => (Kind::Unavailable, "xAI model catalog storage is temporarily unavailable"),
     };
     provider_error(kind).with_public_message(message)
 }

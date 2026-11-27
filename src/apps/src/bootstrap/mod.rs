@@ -38,7 +38,9 @@ pub enum BootstrapError {
     #[error(transparent)]
     OpenAi(#[from] provider_openai::OpenAiInitializeError),
     #[error(transparent)]
-    HttpProvider(#[from] provider_http::HttpProviderInitializeError),
+    Gemini(#[from] provider_gemini::GeminiInitializeError),
+    #[error(transparent)]
+    Claude(#[from] provider_claude::ClaudeInitializeError),
     #[error(transparent)]
     Xai(#[from] provider_xai::XaiInitializeError),
     #[error(transparent)]

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { type Table } from '@tanstack/react-table'
 import { X } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -60,6 +61,24 @@ export function DataTableBulkActions<TData>({
       return () => clearTimeout(timer)
     }
   }, [selectedCount, entityName, t])
+
+  useEffect(() => {
+    if (selectedCount === 0) return
+    const onGlobalKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const active = document.activeElement as HTMLElement | null
+      if (
+        active?.closest(
+          '[role="dialog"], [role="alertdialog"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"]'
+        )
+      ) {
+        return
+      }
+      table.resetRowSelection()
+    }
+    window.addEventListener('keydown', onGlobalKeyDown)
+    return () => window.removeEventListener('keydown', onGlobalKeyDown)
+  }, [selectedCount, table])
 
   const handleClearSelection = () => {
     table.resetRowSelection()
@@ -129,10 +148,6 @@ export function DataTableBulkActions<TData>({
     }
   }
 
-  if (selectedCount === 0) {
-    return null
-  }
-
   const entity = entityName
 
   return (
@@ -147,82 +162,90 @@ export function DataTableBulkActions<TData>({
         {announcement}
       </div>
 
-      <div
-        ref={toolbarRef}
-        role='toolbar'
-        aria-label={t('data_table.bulk_actions_aria', {
-          count: selectedCount,
-          entity,
-        })}
-        aria-describedby='bulk-actions-description'
-        tabIndex={-1}
-        onKeyDown={handleKeyDown}
-        className={cn(
-          'absolute bottom-4 left-1/2 z-20 w-max max-w-full -translate-x-1/2 rounded-xl',
-          'motion-safe:transition-transform motion-safe:duration-200',
-          'focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none',
-          className
-        )}
-      >
-        <div
-          className={cn(
-            'p-2 shadow-xl',
-            'rounded-xl border',
-            'bg-background/95 backdrop-blur-lg supports-backdrop-filter:bg-background/95',
-            'flex items-center gap-x-2'
-          )}
-        >
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant='outline'
-                size='icon'
-                onClick={handleClearSelection}
-                className='size-6 rounded-full'
-                aria-label={t('data_table.clear_selection')}
-                title={`${t('data_table.clear_selection')} (Escape)`}
-              >
-                <X />
-                <span className='sr-only'>
-                  {t('data_table.clear_selection')}
-                </span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>{t('data_table.clear_selection')} (Escape)</p>
-            </TooltipContent>
-          </Tooltip>
-
-          <Separator
-            className='h-5'
-            orientation='vertical'
-            aria-hidden='true'
-          />
-
-          <div
-            className='flex items-center gap-x-1 text-sm whitespace-nowrap'
-            id='bulk-actions-description'
+      <AnimatePresence>
+        {selectedCount > 0 && (
+          <motion.div
+            key='bulk-actions-toolbar'
+            ref={toolbarRef}
+            role='toolbar'
+            aria-label={t('data_table.bulk_actions_aria', {
+              count: selectedCount,
+              entity,
+            })}
+            aria-describedby='bulk-actions-description'
+            tabIndex={-1}
+            onKeyDown={handleKeyDown}
+            initial={{ opacity: 0, y: 20, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+            className={cn(
+              'fixed bottom-6 left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl',
+              'focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none',
+              className
+            )}
           >
-            <Badge
-              variant='default'
-              className='min-w-8 rounded-lg'
-              aria-label={`${selectedCount} ${t('data_table.selected')}`}
+            <div
+              className={cn(
+                'p-2 shadow-xl',
+                'rounded-xl border',
+                'bg-background/95 backdrop-blur-lg supports-backdrop-filter:bg-background/95',
+                'flex items-center gap-x-2'
+              )}
             >
-              {selectedCount}
-            </Badge>{' '}
-            <span className='hidden sm:inline'>{entity}</span>{' '}
-            {t('data_table.selected')}
-          </div>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant='outline'
+                    size='icon'
+                    onClick={handleClearSelection}
+                    className='size-6 rounded-full'
+                    aria-label={t('data_table.clear_selection')}
+                    title={`${t('data_table.clear_selection')} (Escape)`}
+                  >
+                    <X />
+                    <span className='sr-only'>
+                      {t('data_table.clear_selection')}
+                    </span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p>{t('data_table.clear_selection')} (Escape)</p>
+                </TooltipContent>
+              </Tooltip>
 
-          <Separator
-            className='h-5'
-            orientation='vertical'
-            aria-hidden='true'
-          />
+              <Separator
+                className='h-5'
+                orientation='vertical'
+                aria-hidden='true'
+              />
 
-          {children}
-        </div>
-      </div>
+              <div
+                className='flex items-center gap-x-1 text-sm whitespace-nowrap'
+                id='bulk-actions-description'
+              >
+                <Badge
+                  variant='default'
+                  className='min-w-8 rounded-lg'
+                  aria-label={`${selectedCount} ${t('data_table.selected')}`}
+                >
+                  {selectedCount}
+                </Badge>{' '}
+                <span className='hidden sm:inline'>{entity}</span>{' '}
+                {t('data_table.selected')}
+              </div>
+
+              <Separator
+                className='h-5'
+                orientation='vertical'
+                aria-hidden='true'
+              />
+
+              {children}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   )
 }

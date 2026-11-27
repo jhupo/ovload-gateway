@@ -11,7 +11,8 @@ use crate::validation::MeteringError;
 
 mod pricing;
 pub use pricing::{
-    ModelPriceOverride, PricingOverrides, TokenPrice, TokenPriceOverride, merge_pricing,
+    ModelPriceOverride, PricingOverrides, TokenPrice, TokenPriceOverride,
+    evaluate_token_price_override, merge_model_price_override, merge_pricing,
 };
 
 const DECIMAL_SCALE: u128 = 10_000_000_000;

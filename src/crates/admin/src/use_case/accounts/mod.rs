@@ -5,7 +5,7 @@
 mod reset_credit_automation;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::Arc,
 };
 
@@ -36,10 +36,6 @@ use crate::{
             ProviderQuotaWindow, ProviderResetCreditResult, ProviderResetCredits,
             QuotaLocalUsageAttribution,
         },
-        quota_forecast::{
-            AccountQuotaForecastReport, account_quota_forecasts, quota_forecast_source_window,
-        },
-        quota_forecast_sampling::{QuotaForecastPoint, select_forecast_sample},
     },
     ports::{
         provider::ProviderAdminRegistry,
@@ -115,11 +111,6 @@ pub trait AccountsService: Send + Sync {
         refresh: bool,
     ) -> Result<AccountDirectoryItem, AdminError>;
 
-    async fn quota_forecast(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<AccountQuotaForecastReport, AdminError>;
-
     async fn personal_info(
         &self,
         _account_id: &ProviderAccountId,
@@ -187,7 +178,10 @@ pub trait AccountsService: Send + Sync {
     async fn connection_test_models(&self, _account_id: &ProviderAccountId) -> Result<Vec<crate::model::accounts::AccountTestModel>, AdminError> { Err(AdminError::invalid("连接测试模型列表尚未实现")) }
     async fn test_connection_with_prompt(&self, account_id: ProviderAccountId, model: UpstreamModelId, _prompt: Option<String>) -> Result<AccountConnectionTestEventStream, AdminError> { self.test_connection(account_id, model).await }
     async fn test_connection_with_mode(&self, account_id: ProviderAccountId, model: UpstreamModelId, prompt: Option<String>, mode: &str) -> Result<AccountConnectionTestEventStream, AdminError> {
-        if mode != "regular" { return Err(AdminError::invalid("当前账号不支持该测试模式")); }
+        self.test_connection_with_options(account_id, model, prompt, mode, None).await
+    }
+    async fn test_connection_with_options(&self, account_id: ProviderAccountId, model: UpstreamModelId, prompt: Option<String>, mode: &str, _reasoning_effort: Option<String>) -> Result<AccountConnectionTestEventStream, AdminError> {
+        if mode != "regular" { return Err(AdminError::invalid("unsupported test mode for this account")); }
         self.test_connection_with_prompt(account_id, model, prompt).await
     }
     async fn test_connection(
@@ -868,100 +862,6 @@ impl AccountsService for DefaultAccountsService {
         self.load_directory_item(account_id, refresh).await
     }
 
-    async fn quota_forecast(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<AccountQuotaForecastReport, AdminError> {
-        let (stored, provider) = self.provider_for_account(account_id).await?;
-        let quota = provider
-            .quota(ProviderQuotaRequest {
-                account_id: account_id.clone(),
-                refresh: false,
-                rolling_usage: None,
-            })
-            .await
-            .map_err(|error| map_provider_error(error, "forecast quota snapshot"))?;
-        let now = Utc::now();
-        let mut samples = Vec::new();
-        let mut selected_keys = BTreeSet::new();
-        for period in [AccountUsagePeriod::Weekly, AccountUsagePeriod::Monthly] {
-            let Some((window, _)) = quota_forecast_source_window(&quota, period) else {
-                continue;
-            };
-            // 缺少一个周期时两个结果会复用同一窗口，只查询一次历史快照
-            if !selected_keys.insert(window.key.as_str()) {
-                continue;
-            }
-            let (Some(mut query), Some(observed), Some(percent)) = (
-                quota_usage_window(account_id.as_str(), window),
-                quota.observed_at,
-                window.used_percent,
-            ) else {
-                continue;
-            };
-            query.range.start = query.range.start.max(stored.account.created_at);
-            if query.range.start >= observed
-                || observed > now
-                || now >= query.range.end
-                || !percent.is_finite()
-                || !(0.0..=100.0).contains(&percent)
-            {
-                continue;
-            }
-            let reset_at = query.range.end;
-            query.range.end = observed;
-            let history = self
-                .accounts
-                .load_quota_forecast_history(&query)
-                .await
-                .map_err(|error| map_store_error(error, "forecast paired usage"))?;
-            let mut points = Vec::new();
-            let mut interrupted = false;
-            for point in history.points {
-                let Some(fact) =
-                    provider.quota_forecast_observation(&point.provider_observation, window)
-                else {
-                    continue;
-                };
-                let same_plan = quota
-                    .plan_type
-                    .as_deref()
-                    .zip(fact.plan_type.as_deref())
-                    .is_some_and(|(current, previous)| current.eq_ignore_ascii_case(previous));
-                // 仅容纳已观测到的秒级量化抖动，不用宽时间容差合并实际重置
-                // 不匹配的段截断基线；之后的有效观测可以重新积累
-                if !same_plan || (fact.reset_at - reset_at).abs() > Duration::seconds(2) {
-                    points.clear();
-                    interrupted = true;
-                    continue;
-                }
-                points.push(QuotaForecastPoint {
-                    observed_at: point.completed_at,
-                    used_percent: fact.used_percent,
-                    usage: point.usage,
-                });
-            }
-            let sample = select_forecast_sample(
-                window.key.clone(),
-                query.range.start,
-                QuotaForecastPoint {
-                    observed_at: observed,
-                    used_percent: percent,
-                    usage: history.usage,
-                },
-                points,
-                history.pending_request_count,
-                interrupted,
-            );
-            samples.push(sample);
-        }
-        Ok(AccountQuotaForecastReport {
-            account_id: account_id.to_string(),
-            generated_at: now,
-            forecasts: account_quota_forecasts(&quota, stored.account.created_at, now, &samples),
-        })
-    }
-
     async fn personal_info(
         &self,
         account_id: &ProviderAccountId,
@@ -1127,6 +1027,17 @@ impl AccountsService for DefaultAccountsService {
         prompt: Option<String>,
         mode: &str,
     ) -> Result<AccountConnectionTestEventStream, AdminError> {
+        self.test_connection_with_options(account_id, upstream_model, prompt, mode, None)
+            .await
+    }
+    async fn test_connection_with_options(
+        &self,
+        account_id: ProviderAccountId,
+        upstream_model: UpstreamModelId,
+        prompt: Option<String>,
+        mode: &str,
+        reasoning_effort: Option<String>,
+    ) -> Result<AccountConnectionTestEventStream, AdminError> {
         let (stored, provider) = self.provider_for_account(&account_id).await?;
         let account = stored.account;
         let kind = provider.connection_test_kind(upstream_model.as_str(), &account.authentication_kind).ok_or_else(|| AdminError::invalid("该模型暂不支持连接测试"))?;
@@ -1152,7 +1063,7 @@ impl AccountsService for DefaultAccountsService {
         if mode != "regular" { return Err(AdminError::invalid("无效测试模式")); }
         let model = upstream_model.as_str().to_owned();
         let operation = provider
-            .connection_test_operation(&upstream_model, &input)
+            .connection_test_operation_with_reasoning(&upstream_model, &input, reasoning_effort.as_deref())
             .await
             .map_err(|error| map_provider_error(error, "provider connection test"))?;
         let antigravity_oauth = account.provider_kind.as_str() == "gemini"

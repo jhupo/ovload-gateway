@@ -139,6 +139,10 @@ impl OAuthHttpRequest {
         }
     }
 
+    pub fn add_header(&mut self, header: HttpHeader) {
+        self.headers.push(header);
+    }
+
     pub fn post(url: Url, headers: Vec<HttpHeader>, form: Vec<FormField>) -> Self {
         Self {
             method: HttpMethod::Post,

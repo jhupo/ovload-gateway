@@ -86,7 +86,9 @@ impl Environment {
 
 pub(super) struct Providers {
     pub(super) openai: provider_openai::ProviderBundle,
+    pub(super) claude: provider_claude::ProviderBundle,
     pub(super) xai: provider_xai::ProviderBundle,
+    pub(super) gemini: provider_gemini::ProviderBundle,
     pub(super) core: ProviderRegistry,
     pub(super) admin: ProviderAdminRegistry,
 }
@@ -94,6 +96,7 @@ pub(super) struct Providers {
 impl Providers {
     pub(super) async fn initialize(
         config: provider_openai::OpenAiConfig,
+        gemini_config: provider_gemini::GeminiConfig,
         environment: &Environment,
     ) -> Result<Self, BootstrapError> {
         let ports = environment.store.provider_ports();
@@ -108,10 +111,19 @@ impl Providers {
         environment.host.report_startup_ready("OpenAI Provider");
         let xai = provider_xai::initialize(ports.clone()).await?;
         environment.host.report_startup_ready("xAI Provider");
-        let openai_api = provider_http::initialize_http_provider("openai_api", ports.clone())?;
-        let claude = provider_http::initialize_http_provider("claude", ports.clone())?;
-        let gemini = provider_http::initialize_http_provider("gemini", ports.clone())?;
-        let xai_api = provider_http::initialize_http_provider("xai_api", ports)?;
+        let gemini = provider_gemini::initialize_with_proxy_probe(
+            gemini_config,
+            ports.clone(),
+            Some(environment.host.cached_location_probe(
+                provider_openai::build_reqwest_client_with_custom_ca,
+            )),
+        )
+        .await?;
+        environment.host.report_startup_ready("Gemini Provider");
+        let claude = provider_claude::initialize(ports.clone()).await?;
+        environment.host.report_startup_ready("Claude Provider");
+        let openai_api = provider_openai::initialize_openai_api(ports.clone())?;
+        let xai_api = provider_xai::initialize_xai_api(ports)?;
         environment
             .host
             .report_startup_ready("Standard API Provider");
@@ -134,7 +146,9 @@ impl Providers {
         .map_err(|_| ovload_admin::model::AdminError::invalid("Provider 管理身份冲突"))?;
         Ok(Self {
             openai,
+            claude,
             xai,
+            gemini,
             core,
             admin,
         })

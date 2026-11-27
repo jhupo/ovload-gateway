@@ -3,10 +3,13 @@
 //! 官方 Grok Build OAuth Provider 边界
 
 mod admin;
+mod api_key;
 mod credential;
 mod provider;
 mod reasoning_replay;
 pub mod transport;
+
+pub use api_key::{XaiApiBundle, initialize_xai_api};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -159,7 +162,8 @@ pub async fn initialize(ports: ProviderStorePorts) -> Result<ProviderBundle, Xai
     );
     let token_verifier: Arc<dyn TokenVerifier> = Arc::new(
         ReqwestOidcTokenVerifier::new(endpoint_policy, Duration::from_secs(60 * 60))
-            .map_err(|_| XaiInitializeError::Transport)?,
+            .map_err(|_| XaiInitializeError::Transport)?
+            .with_wire_profile(profile.clone()),
     );
     let oauth = Arc::new(GrokOAuthClient::new(
         oauth_config.clone(),

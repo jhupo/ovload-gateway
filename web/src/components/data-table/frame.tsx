@@ -155,9 +155,9 @@ export function DataTableFrame<T extends { id: string }>({
   const scrollRef = viewportRef ?? collectionScroll
   const { pageIndex, pageSize } = table.getState().pagination
   useEffect(() => {
-    scrollRef &&
-      'current' in scrollRef &&
+    if (scrollRef && 'current' in scrollRef) {
       scrollRef.current?.scrollTo({ top: 0 })
+    }
   }, [pageIndex, pageSize, sorting, scrollRef])
 
   const renderBody = () => {
@@ -292,20 +292,20 @@ export function DataTableFrame<T extends { id: string }>({
   const emptyState = empty ?? t('data_table.no_results')
   const stateBody = error ? (
     <div
-      className='flex min-h-40 items-center justify-center text-sm text-destructive'
+      className='flex h-full min-h-48 items-center justify-center p-6 text-sm text-destructive'
       role='alert'
     >
       {error}
     </div>
   ) : loading && !hasRows ? (
     <div
-      className='flex min-h-40 items-center justify-center text-sm text-muted-foreground'
+      className='flex h-full min-h-48 items-center justify-center p-6 text-sm text-muted-foreground'
       role='status'
     >
       {t('data_table.loading')}
     </div>
   ) : !hasRows ? (
-    <div className='flex min-h-40 items-center justify-center text-sm text-muted-foreground'>
+    <div className='flex h-full min-h-48 items-center justify-center p-6 text-sm text-muted-foreground'>
       {emptyState}
     </div>
   ) : (
@@ -321,7 +321,7 @@ export function DataTableFrame<T extends { id: string }>({
       <div
         ref={scrollRef}
         className={cn(
-          'min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain rounded-lg border [scrollbar-gutter:stable_both-edges] [&_[data-slot=table-container]]:overflow-visible',
+          'min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card [&_[data-slot=table-container]]:overflow-visible',
           viewportClassName
         )}
         aria-busy={loading}

@@ -4,3 +4,9 @@
 
 /// OpenAI wire contract
 pub mod openai;
+
+/// Google Gemini GenerateContent pure wire contract and directional converters
+pub mod gemini;
+
+/// Anthropic Claude Messages pure wire contract and directional converters
+pub mod claude;

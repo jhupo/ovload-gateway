@@ -11,7 +11,7 @@
   "capacity": "Concurrency",
   "tokens": "Tokens",
   "lastUsed": "Last used",
-  "expires": "Expires (UTC)",
+  "expires": "Expires",
   "actions": "Actions",
   "details": "Details",
   "edit": "Edit Account",
@@ -164,5 +164,12 @@
   "testPrompt": "Test input",
   "testPromptDefault": "hi",
   "testProgress": "Test progress",
-  "testAccountConnection": "Test account connection"
+  "testAccountConnection": "Test account connection",
+  "reasoningEffort": "Thinking",
+  "reasoningDefault": "Default",
+  "reasoningNone": "Off",
+  "reasoningLow": "Low",
+  "reasoningMedium": "Medium",
+  "reasoningHigh": "High",
+  "reasoningXhigh": "XHigh"
 }

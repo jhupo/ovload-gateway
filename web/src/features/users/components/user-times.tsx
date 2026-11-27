@@ -24,7 +24,7 @@ export function UserTimes({ user }: { user: User }) {
           ['last_called', user.lastCalledAt],
         ] as const
       ).map(([key, value]) => (
-        <div key={key} className='grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3'>
+        <div key={key} className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-2'>
           <dt className='text-muted-foreground'>{t('users.' + key)}</dt>
           <dd className='whitespace-nowrap tabular-nums'>
             {value ? (

@@ -5,6 +5,7 @@
 mod admin;
 mod architecture;
 mod auth;
+mod claude;
 mod health;
 #[path = "../../../../tests/support/identity_stores.rs"]
 mod identity_stores;

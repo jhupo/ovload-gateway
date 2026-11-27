@@ -37,5 +37,9 @@ pub use oauth::{
     NewOAuthPendingFlow, OAuthPendingBinding, OAuthPendingClaimOutcome, OAuthPendingConsumeOutcome,
     OAuthPendingFlowPort, OAuthPendingPutOutcome, OAuthPendingReleaseOutcome,
 };
+mod thought_signature;
+pub use thought_signature::{ThoughtSignatureLookup, ThoughtSignatureStorePort};
+mod gemini_metadata;
+pub use gemini_metadata::{GeminiAccountMetadataPort, GeminiAccountMetadataRecord};
 mod bundle;
 pub use bundle::ProviderStorePorts;

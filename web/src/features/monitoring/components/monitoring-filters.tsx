@@ -31,7 +31,7 @@ export function MonitoringFilters({
   return (
     <div
       data-testid='monitoring-filters'
-      className='grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto'
+      className='grid min-w-0 flex-1 grid-cols-3 gap-2 sm:flex sm:flex-none'
     >
       {(['provider', 'group'] as const).map((key) => (
         <Select

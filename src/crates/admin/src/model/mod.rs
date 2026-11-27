@@ -32,8 +32,6 @@ pub mod pricing;
 pub mod profile_avatar;
 pub mod provider_credentials;
 pub mod proxies;
-pub mod quota_forecast;
-pub mod quota_forecast_sampling;
 pub mod reset_credit_automation;
 pub mod retail_pricing;
 pub mod retention;

@@ -12,7 +12,6 @@ mod admin_adapter;
 mod authorization;
 mod credential_cipher;
 mod deletion;
-mod quota_forecast;
 mod state_fence;
 mod timestamps;
 mod usage_projection;

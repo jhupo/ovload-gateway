@@ -46,9 +46,8 @@ for the incorporated GPLv3 terms.
 Dependencies retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 The imported Rust backend retains Apache-2.0 in [src/LICENSE-APACHE](src/LICENSE-APACHE).
 
-## Tests, reports, and releases
+## Tests and releases
 - [Test suites](tests/README.md)
-- [Historical Codex analysis](reports/README.md)
 - [CI and security checks](docs/CI_SECURITY.md)
 - [Versioning and tagged releases](docs/RELEASING.md)
 - [Docker deployment](docs/DEPLOYMENT.md)

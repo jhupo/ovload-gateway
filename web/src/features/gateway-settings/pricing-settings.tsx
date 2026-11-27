@@ -762,10 +762,10 @@ export function PricingSettings({
       <div
         ref={scrollRef}
         data-testid='model-pricing-table-scroll'
-        className='min-h-0 flex-1 overflow-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible'
+        className='min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card [&>[data-slot=table-container]]:overflow-visible'
       >
         <Table aria-label={tr('catalog')} className='min-w-200'>
-          <TableHeader className='sticky top-0 z-10 bg-card'>
+            <TableHeader className='sticky top-0 z-10 bg-muted/40'>
             {table.getHeaderGroups().map((group) => (
               <TableRow key={group.id}>
                 {group.headers.map((header) => (

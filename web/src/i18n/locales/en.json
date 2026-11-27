@@ -1018,7 +1018,7 @@
   },
   "auth": {
     "sign_in_title": "Sign In",
-    "sign_in_desc": "Enter your email or username and password to sign in",
+    "sign_in_desc": "Enter your email or username and password to sign in.",
     "invalid_credentials": "Incorrect username or password.",
     "session_init_failed": "The password was accepted, but the login session could not be established. Refresh the page and try again.",
     "request_id": "Request ID",
@@ -1227,6 +1227,12 @@
     "avatar": "Avatar",
     "chooseAvatar": "Choose avatar",
     "avatarLoading": "Reading avatar",
+    "removeAvatar": "Remove avatar",
+    "avatarUpdated": "Avatar updated",
+    "avatarRemoved": "Avatar removed",
+    "avatarError": "Failed to update avatar; please try again",
+    "avatarFormatError": "Only PNG, JPEG, or WebP images are supported",
+    "avatarSizeError": "Avatar image must be 2 MB or smaller",
     "username": "Username",
     "save": "Save",
     "updated": "Preview profile updated",
@@ -1252,6 +1258,7 @@
     "add_team": "Add team"
   },
   "data_table": {
+    "loading": "Loading...",
     "page_of": "Page {{current}} of {{total}}",
     "rows_per_page": "Rows per page",
     "no_results": "No results found.",
@@ -2223,7 +2230,6 @@
     "usageFor": "View usage for {{name}}",
     "usage": "Usage details",
     "profile": "Personal information",
-    "forecast": "Quota forecast",
     "reset": "Reset quota",
     "quotaUnavailable": "Upstream quota unavailable",
     "resetCount": "{{count}} resets",
@@ -2250,16 +2256,9 @@
     "requests": "Calls",
     "success": "Success",
     "cost": "Cost",
-    "equivalentCost": "Equivalent cost · $",
     "updated": "Updated",
     "refreshQuota": "Refresh quota",
     "refreshProfile": "Refresh profile",
-    "observedWeekly": "Observed weekly usage",
-    "estimate": "Estimate",
-    "recorded": "Recorded this week",
-    "projectedWeek": "Projected weekly total",
-    "projectedMonth": "Projected monthly total",
-    "tokenCapacity": "Token capacity",
     "remaining": "{{value}}% remaining",
     "remainingLabel": "Remaining quota",
     "resetCredits": "Usage resets",
@@ -3740,5 +3739,44 @@
     "purchaseDescription": "Buy {{name}} for {{amount}} from your wallet balance.",
     "purchased": "Plan purchased",
     "invitationCode": "Invitation code (optional)"
+  },
+  "helpCenter": {
+    "title": "Help Center",
+    "subtitle": "API integration guide, multi-protocol examples, and troubleshooting for {{brand}}.",
+    "baseUrlTitle": "Gateway Base URL",
+    "baseUrlDescription": "Point OpenAI, Anthropic Claude, and Google Gemini SDKs or HTTP clients to this endpoint.",
+    "authTitle": "Authentication",
+    "authDescription": "Pass your API key in the protocol-appropriate request header.",
+    "quickStartTitle": "Quick Start Examples",
+    "quickStartDescription": "Copy any snippet below and replace $OVLOAD_API_KEY with your generated key.",
+    "copy": "Copy",
+    "copied": "Copied to clipboard",
+    "copyFailed": "Copy failed; please copy manually",
+    "protocols": {
+      "openaiResponses": "OpenAI Responses",
+      "openaiChat": "OpenAI Chat",
+      "claudeMessages": "Claude Messages",
+      "geminiNative": "Gemini Native"
+    },
+    "troubleshootingTitle": "Common HTTP Status Codes",
+    "troubleshootingDescription": "Diagnose request failures quickly by checking the returned status code.",
+    "errors": {
+      "unauthorized": {
+        "title": "Unauthorized",
+        "description": "Verify that your API key is valid, active, and sent using the expected header for the selected protocol."
+      },
+      "paymentRequired": {
+        "title": "Insufficient Balance or Quota",
+        "description": "Your wallet balance or active subscription quota has been exhausted. Top up or upgrade your plan to continue."
+      },
+      "rateLimited": {
+        "title": "Rate or Concurrency Limit Reached",
+        "description": "Request rate or active concurrency exceeded the configured limit. Retry with exponential backoff."
+      },
+      "upstreamUnavailable": {
+        "title": "Upstream Temporarily Unavailable",
+        "description": "Upstream providers are experiencing transient errors or cooldowns. Retry shortly."
+      }
+    }
   }
 }

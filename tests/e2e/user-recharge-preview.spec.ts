@@ -128,8 +128,8 @@ test('published catalog plans open immutable reviews and link to owned subscript
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
   await expect(preview).toBeFocused()
   await page.evaluate(async () => {
-    const { usePlanCatalog } = await import('/src/features/subscriptions/plan-catalog.ts')
-    usePlanCatalog.getState().setPlans((plans) => plans.map((plan, index) => ({
+    const { useCommerce } = await import('/src/hooks/use-commerce.ts')
+    useCommerce.getState().setPlans((plans) => plans.map((plan, index) => ({
       ...plan,
       originalPriceCents: index === 0 ? 0 : plan.priceCents,
       notes: index === 0 ? 'Public purchase remarks\nSecond line with purchase terms.' : '',
@@ -140,8 +140,8 @@ test('published catalog plans open immutable reviews and link to owned subscript
   await expect(plans.first()).toContainText('Public purchase remarks\nSecond line with purchase terms.')
   await expect(plans.last().getByRole('heading', { name: 'Plan remarks', exact: true })).toHaveCount(0)
   await page.evaluate(async () => {
-    const { usePlanCatalog } = await import('/src/features/subscriptions/plan-catalog.ts')
-    usePlanCatalog.getState().setPlans((plans) => plans.map((plan) => ({ ...plan, published: false })))
+    const { useCommerce } = await import('/src/hooks/use-commerce.ts')
+    useCommerce.getState().setPlans((plans) => plans.map((plan) => ({ ...plan, published: false })))
   })
   await expect(plans).toHaveCount(0)
   await expect(page.getByText('No subscription plans available', { exact: true })).toBeVisible()

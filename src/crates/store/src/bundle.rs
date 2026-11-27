@@ -337,6 +337,11 @@ async fn connect(
         REDIS_NAMESPACE,
     )?));
 
+    let thought_signatures = Arc::new(redis::RedisThoughtSignatureRepository::new(
+        redis_connection.clone(),
+        REDIS_NAMESPACE,
+    )?);
+    let gemini_metadata = Arc::new(postgres::PgGeminiAccountMetadataRepository::new(pool.clone()));
     let provider_ports = ProviderStorePorts::new(
         account_store,
         provider_leases,
@@ -352,7 +357,9 @@ async fn connect(
         runtime_policy,
         oauth_pending,
         diagnostics.clone(),
-    );
+    )
+    .with_thought_signatures(thought_signatures)
+    .with_gemini_metadata(gemini_metadata);
     let worker_leader_lease = Arc::new(redis::worker_lease::RedisWorkerLeaderLeasePort::new(
         credential_leases,
     ));

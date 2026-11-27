@@ -26,16 +26,12 @@ does not establish a working product capability.
 | [Deployment](DEPLOYMENT.md) | Accepted deployment boundary and imported-backend packaging gaps |
 | [Releasing](RELEASING.md) | Version preparation, tag publication contract, and readiness limits |
 | [CI and security](CI_SECURITY.md) | Required checks, permissions, and release gates |
-| [Documentation maintenance](DOCUMENTATION.md) | Document ownership, status, and references |
 
 ## Accepted product targets
 
-The [identity refactor plan](IDENTITY_REFACTOR_PLAN.md) records the implemented
-session/provisioning slice and orders the remaining ownership/data cutover.
 [API](API.md) owns the exact executable route inventory.
 
-These documents remain design contracts where the current API and
-[imported baseline decision](adr/0015-imported-backend-baseline.md) identify gaps.
+These documents remain design contracts where the current API identifies gaps.
 They must not be used as evidence that a target route or workflow is implemented.
 
 | Concern | Contract |
@@ -84,11 +80,15 @@ authorization, and removes the duplicate customer-operation reason input.
 identity, owner-scoped avatars and bounded managed images. Their
 [backend APIs](API.md#basic-site-and-personal-settings) are separate from
 identity lifecycle and authentication policy in
-[ADR 0031](adr/0031-registration-login-and-consent.md). Payment remains
+[ADR 0031](adr/0031-registration-login-and-consent.md).
+[ADR 0032](adr/0032-native-gemini-antigravity-provider.md) introduces the
+dedicated first-class `provider-gemini` crate (dual-channel Antigravity /
+Gemini CLI, locked in-process Rust TLS/H2 fingerprinting, model-group cooldowns,
+three-tier `thoughtSignature` recovery, `/v1beta` ingress, and migration `0070`)
+while removing `ProviderAdapter::Gemini` from `provider-http`. Payment remains
 unimplemented.
-[Historical reports](../reports/README.md) are research evidence, not current
-implementation requirements. [Test documentation](../tests/README.md) describes
-suite ownership; a documented check is not a claim that it has run.
+[Test documentation](../tests/README.md) describes suite ownership; a
+documented check is not a claim that it has run.
 
 Maintain current behavior in its owning guide. Keep enduring rationale in an
 ADR and release changes in [CHANGELOG.md](../CHANGELOG.md), rather than turning

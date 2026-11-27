@@ -1,0 +1,384 @@
+//! Isolated Rustls HTTP client pooling, SSRF IP filtering, and `socks5h://` proxy normalization.
+
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use futures::StreamExt;
+use ovload_core::account::ProviderAccount;
+use ovload_core::error::{ProviderError, ProviderErrorKind};
+use ovload_core::routing::UpstreamModelId;
+use ovload_core::upstream::UpstreamSendState;
+use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::{Client, Url};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use super::profile::{self, ClaudeWireProfileState};
+use super::{ClaudeCredential, MAX_MODELS, err, invalid, protocol_sent};
+
+const MAX_CACHED_CLIENTS: usize = 1_024;
+const CLIENT_CACHE_TTL: Duration = Duration::from_secs(300);
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+pub(crate) fn normalize_remote_dns_proxy(raw: &str) -> Cow<'_, str> {
+    if let Some(rest) = raw
+        .strip_prefix("socks5://")
+        .or_else(|| raw.strip_prefix("SOCKS5://"))
+    {
+        Cow::Owned(format!("socks5h://{rest}"))
+    } else {
+        Cow::Borrowed(raw)
+    }
+}
+
+pub(crate) fn egress_fingerprint(account: &ProviderAccount) -> String {
+    let raw = account
+        .outbound_proxy()
+        .map_or("", |proxy| proxy.expose_url());
+    sha256_hex(raw.as_bytes())
+}
+
+pub(crate) fn base_url(raw: &str) -> Result<Url, ()> {
+    if raw.len() > 2_048 || raw.trim() != raw || raw.chars().any(char::is_control) {
+        return Err(());
+    }
+    let url = Url::parse(raw).map_err(|_| ())?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(());
+    }
+    let host = url.host_str().ok_or(())?;
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") {
+        return Err(());
+    }
+    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>()
+        && !is_public_ip(ip)
+    {
+        return Err(());
+    }
+    Ok(url)
+}
+
+pub(crate) fn endpoint(credential: &ClaudeCredential, suffix: &str) -> Result<Url, ProviderError> {
+    let base = base_url(&credential.base_url).map_err(|_| invalid())?;
+    let trimmed = base.as_str().trim_end_matches('/');
+    Url::parse(&format!("{trimmed}/{suffix}")).map_err(|_| invalid())
+}
+
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_public_v4(v4),
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_public_v4(mapped);
+            }
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && !v6.is_unique_local()
+                && !v6.is_unicast_link_local()
+                && (v6.segments()[0] & 0xffc0) != 0xfe80
+                && !matches!(v6.segments(), [0x2001, 0x0db8, ..])
+        }
+    }
+}
+
+const fn is_public_v4(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    !v4.is_private()
+        && !v4.is_loopback()
+        && !v4.is_link_local()
+        && !v4.is_broadcast()
+        && !v4.is_documentation()
+        && !v4.is_unspecified()
+        && !v4.is_multicast()
+        && !(o[0] == 100 && (o[1] & 0xc0) == 64)
+        && !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
+        && o[0] < 224
+}
+
+pub(crate) fn build_custom_ca_client(mut builder: reqwest::ClientBuilder) -> Result<Client, ProviderError> {
+    if let Ok(path) = std::env::var("OVLOAD_SSL_CERT_FILE")
+        && !path.trim().is_empty()
+    {
+        let pem = std::fs::read(&path).map_err(|_| {
+            err(
+                ProviderErrorKind::ProviderInfrastructureUnavailable,
+                UpstreamSendState::NotSent,
+            )
+        })?;
+        let cert = reqwest::Certificate::from_pem(&pem).map_err(|_| {
+            err(
+                ProviderErrorKind::ProviderInfrastructureUnavailable,
+                UpstreamSendState::NotSent,
+            )
+        })?;
+        builder = builder.add_root_certificate(cert);
+    }
+    builder.build().map_err(|_| {
+        err(
+            ProviderErrorKind::ProviderInfrastructureUnavailable,
+            UpstreamSendState::NotSent,
+        )
+    })
+}
+
+pub(crate) async fn account_client(
+    account: &ProviderAccount,
+    url: &Url,
+) -> Result<Client, ProviderError> {
+    let host = url.host_str().ok_or_else(invalid)?;
+    let port = url.port_or_known_default().ok_or_else(invalid)?;
+    let mut cache_hasher = Sha256::new();
+    cache_hasher.update(account.id().as_str().as_bytes());
+    cache_hasher.update(b"|");
+    cache_hasher.update(host.as_bytes());
+    cache_hasher.update(b":");
+    cache_hasher.update(port.to_string().as_bytes());
+
+    let mut builder = Client::builder()
+        .use_rustls_tls()
+        .no_proxy()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .pool_max_idle_per_host(4)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .http2_adaptive_window(true)
+        .http2_keep_alive_interval(Duration::from_secs(15))
+        .http2_keep_alive_timeout(Duration::from_secs(5))
+        .http2_keep_alive_while_idle(true)
+        .tcp_nodelay(true);
+
+    let official = host == "api.anthropic.com" && port == 443;
+    if account.outbound_proxy().is_none() || !official {
+        let mut addresses: Vec<SocketAddr> =
+            if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
+                vec![SocketAddr::new(ip, port)]
+            } else {
+                tokio::time::timeout(
+                    Duration::from_secs(10),
+                    tokio::net::lookup_host((host, port)),
+                )
+                .await
+                .map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::NotSent))?
+                .map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::NotSent))?
+                .take(65)
+                .collect()
+            };
+        if addresses.is_empty()
+            || addresses.len() > 64
+            || addresses.iter().any(|addr| !is_public_ip(addr.ip()))
+        {
+            return Err(err(
+                ProviderErrorKind::RequestPolicyDenied,
+                UpstreamSendState::NotSent,
+            )
+            .with_retry_prohibited());
+        }
+        addresses.sort_unstable();
+        addresses.dedup();
+        for addr in &addresses {
+            cache_hasher.update(addr.to_string().as_bytes());
+        }
+        builder = builder.resolve_to_addrs(host, &addresses);
+    }
+
+    if let Some(proxy) = account.outbound_proxy() {
+        let normalized = normalize_remote_dns_proxy(proxy.expose_url());
+        builder = builder.proxy(reqwest::Proxy::all(normalized.as_ref()).map_err(|_| {
+            err(
+                ProviderErrorKind::ProviderInfrastructureUnavailable,
+                UpstreamSendState::NotSent,
+            )
+        })?);
+        cache_hasher.update(normalized.as_bytes());
+    }
+
+    type ClientPool = Mutex<HashMap<String, (Instant, Instant, Client)>>;
+    static CLIENTS: OnceLock<ClientPool> = OnceLock::new();
+    let pool = CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = sha256_hex(&cache_hasher.finalize());
+    let now = Instant::now();
+    {
+        let mut guard = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((expires_at, last_used, client)) = guard.get_mut(&key)
+            && *expires_at > now
+        {
+            *last_used = now;
+            return Ok(client.clone());
+        }
+    }
+
+    let client = build_custom_ca_client(builder)?;
+    let mut guard = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.retain(|_, (expires_at, _, _)| *expires_at > now);
+    if guard.len() >= MAX_CACHED_CLIENTS
+        && let Some(oldest) = guard
+            .iter()
+            .min_by_key(|(_, (_, last_used, _))| *last_used)
+            .map(|(k, _)| k.clone())
+    {
+        guard.remove(&oldest);
+    }
+    guard.insert(key, (now + CLIENT_CACHE_TTL, now, client.clone()));
+    Ok(client)
+}
+
+pub(crate) fn status_error(status: reqwest::StatusCode) -> ProviderError {
+    let kind = match status.as_u16() {
+        400 | 404 | 409 | 422 => ProviderErrorKind::InvalidRequest,
+        401 => ProviderErrorKind::Unauthorized,
+        403 => ProviderErrorKind::PermissionDenied,
+        413 => ProviderErrorKind::MessageTooBig,
+        429 => ProviderErrorKind::RateLimited,
+        500..=599 => ProviderErrorKind::Unavailable,
+        _ => ProviderErrorKind::Protocol,
+    };
+    err(kind, UpstreamSendState::Sent).with_status(status.as_u16())
+}
+
+pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let value = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
+    value
+        .parse::<u64>()
+        .ok()
+        .map(|secs| Duration::from_secs(secs.clamp(1, 3_600)))
+}
+
+pub(crate) async fn bounded_body(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, ProviderError> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > limit as u64)
+    {
+        return Err(protocol_sent());
+    }
+    let mut stream = response.bytes_stream();
+    let mut out = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
+        if chunk.len() > limit.saturating_sub(out.len()) {
+            return Err(protocol_sent());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+/// Builds isolated outbound headers (`OAuth Bearer + CLI fingerprint` vs pure `x-api-key`).
+pub(crate) fn build_claude_headers(
+    profile_state: &ClaudeWireProfileState,
+    request_profile: Option<&ovload_core::account::OpaqueProviderData>,
+    credential: &ClaudeCredential,
+) -> Result<HeaderMap, ProviderError> {
+    let mut headers = HeaderMap::new();
+    headers.insert("content-type", HeaderValue::from_static("application/json"));
+    headers.insert("accept", HeaderValue::from_static("text/event-stream"));
+    headers.insert(
+        "anthropic-version",
+        HeaderValue::from_static(ovload_protocol::claude::ANTHROPIC_VERSION),
+    );
+    if credential.oauth.is_some() {
+        let mut auth = HeaderValue::from_str(&format!("Bearer {}", credential.api_key))
+            .map_err(|_| invalid())?;
+        auth.set_sensitive(true);
+        headers.insert("authorization", auth);
+        profile::apply_cli_headers(profile_state, request_profile, &mut headers)?;
+    } else {
+        let mut key = HeaderValue::from_str(&credential.api_key).map_err(|_| invalid())?;
+        key.set_sensitive(true);
+        headers.insert("x-api-key", key);
+    }
+    Ok(headers)
+}
+
+pub(crate) async fn fetch_models(
+    profile_state: &ClaudeWireProfileState,
+    account: &ProviderAccount,
+    credential: &ClaudeCredential,
+) -> Result<Vec<UpstreamModelId>, ProviderError> {
+    let mut result = BTreeSet::new();
+    let mut page: Option<String> = None;
+    for _ in 0..32 {
+        let mut url = endpoint(credential, "models")?;
+        if let Some(after_id) = &page {
+            url.query_pairs_mut().append_pair("after_id", after_id);
+        }
+        let client = account_client(account, &url).await?;
+        let mut headers = build_claude_headers(profile_state, None, credential)?;
+        headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("application/json"));
+        let response = client
+            .get(url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|failure| {
+                err(
+                    if failure.is_timeout() {
+                        ProviderErrorKind::Timeout
+                    } else {
+                        ProviderErrorKind::Transport
+                    },
+                    if failure.is_connect() {
+                        UpstreamSendState::NotSent
+                    } else {
+                        UpstreamSendState::Ambiguous
+                    },
+                )
+            })?;
+        if !response.status().is_success() {
+            let mut failure = status_error(response.status());
+            if let Some(delay) = retry_after(response.headers()) {
+                failure = failure.with_retry_after(delay);
+            }
+            return Err(failure);
+        }
+        let document: Value = serde_json::from_slice(&bounded_body(response, 2 * 1024 * 1024).await?)
+            .map_err(|_| protocol_sent())?;
+        let rows = document
+            .get("data")
+            .and_then(Value::as_array)
+            .ok_or_else(protocol_sent)?;
+        for row in rows {
+            let id = row
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(protocol_sent)?;
+            result.insert(UpstreamModelId::new(id).map_err(|_| protocol_sent())?);
+        }
+        if result.len() > MAX_MODELS {
+            return Err(protocol_sent());
+        }
+        if document.get("has_more") == Some(&Value::Bool(true)) {
+            page = Some(
+                document
+                    .get("last_id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(protocol_sent)?
+                    .to_owned(),
+            );
+        } else {
+            return Ok(result.into_iter().collect());
+        }
+    }
+    Err(protocol_sent())
+}

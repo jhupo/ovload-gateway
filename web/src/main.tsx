@@ -7,6 +7,7 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
+import { MotionConfig } from 'motion/react'
 import i18n from '@/i18n'
 import { toast } from 'sonner'
 import { ApiError } from '@/api/errors'
@@ -102,17 +103,22 @@ if (!rootElement.innerHTML) {
   const root = ReactDOM.createRoot(rootElement)
   root.render(
     <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <FontProvider>
-            <DirectionProvider>
-              <StepUpProvider>
-                <RouterProvider router={router} />
-              </StepUpProvider>
-            </DirectionProvider>
-          </FontProvider>
-        </ThemeProvider>
-      </QueryClientProvider>
+      <MotionConfig
+        reducedMotion='user'
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <FontProvider>
+              <DirectionProvider>
+                <StepUpProvider>
+                  <RouterProvider router={router} />
+                </StepUpProvider>
+              </DirectionProvider>
+            </FontProvider>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </MotionConfig>
     </StrictMode>
   )
 }

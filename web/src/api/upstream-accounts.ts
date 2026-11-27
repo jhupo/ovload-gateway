@@ -156,33 +156,6 @@ export type AccountPersonalInfo = {
     observedAtDisplay: string
   } | null
 }
-export type AccountQuotaForecast = {
-  accountId: string
-  generatedAt: string
-  forecasts: {
-    period: 'weekly' | 'monthly'
-    targetDays: number
-    extrapolated: boolean
-    source: {
-      label: string
-      usedPercent: number | null
-      usedPercentDisplay: string
-      observedAt: string | null
-      observedAtDisplay: string
-      resetAt: string
-      tokensDisplay: string
-      usdDisplay: string
-    } | null
-    unavailableReason: string | null
-    lowSample: boolean
-    incompleteCost: boolean
-    incompleteTokens: boolean
-    estimatedTokens: number | null
-    estimatedTokensDisplay: string
-    estimatedUsd: number | null
-    estimatedUsdDisplay: string
-  }[]
-}
 export type AccountResetCredit = {
   id: string
   status: string | null
@@ -403,11 +376,6 @@ export const upstreamAccounts = {
   personalInfo: (id: string, signal?: AbortSignal) =>
     platformRequest<AccountPersonalInfo>(
       `/accounts/personal-info?${new URLSearchParams({ accountId: id })}`,
-      { signal }
-    ),
-  quotaForecast: (id: string, signal?: AbortSignal) =>
-    platformRequest<AccountQuotaForecast>(
-      `/accounts/quota-forecast?${new URLSearchParams({ accountId: id })}`,
       { signal }
     ),
   resetCredits: (id: string, signal?: AbortSignal) =>

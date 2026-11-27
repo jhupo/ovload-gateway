@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from 'react'
-import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
+import { motion } from 'motion/react'
 import {
   Collapsible,
   CollapsibleContent,
@@ -33,6 +34,13 @@ import {
   type NavGroup as NavGroupProps,
 } from './types'
 
+const pillTransition = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 32,
+  mass: 0.7,
+}
+
 export function NavGroup({ title, items }: NavGroupProps) {
   const { state, isMobile } = useSidebar()
   const href = useLocation({ select: (location) => location.href })
@@ -62,9 +70,28 @@ function NavBadge({ children }: { children: ReactNode }) {
   return <Badge className='rounded-full px-1 py-0 text-xs'>{children}</Badge>
 }
 
+function ActivePill() {
+  return (
+    <>
+      <motion.span
+        layoutId='sidebar-active-pill'
+        aria-hidden='true'
+        transition={pillTransition}
+        className='pointer-events-none absolute inset-0 rounded-md bg-sidebar-accent shadow-xs'
+      />
+      <motion.span
+        layoutId='sidebar-active-indicator'
+        aria-hidden='true'
+        transition={pillTransition}
+        className='pointer-events-none absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full bg-primary group-data-[collapsible=icon]:hidden'
+      />
+    </>
+  )
+}
+
 function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
   const { setOpenMobile } = useSidebar()
-  const navigate = useWorkspaceNavigation()
+  const active = checkIsActive(href, item)
   if (item.disabled)
     return (
       <SidebarMenuItem>
@@ -75,19 +102,15 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
       </SidebarMenuItem>
     )
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem className='relative'>
+      {active && <ActivePill />}
       <SidebarMenuButton
         asChild
-        isActive={checkIsActive(href, item)}
+        isActive={active}
         tooltip={item.title}
+        className='relative z-10 transition-colors duration-150 data-[active=true]:bg-transparent data-[active=true]:font-semibold data-[active=true]:text-sidebar-accent-foreground'
       >
-        <Link
-          to={item.url}
-          onClick={(event) => {
-            setOpenMobile(false)
-            navigate(event, item.url)
-          }}
-        >
+        <Link to={item.url} onClick={() => setOpenMobile(false)}>
           {item.icon && <item.icon />}
           <span>{item.title}</span>
           {item.badge && <NavBadge>{item.badge}</NavBadge>}
@@ -105,7 +128,6 @@ function SidebarMenuCollapsible({
   href: string
 }) {
   const { setOpenMobile } = useSidebar()
-  const navigate = useWorkspaceNavigation()
   return (
     <Collapsible
       asChild
@@ -114,7 +136,10 @@ function SidebarMenuCollapsible({
     >
       <SidebarMenuItem>
         <CollapsibleTrigger asChild>
-          <SidebarMenuButton tooltip={item.title}>
+          <SidebarMenuButton
+            tooltip={item.title}
+            className='transition-colors duration-150'
+          >
             {item.icon && <item.icon />}
             <span>{item.title}</span>
             {item.badge && <NavBadge>{item.badge}</NavBadge>}
@@ -123,35 +148,44 @@ function SidebarMenuCollapsible({
         </CollapsibleTrigger>
         <CollapsibleContent className='CollapsibleContent'>
           <SidebarMenuSub>
-            {item.items.map((subItem) => (
-              <SidebarMenuSubItem key={subItem.title}>
-                {subItem.disabled ? (
-                  <SidebarMenuSubButton asChild>
-                    <button type='button' disabled>
-                      {subItem.icon && <subItem.icon />}
-                      <span>{subItem.title}</span>
-                    </button>
-                  </SidebarMenuSubButton>
-                ) : (
-                  <SidebarMenuSubButton
-                    asChild
-                    isActive={checkIsActive(href, subItem)}
-                  >
-                    <Link
-                      to={subItem.url}
-                      onClick={(event) => {
-                        setOpenMobile(false)
-                        navigate(event, subItem.url)
-                      }}
+            {item.items.map((subItem) => {
+              const subActive = checkIsActive(href, subItem)
+              return (
+                <SidebarMenuSubItem key={subItem.title} className='relative'>
+                  {subActive && (
+                    <motion.span
+                      layoutId='sidebar-active-pill'
+                      aria-hidden='true'
+                      transition={pillTransition}
+                      className='pointer-events-none absolute inset-0 rounded-md bg-sidebar-accent shadow-xs'
+                    />
+                  )}
+                  {subItem.disabled ? (
+                    <SidebarMenuSubButton asChild>
+                      <button type='button' disabled>
+                        {subItem.icon && <subItem.icon />}
+                        <span>{subItem.title}</span>
+                      </button>
+                    </SidebarMenuSubButton>
+                  ) : (
+                    <SidebarMenuSubButton
+                      asChild
+                      isActive={subActive}
+                      className='relative z-10 transition-colors duration-150 data-[active=true]:bg-transparent data-[active=true]:font-semibold data-[active=true]:text-sidebar-accent-foreground'
                     >
-                      {subItem.icon && <subItem.icon />}
-                      <span>{subItem.title}</span>
-                      {subItem.badge && <NavBadge>{subItem.badge}</NavBadge>}
-                    </Link>
-                  </SidebarMenuSubButton>
-                )}
-              </SidebarMenuSubItem>
-            ))}
+                      <Link
+                        to={subItem.url}
+                        onClick={() => setOpenMobile(false)}
+                      >
+                        {subItem.icon && <subItem.icon />}
+                        <span>{subItem.title}</span>
+                        {subItem.badge && <NavBadge>{subItem.badge}</NavBadge>}
+                      </Link>
+                    </SidebarMenuSubButton>
+                  )}
+                </SidebarMenuSubItem>
+              )
+            })}
           </SidebarMenuSub>
         </CollapsibleContent>
       </SidebarMenuItem>
@@ -166,7 +200,6 @@ function SidebarMenuCollapsedDropdown({
   item: NavCollapsible
   href: string
 }) {
-  const navigate = useWorkspaceNavigation()
   const [open, setOpen] = useState(false)
   return (
     <SidebarMenuItem>
@@ -201,10 +234,7 @@ function SidebarMenuCollapsedDropdown({
               ) : (
                 <Link
                   to={sub.url}
-                  onClick={(event) => {
-                    setOpen(false)
-                    navigate(event, sub.url)
-                  }}
+                  onClick={() => setOpen(false)}
                   className={`${checkIsActive(href, sub) ? 'bg-secondary' : ''}`}
                 >
                   {sub.icon && <sub.icon />}
@@ -222,36 +252,11 @@ function SidebarMenuCollapsedDropdown({
   )
 }
 
-function useWorkspaceNavigation() {
-  const navigate = useNavigate()
-
-  return (event: React.MouseEvent<HTMLAnchorElement>, to?: string) => {
-    if (
-      !to ||
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey ||
-      window.location.pathname === to ||
-      !document.startViewTransition ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return
-    }
-
-    event.preventDefault()
-    // Let the router resolve navigation blockers before capturing either page.
-    void navigate({ to, viewTransition: true })
-  }
-}
-
 function checkIsActive(href: string, item: NavItem, mainNav = false) {
   return (
-    href === item.url || // /endpint?search=param
-    href.split('?')[0] === item.url || // endpoint
-    !!item?.items?.filter((i) => i.url === href).length || // if child nav is active
+    href === item.url ||
+    href.split('?')[0] === item.url ||
+    !!item?.items?.filter((i) => i.url === href).length ||
     (mainNav &&
       href.split('/')[1] !== '' &&
       href.split('/')[1] === item?.url?.split('/')[1])

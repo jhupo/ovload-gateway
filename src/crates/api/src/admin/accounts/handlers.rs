@@ -34,10 +34,6 @@ where
             get(account_personal_info::<S>),
         )
         .route(
-            "/api/admin/accounts/quota-forecast",
-            get(account_quota_forecast::<S>),
-        )
-        .route(
             "/api/admin/accounts/profile-avatar",
             get(account_profile_avatar::<S>),
         )
@@ -368,30 +364,6 @@ where
     Ok(AdminResponse::new(StatusCode::OK, AdminEnvelope::ok(data)))
 }
 
-async fn account_quota_forecast<S>(
-    _auth: AdminAuth,
-    State(state): State<S>,
-    AdminQuery(query): AdminQuery<AccountIdQuery>,
-) -> Result<impl IntoResponse, AdminError>
-where
-    S: SessionState + Send + Sync,
-{
-    let account_id = query.into_id().map_err(map_wire_error)?;
-    let result = state
-        .admin_services()
-        .accounts()
-        .quota_forecast(&account_id)
-        .await
-        .map_err(map_service_error)?;
-    Ok(AdminResponse::new(
-        StatusCode::OK,
-        AdminEnvelope::ok(AccountQuotaForecastData::from((
-            result,
-            crate::time::TimePresenter::new(state.admin_services().timezone()),
-        ))),
-    ))
-}
-
 async fn account_personal_info<S>(
     _auth: AdminAuth,
     State(state): State<S>,
@@ -611,11 +583,12 @@ where
     let time = crate::time::TimePresenter::new(state.admin_services().timezone());
     let prompt = query.prompt.clone();
     let mode = query.mode.clone();
+    let reasoning_effort = query.reasoning_effort.clone();
     let (account_id, upstream_model) = query.into_command().map_err(map_wire_error)?;
     let stream = state
         .admin_services()
         .accounts()
-        .test_connection_with_mode(account_id, upstream_model, prompt, &mode)
+        .test_connection_with_options(account_id, upstream_model, prompt, &mode, reasoning_effort)
         .await
         .map_err(map_service_error)?
         .map(move |event| {

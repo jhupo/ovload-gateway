@@ -108,6 +108,9 @@ export type UsageRecord = UsageCustomer & {
   serviceTier: string | null
   clientTransport: string
   upstreamTransport: string | null
+  clientStatusCode?: number | null
+  upstreamStatusCode?: number | null
+  requestKind?: string | null
   tokenDetails: TokenDetails
   billing: UsageBilling | null
   firstTokenLatencyMs: number | null
@@ -208,6 +211,7 @@ export type TrendPoint = {
   inputTokensValue: number
   outputTokensValue: number
   cachedInputTokensValue: number
+  cacheWriteInputTokensValue: number
   cacheHitRateValue: number
   tokensValue: number
   errorsValue: number
@@ -299,6 +303,7 @@ export type UsageSummary = {
   cacheWriteInputTokens: string
   totalTokens: string
   averageLatencyMs: string
+  averageLatencyMsValue?: number | null
   logicalRequests: {
     requestCount: number
     successCount: number
@@ -314,6 +319,153 @@ export type UsageSummary = {
     costCoverage: CostCoverage
     costs: Cost[]
   }
+}
+export type OverviewHealthPoint = {
+  bucket: string
+  label: string
+  totalRequests: number
+  successRequests: number
+  failedRequests: number
+  cancelledRequests: number
+  incompleteRequests: number
+  callerErrorRequests: number
+  errorRate: number
+}
+export type OverviewHealth = {
+  totalRequests: number
+  successRequests: number
+  failedRequests: number
+  cancelledRequests: number
+  incompleteRequests: number
+  callerErrorRequests: number
+  successRate: number
+  completionRate: number
+  requestChangeRate: number | null
+  successRateChange: number | null
+  points: OverviewHealthPoint[]
+}
+export type OverviewPerformancePoint = {
+  bucket: string
+  label: string
+  latencyP50Ms: number | null
+  latencyP95Ms: number | null
+  latencyP99Ms: number | null
+  firstTokenP50Ms: number | null
+  firstTokenP95Ms: number | null
+  firstTokenP99Ms: number | null
+  admissionDecisionP50Ms: number | null
+  admissionDecisionP95Ms: number | null
+  accountSelectionWaitP50Ms: number | null
+  accountSelectionWaitP95Ms: number | null
+  outputThroughputP10: number | null
+  outputThroughputP50: number | null
+  outputThroughputP90: number | null
+  capacityUtilization: number | null
+  capacityUtilizationP95: number | null
+}
+export type OverviewPerformance = {
+  latencyP50Ms: number | null
+  latencyP95Ms: number | null
+  latencyP99Ms: number | null
+  firstTokenP50Ms: number | null
+  firstTokenP95Ms: number | null
+  firstTokenP99Ms: number | null
+  admissionDecisionP50Ms: number | null
+  admissionDecisionP95Ms: number | null
+  accountSelectionWaitP50Ms: number | null
+  accountSelectionWaitP95Ms: number | null
+  outputThroughputP10: number | null
+  outputThroughputP50: number | null
+  outputThroughputP90: number | null
+  capacityUtilization: number | null
+  capacityUtilizationP95: number | null
+  latencyCoverage: number
+  firstTokenCoverage: number
+  admissionDecisionCoverage: number
+  accountSelectionWaitCoverage: number
+  capacityCoverage: number
+  points: OverviewPerformancePoint[]
+}
+export type OverviewCostPoint = {
+  bucket: string
+  label: string
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens: number
+  totalTokens: number
+  estimatedCost: string | null
+  standardCost: string | null
+  noCacheCost: string | null
+  cacheSavings: string | null
+  cachedTokenRate: number
+  cacheHitRequestRate: number | null
+}
+export type OverviewCost = {
+  estimatedCost: string | null
+  standardCost: string | null
+  noCacheCost: string | null
+  cacheSavings: string | null
+  tierPremium: string | null
+  costPerRequest: string | null
+  costPerSuccessfulRequest: string | null
+  tokensPerRequest: number
+  cachedTokenRate: number
+  cacheHitRequestRate: number | null
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens: number
+  totalTokens: number
+  points: OverviewCostPoint[]
+  costs: Cost[]
+  coverage: CostCoverage
+}
+export type UsageInsightsOverview = {
+  analytics: Analytics
+  granularity: string
+  health: OverviewHealth
+  performance: OverviewPerformance
+  cost: OverviewCost
+  attempts: UsageSummary['attempts']
+  providers: {
+    provider: string
+    requestCount: number
+    attemptCount: number
+    failureCount: number
+    totalTokens: number
+  }[]
+}
+export type DiagnosticDimension =
+  | 'model'
+  | 'account'
+  | 'apiKey'
+  | 'provider'
+  | 'transport'
+  | 'status'
+export type DiagnosticItem = {
+  key: string
+  name: string
+  accountPlanType: string | null
+  accountPlanTypeDisplay: string | null
+  requestCount: number
+  successCount: number
+  errorCount: number
+  errorRate: number
+  requestShare: number
+  averageLatencyMs: number | null
+  latencyP95Ms: number | null
+  firstTokenP95Ms: number | null
+  nonCompletionCount: number
+  nonCompletionRate: number
+  retryCount: number
+  retryRate: number
+  estimatedCost: string | null
+  attemptCount: number
+  totalTokens: number
+}
+export type UsageDiagnostics = {
+  analytics: Analytics
+  dimension: string
+  items: DiagnosticItem[]
 }
 export type OperationError = {
   id: string
@@ -403,6 +555,10 @@ export const observability = {
     ),
   summary: (params: URLSearchParams, signal: AbortSignal) =>
     read<UsageSummary>('/usage/records/summary', params, signal),
+  insightsOverview: (params: URLSearchParams, signal: AbortSignal) =>
+    read<UsageInsightsOverview>('/usage/insights/overview', params, signal),
+  insightsDiagnostics: (params: URLSearchParams, signal: AbortSignal) =>
+    read<UsageDiagnostics>('/usage/insights/diagnostics', params, signal),
   errors: (params: URLSearchParams, signal: AbortSignal) =>
     read<ObservationPage<OperationError>>('/operations/errors', params, signal),
 }

@@ -347,7 +347,7 @@ function Records({
           {tr('invalidRange')}
         </p>
       )}
-      <div className='min-h-0 flex-1 overflow-auto rounded-md border bg-card'>
+      <div className='min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card'>
         <div
           className={
             person
@@ -376,7 +376,7 @@ function Records({
             <TableBody>
               {!invalid &&
                 table.getRowModel().rows.map((row) => (
-                  <TableRow key={row.id} className='transition-none'>
+                  <TableRow key={row.id}>
                     {row.getVisibleCells().map((c) => (
                       <TableCell key={c.id} className='px-3 py-4'>
                         {flexRender(c.column.columnDef.cell, c.getContext())}
@@ -407,7 +407,7 @@ function Records({
         </div>
         {(!data.length || invalid) && (
           <div className='p-12 text-center text-sm text-muted-foreground'>
-            {t('featureAvailability.unavailable')}
+            {invalid ? t('referrals.invalidRange') : t('data_table.no_results')}
           </div>
         )}
       </div>

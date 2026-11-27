@@ -10,7 +10,8 @@ members = [
     "src/crates/plugin/sdk",
     "src/crates/protocol",
     "src/crates/store",
-    "src/crates/providers/http",
+    "src/crates/providers/claude",
+    "src/crates/providers/gemini",
     "src/crates/providers/openai",
     "src/crates/providers/xai",
 ]

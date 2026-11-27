@@ -4,6 +4,7 @@ import { getRouteApi } from '@tanstack/react-router'
 import {
   type ColumnDef,
   type ColumnFiltersState,
+  type RowSelectionState,
   type VisibilityState,
   flexRender,
   getCoreRowModel,
@@ -41,7 +42,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { DataTableToolbar } from '@/components/data-table'
+import { DataTableBulkActions, DataTableToolbar } from '@/components/data-table'
 import { TableViewport } from '@/components/data-table/viewport'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -72,9 +73,9 @@ function ProxyDirectory() {
     navigate = route.useNavigate(),
     client = useQueryClient()
   const [page, setPage] = useState(1),
-    [pageSize, setSize] = useState(50)
+    [pageSize, setSize] = useState(10)
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
-  const [selected, setSelected] = useState<string[]>([])
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
   const [editor, setEditor] = useState<{ item?: ProxyRecord } | null>(null)
   const [associated, setAssociated] = useState<ProxyRecord | null>(null)
   const [confirmation, setConfirmation] = useState<ProxyRecord[]>([])
@@ -106,7 +107,6 @@ function ProxyDirectory() {
     queryFn: ({ signal }) => proxies.list(params, signal),
     enabled: !!owner && canRead,
     retry: false,
-    gcTime: 0,
   })
   const items = directory.data?.items ?? []
   const refresh = () => {
@@ -149,7 +149,7 @@ function ProxyDirectory() {
     onSuccess: (_, command) => {
       if (useIdentitySession.getState().session?.id !== owner) return
       setConfirmation([])
-      setSelected([])
+      setRowSelection({})
       refresh()
       if (
         command.action === 'delete' &&
@@ -168,7 +168,7 @@ function ProxyDirectory() {
     onError: (error) => {
       if (useIdentitySession.getState().session?.id === owner) {
         setConfirmation([])
-        setSelected([])
+        setRowSelection({})
         refresh()
         toast.error(error.message)
       }
@@ -176,7 +176,7 @@ function ProxyDirectory() {
   })
   const busy = mutation.isPending
   function changePage(next: number) {
-    setSelected([])
+    setRowSelection({})
     setPage(next)
   }
   const date = (value: string | null) =>
@@ -269,42 +269,32 @@ function ProxyDirectory() {
       </div>
     )
   }
-  const select = (item: ProxyRecord) => (
-    <Checkbox
-      aria-label={t('proxies.selectRow', { name: item.name })}
-      disabled={busy}
-      checked={selected.includes(item.id)}
-      onCheckedChange={(checked) =>
-        setSelected((old) =>
-          checked ? [...old, item.id] : old.filter((id) => id !== item.id)
-        )
-      }
-    />
-  )
-  const selectedRecords = items.filter((item) => selected.includes(item.id))
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
   const columns: ColumnDef<ProxyRecord>[] = [
     {
       id: 'select',
       enableHiding: false,
-      header: () => (
+      header: ({ table: tInstance }) => (
         <Checkbox
           aria-label={t('proxies.selectPage')}
           disabled={!items.length || busy}
           checked={
-            items.length > 0 &&
-            (selected.length === items.length
-              ? true
-              : selected.length > 0
-                ? 'indeterminate'
-                : false)
+            tInstance.getIsAllPageRowsSelected() ||
+            (tInstance.getIsSomePageRowsSelected() && 'indeterminate')
           }
           onCheckedChange={(checked) =>
-            setSelected(checked ? items.map((item) => item.id) : [])
+            tInstance.toggleAllPageRowsSelected(!!checked)
           }
         />
       ),
-      cell: ({ row }) => select(row.original),
+      cell: ({ row }) => (
+        <Checkbox
+          aria-label={t('proxies.selectRow', { name: row.original.name })}
+          disabled={busy}
+          checked={row.getIsSelected()}
+          onCheckedChange={(checked) => row.toggleSelected(!!checked)}
+        />
+      ),
     },
     {
       accessorKey: 'name',
@@ -387,7 +377,14 @@ function ProxyDirectory() {
     data: items,
     columns,
     getRowId: (item) => item.id,
-    state: { columnVisibility, globalFilter: search.query, columnFilters },
+    enableRowSelection: true,
+    onRowSelectionChange: setRowSelection,
+    state: {
+      rowSelection,
+      columnVisibility,
+      globalFilter: search.query,
+      columnFilters,
+    },
     onColumnVisibilityChange: setColumnVisibility,
     onColumnFiltersChange: (update) => {
       setColumnFilters(update)
@@ -402,6 +399,9 @@ function ProxyDirectory() {
     manualPagination: true,
     getCoreRowModel: getCoreRowModel(),
   })
+  const selectedRecords = table
+    .getSelectedRowModel()
+    .rows.map((row) => row.original)
   return (
     <>
       <Header>
@@ -463,46 +463,10 @@ function ProxyDirectory() {
         {directory.error && (
           <RequestErrorToast message={directory.error.message} />
         )}
-        {selected.length > 0 && (
-          <div
-            className='flex shrink-0 flex-wrap items-center gap-2 text-sm'
-            aria-live='polite'
-          >
-            <span>{t('proxies.selected', { count: selected.length })}</span>
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={busy || !canManage}
-              onClick={() =>
-                mutation.mutate({ records: selectedRecords, action: 'test' })
-              }
-            >
-              <Wifi />
-              {t('proxies.test')}
-            </Button>
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={busy || !canManage}
-              onClick={() => setConfirmation(selectedRecords)}
-            >
-              <Trash2 />
-              {t('proxies.delete')}
-            </Button>
-            <Button
-              size='sm'
-              variant='ghost'
-              disabled={busy}
-              onClick={() => setSelected([])}
-            >
-              {t('proxies.clearSelection')}
-            </Button>
-          </div>
-        )}
         <TableViewport>
           <div className='hidden md:block'>
             <Table>
-              <TableHeader>
+              <TableHeader className='sticky top-0 z-10 bg-muted/40'>
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id}>
                     {group.headers.map((header) => (
@@ -510,7 +474,7 @@ function ProxyDirectory() {
                         key={header.id}
                         className={
                           header.id === 'select'
-                            ? 'w-12 ps-4'
+                            ? 'w-10 ps-4'
                             : header.id === 'actions'
                               ? 'pe-4 text-end'
                               : undefined
@@ -531,9 +495,7 @@ function ProxyDirectory() {
                 {table.getRowModel().rows.map((row) => (
                   <TableRow
                     key={row.id}
-                    data-state={
-                      selected.includes(row.id) ? 'selected' : undefined
-                    }
+                    data-state={row.getIsSelected() ? 'selected' : undefined}
                   >
                     {row.getVisibleCells().map((cell) => (
                       <TableCell
@@ -558,41 +520,58 @@ function ProxyDirectory() {
             </Table>
           </div>
           <div className='divide-y md:hidden'>
-            {items.map((item) => (
-              <article key={item.id} className='space-y-4 p-4'>
-                <div className='flex items-start gap-3'>
-                  {select(item)}
-                  <div className='min-w-0 flex-1 space-y-2'>
-                    <div className='font-medium break-words'>{item.name}</div>
-                    <div className='font-mono text-xs break-all text-muted-foreground'>
-                      {item.endpoint}
+            {table.getRowModel().rows.map((row) => {
+              const item = row.original
+              return (
+                <article
+                  key={item.id}
+                  data-state={row.getIsSelected() ? 'selected' : undefined}
+                  className='space-y-3 p-4 data-[state=selected]:bg-muted/50'
+                >
+                  <div className='flex items-start gap-2.5'>
+                    <Checkbox
+                      className='mt-0.5'
+                      aria-label={t('proxies.selectRow', { name: item.name })}
+                      disabled={busy}
+                      checked={row.getIsSelected()}
+                      onCheckedChange={(checked) =>
+                        row.toggleSelected(!!checked)
+                      }
+                    />
+                    <div className='min-w-0 flex-1 space-y-1'>
+                      <div className='text-sm font-medium break-words'>
+                        {item.name}
+                      </div>
+                      <div className='font-mono text-xs break-all text-muted-foreground'>
+                        {item.endpoint}
+                      </div>
+                    </div>
+                    <ProxyStatus enabled={item.enabled} />
+                  </div>
+                  <div className='grid grid-cols-2 gap-3 rounded-md bg-muted/30 px-3 py-2 text-xs'>
+                    <ProxyLocationCell record={item} />
+                    <div className='space-y-0.5 text-end'>
+                      <ProxyLatency record={item} />
+                      <div className='text-muted-foreground tabular-nums'>
+                        {date(item.lastTestAt)}
+                      </div>
                     </div>
                   </div>
-                  <ProxyStatus enabled={item.enabled} />
-                </div>
-                <div className='grid grid-cols-2 gap-4'>
-                  <ProxyLocationCell record={item} />
-                  <div className='space-y-1 text-end text-sm'>
-                    <ProxyLatency record={item} />
-                    <div className='text-xs text-muted-foreground'>
-                      {date(item.lastTestAt)}
-                    </div>
+                  <ProxyExit record={item} />
+                  <div className='flex items-center justify-between border-t pt-2'>
+                    <Button
+                      variant='ghost'
+                      size='sm'
+                      onClick={(e) => showAccounts(item, e)}
+                    >
+                      <Users />
+                      {t('proxies.accountCount', { count: item.accountCount })}
+                    </Button>
+                    {actions(item)}
                   </div>
-                </div>
-                <ProxyExit record={item} />
-                <div className='flex items-center justify-between'>
-                  <Button
-                    variant='ghost'
-                    size='sm'
-                    onClick={(e) => showAccounts(item, e)}
-                  >
-                    <Users />
-                    {t('proxies.accountCount', { count: item.accountCount })}
-                  </Button>
-                  {actions(item)}
-                </div>
-              </article>
-            ))}
+                </article>
+              )
+            })}
           </div>
           {!items.length && (
             <p className='p-12 text-center text-sm text-muted-foreground'>
@@ -606,6 +585,30 @@ function ProxyDirectory() {
             </p>
           )}
         </TableViewport>
+        <DataTableBulkActions table={table} entityName={t('proxies.title')}>
+          <Button
+            size='sm'
+            variant='outline'
+            className='h-8'
+            disabled={busy || !canManage}
+            onClick={() =>
+              mutation.mutate({ records: selectedRecords, action: 'test' })
+            }
+          >
+            <Wifi className='size-3.5' />
+            {t('proxies.test')}
+          </Button>
+          <Button
+            size='sm'
+            variant='destructive'
+            className='h-8'
+            disabled={busy || !canManage}
+            onClick={() => setConfirmation(selectedRecords)}
+          >
+            <Trash2 className='size-3.5' />
+            {t('proxies.delete')}
+          </Button>
+        </DataTableBulkActions>
         <ProxyPagination
           page={page}
           pageSize={pageSize}

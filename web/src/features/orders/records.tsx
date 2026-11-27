@@ -18,10 +18,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
-  DataTableSingleFilter,
   DataTableColumnHeader,
+  DataTableFrame,
+  DataTableSingleFilter,
 } from '@/components/data-table'
-import { DataTableFrame } from '@/components/data-table'
 import { QueryState } from '@/components/query-state'
 import { amount, type Order } from './data'
 import { OrderDate, OrderShell } from './shared'

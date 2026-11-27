@@ -11,6 +11,7 @@ export async function testAccountConnection(
   options?: {
     mode?: 'regular' | 'compact'
     prompt?: string
+    reasoningEffort?: string
     onImage?: (url: string) => void
     onEvent?: (type: string) => void
   }
@@ -37,6 +38,9 @@ export async function testAccountConnection(
       modelId: model,
       mode: options?.mode ?? 'regular',
       ...(options?.prompt ? { prompt: options.prompt } : {}),
+      ...(options?.reasoningEffort && options.reasoningEffort !== 'default'
+        ? { reasoningEffort: options.reasoningEffort }
+        : {}),
     },
     accept: 'text/event-stream',
     signal,

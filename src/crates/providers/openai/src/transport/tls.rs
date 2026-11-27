@@ -149,6 +149,7 @@ fn build_reqwest_client_with_env(
     };
 
     builder = builder.use_rustls_tls();
+
     for (idx, cert) in bundle.load_certificates()?.iter().enumerate() {
         let certificate = reqwest::Certificate::from_der(cert.as_ref()).map_err(|source| {
             CustomCaError::RegisterCertificate {

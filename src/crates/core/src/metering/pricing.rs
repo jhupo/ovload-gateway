@@ -5,7 +5,10 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::Decimal;
+use super::{
+    CalculatedCostAmounts, CalculatedCostBreakdown, CalculatedCostRates, CurrencyCode, Decimal,
+    Money, Usage,
+};
 
 /// 每百万 Token 的 USD 价格，保留四位小数以对齐单 Token 的金额精度
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,4 +128,92 @@ pub fn merge_pricing(mut base: PricingOverrides, overrides: &PricingOverrides) -
         }
     }
     base
+}
+
+/// Merge a built-in per-model price catalog entry with an optional admin override.
+/// Returns `None` if the override deletes the model or neither base nor override exists.
+#[must_use]
+pub fn merge_model_price_override(
+    base: Option<ModelPriceOverride>,
+    override_entry: Option<&ModelPriceOverride>,
+) -> Option<ModelPriceOverride> {
+    if let Some(custom) = override_entry {
+        if custom.deleted {
+            return None;
+        }
+        let mut merged = base.unwrap_or(ModelPriceOverride {
+            deleted: false,
+            multiplier_bps: 10_000,
+            bands: BTreeMap::new(),
+        });
+        merged.deleted = false;
+        merged.multiplier_bps = custom.multiplier_bps;
+        merged.bands.extend(custom.bands.clone());
+        return Some(merged);
+    }
+    base.filter(|entry| !entry.deleted)
+}
+
+/// Evaluate exact USD fixed-point cost breakdown for a resolved `ModelPriceOverride`.
+#[must_use]
+pub fn evaluate_token_price_override(
+    usage: &Usage,
+    band: &str,
+    tier: &str,
+    pricing: &ModelPriceOverride,
+) -> Option<CalculatedCostBreakdown> {
+    if pricing.deleted {
+        return None;
+    }
+    pricing.validate().ok()?;
+    let standard = pricing.bands.get("standard")?;
+    let selected = pricing.bands.get(band)?;
+    let input = usage.input_tokens?;
+    let output = usage.output_tokens?;
+    let cached = usage.cached_input_tokens.unwrap_or(0);
+    let written = usage.cache_write_input_tokens.unwrap_or(0);
+    let uncached = input.checked_sub(cached.checked_add(written)?)?;
+    let calc = |rates: &TokenPriceOverride| -> Option<[u128; 4]> {
+        Some([
+            u128::from(uncached).checked_mul(rates.input.ticks_per_token())?,
+            u128::from(output).checked_mul(rates.output.ticks_per_token())?,
+            u128::from(cached).checked_mul(rates.cache_read.ticks_per_token())?,
+            u128::from(written).checked_mul(rates.cache_write.ticks_per_token())?,
+        ])
+    };
+    let std_amounts = calc(standard)?;
+    let sel_amounts = calc(selected)?;
+    let std_total = std_amounts.into_iter().try_fold(0_u128, u128::checked_add)?;
+    let sel_total = sel_amounts.into_iter().try_fold(0_u128, u128::checked_add)?;
+    let multiplier_percent = match (std_total, sel_total) {
+        (0, 0) => 100,
+        (0, _) => return None,
+        (s, d) => u32::try_from(d.checked_mul(100)?.checked_add(s / 2)? / s).ok()?,
+    };
+    let usd = |ticks: u128| -> Option<Money> {
+        Some(Money::new(
+            Decimal::from_scaled(ticks).ok()?,
+            CurrencyCode::new("USD").ok()?,
+        ))
+    };
+    let per_m = |p: TokenPrice| usd(p.ticks_per_token().checked_mul(1_000_000)?);
+    CalculatedCostBreakdown::new(
+        CalculatedCostAmounts::new(
+            usd(sel_amounts[0])?,
+            usd(sel_amounts[1])?,
+            usd(sel_amounts[2])?,
+            usd(sel_amounts[3])?,
+            usd(std_total)?,
+            usd(sel_total)?,
+        ),
+        CalculatedCostRates::new(
+            per_m(selected.input)?,
+            per_m(selected.output)?,
+            per_m(selected.cache_read)?,
+            per_m(selected.cache_write)?,
+        ),
+        Some(tier.to_owned()),
+        multiplier_percent,
+    )
+    .with_custom_multiplier(pricing.multiplier_bps)
 }

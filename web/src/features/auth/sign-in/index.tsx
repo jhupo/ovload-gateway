@@ -32,10 +32,10 @@ export function SignIn() {
         <CardHeader className='space-y-2'>
           <CardTitle className='text-lg'>{t('auth.sign_in_title')}</CardTitle>
           <CardDescription>
-            {t('auth.sign_in_desc')}. {t('auth.no_account')}{' '}
+            {t('auth.sign_in_desc')} {t('auth.no_account')}{' '}
             <Link
               to='/sign-up'
-              className='underline underline-offset-4 hover:text-primary'
+              className='whitespace-nowrap underline underline-offset-4 hover:text-primary'
             >
               {t('auth.sign_up_title')}
             </Link>

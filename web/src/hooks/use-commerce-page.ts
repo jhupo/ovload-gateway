@@ -15,7 +15,7 @@ import { useErrorToast } from './use-error-toast'
 export function useCommercePage(
   scope: string,
   filters: Record<string, string> = {},
-  pageSize = 50
+  pageSize = 10
 ) {
   const session = useIdentitySession((s) => s.session)
   const mutation = useCommerce()

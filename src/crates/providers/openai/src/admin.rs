@@ -32,7 +32,6 @@ use ovload_admin::model::provider_credentials::{
     ProviderResetCredit, ProviderResetCreditResult, ProviderResetCredits, ProviderSubscription,
     QuotaLocalUsageAttribution,
 };
-use ovload_admin::model::quota_forecast_sampling::QuotaForecastObservation;
 use ovload_admin::ports::provider::{ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind};
 use ovload_core::account::{
     CredentialCasUpdateParts, CredentialRevision, LoadedCredential, NewProviderAccount,
@@ -286,7 +285,16 @@ impl ProviderAdmin for OpenAiAdminProvider {
         upstream_model: &UpstreamModelId,
         input_text: &str,
     ) -> Result<Operation, ProviderAdminError> {
-        build_connection_test_operation(upstream_model, input_text)
+        build_connection_test_operation(upstream_model, input_text, None)
+    }
+
+    async fn connection_test_operation_with_reasoning(
+        &self,
+        upstream_model: &UpstreamModelId,
+        input_text: &str,
+        reasoning_effort: Option<&str>,
+    ) -> Result<Operation, ProviderAdminError> {
+        build_connection_test_operation(upstream_model, input_text, reasoning_effort)
     }
 
     fn dashboard_wire_profile(&self) -> Option<DashboardWireProfile> {
@@ -806,38 +814,6 @@ impl ProviderAdmin for OpenAiAdminProvider {
                 ))
             })
             .collect()
-    }
-
-    fn quota_forecast_observation(
-        &self,
-        document: &ProviderDocument,
-        window: &ProviderQuotaWindow,
-    ) -> Option<QuotaForecastObservation> {
-        use ovload_protocol::openai::events::parse_rate_limit_headers;
-
-        if window.local_usage_attribution != QuotaLocalUsageAttribution::AccountWide {
-            return None;
-        }
-        let value = document
-            .expose_to_provider()
-            .expose_to_provider()
-            .get("rateLimitHeaders")?;
-        let headers: Vec<(String, String)> = serde_json::from_value(value.clone()).ok()?;
-        let parsed = parse_rate_limit_headers(&headers)?;
-        let limit = parsed.limits.get(window.limit_id.as_deref()?)?;
-        let observed = match window.role? {
-            ProviderQuotaWindowRole::Primary => limit.primary?,
-            ProviderQuotaWindowRole::Secondary => limit.secondary?,
-            ProviderQuotaWindowRole::Monthly => return None,
-        };
-        if observed.window_minutes?.checked_mul(60)? != window.window_seconds? {
-            return None;
-        }
-        Some(QuotaForecastObservation {
-            used_percent: observed.used_percent,
-            reset_at: DateTime::<Utc>::from_timestamp(observed.reset_at?, 0)?,
-            plan_type: parsed.plan_type,
-        })
     }
 
     async fn subscription(
@@ -1710,6 +1686,7 @@ fn provider_admin_error(kind: ProviderAdminErrorKind) -> ProviderAdminError {
 fn build_connection_test_operation(
     upstream_model: &UpstreamModelId,
     input_text: &str,
+    reasoning_effort: Option<&str>,
 ) -> Result<Operation, ProviderAdminError> {
     if upstream_model.as_str().starts_with("gpt-image-") {
         return crate::connection_test::image_operation(upstream_model.as_str(), input_text);
@@ -1729,6 +1706,15 @@ fn build_connection_test_operation(
     );
     body.insert("stream".to_owned(), Value::Bool(true));
     body.insert("store".to_owned(), Value::Bool(false));
+    if let Some(effort) = reasoning_effort
+        .map(str::trim)
+        .filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case("default"))
+    {
+        body.insert(
+            "reasoning".to_owned(),
+            serde_json::json!({ "effort": effort.to_ascii_lowercase() }),
+        );
+    }
     let payload = ProtocolPayload::json_object("openai", body)
         .map_err(|_| provider_admin_error(ProviderAdminErrorKind::Invalid))?;
     Ok(Operation::Generate(GenerateRequest::from_protocol_payload(

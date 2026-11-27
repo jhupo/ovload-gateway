@@ -160,8 +160,10 @@ src/crates/api/src/             Native client HTTP/SSE/WS translation
 src/crates/protocol/src/        Pure wire and SSE codecs
 src/crates/host/src/            Network, process and supervised work
 src/crates/store/src/           PostgreSQL/Redis ports and persistence
-src/crates/providers/openai/    Existing Codex provider handling
-src/crates/providers/xai/       Existing Grok Build provider handling
+src/crates/providers/claude/    Dedicated native Claude (Claude Code OAuth + API Key) provider
+src/crates/providers/gemini/    Dedicated native Gemini (Antigravity / GeminiCLI) provider
+src/crates/providers/openai/    Codex OAuth/WS and native `openai_api` API-key provider
+src/crates/providers/xai/       Grok Build OAuth and native `xai_api` API-key provider
 src/crates/plugin/              Existing runtime, SDK and CLI
 ```
 

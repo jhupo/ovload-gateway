@@ -1,9 +1,10 @@
 //! 按能力提供 Provider 所需的存储端口
 
 use super::{
-    OAuthPendingFlowPort, ProviderArtifactProfileCachePort, ProviderCatalogCachePort,
-    ProviderCooldownPort, ProviderCredentialStatePort, ProviderLeasePort,
+    GeminiAccountMetadataPort, OAuthPendingFlowPort, ProviderArtifactProfileCachePort,
+    ProviderCatalogCachePort, ProviderCooldownPort, ProviderCredentialStatePort, ProviderLeasePort,
     ProviderRuntimePolicyPort, ProviderSessionAffinityPort, ProviderSessionExclusionPort,
+    ThoughtSignatureStorePort,
 };
 use crate::account::{AccountFeedbackStats, ProviderAccountStore};
 use std::{fmt, sync::Arc};
@@ -23,6 +24,8 @@ pub struct ProviderStorePorts {
     runtime_policy: Arc<dyn ProviderRuntimePolicyPort>,
     oauth_pending: Arc<dyn OAuthPendingFlowPort>,
     diagnostics: Arc<dyn crate::diagnostics::OperationalDiagnostics>,
+    thought_signatures: Option<Arc<dyn ThoughtSignatureStorePort>>,
+    gemini_metadata: Option<Arc<dyn GeminiAccountMetadataPort>>,
 }
 
 impl ProviderStorePorts {
@@ -55,7 +58,37 @@ impl ProviderStorePorts {
             runtime_policy,
             oauth_pending,
             diagnostics,
+            thought_signatures: None,
+            gemini_metadata: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_thought_signatures(
+        mut self,
+        thought_signatures: Arc<dyn ThoughtSignatureStorePort>,
+    ) -> Self {
+        self.thought_signatures = Some(thought_signatures);
+        self
+    }
+
+    #[must_use]
+    pub fn thought_signatures(&self) -> Option<Arc<dyn ThoughtSignatureStorePort>> {
+        self.thought_signatures.as_ref().map(Arc::clone)
+    }
+
+    #[must_use]
+    pub fn with_gemini_metadata(
+        mut self,
+        gemini_metadata: Arc<dyn GeminiAccountMetadataPort>,
+    ) -> Self {
+        self.gemini_metadata = Some(gemini_metadata);
+        self
+    }
+
+    #[must_use]
+    pub fn gemini_metadata(&self) -> Option<Arc<dyn GeminiAccountMetadataPort>> {
+        self.gemini_metadata.as_ref().map(Arc::clone)
     }
 
     #[must_use]

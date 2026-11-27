@@ -130,6 +130,7 @@ impl OfficialGrokCliReleaseTransport {
         let endpoint =
             Url::parse(GROK_CLI_RELEASE_URL).map_err(|_| GrokCliReleaseError::InvalidEndpoint)?;
         let client = Client::builder()
+            .use_rustls_tls()
             .https_only(true)
             .no_proxy()
             .redirect(Policy::none())

@@ -20,8 +20,9 @@ ovload-core = { path = "../crates/core" }
 ovload-host = { path = "../crates/host" }
 ovload-plugin-runtime = { path = "../crates/plugin/runtime" }
 ovload-store = { path = "../crates/store" }
+provider-claude = { path = "../crates/providers/claude" }
+provider-gemini = { path = "../crates/providers/gemini" }
 provider-openai = { path = "../crates/providers/openai" }
-provider-http = { path = "../crates/providers/http" }
 provider-xai = { path = "../crates/providers/xai" }
 serde = { version = "1.0.228", features = ["derive"] }
 secrecy = "0.10.3"

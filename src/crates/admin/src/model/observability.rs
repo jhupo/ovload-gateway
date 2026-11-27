@@ -354,6 +354,18 @@ pub struct CurrencyCost {
     pub amount: DecimalAmount,
 }
 
+impl CurrencyCost {
+    /// Convert core fixed-point [`ovload_core::metering::Money`] into an admin [`CurrencyCost`].
+    #[must_use]
+    pub fn from_money(money: ovload_core::metering::Money) -> Option<Self> {
+        let amount = money.amount().to_string().parse::<DecimalAmount>().ok()?;
+        Some(Self {
+            currency: money.currency().as_str().to_owned(),
+            amount,
+        })
+    }
+}
+
 /// PostgreSQL 连续百分位返回的非负有限毫秒值
 ///
 /// 以 IEEE-754 bits 保存，既不丢失插值小数，也可安全实现 `Eq`
@@ -750,6 +762,8 @@ pub struct UsageListRecord {
     pub error_code: Option<String>,
     pub error_message: Option<String>,
     pub client_status_code: Option<u16>,
+    pub upstream_status_code: Option<u16>,
+    pub request_kind: Option<String>,
     pub client_api_key_name: Option<String>,
     pub id: String,
     pub endpoint: String,

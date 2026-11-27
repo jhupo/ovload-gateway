@@ -21,7 +21,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: python scripts/version.py check
-      - run: python scripts/check_reports.py
       - run: python -m unittest discover -s tests/tooling -v
       - run: git diff --check
       - uses: actions/setup-go@v5

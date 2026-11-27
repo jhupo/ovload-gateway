@@ -21,5 +21,3 @@ export type PersonalOrder = {
   paidAt: string | null
   subscriptionId: string | null
 }
-
-export const personalOrders: PersonalOrder[] = []

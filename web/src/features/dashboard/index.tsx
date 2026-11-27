@@ -57,7 +57,6 @@ function DashboardContent() {
     queryFn: ({ signal }) => observability.dashboard(params, signal),
     enabled: canRead,
     retry: false,
-    gcTime: 0,
     placeholderData: keepPreviousData,
   })
   const trend = useQuery({
@@ -70,7 +69,6 @@ function DashboardContent() {
     queryFn: ({ signal }) => observability.trend(trendParams, signal),
     enabled: canRead,
     retry: false,
-    gcTime: 0,
     placeholderData: keepPreviousData,
   })
   const metrics = useQuery({
@@ -83,7 +81,6 @@ function DashboardContent() {
     queryFn: ({ signal }) => observability.summary(params, signal),
     enabled: canRead,
     retry: false,
-    gcTime: 0,
     placeholderData: keepPreviousData,
   })
   useErrorToast(metrics.error?.message, 'dashboard-metrics')

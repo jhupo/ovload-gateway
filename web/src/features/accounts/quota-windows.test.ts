@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   orderedQuotaWindows,
+  quotaPoolGroups,
   quotaWindowPercent,
-  summaryQuotaWindows,
   type AccountQuotaWindow,
 } from './quota-windows'
 
 function window(
   key: string,
   windowSeconds: number | null,
-  limitId: string | null = null
+  limitId: string | null = null,
+  usedPercent: number | null = 31
 ): AccountQuotaWindow {
   return {
     key,
@@ -17,7 +18,7 @@ function window(
     limitId,
     windowSeconds,
     labelDisplay: key,
-    usedPercent: 31,
+    usedPercent,
     resetAtDisplay: '2026-11-21 22:39:39',
   }
 }
@@ -31,38 +32,33 @@ describe('account quota windows', () => {
     expect(input).toEqual([weekly, fiveHours])
   })
 
-  it('keeps additional model quota buckets together after the general quota', () => {
+  it('groups OpenAI quota windows into 5H and 7D slots', () => {
     const windows = [
-      window('model-weekly', 604_800, 'model-limit'),
-      window('weekly', 604_800),
-      window('model-five-hours', 18_000, 'model-limit'),
-      window('five-hours', 18_000),
+      window('weekly', 604_800, 'codex', 40),
+      window('five-hours', 18_000, 'codex', 12),
     ]
-    expect(orderedQuotaWindows(windows).map((quota) => quota.key)).toEqual([
-      'five-hours',
-      'weekly',
-      'model-five-hours',
-      'model-weekly',
-    ])
-    expect(summaryQuotaWindows(windows).map((quota) => quota.key)).toEqual([
-      'five-hours',
-      'weekly',
-    ])
+    const groups = quotaPoolGroups('openai', windows)
+    expect(groups).toHaveLength(1)
+    expect(groups[0]?.slots.map((s) => s.duration)).toEqual(['5H', '7D'])
+    expect(groups[0]?.slots[0]?.window?.usedPercent).toBe(12)
+    expect(groups[0]?.slots[1]?.window?.usedPercent).toBe(40)
   })
 
-  it('uses a single reported window when a five-hour window is unavailable', () => {
-    const weekly = window('weekly', 604_800)
-    const monthly = window('monthly', 2_592_000)
-    expect(summaryQuotaWindows([monthly, weekly])).toEqual([weekly])
-    expect(summaryQuotaWindows([monthly])).toEqual([monthly])
-    expect(summaryQuotaWindows([])).toEqual([])
-  })
-
-  it('preserves unknown and custom windows instead of inventing a five-hour or weekly limit', () => {
-    const daily = window('1日额度', 86_400)
-    const unknown = window('主额度', null)
-    expect(orderedQuotaWindows([unknown, daily])).toEqual([daily, unknown])
-    expect(daily.labelDisplay).toBe('1日额度')
+  it('groups Gemini per-model windows into Gemini and Claude / GPT pools without listing individual models', () => {
+    const windows = [
+      window('claude-opus-5-5', 18_000, null, 0),
+      window('claude-sonnet-5-5', 18_000, null, 0),
+      window('gpt-oss-120b', 18_000, null, 5),
+      window('gemini-2.5-flash', 18_000, null, 34.2),
+      window('gemini-3-flash', 18_000, null, 34.2),
+      window('tab_flash_lite_preview', null, null, 0),
+    ]
+    const groups = quotaPoolGroups('gemini', windows)
+    expect(groups.map((g) => g.id)).toEqual(['gemini', 'claude_gpt'])
+    expect(groups[0]?.slots.map((s) => s.duration)).toEqual(['5H', '7D'])
+    expect(groups[0]?.slots[0]?.window?.usedPercent).toBe(34.2)
+    expect(groups[0]?.slots[1]?.window).toBeNull()
+    expect(groups[1]?.slots[0]?.window?.usedPercent).toBe(5)
   })
 
   it('keeps an unavailable percentage unknown and clamps the rendered progress range', () => {

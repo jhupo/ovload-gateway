@@ -66,10 +66,10 @@ export function SystemLogs({
   const [advanced, setAdvanced] = useState(false)
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
-    pageSize: 20,
+    pageSize: 10,
   })
   const [visibility, setVisibility] = useState<VisibilityState>({
-    provider: false,
+    provider: true,
     accountId: false,
   })
   const [selected, setSelected] = useState<SystemLog | null>(null)
@@ -94,29 +94,37 @@ export function SystemLogs({
     queryFn: ({ signal }) => monitoringApi.logs(query, signal),
     enabled,
     retry: false,
-    gcTime: 0,
     placeholderData: keepPreviousData,
   })
   const showDetail = (row: SystemLog, button: HTMLButtonElement) => {
     returnFocus.current = button
     setSelected(row)
   }
+  const fieldStr = (row: SystemLog, key: string) => {
+    const value = row.fields?.[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+    return null
+  }
+  const levelVariant = (lvl: string) => {
+    switch (lvl.toUpperCase()) {
+      case 'ERROR':
+        return 'destructive' as const
+      case 'WARN':
+        return 'warning' as const
+      case 'INFO':
+        return 'info' as const
+      default:
+        return 'neutral' as const
+    }
+  }
   const columns: ColumnDef<SystemLog>[] = [
     {
       id: 'occurredAt',
       header: tr('table.time'),
-      cell: ({ row }) => format.date(row.original.occurredAt),
-    },
-    {
-      id: 'component',
-      header: tr('fields.component'),
-      accessorKey: 'component',
       cell: ({ row }) => (
-        <span
-          className='block max-w-48 truncate'
-          title={row.original.component}
-        >
-          {row.original.component}
+        <span className='text-xs text-muted-foreground tabular-nums'>
+          {format.date(row.original.occurredAt)}
         </span>
       ),
     },
@@ -125,18 +133,129 @@ export function SystemLogs({
       header: tr('level'),
       accessorKey: 'level',
       cell: ({ row }) => (
-        <Badge variant='secondary'>{row.original.level}</Badge>
+        <Badge
+          variant={levelVariant(row.original.level)}
+          className='font-mono text-[11px]'
+        >
+          {row.original.level}
+        </Badge>
       ),
+    },
+    {
+      id: 'component',
+      header: tr('fields.component'),
+      accessorKey: 'component',
+      cell: ({ row }) => (
+        <span
+          className='block max-w-36 truncate font-mono text-xs'
+          title={row.original.component}
+        >
+          {row.original.component}
+        </span>
+      ),
+    },
+    {
+      id: 'endpoint',
+      header: t('usage.endpoint'),
+      cell: ({ row }) => {
+        const method = fieldStr(row.original, 'method')
+        const uri = fieldStr(row.original, 'uri')
+        const stage = fieldStr(row.original, 'stage')
+        if (method || uri) {
+          const text = [method, uri].filter(Boolean).join(' ')
+          return (
+            <span
+              className='block max-w-52 truncate font-mono text-xs'
+              title={text}
+            >
+              {method && (
+                <span className='mr-1 font-semibold text-foreground'>
+                  {method}
+                </span>
+              )}
+              <span className='text-muted-foreground'>{uri ?? ''}</span>
+            </span>
+          )
+        }
+        if (stage) {
+          return (
+            <Badge variant='outline' className='font-mono text-[11px]'>
+              {stage}
+            </Badge>
+          )
+        }
+        return <span className='text-xs text-muted-foreground'>—</span>
+      },
+    },
+    {
+      id: 'httpStatus',
+      header: t('usage.status'),
+      cell: ({ row }) => {
+        const statusRaw = fieldStr(row.original, 'status')
+        const statusNum = statusRaw ? Number(statusRaw) : NaN
+        const ms =
+          fieldStr(row.original, 'headers_ms') ??
+          fieldStr(row.original, 'latency_ms')
+        if (!statusRaw && !ms) {
+          return <span className='text-xs text-muted-foreground'>—</span>
+        }
+        return (
+          <div className='flex items-center gap-1.5 tabular-nums'>
+            {statusRaw && (
+              <Badge
+                variant={
+                  Number.isFinite(statusNum) && statusNum >= 500
+                    ? 'destructive'
+                    : Number.isFinite(statusNum) && statusNum >= 400
+                      ? 'warning'
+                      : 'outline'
+                }
+                className='font-mono text-[11px]'
+              >
+                {statusRaw}
+              </Badge>
+            )}
+            {ms && (
+              <span className='text-xs text-muted-foreground'>{ms}ms</span>
+            )}
+          </div>
+        )
+      },
     },
     {
       id: 'message',
       header: t('adminObservability.message'),
       cell: ({ row }) => (
         <span
-          className='block max-w-lg truncate'
+          className='block max-w-md truncate text-xs'
           title={logMessage(row.original.message)}
         >
           {logMessage(row.original.message)}
+        </span>
+      ),
+    },
+    {
+      id: 'provider',
+      header: t('usage.provider'),
+      cell: ({ row }) =>
+        row.original.provider ? (
+          <Badge variant='secondary' className='text-[11px]'>
+            {providerLabel(row.original.provider)}
+          </Badge>
+        ) : (
+          <span className='text-xs text-muted-foreground'>—</span>
+        ),
+    },
+    {
+      id: 'accountId',
+      header: t('usage.account'),
+      accessorKey: 'accountId',
+      cell: ({ row }) => (
+        <span
+          className='block max-w-36 truncate font-mono text-xs text-muted-foreground'
+          title={row.original.accountId ?? undefined}
+        >
+          {row.original.accountId ?? '—'}
         </span>
       ),
     },
@@ -146,22 +265,12 @@ export function SystemLogs({
       accessorKey: 'requestId',
       cell: ({ row }) => (
         <span
-          className='block max-w-48 truncate font-mono text-xs'
+          className='block max-w-36 truncate font-mono text-xs text-muted-foreground'
           title={row.original.requestId ?? undefined}
         >
           {row.original.requestId ?? '—'}
         </span>
       ),
-    },
-    {
-      id: 'provider',
-      header: t('usage.provider'),
-      cell: ({ row }) => providerLabel(row.original.provider),
-    },
-    {
-      id: 'accountId',
-      header: t('usage.account'),
-      accessorKey: 'accountId',
     },
     {
       id: 'actions',
@@ -170,11 +279,11 @@ export function SystemLogs({
       cell: ({ row }) => (
         <Button
           variant='ghost'
-          size='icon'
+          size='icon-xs'
           aria-label={tr('table.details')}
           onClick={(e) => showDetail(row.original, e.currentTarget)}
         >
-          <Eye />
+          <Eye className='size-4' />
         </Button>
       ),
     },
@@ -220,7 +329,7 @@ export function SystemLogs({
     <section
       data-testid='system-logs'
       aria-labelledby='system-logs-title'
-      className='min-w-0 space-y-4'
+      className='min-w-0 space-y-4 rounded-xl border border-border/70 bg-card p-4 shadow-xs sm:p-5'
     >
       {/* ai-design-check-ignore-next-line use-shared-looks -- Existing section-heading style; this project has no shared Heading component. */}
       <h2 id='system-logs-title' className='text-sm font-semibold'>
@@ -302,15 +411,15 @@ export function SystemLogs({
       ) : (
         <>
           <div
-            className='hidden overflow-hidden rounded-lg border md:block'
+            className='hidden overflow-x-auto rounded-md border bg-card md:block'
             aria-busy={logs.isFetching}
           >
-            <Table aria-label={tr('title')} className='min-w-[900px]'>
-              <TableHeader>
+            <Table aria-label={tr('title')} className='w-full'>
+              <TableHeader className='bg-muted/40'>
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id}>
                     {group.headers.map((header) => (
-                      <TableHead key={header.id}>
+                      <TableHead key={header.id} className='h-10 text-xs'>
                         {flexRender(
                           header.column.columnDef.header,
                           header.getContext()
@@ -326,7 +435,7 @@ export function SystemLogs({
                     {row.getVisibleCells().map((cell) => (
                       <TableCell
                         key={cell.id}
-                        className='py-3 text-left whitespace-nowrap'
+                        className='py-2.5 text-left whitespace-nowrap'
                       >
                         {flexRender(
                           cell.column.columnDef.cell,

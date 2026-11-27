@@ -34,9 +34,23 @@ export function RecordMetric({
     r.tokenDetails.outputTokens !== null
       ? `${number(r.tokenDetails.outputTokens / ((r.latencyMs - r.firstTokenLatencyMs) / 1000), 1)}t/s`
       : unknown
+  const waitParts = [
+    r.latencyDetails.admissionDecisionMs,
+    r.latencyDetails.accountSelectionWaitMs,
+    r.latencyDetails.transportDecisionWaitMs,
+  ].filter((v): v is number => typeof v === 'number')
+  const waitMs = waitParts.length
+    ? waitParts.reduce((sum, v) => sum + v, 0)
+    : null
   const entries =
     kind === 'token'
       ? [
+          {
+            key: 'totalTokens',
+            label: t('accounts.totalTokens'),
+            value: number(r.tokenDetails.totalTokens),
+            tone: 'text-foreground font-semibold',
+          },
           {
             key: 'input',
             value: number(r.tokenDetails.inputTokens),
@@ -52,6 +66,25 @@ export function RecordMetric({
             value: number(r.tokenDetails.cachedInputTokens),
             tone: 'text-badge-info-foreground',
           },
+          ...((r.tokenDetails.cacheWriteInputTokens ?? 0) > 0
+            ? [
+                {
+                  key: 'cacheWrite',
+                  value: number(r.tokenDetails.cacheWriteInputTokens),
+                  tone: 'text-badge-warning-foreground',
+                },
+              ]
+            : []),
+          ...((r.tokenDetails.reasoningOutputTokens ?? 0) > 0
+            ? [
+                {
+                  key: 'reasoning',
+                  label: t('accounts.reasoning'),
+                  value: number(r.tokenDetails.reasoningOutputTokens),
+                  tone: 'text-muted-foreground',
+                },
+              ]
+            : []),
         ]
       : kind === 'billing'
         ? [
@@ -67,6 +100,16 @@ export function RecordMetric({
             },
           ]
         : [
+            ...(waitMs !== null
+              ? [
+                  {
+                    key: 'wait',
+                    label: t('usage.waitLatency', { defaultValue: '等待' }),
+                    value: duration(waitMs),
+                    tone: 'text-muted-foreground',
+                  },
+                ]
+              : []),
             {
               key: 'firstToken',
               value: duration(r.firstTokenLatencyMs),
@@ -81,12 +124,12 @@ export function RecordMetric({
       stacked={mobile}
       className={mobile ? 'leading-4' : 'min-w-32 leading-4'}
     >
-      {entries.map(({ key, value, tone }) => (
+      {entries.map(({ key, value, tone, ...rest }) => (
         <div key={key} className={mobile ? 'min-w-0 space-y-0.5' : 'contents'}>
           <dt
             className={`text-muted-foreground ${mobile ? 'break-words' : 'whitespace-nowrap'}`}
           >
-            {tr(key)}
+            {'label' in rest && rest.label ? rest.label : tr(key)}
           </dt>
           <dd
             className={`min-w-0 text-left font-medium ${mobile ? 'break-all whitespace-normal' : 'whitespace-nowrap'} ${tone}`}

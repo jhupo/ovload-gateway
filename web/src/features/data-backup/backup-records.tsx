@@ -67,7 +67,7 @@ export function BackupRecords({
   const client = useQueryClient()
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
-    pageSize: 20,
+    pageSize: 10,
   })
   const [visibility, setVisibility] = useState({})
   const [status, setStatus] = useState('')

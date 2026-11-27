@@ -110,6 +110,12 @@ pub struct UsageListRecordView {
     pub service_tier: Option<String>,
     pub client_transport: String,
     pub upstream_transport: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_status_code: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_status_code: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_kind: Option<String>,
     pub reasoning_effort: Option<String>,
     pub reasoning_preset: Option<String>,
     pub subagent_kind: Option<String>,
@@ -306,6 +312,8 @@ pub struct TrendPointView {
     pub output_tokens_value: u64,
     pub cached_input_tokens: String,
     pub cached_input_tokens_value: u64,
+    pub cache_write_input_tokens: String,
+    pub cache_write_input_tokens_value: u64,
     pub cache_hit_rate_value: f64,
     pub tokens_value: u64,
     pub errors: String,

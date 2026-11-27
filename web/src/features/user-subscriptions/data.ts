@@ -14,8 +14,6 @@ export type UserSubscription = {
   >
 }
 
-export const personalSubscriptions: UserSubscription[] = []
-
 export function personalSubscriptionStatus(
   record: UserSubscription,
   now = Date.now()
@@ -23,26 +21,6 @@ export function personalSubscriptionStatus(
   if (record.revoked) return 'revoked'
   if (Date.parse(record.expiresAt) <= now) return 'expired'
   return Date.parse(record.startsAt) > now ? 'scheduled' : 'active'
-}
-
-export function partitionSubscriptions(
-  records: UserSubscription[],
-  now = Date.now()
-) {
-  const current: UserSubscription[] = [],
-    history: UserSubscription[] = []
-  for (const record of records) {
-    const status = personalSubscriptionStatus(record, now)
-    ;(status === 'active' || status === 'scheduled' ? current : history).push(
-      record
-    )
-  }
-  return {
-    current,
-    history: history.sort(
-      (left, right) => Date.parse(right.expiresAt) - Date.parse(left.expiresAt)
-    ),
-  }
 }
 
 export function quotaState(quota: UserSubscription['quotas'][QuotaPeriod]) {

@@ -146,16 +146,11 @@ pub(super) async fn rebuild_bucket_batch(
             let outcome: String = get(fact, "outcome")?;
             let mut state = MetricState::default();
             state.add_row(fact)?;
-            let forecast = forecast::state(fact)?;
             for (collection, dimensions) in collections(fact)? {
                 groups
                     .entry((collection.to_owned(), dimensions, outcome.clone()))
                     .or_default()
-                    .merge(if collection == forecast::COLLECTION {
-                        &forecast
-                    } else {
-                        &state
-                    })?;
+                    .merge(&state)?;
             }
         }
         merge_staged_groups(tx, "request_analytics_15m", bucket, groups).await?;

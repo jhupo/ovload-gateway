@@ -1017,7 +1017,7 @@
   },
   "auth": {
     "sign_in_title": "登录",
-    "sign_in_desc": "输入邮箱或用户名及密码登录账户",
+    "sign_in_desc": "输入邮箱或用户名及密码登录账户。",
     "invalid_credentials": "用户名或密码错误。",
     "session_init_failed": "密码验证成功，但登录会话未建立，请刷新页面后重试。",
     "request_id": "请求 ID",
@@ -1033,9 +1033,9 @@
     "confirm_password": "确认密码",
     "username": "用户名",
     "remember_me": "记住我",
-    "forgot_password_link": "忘记密码?",
-    "no_account": "还没有账户?",
-    "have_account": "已有账户?",
+    "forgot_password_link": "忘记密码？",
+    "no_account": "还没有账户？",
+    "have_account": "已有账户？",
     "continue": "继续",
     "send_link": "发送链接",
     "verify": "验证",
@@ -1226,6 +1226,12 @@
     "avatar": "用户头像",
     "chooseAvatar": "选择头像",
     "avatarLoading": "正在读取头像",
+    "removeAvatar": "移除头像",
+    "avatarUpdated": "头像已更新",
+    "avatarRemoved": "头像已移除",
+    "avatarError": "更新头像失败，请重试",
+    "avatarFormatError": "仅支持 PNG、JPEG 或 WebP 格式图片",
+    "avatarSizeError": "头像文件大小不能超过 2 MB",
     "username": "用户名",
     "save": "保存",
     "updated": "预览资料已更新",
@@ -1251,6 +1257,7 @@
     "add_team": "添加团队"
   },
   "data_table": {
+    "loading": "加载中...",
     "page_of": "第 {{current}} 页，共 {{total}} 页",
     "rows_per_page": "每页行数",
     "no_results": "无结果。",
@@ -2222,7 +2229,6 @@
     "usageFor": "查看用量 {{name}}",
     "usage": "用量详情",
     "profile": "个人信息",
-    "forecast": "额度预测",
     "reset": "额度重置",
     "quotaUnavailable": "上游额度未提供",
     "resetCount": "可重置 {{count}} 次",
@@ -2249,16 +2255,9 @@
     "requests": "调用",
     "success": "成功率",
     "cost": "费用",
-    "equivalentCost": "等价费用 · $",
     "updated": "更新于",
     "refreshQuota": "刷新额度",
     "refreshProfile": "刷新信息",
-    "observedWeekly": "实测周额度已用",
-    "estimate": "估算",
-    "recorded": "本周已记录",
-    "projectedWeek": "预计周总量",
-    "projectedMonth": "预计月总量",
-    "tokenCapacity": "Token 容量",
     "remaining": "剩余 {{value}}%",
     "remainingLabel": "剩余额度",
     "resetCredits": "使用限额重置",
@@ -3733,5 +3732,44 @@
     "purchaseDescription": "购买 {{name}}，将从钱包余额扣除 {{amount}}。",
     "purchased": "购买成功",
     "invitationCode": "邀请码（选填）"
+  },
+  "helpCenter": {
+    "title": "帮助中心",
+    "subtitle": "{{brand}} API 接入指南、多协议调用示例与常见问题排查。",
+    "baseUrlTitle": "网关接入地址",
+    "baseUrlDescription": "所有兼容 OpenAI、Anthropic Claude 与 Google Gemini 协议的客户端均指向此基础地址。",
+    "authTitle": "认证方式",
+    "authDescription": "根据客户端所使用的协议类型，在请求头中携带您的 API 密钥。",
+    "quickStartTitle": "快速接入示例",
+    "quickStartDescription": "复制下方示例并将 $OVLOAD_API_KEY 替换为控制台生成的密钥即可调用。",
+    "copy": "复制",
+    "copied": "已复制到剪贴板",
+    "copyFailed": "复制失败，请手动复制",
+    "protocols": {
+      "openaiResponses": "OpenAI Responses",
+      "openaiChat": "OpenAI Chat",
+      "claudeMessages": "Claude Messages",
+      "geminiNative": "Gemini 原生"
+    },
+    "troubleshootingTitle": "常见状态码说明",
+    "troubleshootingDescription": "遇到调用异常时，可根据返回的 HTTP 状态码快速定位原因。",
+    "errors": {
+      "unauthorized": {
+        "title": "认证失败",
+        "description": "请检查 API 密钥是否正确、未过期或被吊销，并确认对应协议的请求头名称无误。"
+      },
+      "paymentRequired": {
+        "title": "余额或套餐不足",
+        "description": "当前账户余额不足或订阅额度已耗尽，请充值余额或更换可用套餐后重试。"
+      },
+      "rateLimited": {
+        "title": "触发限流或并发上限",
+        "description": "请求频率或并发数已达到密钥/账户上限，建议采用指数退避重试或调高并发配额。"
+      },
+      "upstreamUnavailable": {
+        "title": "上游渠道暂时不可用",
+        "description": "上游模型服务抖动或所有候选账号处于冷却中，网关将自动切换健康账号，请稍后重试。"
+      }
+    }
   }
 }

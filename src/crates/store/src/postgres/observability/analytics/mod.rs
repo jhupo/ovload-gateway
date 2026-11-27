@@ -5,7 +5,6 @@ mod aggregate;
 mod buckets;
 mod contributions;
 mod counts;
-mod forecast;
 mod histogram;
 mod incremental;
 mod metrics;
@@ -21,7 +20,7 @@ pub(crate) use metrics::MetricState;
 
 pub(crate) const AGGREGATE_COLLECTION: &str = "usage_contribution";
 
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 const HISTOGRAM_VERSION: i32 = histogram::HISTOGRAM_VERSION;
 
 /// 业务备份只消费已发布小时汇总，重建中的前缀不能作为完整历史导出

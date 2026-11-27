@@ -31,6 +31,8 @@ use crate::openai::service::OpenAiService;
 
 pub mod admin;
 pub mod auth;
+pub mod claude;
+pub mod gemini;
 mod health;
 mod identity;
 mod middleware;
@@ -207,6 +209,8 @@ pub fn initialize(
     let mut router = Router::new()
         .route("/healthz", get(health::healthz))
         .merge(openai::router::router())
+        .merge(claude::routes::router())
+        .merge(gemini::routes::router())
         .merge(provider::router())
         .merge(admin::browser_router(
             admin::router::<ApiState>(),
@@ -238,6 +242,8 @@ pub fn initialize(
                     axum::http::header::AUTHORIZATION,
                     axum::http::header::CONTENT_TYPE,
                     HeaderName::from_static("x-api-key"),
+                    HeaderName::from_static("anthropic-version"),
+                    HeaderName::from_static("anthropic-beta"),
                     HeaderName::from_static("x-csrf-token"),
                     HeaderName::from_static("idempotency-key"),
                     axum::http::header::IF_MATCH,
@@ -251,6 +257,10 @@ pub fn initialize(
     let trace_layer = TraceLayer::new_for_http().make_span_with({
         let request_id_header = request_id_header.clone();
         move |request: &Request<_>| {
+            let path = request.uri().path();
+            if matches!(path, "/healthz" | "/readyz") {
+                return tracing::Span::none();
+            }
             let request_id = request
                 .headers()
                 .get(&request_id_header)
@@ -260,14 +270,20 @@ pub fn initialize(
                 "request",
                 request_id = %request_id,
                 method = %request.method().as_str(),
-                uri = %request.uri().path(),
+                uri = %path,
             )
         }
     })
-    .on_request(|_request: &Request<_>, _span: &tracing::Span| {
+    .on_request(|_request: &Request<_>, span: &tracing::Span| {
+        if span.is_none() {
+            return;
+        }
         tracing::info!(target: "request_trace", stage = "http.received", "HTTP request received");
     })
-    .on_response(|response: &axum::http::Response<_>, latency: Duration, _span: &tracing::Span| {
+    .on_response(|response: &axum::http::Response<_>, latency: Duration, span: &tracing::Span| {
+        if span.is_none() {
+            return;
+        }
         tracing::info!(target: "request_trace", stage = "http.response", status = response.status().as_u16(),
             headers_ms = latency.as_millis(), "HTTP response headers ready");
     });

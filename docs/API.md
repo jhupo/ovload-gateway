@@ -18,6 +18,7 @@ remaining targets. Tests have not been run for the identity slice.
 | Retail pricing | Immutable management revisions, sample calculation and authorized effective-price reads | src/crates/api/src/identity/retail_pricing.rs |
 | Management | /api/admin/... accounts, groups, proxies, usage, backups, settings, plugins, updates | src/crates/api/src/admin |
 | Models | Responses HTTP/WS, directional Chat Completions HTTP/SSE, images, search, models/usage | src/crates/api/src/openai/router.rs |
+| Gemini Native | POST /v1beta/models/{model}:generateContent and :streamGenerateContent (JSON/SSE) | src/crates/api/src/gemini/routes.rs |
 | Static files | Configured frontend directory with SPA fallback | src/crates/api/src/lib.rs |
 
 Consult the typed route modules for actual methods, DTOs, and status codes.
@@ -42,9 +43,10 @@ five seconds rather than scaling with audio-frame rate. Setup also checks at
 credential and dial boundaries. Process drain and request cancellation still
 drop the relay and release its connection guard.
 
-Concrete providers are Codex (`openai`), Grok Build (`xai`) and the separate
-standard Responses API product (`openai_api`). The latter uses API keys and
-HTTPS base URLs without Codex payload rewriting; see
+Concrete providers are Codex (`openai`), Grok Build (`xai`), native Gemini
+(`gemini` via `provider-gemini`, see [ADR 0032](adr/0032-native-gemini-antigravity-provider.md)),
+and the HTTP provider adapters (`openai_api`, `claude`, `xai_api`). The standard
+API product uses API keys and HTTPS base URLs without Codex payload rewriting; see
 [standard API provider](STANDARD_API_PROVIDER.md). Existing accounts keep their
 provider identity. This does not establish support for public xAI or every
 provider accepting an OpenAI-shaped request.

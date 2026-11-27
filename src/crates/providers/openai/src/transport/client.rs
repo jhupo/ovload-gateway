@@ -48,7 +48,8 @@ pub(super) const UPSTREAM_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(5 
 const X_CODEX_WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY: &str =
     "x-codex-ws-stream-request-start-ms";
 type ReqwestClientCacheKey = (Option<String>, String, Duration);
-type ReqwestClientCache = Mutex<HashMap<ReqwestClientCacheKey, Client>>;
+type ReqwestClientCache = Mutex<HashMap<ReqwestClientCacheKey, (Client, std::time::Instant)>>;
+const MAX_CACHED_ACCOUNT_CLIENTS: usize = 1024;
 
 /// 构建复用连接池的 Codex HTTP 客户端
 pub fn build_reqwest_client() -> Result<Client, CustomCaError> {
@@ -75,11 +76,12 @@ pub(super) fn build_account_http_client_with_timeout(
     );
     static CLIENTS: OnceLock<ReqwestClientCache> = OnceLock::new();
     let cache = CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(client) = cache
+    if let Some((client, last_used)) = cache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&cache_key)
+        .get_mut(&cache_key)
     {
+        *last_used = std::time::Instant::now();
         return Ok(client.clone());
     }
 
@@ -99,10 +101,19 @@ pub(super) fn build_account_http_client_with_timeout(
     let mut clients = cache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if clients.len() >= 256 {
-        clients.clear();
+    if clients.len() >= MAX_CACHED_ACCOUNT_CLIENTS
+        && let Some(oldest_key) = clients
+            .iter()
+            .min_by_key(|(_, (_, last_used))| *last_used)
+            .map(|(k, _)| k.clone())
+    {
+        clients.remove(&oldest_key);
     }
-    Ok(clients.entry(cache_key).or_insert(client).clone())
+    Ok(clients
+        .entry(cache_key)
+        .or_insert((client, std::time::Instant::now()))
+        .0
+        .clone())
 }
 
 fn egress_key(account_id: &str, proxy: Option<&ovload_core::account::OutboundProxy>) -> String {

@@ -23,6 +23,8 @@ pub struct GatewayConfig {
     pub(super) api: ovload_api::ApiConfig,
     #[serde(default)]
     pub(super) openai: provider_openai::OpenAiConfig,
+    #[serde(default)]
+    pub(super) gemini: provider_gemini::GeminiConfig,
 }
 
 impl LoadableConfig for GatewayConfig {
@@ -61,6 +63,9 @@ impl LoadableConfig for GatewayConfig {
         self.openai
             .resolve_and_validate(&runtime_data_dir)
             .map_err(|_| ConfigError::InvalidField("openai"))?;
+        self.gemini
+            .resolve_and_validate(&runtime_data_dir)
+            .map_err(|_| ConfigError::InvalidField("gemini"))?;
         Ok(())
     }
 }

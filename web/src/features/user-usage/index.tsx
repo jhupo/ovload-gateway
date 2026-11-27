@@ -357,7 +357,7 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
         >
           <Table
             aria-label={t('userWorkspace.usage')}
-            className='min-w-[1000px]'
+            className='w-full'
           >
             <TableHeader className='sticky top-0 z-10 bg-background'>
               {table.getHeaderGroups().map((group) => (

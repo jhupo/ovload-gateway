@@ -48,7 +48,7 @@ async fn run_once(
         identity_notification_sender,
         config.api.identity_public_origin.clone(),
     ));
-    let mut providers = Providers::initialize(config.openai, &environment).await?;
+    let mut providers = Providers::initialize(config.openai, config.gemini, &environment).await?;
     let Environment {
         host,
         mut store,
@@ -212,7 +212,9 @@ async fn run_once(
     ));
     plan.extend(core.take_worker_contributions());
     plan.extend(providers.openai.take_worker_contributions());
+    plan.extend(providers.claude.take_worker_contributions());
     plan.extend(providers.xai.take_worker_contributions());
+    plan.extend(providers.gemini.take_worker_contributions());
     plan.extend(admin.take_worker_contributions());
     plan.push(or_shutdown!(
         plugin_runtime,

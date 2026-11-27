@@ -14,8 +14,9 @@ use sqlx::{Postgres, QueryBuilder};
 /// 客户端 WebSocket 的每个 `response.create` 没有独立 HTTP 状态码；成功终态与下游
 /// 提交边界已足以证明交付，连接握手的 101 不能冒充单次请求状态
 /// OpenAI Provider 将 `generate=false` 归类为 `prewarm`：它只准备连接与上下文，
-/// 即使响应带有模型和输入 Token，也不是推理用量；原始审计和费用事实仍保留
-/// 管理员账号连接测试同样只属于审计，不应计入账号用量、成本或客户账单。
+/// 即使响应带有模型和输入 Token，也不是推理用量；原始审计和费用事实仍保留。
+/// 管理员账号连接测试会真实消耗上游 Token 与额度，因此纳入账号用量与模型统计；
+/// 客户账单仍严格按 `commerce_request_settlements` 独立核算，不会因连接测试扣费。
 pub(crate) fn completed_usage_fact_predicate(alias: &str) -> String {
     let evidence = usage_evidence_predicate(alias);
     format!(
@@ -23,7 +24,6 @@ pub(crate) fn completed_usage_fact_predicate(alias: &str) -> String {
          and {alias}.downstream_committed_at is not null
          and ({alias}.provider_kind is distinct from 'openai'
               or {alias}.request_kind is distinct from 'prewarm')
-         and {alias}.request_kind is distinct from 'account_connection_test'
          and (({alias}.client_transport = 'websocket' and {alias}.client_status_code is null)
               or {alias}.client_status_code between 200 and 399)
          and ({evidence})"
@@ -63,9 +63,9 @@ mod tests {
     use super::completed_usage_fact_predicate;
 
     #[test]
-    fn connection_tests_are_audited_but_not_usage_facts() {
+    fn connection_tests_count_as_usage_facts_while_prewarm_is_excluded() {
         let predicate = completed_usage_fact_predicate("mr");
-        assert!(predicate.contains("mr.request_kind is distinct from 'account_connection_test'"));
+        assert!(!predicate.contains("account_connection_test"));
         assert!(predicate.contains("mr.request_kind is distinct from 'prewarm'"));
     }
 }

@@ -37,6 +37,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -53,6 +54,7 @@ import {
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
+  DataTableBulkActions,
   DataTableColumnHeader,
   DataTableFrame,
   DataTablePagination,
@@ -111,7 +113,7 @@ function AccountsContent() {
   const client = useQueryClient()
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
-    pageSize: 50,
+    pageSize: 10,
   })
   const filters: ColumnFiltersState = [
     ...(routeSearch.provider !== 'all'
@@ -125,7 +127,7 @@ function AccountsContent() {
   const [visibility, setVisibility] = useState<VisibilityState>({
     capacity: false,
     planType: true,
-    expiresAt: false,
+    expiresAt: true,
   })
   const search = routeSearch.query
   const [editor, setEditor] = useState<UpstreamAccount | null>(null)
@@ -171,7 +173,6 @@ function AccountsContent() {
     queryFn: ({ signal }) => upstreamAccounts.list(params, signal),
     enabled: !!owner && canRead,
     retry: false,
-    gcTime: 0,
   })
   const counts = directory.data?.summary
   const summary = counts
@@ -242,20 +243,24 @@ function AccountsContent() {
       : new Intl.NumberFormat(i18n.language).format(value)
   const pinnedColumnClass = (id: string) => {
     if (id === 'select')
-      return 'sticky left-0 z-10 w-10 min-w-10 max-w-10'
+      return 'sticky left-0 z-10 w-9 min-w-9 max-w-9'
     if (id === 'identity')
       return cn(
-        'sticky z-10 w-40 min-w-40 max-w-40 border-r',
-        canManage ? 'left-10' : 'left-0'
+        'sticky z-10 w-36 min-w-36 max-w-40 border-r',
+        canManage ? 'left-9' : 'left-0'
       )
     if (id === 'actions')
       return canManage
         ? 'sticky right-0 z-10 w-24 min-w-24 border-l'
-        : 'sticky right-0 z-10 w-16 min-w-16 border-l'
+        : 'sticky right-0 z-10 w-14 min-w-14 border-l'
     return undefined
   }
-  const renderQuota = (account: UpstreamAccount, side: 'right' | 'bottom') => (
-    <div className='w-52 max-w-full'>
+  const renderQuota = (
+    account: UpstreamAccount,
+    side: 'right' | 'bottom',
+    fullWidth = false
+  ) => (
+    <div className={fullWidth ? 'w-full' : 'w-48 max-w-full'}>
       <AccountQuotaCell
         account={account}
         side={side}
@@ -303,7 +308,7 @@ function AccountsContent() {
       header: tr('account'),
       enableSorting: false,
       cell: ({ row: { original: a } }) => (
-        <div className='w-36 text-left'>
+        <div className='min-w-0 text-left'>
           <AccountIdentity account={a} />
         </div>
       ),
@@ -361,14 +366,22 @@ function AccountsContent() {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={tr('lastUsed')} />
       ),
-      cell: ({ row }) => date(row.original.usage.lastUsedAt),
+      cell: ({ row }) => (
+        <span className='text-xs text-muted-foreground tabular-nums'>
+          {date(row.original.usage.lastUsedAt)}
+        </span>
+      ),
     },
     {
       id: 'expiresAt',
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={tr('expires')} />
       ),
-      cell: ({ row }) => date(row.original.accessTokenExpiresAt, 'UTC'),
+      cell: ({ row }) => (
+        <span className='text-xs text-muted-foreground tabular-nums'>
+          {date(row.original.accessTokenExpiresAt)}
+        </span>
+      ),
     },
     {
       id: 'actions',
@@ -576,7 +589,13 @@ function AccountsContent() {
                   </div>
                   <div className='mt-2 flex items-end justify-between gap-3 sm:mt-3'>
                     <span className='text-2xl leading-none font-semibold tabular-nums sm:text-3xl'>
-                      {summary ? number(summary[key]) : tr('unknown')}
+                      {directory.isPending ? (
+                        <Skeleton className='h-7 w-12 sm:h-8' />
+                      ) : summary ? (
+                        number(summary[key])
+                      ) : (
+                        '—'
+                      )}
                     </span>
                     <span className='text-xs text-muted-foreground tabular-nums'>
                       {summary && summary.total > 0
@@ -626,27 +645,6 @@ function AccountsContent() {
             <DataTableToolbar
               table={table}
               searchPlaceholder={tr('search')}
-              actions={
-                canManage &&
-                table.getSelectedRowModel().rows.length > 0 && (
-                  <Button
-                    size='sm'
-                    variant='outline'
-                    onClick={() =>
-                      setBatch({
-                        accounts: table
-                          .getSelectedRowModel()
-                          .rows.map((row) => row.original),
-                        revision: directory.data!.configRevision,
-                      })
-                    }
-                  >
-                    {t('upstreamAccounts.batchCount', {
-                      count: table.getSelectedRowModel().rows.length,
-                    })}
-                  </Button>
-                )
-              }
               filters={[
                 {
                   columnId: 'provider',
@@ -689,7 +687,7 @@ function AccountsContent() {
               <>
                 <Table
                   aria-label={tr('title')}
-                  className='hidden min-w-[70rem] xl:table'
+                  className='hidden min-w-[60rem] xl:table'
                 >
                   <TableHeader>
                     {table.getHeaderGroups().map((group) => (
@@ -698,11 +696,11 @@ function AccountsContent() {
                           <TableHead
                             key={header.id}
                             className={cn(
-                              'sticky top-0 z-10 bg-background',
+                              'sticky top-0 z-10 h-10 bg-muted/40 px-2.5 text-xs',
                               pinnedColumnClass(header.column.id),
                               ['select', 'identity', 'actions'].includes(
                                 header.column.id
-                              ) && 'z-20'
+                              ) && 'z-20 bg-background'
                             )}
                           >
                             {flexRender(
@@ -719,7 +717,7 @@ function AccountsContent() {
                       <TableRow
                         key={row.id}
                         data-state={row.getIsSelected() ? 'selected' : undefined}
-                        className='bg-background hover:bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))]'
+                        className='group/row bg-card hover:bg-muted/50'
                       >
                         {row.getVisibleCells().map((cell) => {
                           const pinned = pinnedColumnClass(cell.column.id)
@@ -727,8 +725,9 @@ function AccountsContent() {
                             <TableCell
                               key={cell.id}
                               className={cn(
-                                'py-3 whitespace-nowrap',
-                                pinned && 'bg-inherit',
+                                'px-2.5 py-2.5 whitespace-nowrap',
+                                pinned &&
+                                  'bg-card transition-colors duration-150 group-hover/row:bg-muted group-data-[state=selected]/row:bg-muted',
                                 pinned
                               )}
                             >
@@ -741,16 +740,6 @@ function AccountsContent() {
                         })}
                       </TableRow>
                     ))}
-                    {!directory.data?.items.length && (
-                      <TableRow>
-                        <TableCell
-                          colSpan={table.getVisibleLeafColumns().length}
-                          className='h-32 text-center text-muted-foreground'
-                        >
-                          {tr(directory.isPending ? 'loading' : 'empty')}
-                        </TableCell>
-                      </TableRow>
-                    )}
                   </TableBody>
                 </Table>
                 <div className='divide-y xl:hidden'>
@@ -758,11 +747,12 @@ function AccountsContent() {
                     <article
                       key={row.id}
                       data-state={row.getIsSelected() ? 'selected' : undefined}
-                      className='space-y-3 p-4 data-[state=selected]:bg-muted'
+                      className='space-y-3 p-4 data-[state=selected]:bg-muted/50'
                     >
-                      <div className='flex items-center justify-between gap-2'>
+                      <div className='flex items-start justify-between gap-2.5'>
                         {canManage && (
                           <Checkbox
+                            className='mt-0.5'
                             aria-label={t('upstreamAccounts.selectAccount', {
                               name: row.original.name,
                             })}
@@ -772,14 +762,14 @@ function AccountsContent() {
                             }
                           />
                         )}
-                        <div className='min-w-0 text-start'>
+                        <div className='min-w-0 flex-1 text-start'>
                           <AccountIdentity account={row.original} />
                         </div>
                         {row
                           .getVisibleCells()
                           .filter((cell) => cell.column.id === 'actions')
                           .map((cell) => (
-                            <div key={cell.id}>
+                            <div key={cell.id} className='shrink-0'>
                               {flexRender(
                                 cell.column.columnDef.cell,
                                 cell.getContext()
@@ -787,7 +777,7 @@ function AccountsContent() {
                             </div>
                           ))}
                       </div>
-                      <div className='flex flex-wrap items-center gap-2 text-xs'>
+                      <div className='flex flex-wrap items-center gap-1.5 text-xs'>
                         {table.getColumn('status')?.getIsVisible() && (
                           <AccountStatus account={row.original} />
                         )}
@@ -797,49 +787,59 @@ function AccountsContent() {
                         {table.getColumn('planType')?.getIsVisible() && (
                           <AccountPlan account={row.original} />
                         )}
+                        {table.getColumn('groups')?.getIsVisible() && (
+                          <AccountGroups account={row.original} />
+                        )}
                       </div>
-                      {table.getColumn('groups')?.getIsVisible() && (
-                        <AccountGroups account={row.original} />
+                      {table.getColumn('quota')?.getIsVisible() && (
+                        <div className='rounded-md bg-muted/30 px-3 py-2'>
+                          {renderQuota(row.original, 'bottom', true)}
+                        </div>
                       )}
-                      {table.getColumn('capacity')?.getIsVisible() &&
-                        row
-                          .getVisibleCells()
-                          .filter((cell) => cell.column.id === 'capacity')
-                          .map((cell) => (
-                            <div
-                              key={cell.id}
-                              className='flex items-center gap-2 text-sm'
-                            >
-                              <span className='text-muted-foreground'>
-                                {tr('capacity')}
-                              </span>
-                              {flexRender(
-                                cell.column.columnDef.cell,
-                                cell.getContext()
-                              )}
-                            </div>
-                          ))}
-                      {table.getColumn('quota')?.getIsVisible() &&
-                        renderQuota(row.original, 'bottom')}
                       {table.getColumn('usage')?.getIsVisible() && (
-                        <QuotaSummary account={row.original} />
+                        <QuotaSummary account={row.original} horizontal />
                       )}
-                      {table.getColumn('lastUsedAt')?.getIsVisible() && (
-                        <p className='text-xs text-muted-foreground'>
-                          {tr('lastUsed')}:{' '}
-                          {date(row.original.usage.lastUsedAt)}
-                        </p>
-                      )}
+                      <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t pt-2 text-xs text-muted-foreground tabular-nums'>
+                        {table.getColumn('lastUsedAt')?.getIsVisible() && (
+                          <span>
+                            {tr('lastUsed')}:{' '}
+                            {date(row.original.usage.lastUsedAt)}
+                          </span>
+                        )}
+                        {table.getColumn('expiresAt')?.getIsVisible() && (
+                          <span>
+                            {tr('expires')}:{' '}
+                            {date(row.original.accessTokenExpiresAt)}
+                          </span>
+                        )}
+                      </div>
                     </article>
                   ))}
-                  {!directory.data?.items.length && (
-                    <div className='grid min-h-40 place-items-center text-sm text-muted-foreground'>
-                      {tr(directory.isPending ? 'loading' : 'empty')}
-                    </div>
-                  )}
                 </div>
               </>
             </DataTableFrame>
+            {canManage && directory.data && (
+              <DataTableBulkActions table={table} entityName={tr('account')}>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  className='h-8'
+                  onClick={() =>
+                    setBatch({
+                      accounts: table
+                        .getSelectedRowModel()
+                        .rows.map((row) => row.original),
+                      revision: directory.data!.configRevision,
+                    })
+                  }
+                >
+                  <Pencil className='size-3.5' />
+                  {t('upstreamAccounts.batchCount', {
+                    count: table.getSelectedRowModel().rows.length,
+                  })}
+                </Button>
+              </DataTableBulkActions>
+            )}
           </div>
         )}
         {testing && (

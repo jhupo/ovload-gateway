@@ -11,7 +11,7 @@
   "capacity": "并发上限",
   "tokens": "Token 数",
   "lastUsed": "最近使用",
-  "expires": "过期时间（UTC）",
+  "expires": "过期时间",
   "actions": "操作",
   "details": "详情",
   "edit": "编辑账号",
@@ -164,5 +164,12 @@
   "testPrompt": "测试输入",
   "testPromptDefault": "hi",
   "testProgress": "测试进度",
-  "testAccountConnection": "测试账号连接"
+  "testAccountConnection": "测试账号连接",
+  "reasoningEffort": "思考等级",
+  "reasoningDefault": "默认思考",
+  "reasoningNone": "关闭思考",
+  "reasoningLow": "低思考",
+  "reasoningMedium": "中思考",
+  "reasoningHigh": "高思考",
+  "reasoningXhigh": "极高思考"
 }

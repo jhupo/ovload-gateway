@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import {
+  ArrowLeftRight,
   Coins,
   RefreshCw,
   Save,
@@ -29,7 +30,7 @@ import { Main } from '@/components/layout/main'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
-import { CodexSettings } from './codex-settings'
+import { AccountProtectionSettings, CodexSettings } from './codex-settings'
 import {
   fieldTab,
   gatewayDraft,
@@ -42,6 +43,7 @@ import {
   type NumericField,
 } from './draft'
 import { GatewayField } from './fields'
+import { ModelMappingsSettings } from './model-mappings-settings'
 import { NativeProfileSettings } from './native-profile-settings'
 import { PricingSettings } from './pricing-settings'
 import type { ProfileConfiguration, ProfileProvider } from './profile-api'
@@ -399,10 +401,10 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
           label={tr('title')}
           items={[
             { id: 'basic', label: tr('basic'), icon: Settings2 },
-            { id: 'codex', label: tr('codex'), icon: Terminal },
-            { id: 'xai', label: real('xai'), icon: Network },
-            { id: 'gemini', label: 'Gemini', icon: Network },
+            { id: 'models', label: '模型映射', icon: ArrowLeftRight },
+            { id: 'codex', label: 'OpenAI / Codex', icon: Terminal },
             { id: 'claude', label: 'Claude', icon: Terminal },
+            { id: 'xai', label: real('xai'), icon: Network },
             { id: 'modelPricing', label: tr('modelPricing'), icon: Coins },
           ]}
         >
@@ -415,13 +417,15 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
             )}
           >
             <h2 className='shrink-0 text-base font-semibold'>
-              {tab === 'gemini'
-                ? 'Gemini'
-                : tab === 'claude'
-                  ? 'Claude'
-                  : ['xai', 'models'].includes(tab)
-                    ? real(tab)
-                    : tr(tab)}
+              {tab === 'models'
+                ? '模型映射'
+                : tab === 'codex'
+                  ? 'OpenAI / Codex'
+                  : tab === 'claude'
+                    ? 'Claude'
+                    : tab === 'xai'
+                      ? real('xai')
+                      : tr(tab)}
             </h2>
             <Separator />
             {tab === 'modelPricing' ? (
@@ -469,11 +473,18 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                       />
                       <ConfigurationSection title={real('queues')}>
                         {numbers(
+                          'maxConcurrentPerAccount',
                           'maxWaitingPerKey',
                           'maxWaitingPerAccount',
                           'concurrencyWaitTimeoutSeconds'
                         )}
                       </ConfigurationSection>
+                      <AccountProtectionSettings
+                        draft={draft}
+                        errors={errors}
+                        update={update}
+                        disabled={controlsDisabled}
+                      />
                       <ConfigurationSection title={real('refresh')}>
                         {numbers('refreshMarginSeconds', 'refreshConcurrency')}
                       </ConfigurationSection>
@@ -486,8 +497,15 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                       </ConfigurationSection>
                     </>
                   )}
+                  {tab === 'models' && (
+                    <ModelMappingsSettings
+                      value={draft?.modelMappings ?? {}}
+                      disabled={controlsDisabled}
+                      error={errors.modelMappings}
+                      onChange={(next) => update('modelMappings', next)}
+                    />
+                  )}
                   {tab === 'xai' && profile('xai')}
-                  {tab === 'gemini' && profile('gemini')}
                   {tab === 'claude' && profile('claude')}
                   {tab === 'codex' && (
                     <>

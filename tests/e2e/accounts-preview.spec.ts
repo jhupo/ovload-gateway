@@ -179,7 +179,7 @@ for (const mobile of [false, true])
       await shot("authorize-bottom");
       await page.keyboard.press("Escape");
       await expect(authorizeTrigger).toBeFocused();
-      for (const name of ["用量详情", "个人信息", "额度预测", "额度重置"]) {
+      for (const name of ["用量详情", "个人信息", "额度重置"]) {
         const more = page
           .getByRole("button", { name: "更多操作 Alice", exact: true })
           .filter({ visible: true });
@@ -194,12 +194,6 @@ for (const mobile of [false, true])
           await shot("profile-weekly");
           await dialog.getByRole("tab", { name: "累计", exact: true }).click();
           await shot("profile-cumulative");
-        }
-        if (name === "额度预测") {
-          await dialog
-            .getByRole("tab", { name: "月额度", exact: true })
-            .click();
-          await shot("forecast-month");
         }
         if (name === "额度重置")
           await expect(

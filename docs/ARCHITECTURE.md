@@ -37,18 +37,18 @@ directories named `openai` and `xai` do not establish their public API products.
 The standard Responses product is explicitly registered as `openai_api`; see
 [ADR 0027](adr/0027-standard-api-and-chat-conversion.md).
 
-The provider boundary is split at the Rust crate level. `providers/openai` owns
-Codex OAuth, Desktop/CLI identity, WebSocket transport and Codex-specific
-credential services. `providers/xai` owns the Grok OAuth transport. The
-`providers/http` crate owns the shared HTTP upstream runtime (credential
-loading, account scheduling, catalog caching, metering, pricing and stream
-execution) and its explicit adapters for `openai_api`, Claude, Gemini and
-`xai_api`. Native Claude/Gemini translation lives below that runtime and is
-selected through the typed `ProviderAdapter`; it is not registered from the
-OpenAI crate. Composition is performed once in
-`apps/src/bootstrap/startup.rs`. The Core identity module is the only backend
-source for built-in account platforms, provider adapter slugs and their
-account-filter aliases.
+The provider boundary is split into four symmetric first-class crates at the
+Rust workspace level: `providers/openai` owns Codex OAuth, Desktop/CLI
+identity, WebSocket transport, Codex-specific credential services, and the
+standard `openai_api` API-key adapter; `providers/claude` owns Claude Code
+PKCE OAuth and Anthropic API-key channels (with native `/v1/messages` and
+bidirectional Responses translation via `protocol::claude`);
+`providers/gemini` owns native Google Cloud Code Private API (`v1internal`)
+across Antigravity and Gemini CLI channels; `providers/xai` owns Grok Build
+OAuth transport and the standard `xai_api` API-key adapter. Composition is
+performed once in `apps/src/bootstrap/startup.rs`. The Core identity module is
+the only backend source for built-in account platforms, provider adapter
+slugs and their account-filter aliases.
 
 Independent customer tenants/sessions, scoped management grants, verifier-only
 model keys, tenant wallet reads, audited operator credits and immutable retail

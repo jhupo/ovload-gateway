@@ -118,7 +118,7 @@ impl DefaultObservabilityService {
     ) -> Result<DashboardResult, AdminError> {
         let observed_at = Utc::now();
         let query = DashboardQuery::new(range, self.timezone)
-            .map_err(|_| AdminError::internal("时间超出支持范围"))?;
+            .map_err(|_| AdminError::internal("time range is out of supported bounds"))?;
         let today_start = query.yesterday_range.end;
         let (mut observation, settings) = futures::try_join!(
             self.store.dashboard_summary(query, observed_at),
@@ -265,7 +265,7 @@ impl ObservabilityService for DefaultObservabilityService {
 
     async fn usage_record_detail(&self, request_id: &str) -> Result<UsageDetail, AdminError> {
         if request_id.trim().is_empty() {
-            return Err(AdminError::invalid("用量记录 ID 不能为空"));
+            return Err(AdminError::invalid("usage record ID cannot be empty"));
         }
         let mut detail = self
             .store
@@ -879,10 +879,10 @@ pub(super) fn health_timeline_at(
 ) -> Result<HealthTimeline, AdminError> {
     let start = timezone
         .day_start(now)
-        .ok_or_else(|| AdminError::internal("时间超出支持范围"))?;
+        .ok_or_else(|| AdminError::internal("time range is out of supported bounds"))?;
     let end = timezone
         .days_after(now, 1)
-        .ok_or_else(|| AdminError::internal("时间超出支持范围"))?;
+        .ok_or_else(|| AdminError::internal("time range is out of supported bounds"))?;
     let current_slot = start
         + Duration::minutes(
             (now - start)

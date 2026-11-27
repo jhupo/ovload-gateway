@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowRight,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -13,7 +12,6 @@ import { ApiError } from '@/api/errors'
 import {
   upstreamAccounts,
   type AccountPersonalInfo,
-  type AccountQuotaForecast,
   type AccountResetCredit,
   type AccountResetCredits,
   type ConsumeResetCredit,
@@ -37,7 +35,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
@@ -174,12 +171,6 @@ export function AccountDetails({
       (current.capabilities.profile || current.capabilities.subscription),
     retry: false,
   })
-  const forecast = useQuery({
-    queryKey: ['upstream-account-forecast', owner, account.id],
-    queryFn: ({ signal }) => upstreamAccounts.quotaForecast(account.id, signal),
-    enabled: canRead && panel === 'forecast' && current.capabilities.quota,
-    retry: false,
-  })
   const credits = useQuery({
     queryKey: ['upstream-account-reset-credits', owner, account.id],
     queryFn: ({ signal }) => upstreamAccounts.resetCredits(account.id, signal),
@@ -289,22 +280,17 @@ export function AccountDetails({
   const error =
     panel === 'profile'
       ? personal.error
-      : panel === 'forecast'
-        ? forecast.error
-        : panel === 'reset'
-          ? credits.error
-          : null
+      : panel === 'reset'
+        ? credits.error
+        : null
   const isLoading =
     panel === 'profile'
       ? personal.isFetching
-      : panel === 'forecast'
-        ? forecast.isFetching
-        : panel === 'reset'
-          ? credits.isFetching
-          : false
+      : panel === 'reset'
+        ? credits.isFetching
+        : false
   const retry = () => {
     if (panel === 'profile') void personal.refetch()
-    if (panel === 'forecast') void forecast.refetch()
     if (panel === 'reset') void credits.refetch()
   }
   return (
@@ -384,7 +370,6 @@ export function AccountDetails({
                 loading={personal.isFetching && !personal.data}
               />
             )}
-            {panel === 'forecast' && <Forecast data={forecast.data} />}
             {panel === 'reset' && (
               <ResetCredits
                 account={current}
@@ -660,106 +645,6 @@ function Usage({ account }: { account: UpstreamAccount }) {
           )}
         </div>
       </section>
-    </div>
-  )
-}
-
-function Forecast({ data }: { data: AccountQuotaForecast | undefined }) {
-  const { t } = useTranslation()
-  const f = useAccountFormat()
-  const [period, setPeriod] = useState('weekly')
-  const forecast = data?.forecasts.find((value) => value.period === period)
-  const source = forecast?.source
-  return (
-    <div className='space-y-5'>
-      <Tabs value={period} onValueChange={setPeriod}>
-        <TabsList className='w-full'>
-          <TabsTrigger value='weekly'>{t('accounts.weekly')}</TabsTrigger>
-          <TabsTrigger value='monthly'>{t('accounts.monthly')}</TabsTrigger>
-        </TabsList>
-      </Tabs>
-      {/* ai-design-check-ignore-next-line use-shared-looks -- Preserve the existing quota forecast panel layout in this functional change. */}
-      <div className='space-y-5 rounded-xl border bg-muted/20 p-5'>
-        <div className='flex flex-wrap justify-between gap-2 text-sm'>
-          <span className='text-muted-foreground'>
-            {source?.label ?? t('accounts.quota')}
-          </span>
-          <Badge variant='secondary'>{t('accounts.estimate')}</Badge>
-        </div>
-        <div className='text-3xl font-semibold break-words tabular-nums'>
-          {f.percent(source?.usedPercent)}
-        </div>
-        {source?.usedPercent != null ? (
-          <Progress
-            value={Math.max(0, Math.min(100, source.usedPercent))}
-            aria-label={t('accounts.used')}
-          />
-        ) : (
-          <div className='h-2 rounded-full bg-muted' aria-hidden='true' />
-        )}
-        <div className='flex justify-between text-xs text-muted-foreground tabular-nums'>
-          {[0, 25, 50, 75, 100].map((value) => (
-            <span key={value}>{value}%</span>
-          ))}
-        </div>
-        <div className='flex flex-wrap gap-2'>
-          {forecast?.unavailableReason && (
-            <p role='status' className='text-sm text-muted-foreground'>
-              {forecast.unavailableReason}
-            </p>
-          )}
-          {forecast?.lowSample && (
-            <Badge variant='secondary'>{t('accounts.lowSample')}</Badge>
-          )}
-          {!forecast?.unavailableReason &&
-            (forecast?.incompleteCost || forecast?.incompleteTokens) && (
-              <Badge variant='secondary'>
-                {t('accounts.incompleteEvidence')}
-              </Badge>
-            )}
-        </div>
-        <div className='grid grid-cols-[1fr_auto_1fr] items-center gap-2 border-t pt-4 text-xs text-muted-foreground'>
-          <span>{source?.label ?? t('accounts.recorded')}</span>
-          <span />
-          <span className='text-right'>
-            {t(
-              period === 'weekly'
-                ? 'accounts.projectedWeek'
-                : 'accounts.projectedMonth'
-            )}
-          </span>
-        </div>
-        {[
-          [
-            'tokenCapacity',
-            source?.tokensDisplay ?? f.unknown,
-            forecast?.estimatedTokens == null
-              ? f.unknown
-              : forecast.estimatedTokensDisplay,
-          ],
-          [
-            'equivalentCost',
-            source?.usdDisplay ?? f.unknown,
-            forecast?.estimatedUsd == null
-              ? f.unknown
-              : forecast.estimatedUsdDisplay,
-          ],
-        ].map(([label, actual, predicted]) => (
-          <div key={label} className='rounded-lg bg-background p-3'>
-            <div className='mb-2 text-xs text-muted-foreground'>
-              {t(`accounts.${label}`)}
-            </div>
-            <div className='grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-sm font-semibold tabular-nums'>
-              <span className='break-words'>{actual}</span>
-              <ArrowRight
-                className='size-4 text-muted-foreground'
-                aria-hidden='true'
-              />
-              <span className='text-right break-words'>{predicted}</span>
-            </div>
-          </div>
-        ))}
-      </div>
     </div>
   )
 }

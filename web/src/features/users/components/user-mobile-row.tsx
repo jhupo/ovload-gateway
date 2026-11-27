@@ -54,7 +54,7 @@ export function UserMobileRow({ row }: { row: Row<User> }) {
         </div>
         <CollapsibleContent className='ps-12 pt-3'>
           <div className='space-y-2 border-t border-dashed pt-3'>
-            <dl className='grid grid-cols-[5.5rem_1fr] gap-3 text-[11px]'>
+            <dl className='grid grid-cols-[auto_1fr] gap-x-2 gap-y-1.5 text-[11px]'>
               <dt className='text-muted-foreground'>ID</dt>
               <dd className='min-w-0 break-all'>{user.id}</dd>
             </dl>

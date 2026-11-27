@@ -13,7 +13,7 @@ use jsonwebtoken::{
     Algorithm, DecodingKey, Validation, decode, decode_header, get_current_timestamp,
 };
 use reqwest::Client;
-use reqwest::header::{ACCEPT, CONTENT_TYPE};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
 use serde::Deserialize;
 use tokio::sync::Mutex;
 use url::Url;
@@ -22,6 +22,7 @@ use crate::transport::network::{BoundedBody, GrokEndpointPolicy, collect_bounded
 use crate::{
     OFFICIAL_CLIENT_ID, OFFICIAL_ISSUER, TokenCandidate, TokenVerificationContext, TokenVerifier,
     VerificationEvidence, VerificationFailure, VerificationFlow, VerificationFuture,
+    XaiWireProfile, XaiWireProfileState,
 };
 
 const ES256_JWA: &str = "ES256";
@@ -43,6 +44,7 @@ pub struct ReqwestOidcTokenVerifier {
         OidcEgress,
     >,
     endpoint_policy: Arc<dyn GrokEndpointPolicy>,
+    wire_profile: XaiWireProfileState,
     cache_ttl: Duration,
 }
 
@@ -72,8 +74,15 @@ impl ReqwestOidcTokenVerifier {
                 },
             ),
             endpoint_policy,
+            wire_profile: XaiWireProfileState::new(XaiWireProfile::default()),
             cache_ttl,
         })
+    }
+
+    #[must_use]
+    pub fn with_wire_profile(mut self, wire_profile: XaiWireProfileState) -> Self {
+        self.wire_profile = wire_profile;
+        self
     }
 
     async fn verify_inner(
@@ -227,6 +236,7 @@ impl ReqwestOidcTokenVerifier {
             .client
             .get(context.userinfo_endpoint().clone())
             .header(ACCEPT, "application/json")
+            .header(USER_AGENT, self.wire_profile.user_agent())
             .bearer_auth(access_token)
             .send()
             .await
@@ -302,6 +312,7 @@ impl ReqwestOidcTokenVerifier {
         let response = client
             .get(jwks_uri.clone())
             .header(ACCEPT, "application/json")
+            .header(USER_AGENT, self.wire_profile.user_agent())
             .send()
             .await
             .map_err(|_| VerificationFailure::Unavailable)?;

@@ -19,9 +19,9 @@ import {
 import {
   observability,
   observationWindow,
+  type DiagnosticDimension,
   type ObservationRange,
   type UsageRecord,
-  type UsageSummary,
 } from '@/api/observability'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import { calendarDate, calendarDayStart, addCalendarDays } from '@/lib/calendar'
@@ -30,12 +30,10 @@ import {
   accountProviderLabel as providerLabel,
   accountProviders as usageProviders,
 } from '@/lib/upstream-platforms'
-import { formatUsd } from '@/lib/usd'
 import { useErrorToast } from '@/hooks/use-error-toast'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -66,9 +64,18 @@ import { ProfileDropdown } from '@/components/profile-dropdown'
 import { QueryState } from '@/components/query-state'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { OrderDate } from '@/features/orders/shared'
-import { RecordMetric } from './record-metric'
 import { RequestDetail } from './request-detail'
 import { Settlement } from './settlement'
+import {
+  UsageBillingCell,
+  UsageLatencyCell,
+  UsageModelCell,
+  UsageTimeCell,
+  UsageTokenCell,
+  UsageTransportCell,
+} from './usage-cells'
+import { UsageInsightsGrid } from './usage-insights-grid'
+import { UsageSummaryCards } from './usage-summary-cards'
 import { UserRanking, type RankingRow } from './user-ranking'
 
 const providerOptions = usageProviders
@@ -96,13 +103,19 @@ function UsageContent() {
     id: false,
     clientIp: false,
     route: false,
+    group: false,
+    credential: false,
+    settlement: false,
+    provider: false,
+    transport: false,
   })
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
-    pageSize: 50,
+    pageSize: 10,
   })
   const [selected, setSelected] = useState<string | null>(null)
   const [tab, setTab] = useState('requests')
+  const [dimension, setDimension] = useState<DiagnosticDimension>('model')
   const [rankingUser, setRankingUser] = useState<RankingRow | null>(null)
   const returnFocus = useRef<HTMLButtonElement | null>(null)
   const fromMs = calendarDayStart(from, timeZone)
@@ -187,7 +200,6 @@ function UsageContent() {
     queryFn: ({ signal }) => observability.records(params, signal),
     enabled: canRead && !invalid && tab !== 'ranking',
     retry: false,
-    gcTime: 0,
   })
   const summary = useQuery({
     queryKey: [
@@ -199,7 +211,33 @@ function UsageContent() {
     queryFn: ({ signal }) => observability.summary(summaryParams, signal),
     enabled: canRead && !invalid,
     retry: false,
-    gcTime: 0,
+  })
+  const insightsOverview = useQuery({
+    queryKey: [
+      'admin-observability',
+      session?.id,
+      'insights-overview',
+      summaryParams.toString(),
+    ],
+    queryFn: ({ signal }) =>
+      observability.insightsOverview(summaryParams, signal),
+    enabled: canRead && !invalid,
+    retry: false,
+  })
+  const diagParams = new URLSearchParams(time)
+  if (provider) diagParams.set('provider', provider)
+  diagParams.set('dimension', dimension)
+  const insightsDiagnostics = useQuery({
+    queryKey: [
+      'admin-observability',
+      session?.id,
+      'insights-diagnostics',
+      diagParams.toString(),
+    ],
+    queryFn: ({ signal }) =>
+      observability.insightsDiagnostics(diagParams, signal),
+    enabled: canRead && !invalid,
+    retry: false,
   })
   const exportRecords = useMutation({
     mutationFn: async () => {
@@ -345,14 +383,22 @@ function UsageContent() {
       id: 'account',
       accessorKey: 'accountName',
       header: tr('account'),
-      cell: ({ row: { original: r } }) => (
-        <span
-          className='block max-w-44 truncate'
-          title={r.accountName ?? r.accountId ?? undefined}
-        >
-          {r.accountName ?? r.accountId ?? t('adminObservability.unknown')}
-        </span>
-      ),
+      cell: ({ row: { original: r } }) => {
+        const name = r.accountName ?? r.accountId ?? t('adminObservability.unknown')
+        const plat = providerLabel(r.provider, '')
+        return (
+          <div className='max-w-36 space-y-0.5'>
+            <div className='truncate text-xs font-medium' title={name}>
+              {name}
+            </div>
+            {plat && (
+              <div className='truncate text-[11px] text-muted-foreground'>
+                {plat}
+              </div>
+            )}
+          </div>
+        )
+      },
     },
     {
       id: 'provider',
@@ -365,14 +411,7 @@ function UsageContent() {
       id: 'model',
       accessorKey: 'model',
       header: tr('model'),
-      cell: ({ row: { original: r } }) => (
-        <span
-          className='block max-w-44 truncate'
-          title={r.upstreamModel ?? r.model ?? undefined}
-        >
-          {r.upstreamModel ?? r.model ?? t('adminObservability.unknown')}
-        </span>
-      ),
+      cell: ({ row }) => <UsageModelCell record={row.original} />,
     },
     {
       id: 'route',
@@ -383,19 +422,24 @@ function UsageContent() {
       ),
     },
     {
+      id: 'transport',
+      header: tr('transport'),
+      cell: ({ row }) => <UsageTransportCell record={row.original} />,
+    },
+    {
       id: 'tokens',
       header: tr('token'),
-      cell: ({ row }) => <RecordMetric record={row.original} kind='token' />,
+      cell: ({ row }) => <UsageTokenCell record={row.original} />,
     },
     {
       id: 'billing',
       header: tr('billing'),
-      cell: ({ row }) => <RecordMetric record={row.original} kind='billing' />,
+      cell: ({ row }) => <UsageBillingCell record={row.original} />,
     },
     {
       id: 'latency',
       header: tr('latency'),
-      cell: ({ row }) => <RecordMetric record={row.original} kind='latency' />,
+      cell: ({ row }) => <UsageLatencyCell record={row.original} />,
     },
     {
       id: 'settlement',
@@ -406,34 +450,37 @@ function UsageContent() {
       id: 'status',
       accessorKey: 'logicalOutcome',
       header: tr('status'),
-      cell: ({ row }) => (
-        <div className='max-w-56 space-y-1'>
-          <Badge variant='secondary'>
-            {t(`adminObservability.outcomes.${row.original.logicalOutcome}`, {
-              defaultValue: row.original.logicalOutcome,
-            })}
+      cell: ({ row }) => {
+        const r = row.original
+        const isSuccess = r.logicalOutcome === 'succeeded'
+        const code = r.clientStatusCode ?? r.upstreamStatusCode ?? null
+        const detailTitle = [
+          code != null ? `HTTP ${code}` : null,
+          r.errorCode,
+          r.errorMessage,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        return (
+          <Badge
+            variant={isSuccess ? 'success' : 'destructive'}
+            className='h-5 px-2 text-[11px]'
+            title={detailTitle || undefined}
+          >
+            {isSuccess ? tr('success') : t('adminObservability.outcomes.failed')}
           </Badge>
-          {(row.original.errorCode || row.original.errorMessage) && (
-            <p
-              className='line-clamp-2 text-xs text-muted-foreground'
-              title={[row.original.errorCode, row.original.errorMessage]
-                .filter(Boolean)
-                .join(' · ')}
-            >
-              {row.original.errorCode ?? row.original.errorMessage}
-            </p>
-          )}
-        </div>
-      ),
+        )
+      },
     },
     {
       id: 'time',
       accessorKey: 'createdAt',
-      header: t('adminObservability.recordedAt'),
+      header: tr('time'),
       cell: ({ row }) => (
-        <span className='text-xs tabular-nums'>
-          {row.original.createdAtDisplay}
-        </span>
+        <UsageTimeCell
+          value={row.original.createdAtDisplay}
+          datetime={row.original.createdAt}
+        />
       ),
     },
     { id: 'id', accessorKey: 'id', header: tr('requestId') },
@@ -511,7 +558,7 @@ function UsageContent() {
           className='flex flex-wrap items-center justify-between gap-3'
         >
           <h1 className='text-2xl font-semibold'>{tr('title')}</h1>
-          <div className='flex items-center gap-2'>
+          <div className='flex flex-wrap items-center gap-2'>
             <Select
               value={range}
               onValueChange={(value: ObservationRange | 'custom') => {
@@ -520,7 +567,7 @@ function UsageContent() {
                 resetPage()
               }}
             >
-              <SelectTrigger aria-label={tr('time')} className='h-8 w-36'>
+              <SelectTrigger aria-label={tr('time')} className='h-8 w-32 sm:w-36'>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -601,21 +648,28 @@ function UsageContent() {
               </p>
             ) : (
               <>
-                <section
-                  className='space-y-3'
-                  aria-label={t('adminObservability.periodTotals')}
-                >
+                <div className='space-y-4'>
                   {summary.isError ? (
                     <LoadError
                       message={summary.error.message}
                       retry={() => void summary.refetch()}
                     />
-                  ) : summary.data ? (
-                    <UsageTotals data={summary.data} />
                   ) : (
-                    <p role='status'>{t('adminObservability.loading')}</p>
+                    <UsageSummaryCards
+                      data={summary.data}
+                      loading={summary.isPending}
+                    />
                   )}
-                </section>
+                  <UsageInsightsGrid
+                    overview={insightsOverview.data}
+                    overviewLoading={insightsOverview.isPending}
+                    diagnostics={insightsDiagnostics.data}
+                    diagnosticsLoading={insightsDiagnostics.isPending}
+                    dimension={dimension}
+                    onDimensionChange={setDimension}
+                  />
+                </div>
+                <section className='rounded-xl border border-border/70 bg-card p-4 shadow-xs sm:p-5'>
                 <Tabs
                   value={tab}
                   onValueChange={(value) => {
@@ -658,7 +712,7 @@ function UsageContent() {
                     />
                   </TabsContent>
                   <TabsContent value={tab === 'errors' ? 'errors' : 'requests'}>
-                    <div className='relative flex h-[max(500px,calc(100svh-390px))] min-h-0 flex-col gap-4 [&_td]:px-2 [&_td]:py-3 [&_th]:px-2'>
+                    <div className='relative flex min-h-0 flex-col gap-4 [&_td]:px-2.5 [&_td]:py-2.5 [&_th]:px-2.5'>
                       <DataTableToolbarLayout
                         actions={<DataTableViewOptions table={table} />}
                       >
@@ -671,7 +725,7 @@ function UsageContent() {
                             setRankingUser(null)
                             resetPage()
                           }}
-                          className='h-8 w-60'
+                          className='h-8 w-full sm:w-60'
                         />
                         <DataTableSingleFilter
                           title={tr('group')}
@@ -715,9 +769,9 @@ function UsageContent() {
                                   ? 'errorDetails'
                                   : 'requestDetails'
                               )}
-                              className='min-w-[1100px]'
+                              className='w-full'
                             >
-                              <TableHeader className='sticky top-0 z-10 bg-card'>
+                              <TableHeader className='sticky top-0 z-10 bg-muted/40'>
                                 {table.getHeaderGroups().map((group) => (
                                   <TableRow key={group.id}>
                                     {group.headers.map((header) => (
@@ -768,87 +822,82 @@ function UsageContent() {
                             className='md:hidden'
                             aria-busy={records.isFetching}
                           >
-                            {records.data?.items.map((record) => (
-                              <article
-                                key={record.id}
-                                className='space-y-3 border-b p-4 text-xs last:border-b-0'
-                              >
-                                <div className='flex items-start justify-between gap-2'>
-                                  <div className='min-w-0'>
-                                    <p className='truncate font-medium'>
-                                      {record.clientApiKeyName ??
-                                        t('adminObservability.unknown')}
-                                    </p>
-                                    <p className='mt-1 truncate text-muted-foreground'>
-                                      {record.accountName ??
-                                        record.accountId ??
-                                        t('adminObservability.unknown')}
-                                    </p>
-                                  </div>
-                                  <Badge variant='secondary'>
-                                    {t(
-                                      `adminObservability.outcomes.${record.logicalOutcome}`,
-                                      { defaultValue: record.logicalOutcome }
-                                    )}
-                                  </Badge>
-                                </div>
-                                <div className='space-y-1 break-words'>
-                                  <p>
-                                    {tr('user')}:{' '}
-                                    {record.userName ?? record.userEmail ?? '—'}
-                                  </p>
-                                  <p>
-                                    {tr('group')}:{' '}
-                                    {record.routingGroupNamesSnapshot.join(
-                                      ', '
-                                    ) || '—'}
-                                  </p>
-                                  <Settlement record={record} />
-                                </div>
-                                <div className='space-y-1.5'>
-                                  <p className='font-medium'>
-                                    {record.upstreamModel ??
-                                      record.model ??
-                                      t('adminObservability.unknown')}
-                                  </p>
-                                  <p className='truncate font-mono text-muted-foreground'>
-                                    {record.route}
-                                  </p>
-                                </div>
-                                <div className='grid grid-cols-3 gap-3 border-y py-3'>
-                                  {(
-                                    ['token', 'billing', 'latency'] as const
-                                  ).map((kind) => (
-                                    <div key={kind} className='min-w-0'>
-                                      <p className='mb-1 text-muted-foreground'>
-                                        {tr(kind)}
+                            {records.data?.items.map((record) => {
+                              const isSuccess =
+                                record.logicalOutcome === 'succeeded'
+                              return (
+                                <article
+                                  key={record.id}
+                                  className='space-y-2.5 border-b p-3.5 text-xs last:border-b-0'
+                                >
+                                  <div className='flex items-start justify-between gap-2'>
+                                    <div className='min-w-0 flex-1'>
+                                      <UsageModelCell record={record} />
+                                      <p className='mt-1 truncate text-[11px] text-muted-foreground'>
+                                        {[
+                                          record.accountName ??
+                                            record.accountId ??
+                                            t('adminObservability.unknown'),
+                                          providerLabel(record.provider, ''),
+                                          record.userName ?? record.userEmail,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ')}
                                       </p>
-                                      <RecordMetric
-                                        record={record}
-                                        kind={kind}
-                                        mobile
-                                      />
                                     </div>
-                                  ))}
-                                </div>
-                                <div className='flex items-center justify-between text-muted-foreground tabular-nums'>
-                                  <span>{record.createdAtDisplay}</span>
-                                  <Button
-                                    variant='link'
-                                    size='icon'
-                                    className='size-8'
-                                    aria-label={`${tr('viewRecord')} ${record.id}`}
-                                    data-request-id={record.id}
-                                    onClick={(event) => {
-                                      returnFocus.current = event.currentTarget
-                                      setSelected(record.id)
-                                    }}
-                                  >
-                                    <Eye className='size-4' />
-                                  </Button>
-                                </div>
-                              </article>
-                            ))}
+                                    <Badge
+                                      variant={
+                                        isSuccess ? 'success' : 'destructive'
+                                      }
+                                      className='h-5 shrink-0 px-2 text-[11px]'
+                                    >
+                                      {isSuccess
+                                        ? tr('success')
+                                        : t('adminObservability.outcomes.failed')}
+                                    </Badge>
+                                  </div>
+                                  <div className='flex flex-wrap items-start justify-between gap-3 rounded-lg bg-muted/30 px-3 py-2.5'>
+                                    <div className='min-w-0 space-y-1'>
+                                      <p className='text-[10px] font-medium text-muted-foreground'>
+                                        {tr('token')}
+                                      </p>
+                                      <UsageTokenCell record={record} />
+                                    </div>
+                                    <div className='min-w-0 space-y-1'>
+                                      <p className='text-[10px] font-medium text-muted-foreground'>
+                                        {tr('billing')}
+                                      </p>
+                                      <UsageBillingCell record={record} />
+                                    </div>
+                                    <div className='min-w-0 space-y-1'>
+                                      <p className='text-[10px] font-medium text-muted-foreground'>
+                                        {tr('latency')}
+                                      </p>
+                                      <UsageLatencyCell record={record} />
+                                    </div>
+                                  </div>
+                                  <div className='flex items-center justify-between text-muted-foreground tabular-nums'>
+                                    <span className='font-mono text-[11px]'>
+                                      {record.createdAtDisplay}
+                                    </span>
+                                    <Button
+                                      variant='ghost'
+                                      size='icon'
+                                      className='size-7'
+                                      aria-label={`${tr('viewRecord')} ${record.id}`}
+                                      data-request-id={record.id}
+                                      onClick={(event) => {
+                                        returnFocus.current =
+                                          event.currentTarget
+                                        setSelected(record.id)
+                                      }}
+                                    >
+                                      <Eye className='size-4' />
+                                    </Button>
+                                  </div>
+                                </article>
+                              )
+                            })}
                             {!records.data?.items.length && (
                               <div className='flex h-32 items-center justify-center text-muted-foreground'>
                                 {records.isPending
@@ -865,6 +914,7 @@ function UsageContent() {
                     </div>
                   </TabsContent>
                 </Tabs>
+                </section>
               </>
             )}
           </>
@@ -878,67 +928,6 @@ function UsageContent() {
         />
       </Main>
     </>
-  )
-}
-
-function UsageTotals({ data }: { data: UsageSummary }) {
-  const { t, i18n } = useTranslation()
-  const costs = data.attempts.costs.map((cost) =>
-    cost.currency === 'USD'
-      ? formatUsd(cost.estimatedAmount, i18n.language)
-      : `${cost.currency} ${cost.estimatedAmount}`
-  )
-  const cards = [
-    {
-      title: 'billing',
-      items: [
-        {
-          key: 'charge',
-          value: formatUsd(data.retailChargeUsd, i18n.language),
-        },
-        {
-          key: 'cost',
-          value: costs.length
-            ? costs.join(' / ')
-            : t('adminObservability.unknown'),
-        },
-      ],
-    },
-    {
-      title: 'latency',
-      items: [
-        { key: 'averageDuration', value: data.averageLatencyMs },
-        { key: 'averageFirstToken', value: data.averageFirstTokenMs },
-      ],
-    },
-  ]
-  return (
-    <div className='space-y-3'>
-      <div className='grid grid-cols-2 gap-3'>
-        {cards.map((card) => (
-          <Card
-            key={card.title}
-            className='gap-3 px-4 py-4 shadow-sm transition-shadow hover:shadow-md'
-          >
-            <h2 className='text-sm font-semibold'>
-              {t(`usage.${card.title}`)}
-            </h2>
-            <div className='grid gap-3 sm:grid-cols-2 sm:divide-x'>
-              {card.items.map((item) => (
-                <div key={item.key} className='min-w-0 sm:px-4 sm:first:pl-0'>
-                  <p className='text-xs text-muted-foreground'>
-                    {t(`usage.${item.key}`)}
-                  </p>
-                  <p className='mt-1 text-lg font-semibold break-all tabular-nums sm:text-xl'>
-                    {item.value}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </Card>
-        ))}
-      </div>
-    </div>
   )
 }
 

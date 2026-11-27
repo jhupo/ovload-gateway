@@ -1,4 +1,5 @@
 import { CircleAlert, CloudAlert, Gauge, ShieldCheck } from 'lucide-react'
+import { motion } from 'motion/react'
 import { useTranslation } from 'react-i18next'
 import type { MonitoringSnapshot } from '@/api/monitoring'
 import type { UsageSummary } from '@/api/observability'
@@ -11,7 +12,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import { Progress } from '@/components/ui/progress'
 
 export function RequestOverview({
   data,
@@ -21,7 +21,6 @@ export function RequestOverview({
   snapshot?: MonitoringSnapshot
 }) {
   const { t, i18n } = useTranslation()
-  const unknown = t('adminObservability.unknown')
   const points = snapshot?.points ?? []
   const firstMeasured = points.filter((point) => point.firstTokenMs !== null)
   const firstRequests = firstMeasured.reduce(
@@ -29,11 +28,11 @@ export function RequestOverview({
     0
   )
   const firstToken = firstRequests
-    ? `${new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 2 }).format(firstMeasured.reduce((sum, point) => sum + point.firstTokenMs! * point.firstTokenSamples, 0) / firstRequests)} ms`
-    : unknown
+    ? `${new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 0 }).format(firstMeasured.reduce((sum, point) => sum + point.firstTokenMs! * point.firstTokenSamples, 0) / firstRequests)} ms`
+    : null
   const number = (value: number | undefined) =>
     value === undefined
-      ? unknown
+      ? '—'
       : new Intl.NumberFormat(i18n.language, {
           maximumFractionDigits: 2,
         }).format(value)
@@ -44,13 +43,14 @@ export function RequestOverview({
   const failureRate = total
     ? (data!.logicalRequests.failureCount / total) * 100
     : null
+
   const cards = [
     {
       key: 'success',
       icon: ShieldCheck,
+      tone: 'bg-emerald-500/10 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400',
       label: t('dashboard.success'),
-      value: successRate === null ? unknown : `${number(successRate)}%`,
-      progress: successRate,
+      value: successRate === null ? null : `${number(successRate)}%`,
       rows: [
         [
           t('adminObservability.successfulRequests'),
@@ -62,8 +62,9 @@ export function RequestOverview({
     {
       key: 'request-errors',
       icon: CircleAlert,
+      tone: 'bg-rose-500/10 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400',
       label: t('monitoring.requests.requestErrorsShort'),
-      value: failureRate === null ? unknown : `${number(failureRate)}%`,
+      value: failureRate === null ? null : `${number(failureRate)}%`,
       progress: null,
       rows: [
         [
@@ -79,17 +80,19 @@ export function RequestOverview({
     {
       key: 'firstByte',
       icon: Gauge,
+      tone: 'bg-cyan-500/10 text-cyan-600 dark:bg-cyan-500/15 dark:text-cyan-400',
       label: t('monitoring.requests.firstByte'),
       value: firstToken,
       progress: null,
       rows: [
-        [t('usage.averageDuration'), data?.averageLatencyMs ?? unknown],
+        [t('usage.averageDuration'), data?.averageLatencyMs ?? '—'],
         [t('usage.cancelled'), number(data?.logicalRequests.cancelledCount)],
       ],
     },
     {
       key: 'upstream-errors',
       icon: CloudAlert,
+      tone: 'bg-amber-500/10 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400',
       label: t('monitoring.requests.upstreamErrorsShort'),
       value: number(data?.attempts.failureCount),
       progress: null,
@@ -102,6 +105,7 @@ export function RequestOverview({
       ],
     },
   ]
+
   return (
     <section
       data-testid='request-overview'
@@ -111,26 +115,42 @@ export function RequestOverview({
       <h2 id='request-overview-title' className='sr-only'>
         {t('monitoring.requests.title')}
       </h2>
-      <div className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
-        {cards.map(({ key, icon: Icon, label, value, progress, rows }) => (
-          // ai-design-check-ignore-next-line use-shared-looks -- Reuse the existing compact monitoring metric-card layout.
-          <article
+      <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4'>
+        {cards.map(({ key, icon: Icon, tone, label, value, rows }, idx) => (
+          <motion.article
             key={key}
             data-testid='request-metric'
             data-kind={key}
-            className='flex min-h-36 min-w-0 flex-col rounded-xl border border-border/70 bg-card p-3 shadow-sm hover:border-border hover:bg-muted/20 sm:min-h-40 sm:p-4'
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.24, delay: idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
+            className='group flex min-w-0 flex-col rounded-xl border border-border/70 bg-card p-4 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-border hover:shadow-md'
           >
-            <div className='-my-1 flex min-w-0 items-center justify-between gap-1'>
-              <div className='flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground'>
-                <Icon aria-hidden className='size-3.5 shrink-0' />
-                <h3>{label}</h3>
+            <div className='flex items-start justify-between gap-2'>
+              <div className='flex min-w-0 items-center gap-2.5'>
+                <span
+                  className={`flex size-8 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105 ${tone}`}
+                >
+                  <Icon aria-hidden className='size-4' />
+                </span>
+                <div className='min-w-0'>
+                  <h3 className='truncate text-xs font-medium text-muted-foreground'>
+                    {label}
+                  </h3>
+                  <strong
+                    className={`mt-0.5 block font-mono text-2xl leading-tight font-bold tabular-nums ${value === null ? 'text-muted-foreground/60' : 'text-foreground'}`}
+                  >
+                    {value ?? '—'}
+                  </strong>
+                </div>
               </div>
               <Dialog>
                 <DialogTrigger asChild>
                   <Button
                     type='button'
-                    variant='link'
+                    variant='ghost'
                     size='xs'
+                    className='h-6 px-2 text-xs text-muted-foreground'
                     aria-label={`${t('monitoring.requests.details')}: ${label}`}
                   >
                     {t('monitoring.requests.details')}
@@ -149,7 +169,7 @@ export function RequestOverview({
                         <dt className='text-xs text-muted-foreground'>
                           {title}
                         </dt>
-                        <dd className='mt-1 font-medium tabular-nums'>
+                        <dd className='mt-1 font-mono font-semibold tabular-nums'>
                           {detail}
                         </dd>
                       </div>
@@ -158,25 +178,20 @@ export function RequestOverview({
                 </DialogContent>
               </Dialog>
             </div>
-            <strong className='mt-2 text-2xl leading-none font-semibold break-all tabular-nums'>
-              {value}
-            </strong>
-            {progress !== null && (
-              <Progress
-                value={progress}
-                aria-label={label}
-                className='mt-3 h-1.5 bg-muted [&_[data-slot=progress-indicator]]:bg-[var(--telemetry-2)]'
-              />
-            )}
-            <dl className='mt-auto space-y-1.5 pt-3 text-xs'>
+            <dl className='mt-3 flex items-center justify-between gap-2 border-t pt-2.5 text-xs'>
               {rows.map(([title, detail]) => (
-                <div key={title} className='flex justify-between gap-3'>
-                  <dt className='text-muted-foreground'>{title}</dt>
-                  <dd className='font-medium tabular-nums'>{detail}</dd>
+                <div
+                  key={title}
+                  className='flex min-w-0 items-baseline gap-1.5 whitespace-nowrap'
+                >
+                  <dt className='truncate text-muted-foreground'>{title}</dt>
+                  <dd className='font-mono font-semibold text-foreground tabular-nums'>
+                    {detail}
+                  </dd>
                 </div>
               ))}
             </dl>
-          </article>
+          </motion.article>
         ))}
       </div>
     </section>
