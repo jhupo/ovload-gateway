@@ -119,15 +119,11 @@ export function SignUpForm() {
           message={policy.error.message}
           retry={() => void policy.refetch()}
         />
-      ) : policy.isPending ? (
-        <div role='status'>{t('identity.loading')}</div>
-      ) : (
-        !policy.data.registration_enabled && (
-          <div role='status' className='text-sm text-muted-foreground'>
-            {t('identity.registrationDisabled')}
-          </div>
-        )
-      )}
+      ) : policy.data && !policy.data.registration_enabled ? (
+        <div role='status' className='text-sm text-muted-foreground'>
+          {t('identity.registrationDisabled')}
+        </div>
+      ) : null}
       <FloatingLabelField
         label={t('identity.displayName')}
         icon={UserRound}

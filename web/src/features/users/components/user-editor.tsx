@@ -16,13 +16,6 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -349,19 +342,6 @@ function UserEditorForm({
                     disabled={disabled}
                     {...aria('email')}
                   />
-                </div>
-                <div className='space-y-2 sm:col-span-2'>
-                  <Label htmlFor={`role-${fieldId}`}>{t('users.role')}</Label>
-                  <Select value='user' disabled>
-                    <SelectTrigger id={`role-${fieldId}`} className='w-full'>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value='user'>
-                        {t('users.roles.user')}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
                 </div>
                 <Separator className='sm:col-span-2' />
                 <div className='grid grid-cols-2 gap-4 sm:col-span-2'>

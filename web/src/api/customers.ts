@@ -44,6 +44,18 @@ export type CustomerFields = {
   requests_per_minute: number
   notes: string
 }
+export type CustomerInviteInput = {
+  email: string
+  display_name?: string
+  role?: 'user'
+  notes: string
+}
+export type CustomerInviteResult = {
+  user: CustomerIdentity
+  temporary_password: string
+  email_sent: boolean
+  sign_in_path: string
+}
 export const customersApi = {
   list: (input: CustomerDirectoryQuery, signal?: AbortSignal) => {
     const query = new URLSearchParams({
@@ -71,6 +83,11 @@ export const customersApi = {
     }
   ) =>
     apiRequest<CustomerIdentity>('management', '/users', {
+      method: 'POST',
+      body,
+    }),
+  invite: (body: CustomerInviteInput) =>
+    apiRequest<CustomerInviteResult>('management', '/users/invite', {
       method: 'POST',
       body,
     }),

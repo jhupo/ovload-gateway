@@ -185,13 +185,11 @@ export function useGroupsColumns(
     },
     {
       id: 'actions',
-      header: () => (
-        <span className='block pr-2 text-end'>{t('groups.actions')}</span>
-      ),
+      header: () => <span className='sr-only'>{t('groups.actions')}</span>,
       cell: ({ row }) => <GroupActions group={row.original} {...actions} />,
       enableHiding: false,
       enableSorting: false,
-      meta: { label: t('groups.actions'), className: 'w-36 min-w-36' },
+      meta: { label: t('groups.actions'), className: 'w-12 min-w-12' },
     },
   ]
 }

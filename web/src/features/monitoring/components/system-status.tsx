@@ -36,8 +36,10 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 
 export function SystemStatus({
   capacity,
+  refetchInterval = 5000,
 }: {
   capacity: DashboardSummary['capacityInfo'] | undefined
+  refetchInterval?: number | false
 }) {
   const { t, i18n } = useTranslation()
   const format = useRecordFormat()
@@ -47,49 +49,89 @@ export function SystemStatus({
   const resources = useQuery({
     queryKey: ['monitoring-resources', owner],
     queryFn: ({ signal }) => monitoringApi.resources(signal),
-    refetchInterval: 15000,
+    refetchInterval,
+    refetchIntervalInBackground: false,
     retry: false,
   })
   const data = resources.data
   const memory = data?.process.memory
-  const memoryPercent =
-    memory?.total && memory.used != null
-      ? (memory.used / memory.total) * 100
+  const pct = (used: number | null | undefined, total: number | null | undefined) =>
+    used != null && total != null && total > 0
+      ? Math.min(100, Math.max(0, (used / total) * 100))
       : null
+  const cpuPercent = data?.process.cpuPercent ?? null
+  const memoryPercent = pct(memory?.used, memory?.total)
+  const dbPercent = pct(data?.database.size, data?.database.max)
+  const redisPercent = pct(data?.redis.connected, data?.redis.max)
+  const concurrencyPercent = pct(capacity?.usedSlots, capacity?.totalSlots)
+  const jobsPercent = pct(data?.process.jobs.running, data?.process.jobs.total)
   const tr = (key: string) => t(`monitoring.systemLogs.${key}`)
-  const n = (value: number | null | undefined) =>
+  const n = (value: number | null | undefined, digits = 1) =>
     value == null
       ? unknown
       : new Intl.NumberFormat(i18n.language, {
-          maximumFractionDigits: 1,
+          maximumFractionDigits: digits,
         }).format(value)
+  const formatPct = (value: number | null) =>
+    value == null ? unknown : `${n(value, 1)}%`
+  const load = data?.process.loadAvg
+  const cores = data?.process.cpuCores
+  const dbActive =
+    data != null ? Math.max(0, data.database.size - data.database.idle) : null
   const values: Record<string, string> = {
-    cpu:
-      data?.process.cpuPercent == null
-        ? unknown
-        : `${n(data.process.cpuPercent)}%`,
-    memory: memoryPercent == null ? unknown : `${n(memoryPercent)}%`,
-    database: `${n(data?.database.size)} / ${n(data?.database.max)}`,
-    redis: `${n(data?.redis.connected)} / ${n(data?.redis.max)}`,
-    concurrency: n(capacity?.usedSlots),
-    jobs: n(data?.process.jobs.total),
+    cpu: formatPct(cpuPercent),
+    memory: formatPct(memoryPercent),
+    database:
+      dbPercent != null
+        ? formatPct(dbPercent)
+        : `${n(data?.database.size, 0)} / ${n(data?.database.max, 0)}`,
+    redis:
+      redisPercent != null
+        ? formatPct(redisPercent)
+        : `${n(data?.redis.connected, 0)} / ${n(data?.redis.max, 0)}`,
+    concurrency:
+      concurrencyPercent != null
+        ? formatPct(concurrencyPercent)
+        : n(capacity?.usedSlots, 0),
+    jobs:
+      jobsPercent != null
+        ? formatPct(jobsPercent)
+        : n(data?.process.jobs.total, 0),
   }
-  const details: Record<string, string[]> = {
-    cpu: [`${t('monitoring.system.cpu')}`],
+  const progressValues: Record<string, number | null> = {
+    cpu: cpuPercent,
+    memory: memoryPercent,
+    database: dbPercent,
+    redis: redisPercent,
+    concurrency: concurrencyPercent,
+    jobs: jobsPercent,
+  }
+  const details: Record<string, [string, string]> = {
+    cpu: [
+      load
+        ? `负载 ${n(load[0], 2)} · ${n(load[1], 2)}`
+        : `使用率 ${formatPct(cpuPercent)}`,
+      cores != null ? `${n(cores, 0)} 核` : '100%',
+    ],
     memory: [
-      `${n(memory?.used == null ? null : memory.used / 1073741824)} / ${n(memory?.total == null ? null : memory.total / 1073741824)} GiB`,
+      `已用 ${n(memory?.used == null ? null : memory.used / 1073741824, 1)} GiB`,
+      `总计 ${n(memory?.total == null ? null : memory.total / 1073741824, 1)} GiB`,
     ],
     database: [
-      `${tr('dbActive')} ${n(data ? data.database.size - data.database.idle : null)}`,
-      `${tr('dbIdle')} ${n(data?.database.idle)}`,
+      `${tr('dbActive')} ${n(dbActive, 0)} · 连接 ${n(data?.database.size, 0)}`,
+      `最大 ${n(data?.database.max, 0)}`,
     ],
-    redis: [`${tr('redisBlocked')} ${n(data?.redis.blocked)}`],
+    redis: [
+      `连接 ${n(data?.redis.connected, 0)} · ${tr('redisBlocked')} ${n(data?.redis.blocked, 0)}`,
+      `最大 ${n(data?.redis.max, 0)}`,
+    ],
     concurrency: [
-      `${t('adminObservability.slotsAvailable')} ${n(capacity?.availableSlots)} / ${n(capacity?.totalSlots)}`,
+      `当前 ${n(capacity?.usedSlots, 0)}`,
+      `最大 ${n(capacity?.totalSlots, 0)}`,
     ],
     jobs: [
-      `${tr('jobsRunning')} ${n(data?.process.jobs.running)}`,
-      `${tr('jobsFailed')} ${n(data?.process.jobs.failed)}`,
+      `${tr('jobsRunning')} ${n(data?.process.jobs.running, 0)} · ${tr('jobsFailed')} ${n(data?.process.jobs.failed, 0)}`,
+      `总计 ${n(data?.process.jobs.total, 0)}`,
     ],
   }
   const cards = [
@@ -165,22 +207,14 @@ export function SystemStatus({
             <div className='mt-2.5 font-mono text-xl leading-none font-bold tracking-tight tabular-nums'>
               {values[key]}
             </div>
-            {(key === 'cpu' || key === 'memory') && (
-              <Progress
-                value={
-                  (key === 'cpu' ? data?.process.cpuPercent : memoryPercent) ??
-                  null
-                }
-                aria-label={t(`monitoring.system.${key}`)}
-                className='mt-2.5 h-1.5 bg-muted'
-              />
-            )}
-            <div className='mt-auto flex items-center justify-between gap-2 border-t pt-2 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums'>
-              {details[key].map((line) => (
-                <span key={line} className='truncate'>
-                  {line}
-                </span>
-              ))}
+            <Progress
+              value={progressValues[key]}
+              aria-label={t(`monitoring.system.${key}`)}
+              className='mt-2.5 h-1.5 bg-muted'
+            />
+            <div className='mt-auto flex items-center justify-between gap-2 pt-2.5 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums'>
+              <span className='truncate'>{details[key][0]}</span>
+              <span className='shrink-0'>{details[key][1]}</span>
             </div>
           </motion.article>
         ))}

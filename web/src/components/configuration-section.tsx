@@ -23,7 +23,10 @@ export function ConfigurationSection({
   return (
     <Card
       id={id}
-      className={cn('min-w-0 gap-0 py-0 shadow-sm', className)}
+      className={cn(
+        'min-w-0 gap-0 py-0 shadow-sm transition-[border-color,box-shadow] duration-200 hover:border-foreground/15 hover:shadow-md',
+        className
+      )}
       aria-labelledby={heading}
     >
       <CardHeader className='flex shrink-0 flex-row flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5 [.border-b]:pb-3'>

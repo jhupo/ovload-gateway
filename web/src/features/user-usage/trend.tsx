@@ -114,6 +114,38 @@ export function UsageTrend({
             option={option}
             className='h-48'
           />
+          <table className='sr-only'>
+            <caption>
+              {t('liveUsage.trend')} (UTC) · {t(`liveUsage.${metric}`)}
+            </caption>
+            <thead>
+              <tr>
+                <th scope='col'>UTC</th>
+                {names.map((name) => (
+                  <th key={name} scope='col'>
+                    {name}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {buckets.map((bucket, rowIndex) => (
+                <tr key={bucket.timestamp}>
+                  <th scope='row'>{date.format(bucket.timestamp)}</th>
+                  {values.map((series, seriesIndex) => {
+                    const cellValue = series[rowIndex]
+                    return (
+                      <td key={`${bucket.timestamp}-${seriesIndex}`}>
+                        {cellValue === null || cellValue === undefined
+                          ? '-'
+                          : formatter.format(cellValue)}
+                      </td>
+                    )
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </TabsContent>
       </Tabs>
     </section>

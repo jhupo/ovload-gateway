@@ -104,10 +104,38 @@ export function KeyEditor({
       draft.group
     )
   }
+  function validationMessage(field: string | null): string | null {
+    switch (field) {
+      case 'name':
+        return t('liveKeys.validationName', {
+          defaultValue: '名称必填，不超过 160 字节且不能包含控制字符',
+        })
+      case 'group':
+        return t('liveKeys.validationGroup', {
+          defaultValue: '请选择有效分组',
+        })
+      case 'concurrency':
+        return t('liveKeys.validationConcurrency', {
+          defaultValue: '并发上限需为 1–10,000 的整数',
+        })
+      case 'rpm':
+        return t('liveKeys.validationRpm', {
+          defaultValue: '每分钟请求数需为 1–1,000,000 的整数',
+        })
+      case 'expires':
+        return t('liveKeys.validationExpires', {
+          defaultValue: '到期时间必须晚于当前时间',
+        })
+      default:
+        return null
+    }
+  }
+  const fieldError = validationMessage(invalid)
   return (
     <>
       <Dialog open onOpenChange={(open) => !open && close()}>
         <DialogContent
+          className='max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain'
           onInteractOutside={(event) => {
             if (dirty || pending) event.preventDefault()
           }}
@@ -135,21 +163,42 @@ export function KeyEditor({
               <Input
                 id='live-key-name'
                 value={draft.name}
-                aria-invalid={invalid === 'name'}
-                onChange={(event) => change('name', event.target.value)}
+                aria-invalid={invalid === 'name' || undefined}
+                aria-describedby={
+                  invalid === 'name' ? 'live-key-name-error' : undefined
+                }
+                onChange={(event) => {
+                  change('name', event.target.value)
+                  if (invalid === 'name') setInvalid(null)
+                }}
               />
+              {invalid === 'name' && fieldError && (
+                <p
+                  id='live-key-name-error'
+                  role='alert'
+                  className='text-xs text-destructive'
+                >
+                  {fieldError}
+                </p>
+              )}
             </div>
             {!record && (
               <div className='grid gap-2'>
                 <Label htmlFor='live-key-group'>{tr('group')}</Label>
                 <Select
                   value={draft.group}
-                  onValueChange={(value) => change('group', value)}
+                  onValueChange={(value) => {
+                    change('group', value)
+                    if (invalid === 'group') setInvalid(null)
+                  }}
                 >
                   <SelectTrigger
                     id='live-key-group'
                     className='w-full'
-                    aria-invalid={invalid === 'group'}
+                    aria-invalid={invalid === 'group' || undefined}
+                    aria-describedby={
+                      invalid === 'group' ? 'live-key-group-error' : undefined
+                    }
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -161,6 +210,15 @@ export function KeyEditor({
                     ))}
                   </SelectContent>
                 </Select>
+                {invalid === 'group' && fieldError && (
+                  <p
+                    id='live-key-group-error'
+                    role='alert'
+                    className='text-xs text-destructive'
+                  >
+                    {fieldError}
+                  </p>
+                )}
               </div>
             )}
             <div className='grid grid-cols-2 gap-4'>
@@ -174,9 +232,24 @@ export function KeyEditor({
                     max={field === 'rpm' ? 1000000 : 10000}
                     step='1'
                     value={draft[field]}
-                    aria-invalid={invalid === field}
-                    onChange={(event) => change(field, event.target.value)}
+                    aria-invalid={invalid === field || undefined}
+                    aria-describedby={
+                      invalid === field ? `live-key-${field}-error` : undefined
+                    }
+                    onChange={(event) => {
+                      change(field, event.target.value)
+                      if (invalid === field) setInvalid(null)
+                    }}
                   />
+                  {invalid === field && fieldError && (
+                    <p
+                      id={`live-key-${field}-error`}
+                      role='alert'
+                      className='text-xs text-destructive'
+                    >
+                      {fieldError}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>
@@ -186,15 +259,25 @@ export function KeyEditor({
                 id='live-key-expires'
                 type='datetime-local'
                 value={draft.expires}
-                aria-invalid={invalid === 'expires'}
-                onChange={(event) => change('expires', event.target.value)}
+                aria-invalid={invalid === 'expires' || undefined}
+                aria-describedby={
+                  invalid === 'expires' ? 'live-key-expires-error' : undefined
+                }
+                onChange={(event) => {
+                  change('expires', event.target.value)
+                  if (invalid === 'expires') setInvalid(null)
+                }}
               />
+              {invalid === 'expires' && fieldError && (
+                <p
+                  id='live-key-expires-error'
+                  role='alert'
+                  className='text-xs text-destructive'
+                >
+                  {fieldError}
+                </p>
+              )}
             </div>
-            {invalid && (
-              <span className='sr-only' role='alert'>
-                {tr('invalid')}
-              </span>
-            )}
           </form>
           <DialogFooter>
             <Button variant='outline' disabled={pending} onClick={close}>

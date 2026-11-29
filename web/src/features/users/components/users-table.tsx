@@ -24,9 +24,13 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { DataTablePagination, DataTableToolbar } from '@/components/data-table'
+import {
+  STICKY_ACTION_CELL_CLASS,
+  STICKY_ACTION_HEAD_CLASS,
+} from '@/components/data-table/frame'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { useUsersActions } from '../context'
-import { type User, roleValues, statusValues } from '../data/schema'
+import { type User, statusValues } from '../data/schema'
 import { UserMobileRow } from './user-mobile-row'
 import { useUsersColumns } from './users-columns'
 
@@ -80,14 +84,11 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
       ...(typeof search.query === 'string' && search.query
         ? [{ id: 'username', value: search.query }]
         : []),
-      ...(Array.isArray(search.role) && search.role.length
-        ? [{ id: 'role', value: search.role }]
-        : []),
       ...(Array.isArray(search.status) && search.status.length
         ? [{ id: 'status', value: search.status }]
         : []),
     ],
-    [search.query, search.role, search.status]
+    [search.query, search.status]
   )
   const onColumnFiltersChange: OnChangeFn<ColumnFiltersState> = (updater) => {
     const next =
@@ -98,7 +99,6 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
         page: undefined,
         query:
           next.find((filter) => filter.id === 'username')?.value || undefined,
-        role: next.find((filter) => filter.id === 'role')?.value,
         status: next.find((filter) => filter.id === 'status')?.value,
       }),
     })
@@ -108,9 +108,6 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
     page: pagination.pageIndex + 1,
     page_size: pagination.pageSize,
     query: typeof search.query === 'string' ? search.query : undefined,
-    role: Array.isArray(search.role)
-      ? (search.role as CustomerDirectoryQuery['role'])
-      : undefined,
     status: Array.isArray(search.status)
       ? (search.status as CustomerDirectoryQuery['status'])
       : undefined,
@@ -214,14 +211,6 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
               label: t(`users.statuses.${value}`),
             })),
           },
-          {
-            columnId: 'role',
-            title: t('users.role'),
-            options: roleValues.map((value) => ({
-              value,
-              label: t(`users.roles.${value}`),
-            })),
-          },
         ]}
       />
       <div
@@ -248,7 +237,7 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
           </div>
         ) : (
           <Table aria-label={t('users.title')}>
-            <TableHeader className='sticky top-0 z-10 bg-background'>
+            <TableHeader className='sticky top-0 z-10 bg-card'>
               {table.getHeaderGroups().map((group) => (
                 <TableRow key={group.id} className='group/row'>
                   {group.headers.map((header) => (
@@ -256,9 +245,11 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
                       key={header.id}
                       colSpan={header.colSpan}
                       className={cn(
-                        'bg-background',
+                        'bg-card',
                         header.column.columnDef.meta?.className,
-                        header.column.columnDef.meta?.thClassName
+                        header.column.columnDef.meta?.thClassName,
+                        header.column.id === 'actions' &&
+                          STICKY_ACTION_HEAD_CLASS
                       )}
                     >
                       {header.isPlaceholder
@@ -284,9 +275,11 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
                       <TableCell
                         key={cell.id}
                         className={cn(
-                          'bg-background align-middle group-hover/row:bg-muted/60',
+                          'bg-card align-middle transition-colors group-hover/row:bg-muted/50',
                           cell.column.columnDef.meta?.className,
-                          cell.column.columnDef.meta?.tdClassName
+                          cell.column.columnDef.meta?.tdClassName,
+                          cell.column.id === 'actions' &&
+                            STICKY_ACTION_CELL_CLASS
                         )}
                       >
                         {flexRender(

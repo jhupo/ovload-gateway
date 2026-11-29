@@ -372,7 +372,7 @@ export function SettingsSelectionTable({
                         key={header.id}
                         className={
                           header.id === 'actions'
-                            ? 'w-16'
+                            ? 'sticky right-0 z-20 w-12 bg-card px-2 text-end'
                             : header.id === 'name'
                               ? filterDetail
                                 ? 'w-[28%]'
@@ -397,9 +397,16 @@ export function SettingsSelectionTable({
               </TableHeader>
               <TableBody>
                 {table.getRowModel().rows.map((row) => (
-                  <TableRow key={row.id}>
+                  <TableRow key={row.id} className='group/row'>
                     {row.getVisibleCells().map((cell) => (
-                      <TableCell key={cell.id}>
+                      <TableCell
+                        key={cell.id}
+                        className={
+                          cell.column.id === 'actions'
+                            ? 'sticky right-0 z-10 w-12 bg-card px-2 text-end transition-colors group-hover/row:bg-muted/50'
+                            : undefined
+                        }
+                      >
                         {flexRender(
                           cell.column.columnDef.cell,
                           cell.getContext()

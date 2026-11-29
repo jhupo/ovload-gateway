@@ -12,9 +12,28 @@
   }
   html {
     @apply overflow-x-hidden;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
   }
   body {
-    @apply min-h-svh w-full bg-background text-foreground has-[div[data-variant='inset']]:bg-sidebar;
+    @apply min-h-dvh w-full bg-background text-foreground has-[div[data-variant='inset']]:bg-sidebar;
+    overscroll-behavior: none;
+  }
+
+  button,
+  a,
+  [role='button'],
+  [role='tab'] {
+    touch-action: manipulation;
+  }
+
+  button,
+  [role='button'],
+  [role='tab'] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
 
   :root:has([role='dialog'][data-state='open'] [data-slot='dialog-footer']) {
@@ -89,6 +108,32 @@
   }
   to {
     opacity: 0.06;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  header,
+  [data-slot='mobile-action-bar'] {
+    backdrop-filter: none !important;
+    background-color: var(--background) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='sheet-content'],
+  [data-slot='sheet-overlay'],
+  [data-slot='dialog-content'],
+  [data-slot='dialog-overlay'],
+  [data-slot='alert-dialog-content'],
+  [data-slot='alert-dialog-overlay'],
+  [data-slot='dropdown-menu-content'],
+  [data-slot='select-content'],
+  [data-slot='popover-content'],
+  [data-slot='tooltip-content'],
+  [data-slot='sidebar-gap'],
+  [data-slot='sidebar-container'] {
+    animation: none !important;
+    transition: none !important;
   }
 }
 

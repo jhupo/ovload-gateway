@@ -32,6 +32,30 @@ function load() {
     })
   return pending
 }
+type SecurityPolicy = {
+  humanVerification: boolean
+  siteKey: string
+}
+
+const SECURITY_POLICY_CACHE_KEY = 'ovload.security-policy.v1'
+
+function readCachedSecurityPolicy(): SecurityPolicy | undefined {
+  try {
+    const raw = localStorage.getItem(SECURITY_POLICY_CACHE_KEY)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as Partial<SecurityPolicy>
+    if (typeof parsed?.humanVerification === 'boolean') {
+      return {
+        humanVerification: parsed.humanVerification,
+        siteKey: typeof parsed.siteKey === 'string' ? parsed.siteKey : '',
+      }
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return undefined
+}
+
 export function HumanVerification() {
   const ref = useRef<HTMLDivElement>(null)
   const query = useQuery({
@@ -41,13 +65,18 @@ export function HumanVerification() {
         cache: 'no-store',
       })
       if (!r.ok) throw new Error('验证码设置加载失败')
-      return r.json() as Promise<{
-        humanVerification: boolean
-        siteKey: string
-      }>
+      const value = (await r.json()) as SecurityPolicy
+      try {
+        localStorage.setItem(SECURITY_POLICY_CACHE_KEY, JSON.stringify(value))
+      } catch {
+        /* ignore storage errors */
+      }
+      return value
     },
+    initialData: readCachedSecurityPolicy,
+    initialDataUpdatedAt: 0,
     retry: false,
-    staleTime: 0,
+    staleTime: 60_000,
   })
   useEffect(() => {
     if (!query.data?.humanVerification) return
@@ -87,6 +116,7 @@ export function HumanVerification() {
       if (id) window.turnstile?.remove(id)
     }
   }, [query.data])
+  if (!query.data?.humanVerification && !query.isError) return null
   return (
     <div ref={ref}>
       {query.isError && (

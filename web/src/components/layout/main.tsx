@@ -6,12 +6,21 @@ type MainProps = React.HTMLAttributes<HTMLElement> & {
   ref?: React.Ref<HTMLElement>
 }
 
-export function Main({ fixed, className, fluid, ...props }: MainProps) {
+export function Main({
+  fixed,
+  className,
+  fluid,
+  id = 'content',
+  tabIndex = -1,
+  ...props
+}: MainProps) {
   return (
     <main
+      id={id}
+      tabIndex={tabIndex}
       data-layout={fixed ? 'fixed' : 'auto'}
       className={cn(
-        'flex flex-col gap-5 px-4 pt-5 pb-6 md:px-6',
+        'flex flex-col gap-5 px-4 pt-5 pb-6 focus:outline-none md:px-6',
         '[&>[data-slot=page-heading]]:shrink-0 [&>[data-slot=page-heading]]:border-b [&>[data-slot=page-heading]]:pb-5',
 
         // Keep positioned form controls inside the fixed content boundary.

@@ -150,6 +150,7 @@ export function DataTablePaginationControls({
                   variant={currentPage === pageNumber ? 'default' : 'outline'}
                   size='sm'
                   className='min-w-8'
+                  aria-current={currentPage === pageNumber ? 'page' : undefined}
                   onClick={() => onPageChange((pageNumber as number) - 1)}
                 >
                   <span className='sr-only'>

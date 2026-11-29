@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Layers } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -31,6 +31,28 @@ export function ChannelStatus() {
   const session = useIdentitySession((state) => state.session)
   const grants = useIdentitySession((state) => state.grants)
   const [window, setWindow] = useState<StatusWindow>('24h')
+  const windowButtonsRef = useRef<(HTMLButtonElement | null)[]>([])
+  const handleWindowKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    currentIndex: number
+  ) => {
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (currentIndex + 1) % statusWindows.length
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex =
+        (currentIndex - 1 + statusWindows.length) % statusWindows.length
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = statusWindows.length - 1
+    }
+    if (nextIndex !== null) {
+      event.preventDefault()
+      setWindow(statusWindows[nextIndex])
+      windowButtonsRef.current[nextIndex]?.focus()
+    }
+  }
   const readable =
     session?.audience === 'customer' ||
     (session?.audience === 'management' && allows('provider_accounts.read'))
@@ -74,24 +96,32 @@ export function ChannelStatus() {
         <Card className='gap-0 overflow-hidden py-0'>
           <div className='flex flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-5'>
             <ButtonGroup
-              role='tablist'
+              role='radiogroup'
               aria-label={t('channelStatus.window')}
               className='gap-1 bg-transparent p-0'
             >
-              {statusWindows.map((value) => (
-                <Button
-                  key={value}
-                  type='button'
-                  role='tab'
-                  size='sm'
-                  variant='ghost'
-                  aria-selected={value === window}
-                  onClick={() => setWindow(value)}
-                  className='h-7 rounded-md px-3 text-xs text-muted-foreground hover:text-foreground aria-selected:font-medium aria-selected:text-foreground'
-                >
-                  {t(`channelStatus.windows.${value}`)}
-                </Button>
-              ))}
+              {statusWindows.map((value, idx) => {
+                const checked = value === window
+                return (
+                  <Button
+                    key={value}
+                    ref={(el) => {
+                      windowButtonsRef.current[idx] = el
+                    }}
+                    type='button'
+                    role='radio'
+                    size='sm'
+                    variant='ghost'
+                    aria-checked={checked}
+                    tabIndex={checked ? 0 : -1}
+                    onClick={() => setWindow(value)}
+                    onKeyDown={(event) => handleWindowKeyDown(event, idx)}
+                    className='h-8 touch-manipulation rounded-md px-3 text-xs text-muted-foreground transition-colors hover:text-foreground aria-checked:bg-muted aria-checked:font-medium aria-checked:text-foreground aria-checked:shadow-xs'
+                  >
+                    {t(`channelStatus.windows.${value}`)}
+                  </Button>
+                )
+              })}
             </ButtonGroup>
             <div className='flex flex-wrap items-center gap-3 text-xs text-muted-foreground'>
               <span>{t('channelStatus.availability')} -</span>
@@ -156,8 +186,13 @@ export function ChannelStatus() {
                 </div>
               </div>
               <div className='grid gap-4 @3xl/status:grid-cols-2 @5xl/status:grid-cols-3'>
-                {rows.map((group) => (
-                  <StatusCard key={group.id} group={group} window={window} />
+                {rows.map((group, index) => (
+                  <StatusCard
+                    key={group.id}
+                    group={group}
+                    window={window}
+                    index={index}
+                  />
                 ))}
               </div>
             </section>

@@ -11,7 +11,7 @@ import { type User } from '../data/schema'
 import { UserActions } from './user-actions'
 import { UserBalance } from './user-balance'
 import { UserIdentity } from './user-identity'
-import { UserRoleLabel, UserStatusLabel } from './user-labels'
+import { UserStatusLabel } from './user-labels'
 import { UserTimes } from './user-times'
 
 export function UserMobileRow({ row }: { row: Row<User> }) {
@@ -32,7 +32,6 @@ export function UserMobileRow({ row }: { row: Row<User> }) {
           )}
         </div>
         <div className='mt-2 flex min-w-0 items-center gap-3 ps-12'>
-          {visible.has('role') && <UserRoleLabel role={user.role} />}
           {visible.has('status') && <UserStatusLabel status={user.status} />}
           <div className='ms-auto flex items-center gap-1'>
             <CollapsibleTrigger asChild>

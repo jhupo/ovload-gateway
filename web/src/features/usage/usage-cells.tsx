@@ -79,7 +79,7 @@ function DetailTrigger({
         <button
           type='button'
           aria-label={label}
-          className='inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+          className="relative inline-flex size-6 shrink-0 touch-manipulation items-center justify-center rounded-md text-muted-foreground/70 transition-colors before:absolute before:-inset-2 before:content-[''] hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <Info className='size-3.5' />
         </button>
@@ -133,46 +133,53 @@ export function UsageTokenCell({ record }: { record: UsageRecord }) {
 
   if (!hasAny) {
     return (
-      <div className='font-mono text-xs text-muted-foreground/60'>—</div>
+      <div className='w-[124px] pr-8 text-right font-mono text-xs text-muted-foreground/50'>
+        —
+      </div>
     )
   }
 
   const fmt = (v: number | null) =>
     v == null ? '—' : new Intl.NumberFormat(i18n.language).format(v)
+  const hasCache = (td.cachedInputTokens ?? 0) > 0
 
   return (
-    <div className='inline-flex items-center gap-1.5'>
-      <div className='grid grid-cols-[12px_auto] items-center gap-x-1.5 gap-y-1 font-mono text-xs leading-none font-bold tabular-nums'>
+    <div className='flex w-[124px] items-center justify-between gap-2'>
+      <div className='grid flex-1 grid-cols-[12px_1fr] items-center gap-x-1.5 gap-y-1 font-mono text-xs leading-none font-medium tabular-nums'>
         <ArrowDown
-          className='size-3 text-emerald-600 dark:text-emerald-400'
+          className='size-3 text-emerald-600/80 dark:text-emerald-400/80'
           aria-hidden='true'
         />
         <span
-          className='text-emerald-600 dark:text-emerald-400'
+          className='text-right text-emerald-600 dark:text-emerald-400'
           title={t('usage.input')}
         >
           {formatCompact(td.inputTokens, i18n.language)}
         </span>
         <ArrowUp
-          className='size-3 text-blue-600 dark:text-blue-400'
+          className='size-3 text-sky-600/80 dark:text-sky-400/80'
           aria-hidden='true'
         />
         <span
-          className='text-blue-600 dark:text-blue-400'
+          className='text-right text-sky-600 dark:text-sky-400'
           title={t('usage.output')}
         >
           {formatCompact(td.outputTokens, i18n.language)}
         </span>
-        <Archive
-          className='size-3 text-muted-foreground'
-          aria-hidden='true'
-        />
-        <span
-          className='text-[11px] text-muted-foreground'
-          title={t('usage.cacheRead')}
-        >
-          {formatCompact(td.cachedInputTokens, i18n.language)}
-        </span>
+        {hasCache && (
+          <>
+            <Archive
+              className='size-3 text-muted-foreground/80'
+              aria-hidden='true'
+            />
+            <span
+              className='text-right text-[11px] text-muted-foreground'
+              title={t('usage.cacheRead')}
+            >
+              {formatCompact(td.cachedInputTokens, i18n.language)}
+            </span>
+          </>
+        )}
       </div>
       <DetailTrigger
         label={t('accounts.tokenStructure')}
@@ -221,7 +228,9 @@ export function UsageBillingCell({ record }: { record: UsageRecord }) {
 
   if (!billing && !hasRetail) {
     return (
-      <div className='font-mono text-xs text-muted-foreground/60'>—</div>
+      <div className='w-[112px] pr-8 text-right font-mono text-xs text-muted-foreground/50'>
+        —
+      </div>
     )
   }
 
@@ -242,9 +251,9 @@ export function UsageBillingCell({ record }: { record: UsageRecord }) {
     (parseUsdAmount(billing?.cacheWriteAmountDisplay) ?? 0) > 0
 
   return (
-    <div className='inline-flex items-center gap-1'>
-      <div className='space-y-0.5 text-left font-mono leading-none tabular-nums'>
-        <div className='text-xs font-bold text-emerald-600 dark:text-emerald-400'>
+    <div className='flex w-[112px] items-center justify-between gap-2'>
+      <div className='flex-1 space-y-0.5 text-right font-mono leading-none tabular-nums'>
+        <div className='text-xs font-semibold text-emerald-600 dark:text-emerald-400'>
           {hasRetail ? retailText : (billing?.totalAmountDisplay ?? retailText)}
         </div>
         {billing && hasRetail && (
@@ -253,7 +262,7 @@ export function UsageBillingCell({ record }: { record: UsageRecord }) {
           </div>
         )}
       </div>
-      {billing && (
+      {billing ? (
         <DetailTrigger label='费用明细' title='费用明细' widthClass='w-72'>
           <dl className='space-y-1.5 text-muted-foreground tabular-nums'>
             <div className='flex items-center justify-between gap-3'>
@@ -338,6 +347,8 @@ export function UsageBillingCell({ record }: { record: UsageRecord }) {
             </div>
           </dl>
         </DetailTrigger>
+      ) : (
+        <span className='size-6 shrink-0' aria-hidden='true' />
       )}
     </div>
   )
@@ -358,7 +369,9 @@ export function UsageLatencyCell({ record }: { record: UsageRecord }) {
 
   if (!hasAny) {
     return (
-      <div className='font-mono text-xs text-muted-foreground/60'>—</div>
+      <div className='w-[144px] pr-8 text-right font-mono text-xs text-muted-foreground/50'>
+        —
+      </div>
     )
   }
 
@@ -371,18 +384,18 @@ export function UsageLatencyCell({ record }: { record: UsageRecord }) {
   ].filter(([, v]) => v != null) as [string, number][]
 
   return (
-    <div className='inline-flex items-center gap-1.5'>
-      <div className='grid grid-cols-[auto_auto] items-center gap-x-1.5 gap-y-1 font-mono text-xs leading-none font-bold tabular-nums'>
+    <div className='flex w-[144px] items-center justify-between gap-2'>
+      <div className='grid flex-1 grid-cols-[2.25rem_1fr] items-baseline gap-x-1.5 gap-y-1 font-mono text-xs leading-none font-medium tabular-nums'>
         <span className='text-[10px] font-normal text-muted-foreground'>
           TTFT
         </span>
-        <span className={latencyTone(record.firstTokenLatencyMs, true)}>
+        <span className={`text-right ${latencyTone(record.firstTokenLatencyMs, true)}`}>
           {formatDuration(record.firstTokenLatencyMs, i18n.language)}
         </span>
         <span className='text-[10px] font-normal text-muted-foreground'>
           总计
         </span>
-        <span className={latencyTone(record.latencyMs, false)}>
+        <span className={`text-right ${latencyTone(record.latencyMs, false)}`}>
           {formatDuration(record.latencyMs, i18n.language)}
         </span>
         {tpsDisplay && (
@@ -390,7 +403,7 @@ export function UsageLatencyCell({ record }: { record: UsageRecord }) {
             <span className='text-[10px] font-normal text-muted-foreground'>
               速率
             </span>
-            <span className='text-violet-600 dark:text-violet-400'>
+            <span className='text-right text-violet-600 dark:text-violet-400'>
               {tpsDisplay}
             </span>
           </>

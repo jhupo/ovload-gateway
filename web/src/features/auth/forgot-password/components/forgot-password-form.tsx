@@ -65,15 +65,11 @@ export function ForgotPasswordForm({
           message={policy.error.message}
           retry={() => void policy.refetch()}
         />
-      ) : policy.isPending ? (
-        <div role='status'>{t('identity.loading')}</div>
-      ) : (
-        !policy.data.recovery_enabled && (
-          <div role='status' className='text-sm text-muted-foreground'>
-            {t('identity.recoveryDisabled')}
-          </div>
-        )
-      )}
+      ) : policy.data && !policy.data.recovery_enabled ? (
+        <div role='status' className='text-sm text-muted-foreground'>
+          {t('identity.recoveryDisabled')}
+        </div>
+      ) : null}
       {!confirming ? (
         <div className='space-y-2'>
           <Label htmlFor='recovery-email'>{t('auth.email')}</Label>

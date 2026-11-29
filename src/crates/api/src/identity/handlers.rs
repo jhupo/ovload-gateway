@@ -50,6 +50,18 @@ pub(super) struct ProvisionInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct InviteCustomerInput {
+    email: String,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    notes: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct CustomerQuery {
     tenant_id: String,
 }
@@ -162,6 +174,75 @@ pub(super) async fn provision_customer<S: SessionState>(
         .await
         .map_err(|error| request.error(error))?;
     Ok(wire::customer_response(StatusCode::CREATED, customer))
+}
+
+pub(super) async fn invite_customer<S: SessionState>(
+    State(state): State<S>,
+    request: IdentityRequest,
+    payload: Result<Json<InviteCustomerInput>, JsonRejection>,
+) -> Result<Response, IdentityHttpError> {
+    request.require_csrf()?;
+    let Json(payload) = payload.map_err(|_| request.error(IdentityError::Invalid))?;
+    if payload.role.as_deref().is_some_and(|role| role != "user") {
+        return Err(request.error(IdentityError::Invalid));
+    }
+    let service = state.admin_services().identity();
+    let session = request.authenticate(service).await?;
+    let email = payload.email.trim().to_lowercase();
+    let display_name = payload
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| {
+            email
+                .split('@')
+                .next()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("user")
+                .chars()
+                .take(160)
+                .collect()
+        });
+    let lifecycle = state.admin_services().identity_lifecycle();
+    let (max_concurrency, requests_per_minute) = match lifecycle.registration_policy().await {
+        Ok(policy) => (
+            policy.default_customer_concurrency.max(1),
+            policy.default_customer_rpm.max(1),
+        ),
+        Err(_) => (5, 60),
+    };
+    let random_hex = uuid::Uuid::new_v4().simple().to_string();
+    let temporary_password = format!("Ov!{}", &random_hex[..16]);
+    let customer = service
+        .provision_customer(
+            &session,
+            ProvisionCustomer {
+                email,
+                display_name,
+                password: SecretString::from(temporary_password.clone()),
+                max_concurrency,
+                requests_per_minute,
+                notes: payload.notes,
+            },
+        )
+        .await
+        .map_err(|error| request.error(error))?;
+    let email_sent = lifecycle
+        .queue_invited_password_reset(&customer.email)
+        .await;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({
+            "user": wire::CustomerView::from(customer),
+            "temporary_password": temporary_password,
+            "email_sent": email_sent,
+            "sign_in_path": "/sign-in",
+        })),
+    )
+        .into_response())
 }
 
 pub(super) async fn customer<S: SessionState>(

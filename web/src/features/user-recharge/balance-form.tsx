@@ -20,12 +20,30 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 import { BalanceCheckout } from './balance-checkout'
 import { PaymentMethods } from './payment-methods'
 
+const AMOUNT_PATTERN = /^\d{1,9}(\.\d{1,2})?$/
+
+function validateAmount(raw: string, isEn: boolean): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (/^\d+\.\d{3,}$/.test(trimmed)) {
+    return isEn ? 'Up to 2 decimal places allowed.' : '金额最多保留两位小数'
+  }
+  if (!AMOUNT_PATTERN.test(trimmed) || Number(trimmed) <= 0) {
+    return isEn
+      ? 'Enter a valid amount (up to 2 decimal places).'
+      : '请输入有效的充值金额（最多两位小数）'
+  }
+  return null
+}
+
 export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const isEn = i18n.language.toLowerCase().startsWith('en')
   const tr = (key: string) => t(`userRecharge.${key}`)
   const owner = useIdentitySession((s) => s.session?.id)
   const client = useQueryClient()
   const [amount, setAmount] = useState('')
+  const [amountTouched, setAmountTouched] = useState(false)
   const [quotedAmount, setQuotedAmount] = useState('')
   const [pending, setPending] = useState(false)
   const [active, setActive] = useState<string | null>(() => {
@@ -41,8 +59,12 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
     queryKey: ['payment-config', owner],
     queryFn: ({ signal }) => payments.config(signal),
   })
+  const trimmedAmount = amount.trim()
+  const amountValidationError = validateAmount(amount, isEn)
+  const showAmountError = amountTouched && amountValidationError !== null
+  const isAmountValid = trimmedAmount !== '' && amountValidationError === null
   useEffect(() => {
-    const timer = setTimeout(() => setQuotedAmount(amount), 300)
+    const timer = setTimeout(() => setQuotedAmount(amount.trim()), 300)
     return () => clearTimeout(timer)
   }, [amount])
   const quote = useQuery({
@@ -52,10 +74,13 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
         { action: 'quote', amount: quotedAmount },
         signal
       ),
-    enabled:
-      !!config.data?.enabled && /^\d{1,9}(\.\d{1,2})?$/.test(quotedAmount),
+    enabled: !!config.data?.enabled && AMOUNT_PATTERN.test(quotedAmount) && Number(quotedAmount) > 0,
     retry: false,
   })
+  const isCalculatingQuote =
+    !!config.data?.enabled &&
+    isAmountValid &&
+    (trimmedAmount !== quotedAmount || quote.isFetching)
   const order = useQuery({
     queryKey: ['payment-order', owner, active],
     queryFn: ({ signal }) =>
@@ -74,14 +99,14 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
     }
   }, [order.data, client, owner])
   async function create() {
-    if (pending || !quote.data || amount !== quotedAmount) return
-    if (key.current.amount !== amount)
-      key.current = { amount, id: crypto.randomUUID() }
+    if (pending || !quote.data || trimmedAmount !== quotedAmount) return
+    if (key.current.amount !== trimmedAmount)
+      key.current = { amount: trimmedAmount, id: crypto.randomUUID() }
     setPending(true)
     try {
       const result = await payments.command<PaymentOrder>({
         action: 'create',
-        amount,
+        amount: trimmedAmount,
         idempotencyKey: key.current.id,
         mobile: window.matchMedia('(max-width: 767px)').matches,
       })
@@ -146,7 +171,10 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
                   key={tier.amount}
                   type='button'
                   variant={amount === tier.amount ? 'default' : 'outline'}
-                  onClick={() => setAmount(tier.amount)}
+                  onClick={() => {
+                    setAmount(tier.amount)
+                    setAmountTouched(false)
+                  }}
                 >
                   ¥{tier.amount} · +{tier.percent}%
                 </Button>
@@ -160,13 +188,58 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
                 id='recharge-amount'
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
+                onBlur={() => setAmountTouched(true)}
+                aria-invalid={showAmountError || undefined}
+                aria-describedby={
+                  showAmountError || isCalculatingQuote
+                    ? 'recharge-amount-feedback'
+                    : undefined
+                }
+                className='text-base sm:text-sm'
                 inputMode='decimal'
                 maxLength={12}
                 required
               />
+              {showAmountError ? (
+                <p
+                  id='recharge-amount-feedback'
+                  role='alert'
+                  className='text-xs text-destructive'
+                >
+                  {amountValidationError}
+                </p>
+              ) : isCalculatingQuote ? (
+                <p
+                  id='recharge-amount-feedback'
+                  role='status'
+                  aria-live='polite'
+                  className='text-xs text-muted-foreground'
+                >
+                  {isEn ? 'Calculating amount…' : '正在计算金额…'}
+                </p>
+              ) : null}
             </div>
           </fieldset>
-          {!config.isPending && !config.data?.enabled && (
+          {config.isError && (
+            <div
+              role='alert'
+              className='flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm'
+            >
+              <span className='text-destructive'>
+                {isEn ? 'Unable to load recharge settings' : '无法加载充值配置'}
+              </span>
+              <Button
+                type='button'
+                size='sm'
+                variant='outline'
+                disabled={config.isFetching}
+                onClick={() => void config.refetch()}
+              >
+                {t('common.retry', { defaultValue: isEn ? 'Retry' : '重试' })}
+              </Button>
+            </div>
+          )}
+          {config.isSuccess && !config.data.enabled && (
             <p role='status' className='text-sm text-muted-foreground'>
               {t('integrationSettings.paymentsDisabled')}
             </p>
@@ -193,11 +266,13 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
         <BalanceCheckout
           balanceUsd={balanceUsd}
           quote={quote.data}
+          calculating={isCalculatingQuote}
           disabled={
             !config.data?.enabled ||
+            !isAmountValid ||
             !quote.data ||
             quote.isFetching ||
-            amount !== quotedAmount ||
+            trimmedAmount !== quotedAmount ||
             pending
           }
         />

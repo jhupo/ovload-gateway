@@ -42,6 +42,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
@@ -250,9 +251,7 @@ function AccountsContent() {
         canManage ? 'left-9' : 'left-0'
       )
     if (id === 'actions')
-      return canManage
-        ? 'sticky right-0 z-10 w-24 min-w-24 border-l'
-        : 'sticky right-0 z-10 w-14 min-w-14 border-l'
+      return 'sticky right-0 z-10 w-12 min-w-12 px-2 text-end'
     return undefined
   }
   const renderQuota = (
@@ -387,46 +386,32 @@ function AccountsContent() {
       id: 'actions',
       enableHiding: false,
       enableSorting: false,
-      header: tr('actions'),
+      header: () => <span className='sr-only'>{tr('actions')}</span>,
       cell: ({ row: { original: a } }) => (
-        <div className='flex items-center gap-1'>
-          {canManage && (
-            <>
-              <Button
-                size='icon-xs'
-                variant='ghost'
-                title={tr('edit')}
-                aria-label={tr('edit')}
-                disabled={mutation.isPending}
-                onClick={() => setEditor(a)}
-              >
-                <Pencil className='size-4' />
-              </Button>
-              <Button
-                size='icon-xs'
-                variant='ghost'
-                title={tr('delete')}
-                aria-label={tr('delete')}
-                disabled={mutation.isPending}
-                onClick={() => setDeleting(a)}
-              >
-                <Trash2 className='size-4' />
-              </Button>
-            </>
-          )}
-          <DropdownMenu>
+        <div className='flex justify-end'>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button
-                size='icon-xs'
+                size='icon'
                 variant='ghost'
+                className='size-8 text-muted-foreground shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
                 aria-label={tr('moreActions')}
                 title={tr('moreActions')}
                 id={`account-actions-${a.id}`}
               >
-                <MoreHorizontal className='size-4' />
+                <MoreHorizontal className='size-4' aria-hidden='true' />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align='end'>
+            <DropdownMenuContent align='end' className='w-44'>
+              {canManage && (
+                <DropdownMenuItem
+                  disabled={mutation.isPending}
+                  onSelect={() => setEditor(a)}
+                >
+                  <Pencil className='size-4' aria-hidden='true' />
+                  {tr('edit')}
+                </DropdownMenuItem>
+              )}
               {accountPanels(a).map((panel) => (
                 <DropdownMenuItem
                   key={panel}
@@ -437,6 +422,7 @@ function AccountsContent() {
               ))}
               {canManage && (
                 <>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={() => setTesting(a)}>
                     {tr('testConnection')}
                   </DropdownMenuItem>
@@ -472,6 +458,15 @@ function AccountsContent() {
                         {tr('refreshQuota')}
                       </DropdownMenuItem>
                     )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant='destructive'
+                    disabled={mutation.isPending}
+                    onSelect={() => setDeleting(a)}
+                  >
+                    <Trash2 className='size-4' aria-hidden='true' />
+                    {tr('delete')}
+                  </DropdownMenuItem>
                 </>
               )}
             </DropdownMenuContent>
@@ -696,11 +691,11 @@ function AccountsContent() {
                           <TableHead
                             key={header.id}
                             className={cn(
-                              'sticky top-0 z-10 h-10 bg-muted/40 px-2.5 text-xs',
+                              'sticky top-0 z-10 h-10 bg-card px-2.5 text-xs',
                               pinnedColumnClass(header.column.id),
                               ['select', 'identity', 'actions'].includes(
                                 header.column.id
-                              ) && 'z-20 bg-background'
+                              ) && 'z-20 bg-card'
                             )}
                           >
                             {flexRender(
@@ -727,7 +722,7 @@ function AccountsContent() {
                               className={cn(
                                 'px-2.5 py-2.5 whitespace-nowrap',
                                 pinned &&
-                                  'bg-card transition-colors duration-150 group-hover/row:bg-muted group-data-[state=selected]/row:bg-muted',
+                                  'bg-card transition-colors duration-150 group-hover/row:bg-muted/50 group-data-[state=selected]/row:bg-muted/50',
                                 pinned
                               )}
                             >

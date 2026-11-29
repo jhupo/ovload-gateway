@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -28,13 +29,40 @@ export function DataTableColumnHeader<TData, TValue>({
   className,
 }: DataTableColumnHeaderProps<TData, TValue>) {
   const { t } = useTranslation()
+  const containerRef = useRef<HTMLDivElement>(null)
+  const canSort = column.getCanSort()
+  const sorted = column.getIsSorted()
+  const ariaSort = canSort
+    ? sorted === 'asc'
+      ? 'ascending'
+      : sorted === 'desc'
+        ? 'descending'
+        : 'none'
+    : null
 
-  if (!column.getCanSort()) {
-    return <div className={cn(className)}>{title}</div>
+  useLayoutEffect(() => {
+    const th = containerRef.current?.closest('th')
+    if (!th) return
+    if (ariaSort) {
+      th.setAttribute('aria-sort', ariaSort)
+    } else {
+      th.removeAttribute('aria-sort')
+    }
+  }, [ariaSort])
+
+  if (!canSort) {
+    return (
+      <div ref={containerRef} className={cn(className)}>
+        {title}
+      </div>
+    )
   }
 
   return (
-    <div className={cn('flex items-center space-x-2', className)}>
+    <div
+      ref={containerRef}
+      className={cn('flex items-center space-x-2', className)}
+    >
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -43,12 +71,18 @@ export function DataTableColumnHeader<TData, TValue>({
             className='h-8 px-0 has-[>svg]:px-0 data-[state=open]:bg-accent'
           >
             <span>{title}</span>
-            {column.getIsSorted() === 'desc' ? (
-              <ArrowDownIcon className='ms-2 h-4 w-4' />
-            ) : column.getIsSorted() === 'asc' ? (
-              <ArrowUpIcon className='ms-2 h-4 w-4' />
+            {sorted === 'desc' ? (
+              <>
+                <span className='sr-only'>, {t('data_table.desc')}</span>
+                <ArrowDownIcon aria-hidden='true' className='ms-2 h-4 w-4' />
+              </>
+            ) : sorted === 'asc' ? (
+              <>
+                <span className='sr-only'>, {t('data_table.asc')}</span>
+                <ArrowUpIcon aria-hidden='true' className='ms-2 h-4 w-4' />
+              </>
             ) : (
-              <CaretSortIcon className='ms-2 h-4 w-4' />
+              <CaretSortIcon aria-hidden='true' className='ms-2 h-4 w-4' />
             )}
           </Button>
         </DropdownMenuTrigger>

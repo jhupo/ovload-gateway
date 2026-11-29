@@ -99,6 +99,7 @@ where
                 "/users",
                 get(handlers::customers::<S>).post(handlers::provision_customer::<S>),
             )
+            .route("/users/invite", post(handlers::invite_customer::<S>))
             .route("/users/{id}", get(handlers::customer::<S>))
             .route("/users/{id}/suspend", post(handlers::suspend::<S>))
             .route("/users/{id}/activate", post(handlers::activate::<S>))

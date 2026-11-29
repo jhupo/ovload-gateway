@@ -26,10 +26,6 @@ export function Consent({
   const [open, setOpen] = useState(false)
   const agreement = policy.data?.agreement
   if (!enabled) return null
-  if (policy.isPending)
-    return (
-      <div className='h-8' role='status' aria-label={t('identity.loading')} />
-    )
   if (policy.isError)
     return (
       <RequestErrorToast
@@ -37,7 +33,7 @@ export function Consent({
         retry={() => void policy.refetch()}
       />
     )
-  if (!agreement?.enabled) return null
+  if (!policy.data || !agreement?.enabled) return null
   return (
     <div className='space-y-2'>
       {agreement.mode === 'checkbox' ? (

@@ -409,7 +409,10 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
         </TabsVertical>
       </Main>
       {
-        <div className='fixed inset-x-0 bottom-0 z-40 flex flex-wrap gap-2 border-t bg-background px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:hidden [&>button]:flex-1'>
+        <div
+        data-slot='mobile-action-bar'
+        className='fixed inset-x-0 bottom-0 z-40 flex flex-wrap gap-2 border-t border-border/80 bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] backdrop-blur-xl supports-[backdrop-filter]:bg-background/80 md:hidden [&>button]:flex-1'
+      >
           {actions}
         </div>
       }

@@ -72,16 +72,40 @@ export function UserReferrals() {
   const [transferring, setTransferring] = useState(false)
   const transferKey = useRef(crypto.randomUUID())
   const tr = (key: string) => t(`personalReferrals.${key}`)
+  const unknown = t('featureAvailability.unknown')
   const stats = [
-    ['available', formatUsd(data?.summary.available, i18n.language)],
-    ['frozenBalance', formatUsd(data?.summary.frozen, i18n.language)],
-    ['total', formatUsd(data?.summary.total, i18n.language)],
-    ['invited', String(data?.summary.invited ?? 0)],
+    ['available', data ? formatUsd(data.summary.available, i18n.language) : unknown],
+    ['frozenBalance', data ? formatUsd(data.summary.frozen, i18n.language) : unknown],
+    ['total', data ? formatUsd(data.summary.total, i18n.language) : unknown],
+    ['invited', data ? String(data.summary.invited) : unknown],
   ]
   return (
     <ContentSection title={t('sidebar.referrals')}>
       <div className='min-w-0 space-y-7'>
-        <section className='space-y-4' aria-label={tr('overview')}>
+        {state.isError && !data && (
+          <div
+            role='alert'
+            className='flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm'
+          >
+            <span className='text-destructive'>
+              {state.error?.message || t('featureAvailability.unavailable')}
+            </span>
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              disabled={state.isFetching}
+              onClick={() => void state.refresh()}
+            >
+              {t('common.retry', { defaultValue: '重试' })}
+            </Button>
+          </div>
+        )}
+        <section
+          className='space-y-4'
+          aria-label={tr('overview')}
+          aria-busy={state.isPending && !data}
+        >
           <dl className='grid grid-cols-2 gap-x-5 gap-y-6 @3xl/profile:grid-cols-4'>
             {stats.map(([key, value]) => (
               <div key={key} className='min-w-0 space-y-2'>
@@ -90,7 +114,15 @@ export function UserReferrals() {
                   className='text-xl font-semibold break-words tabular-nums'
                   data-testid={`referral-${key}`}
                 >
-                  {value}
+                  {state.isPending && !data ? (
+                    <span
+                      className='inline-block h-6 w-16 animate-pulse rounded bg-muted align-middle motion-reduce:animate-none'
+                      role='status'
+                      aria-label={t('common.loading')}
+                    />
+                  ) : (
+                    value
+                  )}
                 </dd>
               </div>
             ))}
@@ -99,11 +131,15 @@ export function UserReferrals() {
             <dl className='flex flex-wrap gap-x-6 gap-y-2 text-xs'>
               <div className='flex gap-2'>
                 <dt className='text-muted-foreground'>{tr('rate')}</dt>
-                <dd className='font-medium'>{data?.rate ?? '0'}%</dd>
+                <dd className='font-medium tabular-nums'>
+                  {data ? `${data.rate}%` : unknown}
+                </dd>
               </div>
               <div className='flex gap-2'>
                 <dt className='text-muted-foreground'>{tr('freeze')}</dt>
-                <dd className='font-medium'>{data?.freezeHours ?? '0'}h</dd>
+                <dd className='font-medium tabular-nums'>
+                  {data ? `${data.freezeHours}h` : unknown}
+                </dd>
               </div>
             </dl>
             <Button

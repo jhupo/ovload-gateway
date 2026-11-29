@@ -1,27 +1,18 @@
-import { useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   type ColumnDef,
   type PaginationState,
-  type VisibilityState,
   flexRender,
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { Eye, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { monitoringApi, type SystemLog } from '@/api/monitoring'
-import { accountProviderLabel as providerLabel } from '@/lib/upstream-platforms'
 import { useRecordFormat } from '@/hooks/use-record-format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -39,12 +30,40 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { DataTablePagination } from '@/components/data-table'
-import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
-import { DataTableViewOptions } from '@/components/data-table/view-options'
 import { QueryState } from '@/components/query-state'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { LogControls } from './log-controls'
 import { logMessage } from './log-message'
+
+type LogTimeRange = 'inherit' | '15m' | '1h' | '6h' | '24h' | '7d'
+
+const rangeMs: Record<Exclude<LogTimeRange, 'inherit'>, number> = {
+  '15m': 15 * 60 * 1000,
+  '1h': 60 * 60 * 1000,
+  '6h': 6 * 60 * 60 * 1000,
+  '24h': 24 * 60 * 60 * 1000,
+  '7d': 7 * 24 * 60 * 60 * 1000,
+}
+
+function formatLogInlineFields(row: SystemLog): string[] {
+  const parts: string[] = []
+  const entries = Object.entries(row.fields ?? {})
+  for (const [key, value] of entries) {
+    if (key === 'message' || value === null || value === undefined || value === '')
+      continue
+    const text =
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean'
+        ? String(value)
+        : JSON.stringify(value)
+    parts.push(`${key}=${text}`)
+  }
+  if (row.requestId && !('request_id' in (row.fields ?? {}))) {
+    parts.push(`request_id=${row.requestId}`)
+  }
+  return parts
+}
 
 export function SystemLogs({
   owner,
@@ -59,36 +78,34 @@ export function SystemLogs({
   const format = useRecordFormat()
   const tr = (key: string) => t(`monitoring.systemLogs.${key}`)
   const [search, setSearch] = useState('')
-  const [requestId, setRequestId] = useState('')
   const [level, setLevel] = useState('all')
-  const [component, setComponent] = useState('')
-  const [accountId, setAccountId] = useState('')
-  const [advanced, setAdvanced] = useState(false)
+  const [timeRange, setTimeRange] = useState<LogTimeRange>('inherit')
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: 10,
   })
-  const [visibility, setVisibility] = useState<VisibilityState>({
-    provider: true,
-    accountId: false,
-  })
-  const [selected, setSelected] = useState<SystemLog | null>(null)
-  const returnFocus = useRef<HTMLButtonElement | null>(null)
-  const query = new URLSearchParams({
-    from: params.get('startTime')!,
-    to: params.get('endTime')!,
-  })
-  for (const name of ['provider', 'groupId']) {
-    const value = params.get(name)
-    if (value) query.set(name, value)
-  }
-  if (level !== 'all') query.set('level', level)
-  if (component.trim()) query.set('component', component.trim())
-  if (accountId.trim()) query.set('accountId', accountId.trim())
-  query.set('page', String(pagination.pageIndex + 1))
-  query.set('pageSize', String(pagination.pageSize))
-  if (search.trim()) query.set('search', search.trim())
-  if (requestId.trim()) query.set('requestId', requestId.trim())
+
+  const query = useMemo(() => {
+    const q = new URLSearchParams()
+    if (timeRange === 'inherit') {
+      q.set('from', params.get('startTime')!)
+      q.set('to', params.get('endTime')!)
+    } else {
+      const now = Date.now()
+      q.set('from', new Date(now - rangeMs[timeRange]).toISOString())
+      q.set('to', new Date(now).toISOString())
+    }
+    for (const name of ['provider', 'groupId']) {
+      const value = params.get(name)
+      if (value) q.set(name, value)
+    }
+    if (level !== 'all') q.set('level', level)
+    q.set('page', String(pagination.pageIndex + 1))
+    q.set('pageSize', String(pagination.pageSize))
+    if (search.trim()) q.set('search', search.trim())
+    return q
+  }, [params, timeRange, level, pagination.pageIndex, pagination.pageSize, search])
+
   const logs = useQuery({
     queryKey: ['admin-observability', owner, 'system-logs', query.toString()],
     queryFn: ({ signal }) => monitoringApi.logs(query, signal),
@@ -96,16 +113,7 @@ export function SystemLogs({
     retry: false,
     placeholderData: keepPreviousData,
   })
-  const showDetail = (row: SystemLog, button: HTMLButtonElement) => {
-    returnFocus.current = button
-    setSelected(row)
-  }
-  const fieldStr = (row: SystemLog, key: string) => {
-    const value = row.fields?.[key]
-    if (typeof value === 'string' && value.trim()) return value.trim()
-    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
-    return null
-  }
+
   const levelVariant = (lvl: string) => {
     switch (lvl.toUpperCase()) {
       case 'ERROR':
@@ -118,13 +126,27 @@ export function SystemLogs({
         return 'neutral' as const
     }
   }
+
   const columns: ColumnDef<SystemLog>[] = [
     {
       id: 'occurredAt',
       header: tr('table.time'),
       cell: ({ row }) => (
-        <span className='text-xs text-muted-foreground tabular-nums'>
+        <span className='font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
           {format.date(row.original.occurredAt)}
+        </span>
+      ),
+    },
+    {
+      id: 'component',
+      header: tr('fields.component'),
+      accessorKey: 'component',
+      cell: ({ row }) => (
+        <span
+          className='block max-w-44 truncate font-mono text-xs text-foreground'
+          title={row.original.component}
+        >
+          {row.original.component}
         </span>
       ),
     },
@@ -142,152 +164,26 @@ export function SystemLogs({
       ),
     },
     {
-      id: 'component',
-      header: tr('fields.component'),
-      accessorKey: 'component',
-      cell: ({ row }) => (
-        <span
-          className='block max-w-36 truncate font-mono text-xs'
-          title={row.original.component}
-        >
-          {row.original.component}
-        </span>
-      ),
-    },
-    {
-      id: 'endpoint',
-      header: t('usage.endpoint'),
+      id: 'details',
+      header: tr('table.details'),
       cell: ({ row }) => {
-        const method = fieldStr(row.original, 'method')
-        const uri = fieldStr(row.original, 'uri')
-        const stage = fieldStr(row.original, 'stage')
-        if (method || uri) {
-          const text = [method, uri].filter(Boolean).join(' ')
-          return (
-            <span
-              className='block max-w-52 truncate font-mono text-xs'
-              title={text}
-            >
-              {method && (
-                <span className='mr-1 font-semibold text-foreground'>
-                  {method}
-                </span>
-              )}
-              <span className='text-muted-foreground'>{uri ?? ''}</span>
-            </span>
-          )
-        }
-        if (stage) {
-          return (
-            <Badge variant='outline' className='font-mono text-[11px]'>
-              {stage}
-            </Badge>
-          )
-        }
-        return <span className='text-xs text-muted-foreground'>—</span>
-      },
-    },
-    {
-      id: 'httpStatus',
-      header: t('usage.status'),
-      cell: ({ row }) => {
-        const statusRaw = fieldStr(row.original, 'status')
-        const statusNum = statusRaw ? Number(statusRaw) : NaN
-        const ms =
-          fieldStr(row.original, 'headers_ms') ??
-          fieldStr(row.original, 'latency_ms')
-        if (!statusRaw && !ms) {
-          return <span className='text-xs text-muted-foreground'>—</span>
-        }
+        const inlineFields = formatLogInlineFields(row.original)
         return (
-          <div className='flex items-center gap-1.5 tabular-nums'>
-            {statusRaw && (
-              <Badge
-                variant={
-                  Number.isFinite(statusNum) && statusNum >= 500
-                    ? 'destructive'
-                    : Number.isFinite(statusNum) && statusNum >= 400
-                      ? 'warning'
-                      : 'outline'
-                }
-                className='font-mono text-[11px]'
-              >
-                {statusRaw}
-              </Badge>
-            )}
-            {ms && (
-              <span className='text-xs text-muted-foreground'>{ms}ms</span>
+          <div className='min-w-0 space-y-1 py-0.5 whitespace-normal'>
+            <p className='text-xs leading-relaxed break-words text-foreground'>
+              {logMessage(row.original.message)}
+            </p>
+            {inlineFields.length > 0 && (
+              <p className='font-mono text-[11px] leading-relaxed break-all text-muted-foreground'>
+                {inlineFields.join('  ')}
+              </p>
             )}
           </div>
         )
       },
     },
-    {
-      id: 'message',
-      header: t('adminObservability.message'),
-      cell: ({ row }) => (
-        <span
-          className='block max-w-md truncate text-xs'
-          title={logMessage(row.original.message)}
-        >
-          {logMessage(row.original.message)}
-        </span>
-      ),
-    },
-    {
-      id: 'provider',
-      header: t('usage.provider'),
-      cell: ({ row }) =>
-        row.original.provider ? (
-          <Badge variant='secondary' className='text-[11px]'>
-            {providerLabel(row.original.provider)}
-          </Badge>
-        ) : (
-          <span className='text-xs text-muted-foreground'>—</span>
-        ),
-    },
-    {
-      id: 'accountId',
-      header: t('usage.account'),
-      accessorKey: 'accountId',
-      cell: ({ row }) => (
-        <span
-          className='block max-w-36 truncate font-mono text-xs text-muted-foreground'
-          title={row.original.accountId ?? undefined}
-        >
-          {row.original.accountId ?? '—'}
-        </span>
-      ),
-    },
-    {
-      id: 'requestId',
-      header: t('usage.requestId'),
-      accessorKey: 'requestId',
-      cell: ({ row }) => (
-        <span
-          className='block max-w-36 truncate font-mono text-xs text-muted-foreground'
-          title={row.original.requestId ?? undefined}
-        >
-          {row.original.requestId ?? '—'}
-        </span>
-      ),
-    },
-    {
-      id: 'actions',
-      header: t('common.actions'),
-      enableHiding: false,
-      cell: ({ row }) => (
-        <Button
-          variant='ghost'
-          size='icon-xs'
-          aria-label={tr('table.details')}
-          onClick={(e) => showDetail(row.original, e.currentTarget)}
-        >
-          <Eye className='size-4' />
-        </Button>
-      ),
-    },
   ]
+
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data: logs.data?.items ?? [],
@@ -298,8 +194,7 @@ export function SystemLogs({
     manualFiltering: true,
     enableSorting: false,
     rowCount: logs.data?.total ?? 0,
-    state: { pagination, columnVisibility: visibility },
-    onColumnVisibilityChange: setVisibility,
+    state: { pagination },
     onPaginationChange: (update) =>
       setPagination((current) => {
         const next = typeof update === 'function' ? update(current) : update
@@ -308,69 +203,60 @@ export function SystemLogs({
           : { ...next, pageIndex: 0 }
       }),
   })
-  const filter = (value: string, setter: (value: string) => void) => {
-    setter(value.slice(0, 200))
+
+  const resetPage = () =>
     setPagination((current) => ({ ...current, pageIndex: 0 }))
-  }
-  const detailFields = selected
-    ? [
-        [tr('table.time'), format.date(selected.occurredAt)],
-        [tr('fields.component'), selected.component],
-        [tr('level'), selected.level],
-        [t('usage.requestId'), selected.requestId],
-        [
-          t('usage.provider'),
-          selected.provider ? providerLabel(selected.provider) : null,
-        ],
-        [t('usage.account'), selected.accountId],
-      ].filter(([, value]) => value != null && value !== '')
-    : []
+
   return (
     <section
       data-testid='system-logs'
       aria-labelledby='system-logs-title'
       className='min-w-0 space-y-4 rounded-xl border border-border/70 bg-card p-4 shadow-xs sm:p-5'
     >
-      {/* ai-design-check-ignore-next-line use-shared-looks -- Existing section-heading style; this project has no shared Heading component. */}
-      <h2 id='system-logs-title' className='text-sm font-semibold'>
-        {tr('title')}
-      </h2>
-      <DataTableToolbarLayout
-        actions={
-          <>
-            <Button
-              variant='outline'
-              size='icon'
-              aria-label={t('adminObservability.refresh')}
-              disabled={logs.isFetching || !enabled}
-              onClick={() => void logs.refetch()}
-            >
-              <RefreshCw />
-            </Button>
-            <LogControls owner={owner} refresh={() => void logs.refetch()} />
-            <DataTableViewOptions table={table} />
-          </>
-        }
-      >
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        {/* ai-design-check-ignore-next-line use-shared-looks -- Existing section-heading style; this project has no shared Heading component. */}
+        <h2 id='system-logs-title' className='text-sm font-semibold'>
+          {tr('title')}
+        </h2>
+        <div className='flex flex-wrap items-center gap-2'>
+          <Button
+            variant='outline'
+            size='icon'
+            className='size-8'
+            aria-label={t('adminObservability.refresh')}
+            disabled={logs.isFetching || !enabled}
+            onClick={() => void logs.refetch()}
+          >
+            <RefreshCw
+              className={`size-3.5 ${logs.isFetching ? 'animate-spin' : ''}`}
+            />
+          </Button>
+          <LogControls owner={owner} refresh={() => void logs.refetch()} />
+        </div>
+      </div>
+
+      <div className='grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center'>
         <Input
-          className='w-full sm:w-64'
+          className='col-span-2 h-9 w-full text-xs sm:w-64'
           aria-label={tr('searchPlaceholder')}
           placeholder={tr('searchPlaceholder')}
           value={search}
-          onChange={(e) => filter(e.target.value, setSearch)}
-        />
-        <Input
-          className='w-full sm:w-56'
-          aria-label={t('usage.requestId')}
-          placeholder={t('usage.requestId')}
-          value={requestId}
-          onChange={(e) => filter(e.target.value, setRequestId)}
+          onChange={(e) => {
+            setSearch(e.target.value.slice(0, 200))
+            resetPage()
+          }}
         />
         <Select
           value={level}
-          onValueChange={(value) => filter(value, setLevel)}
+          onValueChange={(value) => {
+            setLevel(value)
+            resetPage()
+          }}
         >
-          <SelectTrigger aria-label={tr('level')} className='w-full sm:w-36'>
+          <SelectTrigger
+            aria-label={tr('level')}
+            className='h-9 w-full text-xs sm:w-32'
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -382,24 +268,44 @@ export function SystemLogs({
             ))}
           </SelectContent>
         </Select>
-        <Button variant='outline' onClick={() => setAdvanced(true)}>
-          {tr('advanced')}
-        </Button>
-        {(search || requestId || level !== 'all' || component || accountId) && (
+        <Select
+          value={timeRange}
+          onValueChange={(value: LogTimeRange) => {
+            setTimeRange(value)
+            resetPage()
+          }}
+        >
+          <SelectTrigger
+            aria-label={tr('table.time')}
+            className='h-9 w-full text-xs sm:w-36'
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value='inherit'>跟随监控窗口</SelectItem>
+            <SelectItem value='15m'>最近 15 分钟</SelectItem>
+            <SelectItem value='1h'>最近 1 小时</SelectItem>
+            <SelectItem value='6h'>最近 6 小时</SelectItem>
+            <SelectItem value='24h'>最近 24 小时</SelectItem>
+            <SelectItem value='7d'>最近 7 天</SelectItem>
+          </SelectContent>
+        </Select>
+        {(search || level !== 'all' || timeRange !== 'inherit') && (
           <Button
             variant='ghost'
+            className='col-span-2 h-9 text-xs sm:col-span-1 sm:w-auto'
             onClick={() => {
-              filter('', setSearch)
-              setRequestId('')
+              setSearch('')
               setLevel('all')
-              setComponent('')
-              setAccountId('')
+              setTimeRange('inherit')
+              resetPage()
             }}
           >
             {tr('reset')}
           </Button>
         )}
-      </DataTableToolbarLayout>
+      </div>
+
       {logs.isError && (
         <RequestErrorToast
           message={logs.error.message}
@@ -419,7 +325,14 @@ export function SystemLogs({
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id}>
                     {group.headers.map((header) => (
-                      <TableHead key={header.id} className='h-10 text-xs'>
+                      <TableHead
+                        key={header.id}
+                        className={
+                          header.column.id === 'details'
+                            ? 'h-10 w-full text-xs'
+                            : 'h-10 text-xs whitespace-nowrap'
+                        }
+                      >
                         {flexRender(
                           header.column.columnDef.header,
                           header.getContext()
@@ -435,7 +348,11 @@ export function SystemLogs({
                     {row.getVisibleCells().map((cell) => (
                       <TableCell
                         key={cell.id}
-                        className='py-2.5 text-left whitespace-nowrap'
+                        className={
+                          cell.column.id === 'details'
+                            ? 'py-2.5 align-top text-left whitespace-normal'
+                            : 'py-2.5 align-top text-left whitespace-nowrap'
+                        }
                       >
                         {flexRender(
                           cell.column.columnDef.cell,
@@ -458,31 +375,41 @@ export function SystemLogs({
               </TableBody>
             </Table>
           </div>
-          <div className='space-y-3 md:hidden'>
-            {logs.data.items.map((row) => (
-              <article key={row.id} className='space-y-2 rounded-lg border p-4'>
-                <div className='flex items-center justify-between gap-2'>
-                  <span className='text-xs text-muted-foreground'>
-                    {format.date(row.occurredAt)}
-                  </span>
-                  <Button
-                    size='icon'
-                    variant='ghost'
-                    aria-label={tr('table.details')}
-                    onClick={(e) => showDetail(row, e.currentTarget)}
-                  >
-                    <Eye />
-                  </Button>
-                </div>
-                <p className='text-xs break-all text-muted-foreground'>
-                  {row.component} · {row.level}
-                </p>
-                <p className='text-sm break-words'>{logMessage(row.message)}</p>
-                {row.requestId && (
-                  <p className='font-mono text-xs break-all'>{row.requestId}</p>
-                )}
-              </article>
-            ))}
+          <div className='space-y-2.5 md:hidden'>
+            {logs.data.items.map((row) => {
+              const inlineFields = formatLogInlineFields(row)
+              return (
+                <article
+                  key={row.id}
+                  className='space-y-1.5 rounded-lg border border-border/70 bg-muted/15 p-3'
+                >
+                  <div className='flex items-center justify-between gap-2'>
+                    <div className='flex min-w-0 items-center gap-1.5'>
+                      <Badge
+                        variant={levelVariant(row.level)}
+                        className='h-5 shrink-0 px-1.5 font-mono text-[10px]'
+                      >
+                        {row.level}
+                      </Badge>
+                      <span className='truncate font-mono text-[11px] text-muted-foreground'>
+                        {row.component}
+                      </span>
+                    </div>
+                    <span className='shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums'>
+                      {format.date(row.occurredAt)}
+                    </span>
+                  </div>
+                  <p className='text-xs leading-relaxed font-medium break-words text-foreground'>
+                    {logMessage(row.message)}
+                  </p>
+                  {inlineFields.length > 0 && (
+                    <p className='font-mono text-[11px] leading-relaxed break-all text-muted-foreground'>
+                      {inlineFields.join('  ')}
+                    </p>
+                  )}
+                </article>
+              )
+            })}
             {!logs.data.items.length && (
               <p className='py-6 text-center text-sm text-muted-foreground'>
                 {t('data_table.no_results')}
@@ -492,70 +419,6 @@ export function SystemLogs({
           <DataTablePagination table={table} />
         </>
       )}
-      <Dialog open={advanced} onOpenChange={setAdvanced}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{tr('advanced')}</DialogTitle>
-            <DialogDescription className='sr-only'>
-              {tr('title')}
-            </DialogDescription>
-          </DialogHeader>
-          <Input
-            aria-label={tr('fields.component')}
-            placeholder={tr('fields.component')}
-            value={component}
-            onChange={(e) => filter(e.target.value, setComponent)}
-          />
-          <Input
-            aria-label={t('usage.account')}
-            placeholder={t('usage.account')}
-            value={accountId}
-            onChange={(e) => filter(e.target.value, setAccountId)}
-          />
-          <Button onClick={() => setAdvanced(false)}>{tr('apply')}</Button>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={!!selected}
-        onOpenChange={(open) => {
-          if (!open) setSelected(null)
-        }}
-      >
-        <DialogContent
-          className='max-h-[85dvh] overflow-y-auto sm:max-w-2xl'
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            returnFocus.current?.focus()
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{tr('table.details')}</DialogTitle>
-            <DialogDescription className='sr-only'>
-              {selected ? format.date(selected.occurredAt) : ''}
-            </DialogDescription>
-          </DialogHeader>
-          {selected && (
-            <>
-              <dl className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
-                {detailFields.map(([label, value]) => (
-                  <div key={label}>
-                    <dt className='text-xs text-muted-foreground'>{label}</dt>
-                    <dd className='mt-1 text-sm break-all'>{value}</dd>
-                  </div>
-                ))}
-              </dl>
-              <p className='text-sm whitespace-pre-wrap'>
-                {logMessage(selected.message)}
-              </p>
-              {Object.keys(selected.fields).length > 0 && (
-                <pre className='max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap'>
-                  {JSON.stringify(selected.fields, null, 2)}
-                </pre>
-              )}
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
     </section>
   )
 }

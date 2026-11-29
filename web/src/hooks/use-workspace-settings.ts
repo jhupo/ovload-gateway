@@ -6,16 +6,40 @@ import {
   workspaceSettingsApi,
   type SettingsDocument,
   type SettingsKind,
+  type WorkspaceVisibility,
 } from '@/api/workspace-settings'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import { useErrorToast } from './use-error-toast'
 
 export const visibilityKey = ['workspace-visibility'] as const
+const VISIBILITY_CACHE_KEY = 'ovload.workspace-visibility.v1'
+
+function readCachedVisibility(): WorkspaceVisibility | undefined {
+  try {
+    const raw = localStorage.getItem(VISIBILITY_CACHE_KEY)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as WorkspaceVisibility
+    if (parsed && typeof parsed === 'object') return parsed
+  } catch {
+    /* ignore storage errors */
+  }
+  return undefined
+}
 
 export function useWorkspaceVisibility() {
   return useQuery({
     queryKey: visibilityKey,
-    queryFn: ({ signal }) => workspaceSettingsApi.visibility(signal),
+    queryFn: async ({ signal }) => {
+      const value = await workspaceSettingsApi.visibility(signal)
+      try {
+        localStorage.setItem(VISIBILITY_CACHE_KEY, JSON.stringify(value))
+      } catch {
+        /* ignore storage errors */
+      }
+      return value
+    },
+    initialData: readCachedVisibility,
+    initialDataUpdatedAt: 0,
     staleTime: 15_000,
     refetchInterval: 30_000,
   })

@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useSiteIdentity } from '@/hooks/use-site-identity'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { AuthLayout } from '../auth-layout'
@@ -8,6 +9,11 @@ import { SignUpForm } from './components/sign-up-form'
 
 export function SignUp() {
   const { t } = useTranslation()
+  const identity = useSiteIdentity()
+  const brand =
+    identity.data?.name ||
+    (typeof document !== 'undefined' && document.title) ||
+    'Ovload Gateway'
   return (
     <AuthLayout
       action={
@@ -29,7 +35,7 @@ export function SignUp() {
             to='/'
             className='rounded-sm text-2xl font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-card'
           >
-            Ovload
+            {brand}
           </Link>
         </CardHeader>
         <CardContent>

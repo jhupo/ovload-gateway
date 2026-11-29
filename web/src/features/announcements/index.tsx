@@ -109,15 +109,6 @@ export function Announcements() {
     requestAnimationFrame(() =>
       (trigger.current?.isConnected ? trigger.current : create.current)?.focus()
     )
-  const open = (
-    event: React.MouseEvent<HTMLElement>,
-    item: Announcement,
-    mode: 'edit' | 'preview' | 'statistics'
-  ) => {
-    trigger.current = event.currentTarget
-    if (mode === 'edit') setEditor({ item })
-    else setPanel({ item, mode })
-  }
   const date = (value: string) =>
     new Intl.DateTimeFormat(i18n.language, {
       year: 'numeric',
@@ -288,38 +279,13 @@ export function Announcements() {
     },
     {
       id: 'actions',
-      size: 190,
+      size: 56,
       enableHiding: false,
-      header: t('announcements.actions'),
+      header: () => (
+        <span className='sr-only'>{t('announcements.actions')}</span>
+      ),
       cell: ({ row }) => (
-        <div className='flex items-center'>
-          {[
-            { mode: 'preview', icon: Eye },
-            { mode: 'statistics', icon: BarChart3 },
-            { mode: 'edit', icon: Pencil },
-          ].map((action) => (
-            <Button
-              key={action.mode}
-              variant='ghost'
-              size='icon'
-              className='size-8'
-              aria-label={t('announcements.forItem', {
-                action: t(`announcements.${action.mode}`),
-                title: row.original.title,
-              })}
-              onClick={(e) =>
-                open(
-                  e,
-                  row.original,
-                  action.mode as 'preview' | 'statistics' | 'edit'
-                )
-              }
-            >
-              <action.icon aria-hidden='true' className='size-4' />
-            </Button>
-          ))}
-          {menu(row.original)}
-        </div>
+        <div className='flex justify-end'>{menu(row.original)}</div>
       ),
     },
   ]
@@ -431,13 +397,17 @@ export function Announcements() {
                 className='table-fixed'
                 aria-label={t('announcements.title')}
               >
-                <TableHeader className='sticky top-0 z-10 bg-background'>
+                <TableHeader className='sticky top-0 z-10 bg-card'>
                   {table.getHeaderGroups().map((group) => (
                     <TableRow key={group.id}>
                       {group.headers.map((header) => (
                         <TableHead
                           key={header.id}
-                          className='bg-background px-4'
+                          className={
+                            header.column.id === 'actions'
+                              ? 'sticky right-0 z-20 bg-card px-2 text-end'
+                              : 'bg-card px-4'
+                          }
                           style={{
                             width: `${(header.getSize() / table.getTotalSize()) * 100}%`,
                           }}
@@ -453,11 +423,15 @@ export function Announcements() {
                 </TableHeader>
                 <TableBody>
                   {table.getRowModel().rows.map((row) => (
-                    <TableRow key={row.id}>
+                    <TableRow key={row.id} className='group/row'>
                       {row.getVisibleCells().map((cell) => (
                         <TableCell
                           key={cell.id}
-                          className='px-4 py-4 whitespace-normal'
+                          className={
+                            cell.column.id === 'actions'
+                              ? 'sticky right-0 z-10 bg-card px-2 py-4 text-end transition-colors group-hover/row:bg-muted/50'
+                              : 'px-4 py-4 whitespace-normal'
+                          }
                         >
                           {flexRender(
                             cell.column.columnDef.cell,

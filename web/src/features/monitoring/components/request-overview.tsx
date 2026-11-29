@@ -115,7 +115,7 @@ export function RequestOverview({
       <h2 id='request-overview-title' className='sr-only'>
         {t('monitoring.requests.title')}
       </h2>
-      <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4'>
+      <div className='grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4'>
         {cards.map(({ key, icon: Icon, tone, label, value, rows }, idx) => (
           <motion.article
             key={key}
@@ -124,21 +124,21 @@ export function RequestOverview({
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.24, delay: idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
-            className='group flex min-w-0 flex-col rounded-xl border border-border/70 bg-card p-4 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-border hover:shadow-md'
+            className='group flex min-w-0 flex-col rounded-xl border border-border/70 bg-card p-3 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-border hover:shadow-md sm:p-4'
           >
-            <div className='flex items-start justify-between gap-2'>
-              <div className='flex min-w-0 items-center gap-2.5'>
+            <div className='flex items-start justify-between gap-1.5 sm:gap-2'>
+              <div className='flex min-w-0 items-center gap-2 sm:gap-2.5'>
                 <span
-                  className={`flex size-8 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105 ${tone}`}
+                  className={`flex size-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105 sm:size-8 ${tone}`}
                 >
-                  <Icon aria-hidden className='size-4' />
+                  <Icon aria-hidden className='size-3.5 sm:size-4' />
                 </span>
                 <div className='min-w-0'>
-                  <h3 className='truncate text-xs font-medium text-muted-foreground'>
+                  <h3 className='truncate text-[11px] font-medium text-muted-foreground sm:text-xs'>
                     {label}
                   </h3>
                   <strong
-                    className={`mt-0.5 block font-mono text-2xl leading-tight font-bold tabular-nums ${value === null ? 'text-muted-foreground/60' : 'text-foreground'}`}
+                    className={`mt-0.5 block font-mono text-xl leading-tight font-bold tabular-nums sm:text-2xl ${value === null ? 'text-muted-foreground/60' : 'text-foreground'}`}
                   >
                     {value ?? '—'}
                   </strong>
@@ -150,7 +150,7 @@ export function RequestOverview({
                     type='button'
                     variant='ghost'
                     size='xs'
-                    className='h-6 px-2 text-xs text-muted-foreground'
+                    className="relative h-7 shrink-0 touch-manipulation px-2 text-[11px] text-muted-foreground before:absolute before:-inset-1.5 before:content-[''] sm:text-xs"
                     aria-label={`${t('monitoring.requests.details')}: ${label}`}
                   >
                     {t('monitoring.requests.details')}
@@ -178,11 +178,11 @@ export function RequestOverview({
                 </DialogContent>
               </Dialog>
             </div>
-            <dl className='mt-3 flex items-center justify-between gap-2 border-t pt-2.5 text-xs'>
+            <dl className='mt-2.5 flex items-center justify-between gap-1.5 border-t pt-2 text-[11px] sm:mt-3 sm:gap-2 sm:pt-2.5 sm:text-xs'>
               {rows.map(([title, detail]) => (
                 <div
                   key={title}
-                  className='flex min-w-0 items-baseline gap-1.5 whitespace-nowrap'
+                  className='flex min-w-0 items-baseline gap-1 whitespace-nowrap sm:gap-1.5'
                 >
                   <dt className='truncate text-muted-foreground'>{title}</dt>
                   <dd className='font-mono font-semibold text-foreground tabular-nums'>

@@ -24,7 +24,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { RequestErrorToast } from '@/components/request-error-toast'
-import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 
 export function LogControls({
   owner,
@@ -171,7 +170,7 @@ function ConfigForm({
     setSaving(true)
     onBusy(true)
     try {
-      await monitoringApi.saveConfig(draft)
+      await monitoringApi.saveConfig({ ...draft, enabled: true })
       toast.success(t('monitoring.systemLogs.saved'))
       onSaved()
     } catch (e) {
@@ -183,44 +182,38 @@ function ConfigForm({
   }
   return (
     <div className='space-y-4'>
-      <div className='flex items-center justify-between'>
-        <Label htmlFor='log-enabled'>{tr('collect')}</Label>
-        <SwitchLabeled
-          id='log-enabled'
-          checked={draft.enabled}
-          onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
-        />
-      </div>
-      <div className='space-y-2'>
-        <Label htmlFor='log-level'>{tr('level')}</Label>
-        <Select
-          value={draft.level}
-          onValueChange={(level) => setDraft({ ...draft, level })}
-        >
-          <SelectTrigger id='log-level'>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {['DEBUG', 'INFO', 'WARN', 'ERROR'].map((level) => (
-              <SelectItem key={level} value={level}>
-                {level}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      <div className='space-y-2'>
-        <Label htmlFor='log-retention'>{tr('retentionDays')}</Label>
-        <Input
-          id='log-retention'
-          type='number'
-          min={1}
-          max={90}
-          value={draft.retentionDays}
-          onChange={(e) =>
-            setDraft({ ...draft, retentionDays: Number(e.target.value) })
-          }
-        />
+      <div className='grid grid-cols-2 gap-3'>
+        <div className='space-y-2'>
+          <Label htmlFor='log-level'>{tr('level')}</Label>
+          <Select
+            value={draft.level}
+            onValueChange={(level) => setDraft({ ...draft, level })}
+          >
+            <SelectTrigger id='log-level' className='w-full'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {['DEBUG', 'INFO', 'WARN', 'ERROR'].map((level) => (
+                <SelectItem key={level} value={level}>
+                  {level}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className='space-y-2'>
+          <Label htmlFor='log-retention'>{tr('retentionDays')}</Label>
+          <Input
+            id='log-retention'
+            type='number'
+            min={1}
+            max={90}
+            value={draft.retentionDays}
+            onChange={(e) =>
+              setDraft({ ...draft, retentionDays: Number(e.target.value) })
+            }
+          />
+        </div>
       </div>
       <DialogFooter>
         <Button

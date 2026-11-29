@@ -5,7 +5,7 @@ import { type User } from '../data/schema'
 import { UserActions } from './user-actions'
 import { UserBalance } from './user-balance'
 import { UserIdentity } from './user-identity'
-import { UserRoleLabel, UserStatusLabel } from './user-labels'
+import { UserStatusLabel } from './user-labels'
 import { UserTimes } from './user-times'
 
 export function useUsersColumns(canSortBalance: boolean): ColumnDef<User>[] {
@@ -41,15 +41,6 @@ export function useUsersColumns(canSortBalance: boolean): ColumnDef<User>[] {
       meta: { label: t('users.user'), className: 'min-w-60' },
     },
     {
-      accessorKey: 'role',
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('users.role')} />
-      ),
-      cell: ({ row }) => <UserRoleLabel role={row.original.role} />,
-      enableSorting: false,
-      meta: { label: t('users.role'), className: 'min-w-24' },
-    },
-    {
       accessorKey: 'status',
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('users.status')} />
@@ -81,12 +72,11 @@ export function useUsersColumns(canSortBalance: boolean): ColumnDef<User>[] {
     },
     {
       id: 'actions',
-      header: () => (
-        <span className='block pr-2 text-left'>{t('users.actions')}</span>
-      ),
+      header: () => <span className='sr-only'>{t('users.actions')}</span>,
       cell: ({ row }) => <UserActions user={row.original} />,
       enableHiding: false,
-      meta: { label: t('users.actions'), className: 'w-16 min-w-16' },
+      enableSorting: false,
+      meta: { label: t('users.actions'), className: 'w-12 min-w-12' },
     },
   ]
 }

@@ -168,17 +168,23 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for CaptureLayer {
     }
 }
 
+#[derive(Default)]
+struct CpuSample {
+    prev: Option<(u64, u64)>,
+    last_percent: Option<f64>,
+}
+
 pub struct ProcessMetrics {
     workers: Arc<dyn WorkerHealthSource>,
     capture: Arc<Capture>,
-    cpu: Mutex<Option<(u64, u64)>>,
+    cpu: Mutex<CpuSample>,
 }
 impl ProcessMetrics {
     pub fn new(workers: Arc<dyn WorkerHealthSource>, capture: Arc<Capture>) -> Self {
         let metrics = Self {
             workers,
             capture,
-            cpu: Mutex::new(None),
+            cpu: Mutex::new(CpuSample::default()),
         };
         let _ = metrics.snapshot();
         metrics
@@ -199,15 +205,38 @@ impl RuntimeMonitoring for ProcessMetrics {
             if parts.len() < 5 {
                 return None;
             }
-            let total = parts.iter().sum();
+            let total: u64 = parts.iter().sum();
             let idle = parts[3] + parts[4];
-            let mut last = self.cpu.lock().unwrap_or_else(|e| e.into_inner());
-            let prev = last.replace((total, idle));
-            prev.and_then(|(t, i)| {
-                (total > t)
-                    .then(|| 100.0 * (1.0 - (idle.saturating_sub(i) as f64) / (total - t) as f64))
-            })
+            let mut sample = self.cpu.lock().unwrap_or_else(|e| e.into_inner());
+            match sample.prev {
+                Some((t, i)) if total > t => {
+                    let pct = (100.0
+                        * (1.0 - (idle.saturating_sub(i) as f64) / (total - t) as f64))
+                        .clamp(0.0, 100.0);
+                    sample.prev = Some((total, idle));
+                    sample.last_percent = Some(pct);
+                    Some(pct)
+                }
+                Some(_) => sample.last_percent,
+                None if total > 0 => {
+                    let pct = (100.0 * (1.0 - (idle as f64) / (total as f64))).clamp(0.0, 100.0);
+                    sample.prev = Some((total, idle));
+                    sample.last_percent = Some(pct);
+                    Some(pct)
+                }
+                None => None,
+            }
         });
+        let load_avg = std::fs::read_to_string("/proc/loadavg")
+            .ok()
+            .and_then(|s| {
+                let mut iter = s.split_whitespace();
+                let l1 = iter.next()?.parse::<f64>().ok()?;
+                let l5 = iter.next()?.parse::<f64>().ok()?;
+                let l15 = iter.next()?.parse::<f64>().ok()?;
+                Some([l1, l5, l15])
+            });
+        let cpu_cores = std::thread::available_parallelism().ok().map(|n| n.get());
         let mem = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
         let memory = |key: &str| {
             mem.lines().find_map(|s| {
@@ -220,7 +249,7 @@ impl RuntimeMonitoring for ProcessMetrics {
         let available = memory("MemAvailable:");
         let workers = self.workers.snapshot();
         let jobs=workers.iter().map(|w| json!({"id":format!("{:?}",w.key),"state":format!("{:?}",w.state),"failures":w.consecutive_failures,"cycles":w.completed_cycles,"lastSuccess":w.last_success_at.map(chrono::DateTime::<Utc>::from),"lastFailure":w.last_failure_at.map(chrono::DateTime::<Utc>::from)})).collect::<Vec<_>>();
-        json!({"sampledAt":Utc::now(),"cpuPercent":cpu,"memory":{"total":total,"used":total.zip(available).map(|(t,a)|t.saturating_sub(a))},"jobs":{"total":workers.len(),"running":workers.iter().filter(|w|w.state==WorkerRuntimeState::Running).count(),"failed":workers.iter().filter(|w|w.consecutive_failures>0).count(),"items":jobs},"logs":{"queued":self.capture.records.lock().unwrap_or_else(|e|e.into_inner()).len(),"written":self.capture.written.load(Ordering::Relaxed),"dropped":self.capture.dropped.load(Ordering::Relaxed),"writeFailures":self.capture.failures.load(Ordering::Relaxed)}})
+        json!({"sampledAt":Utc::now(),"cpuPercent":cpu,"cpuCores":cpu_cores,"loadAvg":load_avg,"memory":{"total":total,"used":total.zip(available).map(|(t,a)|t.saturating_sub(a))},"jobs":{"total":workers.len(),"running":workers.iter().filter(|w|w.state==WorkerRuntimeState::Running).count(),"failed":workers.iter().filter(|w|w.consecutive_failures>0).count(),"items":jobs},"logs":{"queued":self.capture.records.lock().unwrap_or_else(|e|e.into_inner()).len(),"written":self.capture.written.load(Ordering::Relaxed),"dropped":self.capture.dropped.load(Ordering::Relaxed),"writeFailures":self.capture.failures.load(Ordering::Relaxed)}})
     }
 }
 

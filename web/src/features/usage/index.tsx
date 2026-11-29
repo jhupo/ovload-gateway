@@ -428,17 +428,23 @@ function UsageContent() {
     },
     {
       id: 'tokens',
-      header: tr('token'),
+      header: () => (
+        <div className='w-[124px] pr-8 text-right'>{tr('token')}</div>
+      ),
       cell: ({ row }) => <UsageTokenCell record={row.original} />,
     },
     {
       id: 'billing',
-      header: tr('billing'),
+      header: () => (
+        <div className='w-[112px] pr-8 text-right'>{tr('billing')}</div>
+      ),
       cell: ({ row }) => <UsageBillingCell record={row.original} />,
     },
     {
       id: 'latency',
-      header: tr('latency'),
+      header: () => (
+        <div className='w-[144px] pr-8 text-right'>{tr('latency')}</div>
+      ),
       cell: ({ row }) => <UsageLatencyCell record={row.original} />,
     },
     {
@@ -771,11 +777,18 @@ function UsageContent() {
                               )}
                               className='w-full'
                             >
-                              <TableHeader className='sticky top-0 z-10 bg-muted/40'>
+                              <TableHeader className='sticky top-0 z-10 bg-card'>
                                 {table.getHeaderGroups().map((group) => (
                                   <TableRow key={group.id}>
                                     {group.headers.map((header) => (
-                                      <TableHead key={header.id}>
+                                      <TableHead
+                                        key={header.id}
+                                        className={
+                                          header.column.id === 'actions'
+                                            ? 'sticky right-0 z-20 w-12 bg-card px-2 text-end'
+                                            : undefined
+                                        }
+                                      >
                                         {flexRender(
                                           header.column.columnDef.header,
                                           header.getContext()
@@ -787,11 +800,15 @@ function UsageContent() {
                               </TableHeader>
                               <TableBody>
                                 {table.getRowModel().rows.map((row) => (
-                                  <TableRow key={row.id}>
+                                  <TableRow key={row.id} className='group/row'>
                                     {row.getVisibleCells().map((cell) => (
                                       <TableCell
                                         key={cell.id}
-                                        className='py-3 whitespace-nowrap'
+                                        className={
+                                          cell.column.id === 'actions'
+                                            ? 'sticky right-0 z-10 w-12 bg-card px-2 py-3 text-end whitespace-nowrap transition-colors group-hover/row:bg-muted/50'
+                                            : 'py-3 whitespace-nowrap'
+                                        }
                                       >
                                         {flexRender(
                                           cell.column.columnDef.cell,
@@ -856,20 +873,20 @@ function UsageContent() {
                                         : t('adminObservability.outcomes.failed')}
                                     </Badge>
                                   </div>
-                                  <div className='flex flex-wrap items-start justify-between gap-3 rounded-lg bg-muted/30 px-3 py-2.5'>
-                                    <div className='min-w-0 space-y-1'>
+                                  <div className='grid grid-cols-3 divide-x divide-border/60 rounded-lg border border-border/50 bg-muted/20'>
+                                    <div className='min-w-0 space-y-1 px-2.5 py-2'>
                                       <p className='text-[10px] font-medium text-muted-foreground'>
                                         {tr('token')}
                                       </p>
                                       <UsageTokenCell record={record} />
                                     </div>
-                                    <div className='min-w-0 space-y-1'>
+                                    <div className='min-w-0 space-y-1 px-2.5 py-2'>
                                       <p className='text-[10px] font-medium text-muted-foreground'>
                                         {tr('billing')}
                                       </p>
                                       <UsageBillingCell record={record} />
                                     </div>
-                                    <div className='min-w-0 space-y-1'>
+                                    <div className='min-w-0 space-y-1 px-2.5 py-2'>
                                       <p className='text-[10px] font-medium text-muted-foreground'>
                                         {tr('latency')}
                                       </p>

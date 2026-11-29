@@ -3,6 +3,7 @@ import { ArrowRight, Plus, Search, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { validModelMappingId } from './model-mappings-draft'
 
@@ -64,40 +65,55 @@ export function ModelMappingsSettings({
       }
     >
       <div className='space-y-4'>
-        <div className='grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] sm:items-center'>
-          <Input
-            value={source}
-            disabled={disabled}
-            placeholder='客户端请求模型，如 gpt-4o-mini'
-            className='h-9 font-mono text-xs'
-            onChange={(e) => {
-              setSource(e.target.value)
-              if (localError) setLocalError('')
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                addMapping()
-              }
-            }}
+        <div className='grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] sm:items-end sm:gap-2'>
+          <div className='min-w-0 space-y-1.5'>
+            <Label htmlFor='model-mapping-source' className='text-xs'>
+              客户端请求模型
+            </Label>
+            <Input
+              id='model-mapping-source'
+              value={source}
+              disabled={disabled}
+              placeholder='例如 gpt-4o-mini'
+              className='h-9 font-mono text-xs'
+              onChange={(e) => {
+                setSource(e.target.value)
+                if (localError) setLocalError('')
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  addMapping()
+                }
+              }}
+            />
+          </div>
+          <ArrowRight
+            aria-hidden='true'
+            className='mb-2.5 hidden size-4 text-muted-foreground sm:block'
           />
-          <ArrowRight className='hidden size-4 text-muted-foreground sm:block' />
-          <Input
-            value={target}
-            disabled={disabled}
-            placeholder='上游目标模型，如 gpt-5-mini'
-            className='h-9 font-mono text-xs'
-            onChange={(e) => {
-              setTarget(e.target.value)
-              if (localError) setLocalError('')
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                addMapping()
-              }
-            }}
-          />
+          <div className='min-w-0 space-y-1.5'>
+            <Label htmlFor='model-mapping-target' className='text-xs'>
+              上游目标模型
+            </Label>
+            <Input
+              id='model-mapping-target'
+              value={target}
+              disabled={disabled}
+              placeholder='例如 gpt-5-mini'
+              className='h-9 font-mono text-xs'
+              onChange={(e) => {
+                setTarget(e.target.value)
+                if (localError) setLocalError('')
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  addMapping()
+                }
+              }}
+            />
+          </div>
           <Button
             type='button'
             size='sm'
@@ -137,11 +153,14 @@ export function ModelMappingsSettings({
                   className='flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs transition-colors hover:bg-muted/40'
                 >
                   <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2 font-mono'>
-                    <code className='rounded bg-muted px-2 py-0.5 font-semibold text-foreground'>
+                    <code className='max-w-full min-w-0 break-all rounded bg-muted px-2 py-0.5 font-semibold text-foreground'>
                       {s}
                     </code>
-                    <ArrowRight className='size-3.5 shrink-0 text-muted-foreground' />
-                    <code className='rounded bg-primary/10 px-2 py-0.5 font-semibold text-primary'>
+                    <ArrowRight
+                      aria-hidden='true'
+                      className='size-3.5 shrink-0 text-muted-foreground'
+                    />
+                    <code className='max-w-full min-w-0 break-all rounded bg-primary/10 px-2 py-0.5 font-semibold text-primary'>
                       {t}
                     </code>
                   </div>

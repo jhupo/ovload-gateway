@@ -525,7 +525,10 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
         </TabsVertical>
       </Main>
       {tab !== 'modelPricing' && (
-        <div className='fixed inset-x-0 bottom-0 z-20 grid grid-cols-3 gap-2 border-t bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:hidden [&>button]:min-w-0'>
+        <div
+        data-slot='mobile-action-bar'
+        className='fixed inset-x-0 bottom-0 z-20 grid grid-cols-3 gap-2 border-t border-border/80 bg-background/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] backdrop-blur-xl supports-[backdrop-filter]:bg-background/80 md:hidden [&>button]:min-w-0'
+      >
           {actions}
         </div>
       )}

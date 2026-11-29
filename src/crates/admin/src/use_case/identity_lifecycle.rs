@@ -162,6 +162,29 @@ impl IdentityLifecycleService {
         self.store.request_password_reset(email, challenge).await
     }
 
+    pub async fn queue_invited_password_reset(&self, email: &str) -> bool {
+        let Ok(email) = normalize_email(email) else {
+            return false;
+        };
+        if !self.mail_available().await {
+            return false;
+        }
+        let Ok(challenge) = self
+            .issue(
+                ChallengePurpose::PasswordReset,
+                &email,
+                json!({"email": email}),
+            )
+            .await
+        else {
+            return false;
+        };
+        self.store
+            .request_password_reset(email, challenge)
+            .await
+            .is_ok()
+    }
+
     pub async fn verify_registration(
         &self,
         token: SecretString,

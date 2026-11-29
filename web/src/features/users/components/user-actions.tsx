@@ -20,6 +20,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { RequestErrorToast } from '@/components/request-error-toast'
@@ -78,14 +79,14 @@ export function UserActions({ user }: { user: User }) {
     }
   }
   return (
-    <div className='flex justify-start'>
+    <div className='flex justify-end'>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <Button
             ref={trigger}
             variant='ghost'
             size='icon'
-            className='size-9 shadow-none data-[state=open]:bg-muted'
+            className='size-8 text-muted-foreground shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
             aria-label={t('users.actions_for', { name: user.username })}
           >
             <Ellipsis className='size-4' aria-hidden='true' />
@@ -93,7 +94,7 @@ export function UserActions({ user }: { user: User }) {
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align='end'
-          className='min-w-36'
+          className='w-40'
           onCloseAutoFocus={(event) => {
             if (dialogPending.current) event.preventDefault()
           }}
@@ -118,6 +119,7 @@ export function UserActions({ user }: { user: User }) {
             <History className='size-4' />
             {t('users.credit_history')}
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem
             disabled={
               actions.pending ||

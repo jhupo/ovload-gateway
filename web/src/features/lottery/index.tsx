@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   Gift,
   History,
@@ -6,11 +6,9 @@ import {
   Sparkles,
   Trophy,
   Users,
-  Play,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { allows } from '@/stores/identity-session'
 import { useEngagement, type LotteryState } from '@/hooks/use-engagement'
 import { useUserWorkspace } from '@/hooks/use-user-workspace'
 import { Badge } from '@/components/ui/badge'
@@ -28,13 +26,9 @@ import { Separator } from '@/components/ui/separator'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ProfileDropdown } from '@/components/profile-dropdown'
-import { defaultLottery } from '@/features/page-settings/lottery-draft'
-import { LotteryStartDialog } from '@/features/page-settings/lottery-start-dialog'
 import { RoundsTable } from './rounds-table'
 
 export function Lottery() {
-  const [publishing, setPublishing] = useState(false)
-  const publishButton = useRef<HTMLButtonElement>(null)
   const state = useEngagement<LotteryState>('lottery')
   const current = state.data?.current
   const recentWinners = state.data?.winners ?? []
@@ -90,25 +84,7 @@ export function Lottery() {
           className='flex flex-wrap items-center gap-3'
         >
           <h1 className='text-2xl font-semibold'>{tr('title')}</h1>
-          {!user && allows('security.settings.manage') && (
-            <Button
-              ref={publishButton}
-              className='ms-auto'
-              disabled={!state.data || !!current || state.busy}
-              onClick={() => setPublishing(true)}
-            >
-              <Play />
-              {t('lotterySettings.start')}
-            </Button>
-          )}
         </div>
-        {publishing && (
-          <LotteryStartDialog
-            initial={defaultLottery()}
-            onClose={() => setPublishing(false)}
-            restoreFocus={() => publishButton.current?.focus()}
-          />
-        )}
         <div className='grid min-w-0 gap-5 @4xl/lottery:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]'>
           <Card
             className='min-w-0 gap-0 rounded-lg py-0 shadow-none'

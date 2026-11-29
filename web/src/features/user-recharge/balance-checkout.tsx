@@ -8,10 +8,12 @@ import { Card } from '@/components/ui/card'
 export function BalanceCheckout({
   balanceUsd,
   quote,
+  calculating = false,
   disabled,
 }: {
   balanceUsd?: string
   quote?: PaymentQuote
+  calculating?: boolean
   disabled: boolean
 }) {
   const { t, i18n } = useTranslation()
@@ -45,7 +47,13 @@ export function BalanceCheckout({
           className='text-2xl font-semibold break-words tabular-nums'
           data-testid='recharge-payment-total'
         >
-          {quote ? `¥${quote.totalCny}` : unknown}
+          {calculating
+            ? i18n.language.toLowerCase().startsWith('en')
+              ? 'Calculating amount…'
+              : '正在计算金额…'
+            : quote
+              ? `¥${quote.totalCny}`
+              : unknown}
         </div>
       </div>
       <div className='space-y-4 p-4'>

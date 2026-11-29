@@ -11,7 +11,12 @@ type HeaderProps = React.HTMLAttributes<HTMLElement> & {
   ref?: React.Ref<HTMLElement>
 }
 
-export function Header({ className, fixed, children, ...props }: HeaderProps) {
+export function Header({
+  className,
+  fixed = true,
+  children,
+  ...props
+}: HeaderProps) {
   const [offset, setOffset] = useState(0)
   const { t } = useTranslation()
 
@@ -30,23 +35,17 @@ export function Header({ className, fixed, children, ...props }: HeaderProps) {
   return (
     <header
       className={cn(
-        'z-50 h-16 shrink-0 border-b border-border',
-        fixed && 'header-fixed peer/header sticky top-0 w-[inherit]',
-        offset > 10 && fixed ? 'shadow' : 'shadow-none',
-        className
+        'z-50 min-h-16 shrink-0 border-b border-border/80 pt-[env(safe-area-inset-top,0px)]',
+        fixed && 'header-fixed peer/header sticky top-0 w-full',
+        offset > 10 && fixed ? 'shadow-sm' : 'shadow-none',
+        className,
+        'bg-background/95 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80'
       )}
       {...props}
     >
-      <div
-        className={cn(
-          'relative flex h-full items-center justify-end gap-2 px-4 sm:px-6',
-          offset > 10 &&
-            fixed &&
-            'after:absolute after:inset-0 after:-z-10 after:bg-background/20 after:backdrop-blur-lg'
-        )}
-      >
+      <div className='relative flex h-16 items-center justify-end gap-2 px-4 sm:px-6'>
         <SidebarTrigger
-          className='me-auto size-9 rounded-full md:hidden'
+          className="relative me-auto size-9 rounded-full before:absolute before:-inset-1 before:content-[''] md:hidden"
           aria-label={t('admin.open_navigation')}
         />
         <AnnouncementInbox />

@@ -39,7 +39,7 @@ function OrderStatus({ status }: { status: PersonalOrderStatus }) {
     cancelled: 'bg-badge-neutral text-badge-neutral-foreground',
     refunded: 'bg-badge-info text-badge-info-foreground',
     expired: 'bg-badge-neutral text-badge-neutral-foreground',
-    failed: 'bg-badge-destructive text-badge-destructive-foreground',
+    failed: 'bg-badge-danger text-badge-danger-foreground',
   }
   return (
     <Badge

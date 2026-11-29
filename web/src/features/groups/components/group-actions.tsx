@@ -1,7 +1,15 @@
-import { Pencil, Power, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { useRef } from 'react'
+import { Ellipsis, Pencil, Power, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AccountGroup } from '@/api/account-groups'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 
 export type GroupActionsOptions = {
   writable: boolean
@@ -22,50 +30,55 @@ export function GroupActions({
   onDelete,
 }: GroupActionsOptions & { group: AccountGroup }) {
   const { t } = useTranslation()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const triggerEl = () => triggerRef.current!
   return (
-    <div className='flex justify-end gap-1'>
-      <Button
-        variant='ghost'
-        size='icon-sm'
-        disabled={pending || !writable}
-        aria-label={t('groups.edit_for', { name: group.name })}
-        title={t('groups.edit')}
-        onClick={(event) => onEdit(group, event.currentTarget)}
-      >
-        <Pencil className='size-4' aria-hidden='true' />
-      </Button>
-      <Button
-        variant='ghost'
-        size='icon-sm'
-        disabled={pending}
-        aria-label={t('groups.exclusive_for', { name: group.name })}
-        title={t('groups.exclusive')}
-        onClick={(event) => onOverrides(group, event.currentTarget)}
-      >
-        <SlidersHorizontal className='size-4' aria-hidden='true' />
-      </Button>
-      <Button
-        variant='ghost'
-        size='icon-sm'
-        disabled={pending || !writable}
-        aria-label={`${t(group.enabled ? 'channelGroups.disable' : 'channelGroups.enable')} ${group.name}`}
-        title={t(
-          group.enabled ? 'channelGroups.disable' : 'channelGroups.enable'
-        )}
-        onClick={() => onToggle(group)}
-      >
-        <Power className='size-4' aria-hidden='true' />
-      </Button>
-      <Button
-        variant='ghost'
-        size='icon-sm'
-        disabled={pending || !writable}
-        aria-label={t('groups.delete_for', { name: group.name })}
-        title={t('groups.delete')}
-        onClick={(event) => onDelete(group, event.currentTarget)}
-      >
-        <Trash2 className='size-4' aria-hidden='true' />
-      </Button>
+    <div className='flex justify-end'>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            ref={triggerRef}
+            variant='ghost'
+            size='icon'
+            className='size-8 text-muted-foreground shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
+            aria-label={`${t('groups.actions')} ${group.name}`}
+          >
+            <Ellipsis className='size-4' aria-hidden='true' />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align='end' className='w-40'>
+          <DropdownMenuItem
+            disabled={pending || !writable}
+            onSelect={() => onEdit(group, triggerEl())}
+          >
+            <Pencil className='size-4' aria-hidden='true' />
+            {t('groups.edit')}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={pending}
+            onSelect={() => onOverrides(group, triggerEl())}
+          >
+            <SlidersHorizontal className='size-4' aria-hidden='true' />
+            {t('groups.exclusive')}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={pending || !writable}
+            onSelect={() => onToggle(group)}
+          >
+            <Power className='size-4' aria-hidden='true' />
+            {t(group.enabled ? 'channelGroups.disable' : 'channelGroups.enable')}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant='destructive'
+            disabled={pending || !writable}
+            onSelect={() => onDelete(group, triggerEl())}
+          >
+            <Trash2 className='size-4' aria-hidden='true' />
+            {t('groups.delete')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 }

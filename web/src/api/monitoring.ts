@@ -27,6 +27,8 @@ export type SystemResources = {
   process: {
     sampledAt: string
     cpuPercent: number | null
+    cpuCores?: number | null
+    loadAvg?: [number, number, number] | null
     memory: { total: number | null; used: number | null }
     jobs: {
       total: number

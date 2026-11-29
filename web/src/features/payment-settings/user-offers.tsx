@@ -203,7 +203,14 @@ export function UserOffers({
               {table.getHeaderGroups().map((group) => (
                 <TableRow key={group.id}>
                   {group.headers.map((header) => (
-                    <TableHead key={header.id} className='whitespace-nowrap'>
+                    <TableHead
+                      key={header.id}
+                      className={
+                        header.column.id === 'actions'
+                          ? 'sticky right-0 z-20 w-12 bg-card px-2 text-end whitespace-nowrap'
+                          : 'whitespace-nowrap'
+                      }
+                    >
                       {flexRender(
                         header.column.columnDef.header,
                         header.getContext()
@@ -216,9 +223,16 @@ export function UserOffers({
             <TableBody>
               {table.getRowModel().rows.length ? (
                 table.getRowModel().rows.map((row) => (
-                  <TableRow key={row.id}>
+                  <TableRow key={row.id} className='group/row'>
                     {row.getVisibleCells().map((cell) => (
-                      <TableCell key={cell.id}>
+                      <TableCell
+                        key={cell.id}
+                        className={
+                          cell.column.id === 'actions'
+                            ? 'sticky right-0 z-10 w-12 bg-card px-2 text-end transition-colors group-hover/row:bg-muted/50'
+                            : undefined
+                        }
+                      >
                         {flexRender(
                           cell.column.columnDef.cell,
                           cell.getContext()

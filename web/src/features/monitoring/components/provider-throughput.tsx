@@ -243,11 +243,10 @@ export function ProviderThroughput({ data }: { data?: MonitoringSnapshot }) {
       </div>
       <div className='relative flex min-h-[190px] flex-1 items-stretch p-3 sm:p-4'>
         <TelemetryChart
-          key={mode}
           option={trend}
           label={t('monitoring.throughput.chartLabel')}
           className='h-full min-h-0'
-          updateDuration={650}
+          updateDuration={280}
         />
         <div className='pointer-events-none absolute inset-0 flex items-center justify-center'>
           {!points.length && (

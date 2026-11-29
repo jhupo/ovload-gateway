@@ -1,12 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { RefreshCw } from 'lucide-react'
+import { Pause, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { loadMonitoring } from '@/api/monitoring'
 import { observability } from '@/api/observability'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import { useSettingsGroups } from '@/hooks/use-settings-options'
 import { Button } from '@/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ProfileDropdown } from '@/components/profile-dropdown'
@@ -21,6 +28,23 @@ import { RequestOverview } from './components/request-overview'
 import { SystemLogs } from './components/system-logs'
 import { SystemStatus } from './components/system-status'
 
+type RefreshCadence = '5000' | '10000' | '30000' | 'off'
+
+const windowSeconds: Record<MonitoringWindow, number> = {
+  '1h': 3600,
+  '24h': 86400,
+  '7d': 604800,
+  '30d': 2592000,
+}
+
+function buildRange(window: MonitoringWindow) {
+  const now = Date.now()
+  return {
+    from: new Date(now - windowSeconds[window] * 1000).toISOString(),
+    to: new Date(now).toISOString(),
+  }
+}
+
 export function Monitoring() {
   const owner = useIdentitySession((state) => state.session?.id)
   return <MonitoringContent key={owner ?? 'signed-out'} />
@@ -32,70 +56,102 @@ function MonitoringContent() {
   useIdentitySession((state) => state.grants)
   const canRead = session?.audience === 'management' && allows('usage.read')
   const [window, setWindow] = useState<MonitoringWindow>('1h')
-  const [asOf, setAsOf] = useState(Date.now)
+  const [cadence, setCadence] = useState<RefreshCadence>('5000')
+  const [logAnchorMs, setLogAnchorMs] = useState(() => Date.now())
   const [provider, setProvider] = useState('all')
   const [group, setGroup] = useState('all')
   const [activePage, setActivePage] = useState(0)
   const [activePageSize, setActivePageSize] = useState(10)
   const groups = useSettingsGroups()
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (!document.hidden) setAsOf(Date.now())
-    }, 15_000)
-    return () => clearInterval(timer)
-  }, [])
-  const snapshotParams = new URLSearchParams({
-    from: new Date(
-      asOf -
-        { '1h': 3600, '24h': 86400, '7d': 604800, '30d': 2592000 }[window] *
-          1000
-    ).toISOString(),
-    to: new Date(asOf).toISOString(),
-  })
-  if (provider !== 'all') snapshotParams.set('provider', provider)
-  if (group !== 'all') snapshotParams.set('group_id', group)
-  snapshotParams.set('active_page', String(activePage + 1))
-  snapshotParams.set('active_page_size', String(activePageSize))
+
+  const liveMs: number | false = cadence === 'off' ? false : Number(cadence)
+  const summaryMs: number | false =
+    liveMs === false ? false : Math.max(liveMs * 2, 15_000)
+
   const snapshot = useQuery({
-    queryKey: ['monitoring-snapshot', session?.id, snapshotParams.toString()],
-    queryFn: ({ signal }) => loadMonitoring(snapshotParams, signal),
-    enabled: canRead,
-    retry: false,
-    placeholderData: keepPreviousData,
-  })
-  const params = new URLSearchParams({
-    startTime: snapshotParams.get('from')!,
-    endTime: snapshotParams.get('to')!,
-  })
-  params.set('kind', 'errors')
-  const summary = useQuery({
     queryKey: [
-      'admin-observability',
+      'monitoring-snapshot',
       session?.id,
-      'monitoring',
-      params.toString(),
+      window,
+      provider,
+      group,
+      activePage,
+      activePageSize,
     ],
-    queryFn: ({ signal }) => observability.dashboard(params, signal),
+    queryFn: ({ signal }) => {
+      const { from, to } = buildRange(window)
+      const snapshotParams = new URLSearchParams({ from, to })
+      if (provider !== 'all') snapshotParams.set('provider', provider)
+      if (group !== 'all') snapshotParams.set('group_id', group)
+      snapshotParams.set('active_page', String(activePage + 1))
+      snapshotParams.set('active_page_size', String(activePageSize))
+      return loadMonitoring(snapshotParams, signal)
+    },
     enabled: canRead,
     retry: false,
+    refetchInterval: liveMs,
+    refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
   })
-  const errorParams = new URLSearchParams(params)
-  errorParams.delete('kind')
-  if (provider !== 'all') errorParams.set('provider', provider)
-  if (group !== 'all') errorParams.set('groupId', group)
+
+  const summary = useQuery({
+    queryKey: ['admin-observability', session?.id, 'monitoring', window],
+    queryFn: ({ signal }) => {
+      const { from, to } = buildRange(window)
+      const params = new URLSearchParams({
+        startTime: from,
+        endTime: to,
+        kind: 'errors',
+      })
+      return observability.dashboard(params, signal)
+    },
+    enabled: canRead,
+    retry: false,
+    refetchInterval: summaryMs,
+    refetchIntervalInBackground: false,
+    placeholderData: keepPreviousData,
+  })
+
   const usage = useQuery({
     queryKey: [
       'admin-observability',
       session?.id,
       'usage-summary',
-      errorParams.toString(),
+      window,
+      provider,
+      group,
     ],
-    queryFn: ({ signal }) => observability.summary(errorParams, signal),
+    queryFn: ({ signal }) => {
+      const { from, to } = buildRange(window)
+      const p = new URLSearchParams({ startTime: from, endTime: to })
+      if (provider !== 'all') p.set('provider', provider)
+      if (group !== 'all') p.set('groupId', group)
+      return observability.summary(p, signal)
+    },
     enabled: canRead,
     retry: false,
+    refetchInterval: summaryMs,
+    refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
   })
+
+  const errorParams = useMemo(() => {
+    const p = new URLSearchParams({
+      startTime: new Date(
+        logAnchorMs - windowSeconds[window] * 1000
+      ).toISOString(),
+      endTime: new Date(logAnchorMs).toISOString(),
+    })
+    if (provider !== 'all') p.set('provider', provider)
+    if (group !== 'all') p.set('groupId', group)
+    return p
+  }, [window, provider, group, logAnchorMs])
+
+  const handleManualRefresh = () => {
+    setLogAnchorMs(Date.now())
+    void Promise.all([snapshot.refetch(), summary.refetch(), usage.refetch()])
+  }
+
   return (
     <>
       <Header>
@@ -112,7 +168,7 @@ function MonitoringContent() {
               {t('monitoring.title')}
             </h1>
           </div>
-          <div className='flex w-full items-center gap-2 sm:w-auto'>
+          <div className='flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center'>
             <MonitoringFilters
               provider={provider}
               group={group}
@@ -120,29 +176,57 @@ function MonitoringContent() {
               onProviderChange={(value) => {
                 setActivePage(0)
                 setProvider(value)
-                setAsOf(Date.now())
               }}
               onGroupChange={(value) => {
                 setActivePage(0)
                 setGroup(value)
-                setAsOf(Date.now())
               }}
               window={window}
               onWindowChange={(value) => {
                 setWindow(value)
-                setAsOf(Date.now())
               }}
             />
-            <Button
-              size='icon'
-              variant='outline'
-              className='shrink-0'
-              aria-label={t('adminObservability.refresh')}
-              disabled={!canRead || summary.isFetching || usage.isFetching}
-              onClick={() => setAsOf(Date.now())}
-            >
-              <RefreshCw className='size-4' />
-            </Button>
+            <div className='flex items-center gap-2'>
+              <Select
+                value={cadence}
+                onValueChange={(value: RefreshCadence) => setCadence(value)}
+              >
+                <SelectTrigger
+                  aria-label='自动刷新频率'
+                  className='h-9 flex-1 bg-card text-xs sm:w-28 sm:flex-none'
+                >
+                  <span className='flex items-center gap-1.5 truncate'>
+                    {cadence === 'off' ? (
+                      <Pause className='size-3 text-muted-foreground' />
+                    ) : (
+                      <span className='relative flex size-2'>
+                        <span className='absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75' />
+                        <span className='relative inline-flex size-2 rounded-full bg-emerald-500' />
+                      </span>
+                    )}
+                    <SelectValue />
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='5000'>实时 5s</SelectItem>
+                  <SelectItem value='10000'>自动 10s</SelectItem>
+                  <SelectItem value='30000'>自动 30s</SelectItem>
+                  <SelectItem value='off'>暂停刷新</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                size='icon'
+                variant='outline'
+                className='shrink-0'
+                aria-label={t('adminObservability.refresh')}
+                disabled={!canRead || summary.isFetching || usage.isFetching}
+                onClick={handleManualRefresh}
+              >
+                <RefreshCw
+                  className={`size-4 ${snapshot.isFetching ? 'animate-spin' : ''}`}
+                />
+              </Button>
+            </div>
           </div>
         </div>
         {!canRead ? (
@@ -189,7 +273,10 @@ function MonitoringContent() {
               />
               <ProviderThroughput data={snapshot.data} />
             </div>
-            <SystemStatus capacity={summary.data?.capacityInfo} />
+            <SystemStatus
+              capacity={summary.data?.capacityInfo}
+              refetchInterval={liveMs}
+            />
             <SystemLogs
               key={`${window}:${provider}:${group}`}
               owner={session?.id}

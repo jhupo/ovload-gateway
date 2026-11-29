@@ -19,7 +19,7 @@ export function UsersPrimaryButtons() {
           ref={inviteTrigger}
           variant='outline'
           className='space-x-1'
-          disabled={pending}
+          disabled={pending || !canManage()}
           onClick={() => setOpen('invite')}
         >
           <span>{t('users.invite')}</span>

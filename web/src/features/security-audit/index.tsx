@@ -525,14 +525,18 @@ export function SecurityAudit() {
                     .reduce((sum, column) => sum + column.getSize(), 0),
                 }}
               >
-                <TableHeader className='sticky top-0 z-10 bg-background'>
+                <TableHeader className='sticky top-0 z-10 bg-card'>
                   {table.getHeaderGroups().map((group) => (
                     <TableRow key={group.id} className='group/row'>
                       {group.headers.map((header) => (
                         <TableHead
                           key={header.id}
                           style={{ width: header.getSize() }}
-                          className='bg-background px-4 group-hover/row:bg-muted'
+                          className={
+                            header.column.id === 'preview'
+                              ? 'sticky right-0 z-20 bg-card px-2 text-end'
+                              : 'bg-card px-4'
+                          }
                         >
                           {flexRender(
                             header.column.columnDef.header,
@@ -547,12 +551,16 @@ export function SecurityAudit() {
                   {table.getRowModel().rows.map((row) => (
                     <TableRow
                       key={row.id}
-                      className='group/row border-border/60 transition-[background-color] hover:bg-muted/25'
+                      className='group/row border-border/60 transition-[background-color] hover:bg-muted/50'
                     >
                       {row.getVisibleCells().map((cell) => (
                         <TableCell
                           key={cell.id}
-                          className='bg-card px-4 py-2.5 group-hover/row:bg-muted/25'
+                          className={
+                            cell.column.id === 'preview'
+                              ? 'sticky right-0 z-10 bg-card px-2 py-2.5 text-end transition-colors group-hover/row:bg-muted/50'
+                              : 'bg-card px-4 py-2.5 transition-colors group-hover/row:bg-muted/50'
+                          }
                         >
                           {flexRender(
                             cell.column.columnDef.cell,

@@ -40,7 +40,7 @@ export function FloatingLabelField({
           id={inputId}
           type={type === 'password' && revealed ? 'text' : type}
           placeholder=' '
-          className='floating-input h-12 rounded-none border-0 bg-transparent! px-0 pe-9 pt-5 pb-0 text-base text-foreground shadow-none focus-visible:ring-0 aria-invalid:ring-0 dark:aria-invalid:ring-0'
+          className='floating-input h-12 rounded-none border-0 bg-transparent! px-0 pe-11 pt-5 pb-0 text-base text-foreground shadow-none focus-visible:ring-0 aria-invalid:ring-0 dark:aria-invalid:ring-0'
         />
         <Label
           htmlFor={inputId}
@@ -53,13 +53,13 @@ export function FloatingLabelField({
         <Button
           type='button'
           variant='ghost'
-          size='icon-sm'
+          size='icon'
           disabled={props.disabled}
           aria-label={t(
             revealed ? 'common.hide_password' : 'common.show_password'
           )}
           aria-pressed={revealed}
-          className='absolute end-0 bottom-1 rounded-full text-current'
+          className='absolute end-0 bottom-0 size-11 touch-manipulation rounded-full text-current hover:bg-transparent hover:text-foreground'
           onClick={() => setRevealed((value) => !value)}
         >
           {revealed ? (

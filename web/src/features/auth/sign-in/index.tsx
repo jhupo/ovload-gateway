@@ -15,7 +15,10 @@ import { UserAuthForm } from './components/user-auth-form'
 export function SignIn() {
   const { t } = useTranslation()
   const identity = useSiteIdentity()
-  const brand = identity.data?.name || 'Ovload'
+  const brand =
+    identity.data?.name ||
+    (typeof document !== 'undefined' && document.title) ||
+    'Ovload Gateway'
   return (
     <AuthLayout>
       <div className='auth-brand'>

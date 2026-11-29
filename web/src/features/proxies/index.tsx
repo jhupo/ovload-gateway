@@ -31,6 +31,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
@@ -194,42 +195,36 @@ function ProxyDirectory() {
   }
   function actions(item: ProxyRecord) {
     return (
-      <div className='flex items-center justify-end gap-1'>
-        <Button
-          variant='ghost'
-          size='icon'
-          aria-label={t('proxyDesign.testFor', { name: item.name })}
-          title={t('proxies.test')}
-          disabled={!canManage || busy}
-          onClick={() => mutation.mutate({ records: [item], action: 'test' })}
-        >
-          <Wifi />
-        </Button>
-        <Button
-          variant='ghost'
-          size='icon'
-          aria-label={t('proxies.editFor', { name: item.name })}
-          title={t('proxies.edit')}
-          disabled={!canManage || busy}
-          onClick={(e) => {
-            remember(e)
-            setEditor({ item })
-          }}
-        >
-          <Pencil />
-        </Button>
-        <DropdownMenu>
+      <div className='flex items-center justify-end'>
+        <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button
               variant='ghost'
               size='icon'
+              className='size-8 text-muted-foreground shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
               aria-label={t('proxies.actionsFor', { name: item.name })}
               onClick={remember}
             >
-              <MoreHorizontal />
+              <MoreHorizontal className='size-4' aria-hidden='true' />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align='end'>
+          <DropdownMenuContent align='end' className='w-40'>
+            <DropdownMenuItem
+              disabled={!canManage || busy}
+              onSelect={() =>
+                mutation.mutate({ records: [item], action: 'test' })
+              }
+            >
+              <Wifi />
+              {t('proxies.test')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!canManage || busy}
+              onSelect={() => setEditor({ item })}
+            >
+              <Pencil />
+              {t('proxies.edit')}
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setAssociated(item)}>
               <Users />
               {t('proxies.accounts')}
@@ -256,6 +251,7 @@ function ProxyDirectory() {
               <Copy />
               {t('proxyDesign.copyAddress')}
             </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuItem
               variant='destructive'
               disabled={!canManage || busy}
@@ -366,7 +362,7 @@ function ProxyDirectory() {
     },
     {
       id: 'actions',
-      header: t('proxyDesign.actions'),
+      header: () => <span className='sr-only'>{t('proxyDesign.actions')}</span>,
       enableHiding: false,
       cell: ({ row }) => actions(row.original),
     },
@@ -466,7 +462,7 @@ function ProxyDirectory() {
         <TableViewport>
           <div className='hidden md:block'>
             <Table>
-              <TableHeader className='sticky top-0 z-10 bg-muted/40'>
+              <TableHeader className='sticky top-0 z-10 bg-card'>
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id}>
                     {group.headers.map((header) => (
@@ -476,7 +472,7 @@ function ProxyDirectory() {
                           header.id === 'select'
                             ? 'w-10 ps-4'
                             : header.id === 'actions'
-                              ? 'pe-4 text-end'
+                              ? 'sticky right-0 z-20 w-12 bg-card pe-2 text-end'
                               : undefined
                         }
                       >
@@ -495,6 +491,7 @@ function ProxyDirectory() {
                 {table.getRowModel().rows.map((row) => (
                   <TableRow
                     key={row.id}
+                    className='group/row'
                     data-state={row.getIsSelected() ? 'selected' : undefined}
                   >
                     {row.getVisibleCells().map((cell) => (
@@ -504,7 +501,7 @@ function ProxyDirectory() {
                           cell.column.id === 'select'
                             ? 'ps-4'
                             : cell.column.id === 'actions'
-                              ? 'pe-4'
+                              ? 'sticky right-0 z-10 w-12 bg-card pe-2 text-end transition-colors group-hover/row:bg-muted/50'
                               : undefined
                         }
                       >

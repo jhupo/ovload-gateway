@@ -39,6 +39,18 @@ import { DataTableViewOptions } from './view-options'
 
 type FacetedFilters<T> = ComponentProps<typeof DataTableToolbar<T>>['filters']
 
+export const STICKY_ACTION_HEAD_CLASS =
+  'sticky right-0 z-20 w-12 bg-card px-2 text-end'
+
+export const STICKY_ACTION_CELL_CLASS =
+  'sticky right-0 z-10 w-12 bg-card px-2 text-end transition-colors group-hover/row:bg-muted/50'
+
+export function isStickyActionColumn(columnId: string) {
+  return (
+    columnId === 'actions' || columnId === 'details' || columnId === 'preview'
+  )
+}
+
 export type DataTableFrameProps<T extends { id: string }> = {
   data?: T[]
   columns?: ColumnDef<T>[]
@@ -183,32 +195,51 @@ export function DataTableFrame<T extends { id: string }>({
               <TableHeader className='sticky top-0 z-10 bg-background'>
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id}>
-                    {group.headers.map((header) => (
-                      <TableHead
-                        key={header.id}
-                        style={{
-                          width: `${(header.getSize() / table.getVisibleLeafColumns().reduce((sum, column) => sum + column.getSize(), 0)) * 100}%`,
-                        }}
-                        className='h-11 px-4'
-                      >
-                        {header.isPlaceholder
-                          ? null
-                          : flexRender(
-                              header.column.columnDef.header,
-                              header.getContext()
-                            )}
-                      </TableHead>
-                    ))}
+                    {group.headers.map((header) => {
+                      const sortState = header.column.getIsSorted()
+                      const ariaSort = header.column.getCanSort()
+                        ? sortState === 'asc'
+                          ? 'ascending'
+                          : sortState === 'desc'
+                            ? 'descending'
+                            : 'none'
+                        : undefined
+                      return (
+                        <TableHead
+                          key={header.id}
+                          aria-sort={ariaSort}
+                          style={{
+                            width: `${(header.getSize() / table.getVisibleLeafColumns().reduce((sum, column) => sum + column.getSize(), 0)) * 100}%`,
+                          }}
+                          className={cn(
+                            'h-11 px-4',
+                            isStickyActionColumn(header.column.id) &&
+                              STICKY_ACTION_HEAD_CLASS
+                          )}
+                        >
+                          {header.isPlaceholder
+                            ? null
+                            : flexRender(
+                                header.column.columnDef.header,
+                                header.getContext()
+                              )}
+                        </TableHead>
+                      )
+                    })}
                   </TableRow>
                 ))}
               </TableHeader>
               <TableBody>
                 {table.getRowModel().rows.map((row) => (
-                  <TableRow key={row.id}>
+                  <TableRow key={row.id} className='group/row'>
                     {row.getVisibleCells().map((cell) => (
                       <TableCell
                         key={cell.id}
-                        className='px-4 py-3 whitespace-normal'
+                        className={cn(
+                          'px-4 py-3 whitespace-normal',
+                          isStickyActionColumn(cell.column.id) &&
+                            STICKY_ACTION_CELL_CLASS
+                        )}
                       >
                         {flexRender(
                           cell.column.columnDef.cell,
@@ -236,31 +267,50 @@ export function DataTableFrame<T extends { id: string }>({
         <TableHeader>
           {table.getHeaderGroups().map((group) => (
             <TableRow key={group.id}>
-              {group.headers.map((header) => (
-                <TableHead
-                  key={header.id}
-                  className={fixedColumnClassName?.(header.column.id)}
-                >
-                  {header.isPlaceholder
-                    ? null
-                    : flexRender(
-                        header.column.columnDef.header,
-                        header.getContext()
-                      )}
-                </TableHead>
-              ))}
+              {group.headers.map((header) => {
+                const sortState = header.column.getIsSorted()
+                const ariaSort = header.column.getCanSort()
+                  ? sortState === 'asc'
+                    ? 'ascending'
+                    : sortState === 'desc'
+                      ? 'descending'
+                      : 'none'
+                  : undefined
+                return (
+                  <TableHead
+                    key={header.id}
+                    aria-sort={ariaSort}
+                    className={cn(
+                      fixedColumnClassName?.(header.column.id),
+                      !fixedColumnClassName?.(header.column.id) &&
+                        isStickyActionColumn(header.column.id) &&
+                        STICKY_ACTION_HEAD_CLASS
+                    )}
+                  >
+                    {header.isPlaceholder
+                      ? null
+                      : flexRender(
+                          header.column.columnDef.header,
+                          header.getContext()
+                        )}
+                  </TableHead>
+                )
+              })}
             </TableRow>
           ))}
         </TableHeader>
         <TableBody>
           {table.getRowModel().rows.map((row) => (
-            <TableRow key={row.id}>
+            <TableRow key={row.id} className='group/row'>
               {row.getVisibleCells().map((cell) => (
                 <TableCell
                   key={cell.id}
                   className={cn(
                     'py-3 whitespace-nowrap',
-                    fixedColumnClassName?.(cell.column.id)
+                    fixedColumnClassName?.(cell.column.id),
+                    !fixedColumnClassName?.(cell.column.id) &&
+                      isStickyActionColumn(cell.column.id) &&
+                      STICKY_ACTION_CELL_CLASS
                   )}
                 >
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}

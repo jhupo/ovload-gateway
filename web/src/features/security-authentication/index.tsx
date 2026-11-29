@@ -414,7 +414,11 @@ function SecurityWorkspace() {
             <DialogTitle>{tr('keyDialogTitle')}</DialogTitle>
             <DialogDescription>{tr('keyDialogDescription')}</DialogDescription>
           </DialogHeader>
-          <Input readOnly value={settings.key} />
+          <Input
+            readOnly
+            aria-label={tr('keyDialogTitle')}
+            value={settings.key}
+          />
           <Button
             onClick={async () => {
               try {
@@ -495,7 +499,10 @@ function SecurityWorkspace() {
           </div>
         </TabsVertical>
       </Main>
-      <div className='fixed inset-x-0 bottom-0 z-40 flex gap-2 border-t bg-background px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:hidden'>
+      <div
+        data-slot='mobile-action-bar'
+        className='fixed inset-x-0 bottom-0 z-40 flex gap-2 border-t border-border/80 bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] backdrop-blur-xl supports-[backdrop-filter]:bg-background/80 md:hidden'
+      >
         <Button
           className='flex-1'
           variant='outline'

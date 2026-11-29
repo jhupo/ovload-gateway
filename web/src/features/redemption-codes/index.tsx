@@ -310,10 +310,12 @@ export function RedemptionCodes() {
     },
     {
       id: 'actions',
-      size: 64,
+      size: 56,
       enableHiding: false,
-      header: tr('actions'),
-      cell: ({ row }) => menu(row.original),
+      header: () => <span className='sr-only'>{tr('actions')}</span>,
+      cell: ({ row }) => (
+        <div className='flex justify-end'>{menu(row.original)}</div>
+      ),
     },
   ]
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -459,13 +461,17 @@ export function RedemptionCodes() {
           <div className='h-full overflow-auto rounded-md border bg-card'>
             <div className='hidden xl:block [&>[data-slot=table-container]]:overflow-visible'>
               <Table className='table-fixed' aria-label={tr('title')}>
-                <TableHeader className='sticky top-0 z-10 bg-background'>
+                <TableHeader className='sticky top-0 z-10 bg-card'>
                   {table.getHeaderGroups().map((g) => (
                     <TableRow key={g.id} className='transition-none'>
                       {g.headers.map((h) => (
                         <TableHead
                           key={h.id}
-                          className='px-3'
+                          className={
+                            h.column.id === 'actions'
+                              ? 'sticky right-0 z-20 bg-card px-2 text-end'
+                              : 'px-3'
+                          }
                           style={{
                             width: `${(h.getSize() / table.getTotalSize()) * 100}%`,
                           }}
@@ -483,12 +489,17 @@ export function RedemptionCodes() {
                   {table.getRowModel().rows.map((r) => (
                     <TableRow
                       key={r.id}
+                      className='group/row'
                       data-state={r.getIsSelected() && 'selected'}
                     >
                       {r.getVisibleCells().map((c) => (
                         <TableCell
                           key={c.id}
-                          className='px-3 py-4 whitespace-normal'
+                          className={
+                            c.column.id === 'actions'
+                              ? 'sticky right-0 z-10 bg-card px-2 py-4 text-end transition-colors group-hover/row:bg-muted/50'
+                              : 'px-3 py-4 whitespace-normal'
+                          }
                         >
                           {flexRender(c.column.columnDef.cell, c.getContext())}
                         </TableCell>
