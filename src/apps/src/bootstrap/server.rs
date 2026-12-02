@@ -64,7 +64,7 @@ async fn run_once(
         .bind_shutdown(host.cancellation());
     let plugin_runtime = prepare_plugins(&store, plugin_cache, &version, plugin_http.clone())?;
     let core = ovload_core::prepare(
-        store.core_ports(),
+        store.core_ports().with_model_pricing_defaults(providers.admin.pricing_catalog()),
         providers.core,
         Some(plugin_runtime.clone()),
         Some(plugin_runtime.observer_registry()),

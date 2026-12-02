@@ -17,6 +17,7 @@ export const priceBands = [
   'long_flex',
   'image',
 ] as const
+export const operationPriceFields = ['searchCallUsd', 'realtimeSessionUsd'] as const
 export const priceFields = [
   'input',
   'output',
@@ -38,6 +39,18 @@ export function canonicalPrice(value: string): string | null {
     .replace(/0+$/, '')
   return `${ticks / 10000n}${decimal ? '.' + decimal : ''}`
 }
+const maxOperationTicks = 99_999_999_999_999_999_999n
+function operationTicks(value: string): bigint | null {
+  if (!/^\d{1,10}(?:\.\d{0,10})?$/.test(value.trim())) return null
+  const [whole, fraction = ''] = value.trim().split('.')
+  return BigInt(whole + fraction.padEnd(10, '0'))
+}
+function canonicalOperationFee(value: string): string {
+  const [whole, fraction = ''] = value.trim().split('.')
+  const decimal = fraction.replace(/0+$/, '')
+  return BigInt(whole).toString() + (decimal ? '.' + decimal : '')
+}
+const operationAmount = z.string().refine((value) => operationTicks(value) !== null, 'operationFeeError')
 const amount = z
   .string()
   .refine((value) => canonicalPrice(value) !== null, 'priceError')
@@ -59,6 +72,8 @@ export const pricingEntrySchema = z.object({
         !/[\s\p{Cc}]/u.test(value),
       'modelError'
     ),
+  searchCallUsd: operationAmount.optional(),
+  realtimeSessionUsd: operationAmount.optional(),
   multiplierBps: z.number().int().min(0).max(1_000_000),
   bands: z
     .object({
@@ -87,6 +102,8 @@ export function priceEditorEntry(row: PricingRow): PricingEntry {
     model: row.model,
     multiplierBps: 10_000,
     bands: structuredClone(row.effective.bands),
+    searchCallUsd: row.effective.searchCallUsd,
+    realtimeSessionUsd: row.effective.realtimeSessionUsd,
   }
 }
 export const emptyPrices = (): TokenPrices => ({
@@ -110,10 +127,23 @@ export function supportedBands(provider: string): readonly PriceBand[] {
     return ['standard', 'fast', 'long_standard', 'long_fast']
   return priceBands
 }
+function hasOperationFee(entry: PricingEntry): boolean {
+  return entry.provider === 'openai' && operationPriceFields.some((key) => entry[key] !== undefined)
+}
+
+// The new-entry form starts with an empty standard band. Do not persist it for an operation-only model.
+function omitEmptyStandardBand(entry: PricingEntry): PricingEntry {
+  const standard = entry.bands.standard
+  if (!hasOperationFee(entry) || !standard || !priceFields.every((key) => standard[key] === '')) return entry
+  const bands = { ...entry.bands }
+  delete bands.standard
+  return { ...entry, bands }
+}
 export function pricingErrors(
   entry: PricingEntry,
   knownModel: boolean
 ): Record<string, string> {
+  entry = omitEmptyStandardBand(entry)
   const result = pricingEntrySchema.safeParse(entry)
   if (!result.success)
     return Object.fromEntries(
@@ -125,16 +155,26 @@ export function pricingErrors(
             ? 'providerError'
             : issue.path[0] === 'multiplierBps'
               ? 'multiplierError'
-              : issue.message === 'priceError'
+              : issue.message === 'priceError' || issue.message === 'operationFeeError'
                 ? issue.message
                 : 'invalid',
       ])
     )
+  if (entry.provider !== 'openai' && operationPriceFields.some((field) => entry[field] !== undefined))
+    return { provider: 'providerError' }
+  for (const key of operationPriceFields) {
+    const value = entry[key]
+    if (value === undefined) continue
+    const ticks = operationTicks(value)
+    if (ticks === null || (ticks * BigInt(entry.multiplierBps) + 5_000n) / 10_000n > maxOperationTicks)
+      return { [key]: 'operationFeeError' }
+  }
   if (
+    !hasOperationFee(entry) &&
     (!knownModel || requiresStandardPricingBand(entry.provider)) &&
     !entry.bands.standard
   )
-    return { 'bands.standard.input': 'standardRequired' }
+    return { 'bands.standard.input': entry.provider === 'openai' ? 'openaiBaseRequired' : 'standardRequired' }
   const unsupported = priceBands.find(
     (band) =>
       entry.bands[band] && !supportedBands(entry.provider).includes(band)
@@ -144,6 +184,7 @@ export function pricingErrors(
     : {}
 }
 export function normalizedPrice(entry: PricingEntry): ProcurementPrice {
+  entry = omitEmptyStandardBand(entry)
   pricingEntrySchema.parse(entry)
   const canonical = (value: string): string => {
     const result = canonicalPrice(value)
@@ -162,7 +203,13 @@ export function normalizedPrice(entry: PricingEntry): ProcurementPrice {
       }
     }
   }
-  return { multiplierBps: entry.multiplierBps, bands }
+  const result: ProcurementPrice = { multiplierBps: entry.multiplierBps, bands }
+  for (const field of operationPriceFields) {
+    const value = entry[field]
+    if (entry.provider === 'openai' && value !== undefined)
+      result[field] = canonicalOperationFee(value)
+  }
+  return result
 }
 function merged(
   left: ProcurementPrice | undefined,
@@ -171,6 +218,8 @@ function merged(
   return {
     multiplierBps: right?.multiplierBps ?? left?.multiplierBps ?? 10_000,
     bands: { ...left?.bands, ...right?.bands },
+    searchCallUsd: right?.searchCallUsd ?? left?.searchCallUsd ?? undefined,
+    realtimeSessionUsd: right?.realtimeSessionUsd ?? left?.realtimeSessionUsd ?? undefined,
   }
 }
 export function pricingRows(catalog: ProcurementCatalog): PricingRow[] {
@@ -199,6 +248,8 @@ export function pricingRows(catalog: ProcurementCatalog): PricingRow[] {
         model,
         multiplierBps: price.multiplierBps,
         bands: structuredClone(price.bands),
+        searchCallUsd: price.searchCallUsd ?? undefined,
+        realtimeSessionUsd: price.realtimeSessionUsd ?? undefined,
         source: override ? 'override' : synced ? 'synced' : 'builtin',
         knownModel: !!(builtin || synced),
         effective: merged(base, override),

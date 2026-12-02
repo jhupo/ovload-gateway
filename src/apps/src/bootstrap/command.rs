@@ -91,7 +91,7 @@ async fn execute(
             .ok_or_else(|| ovload_admin::model::AdminError::invalid("插件命令名缺失"))
     );
     let core = ovload_core::prepare_command_plane(
-        store.core_ports(),
+        store.core_ports().with_model_pricing_defaults(providers.admin.pricing_catalog()),
         providers.core,
         Some(plugin_runtime.clone()),
         Some(plugin_runtime.observer_registry()),

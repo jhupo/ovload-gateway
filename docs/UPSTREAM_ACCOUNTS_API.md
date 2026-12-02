@@ -62,11 +62,26 @@ return access tokens, refresh tokens, API keys, proxy credentials or raw native
 credential documents. The database adapter owns encryption at rest.
 API-key connection settings expose only base URL and transport; the editor can
 submit a replacement API key without reading the current key. Empty replacement
-input preserves the current key. OAuth accounts expose transport only.
+input preserves the current key. Gemini OAuth also exposes its optional quota
+project in the account detail API.
 Rotation dispatch uses the stored account's provider, never a client-selected
 provider. Standard API rotations accept the flat provider document
 `{base_url, transport: "http", api_key?}`; an omitted key preserves the current
 credential. Credential and settings changes share the existing CAS/audit commit.
+
+Gemini OAuth accounts can optionally bind a Google Cloud quota project. Import
+accepts `data.quota_project_id`. To set it on an existing account, include
+`"connection": {"transport":"http","quotaProjectId":"my-quota-project"}` in
+the normal `POST /accounts/update` payload. Omit `quotaProjectId` to keep the
+binding or send `null` to clear it. The detail response exposes the current
+value in `credentialConfiguration.quota_project_id`. Reauthorizing the same
+Google account preserves the binding.
+
+Gemini OAuth inference sends `x-goog-user-project` only from that explicit
+binding. The shared `aicode-consumers` project is excluded. Discovered project
+IDs and client-supplied headers cannot select a quota project. Google enforces
+`serviceusage.services.use` for the authorized principal on the specified
+project. [Google Cloud quota project documentation](https://docs.cloud.google.com/docs/quotas/set-quota-project)
 
 The directory retains at most one page of 50 rows; requests are canceled when
 filters or the authenticated owner change. Mutations are fenced by the current
@@ -138,7 +153,9 @@ in-memory intents. No real reset consumption is performed during UI validation.
 
 管理界面以 OpenAI、Claude、Gemini、Grok 四个平台组织账号，各平台均支持 OAuth 和 API Key。存储仍保留适配器身份：OpenAI OAuth=`openai`、API Key=`openai_api`；Grok OAuth=`xai`、API Key=`xai_api`；Claude/Gemini 使用各自 provider 和 `authenticationKind` 区分接入方式。账号目录 `provider=openai`/`xai` 包括对应 API Key 账号，分组的平台约束也按平台匹配。
 
-Gemini OAuth 使用 Antigravity CLI 的 Code Assist 授权流程，回调地址为 `https://antigravity.google/oauth-callback`。服务端按授权时绑定的账号出站代理执行令牌交换、用户资料读取和项目初始化；选择直接连接时不继承系统代理。Google 长任务省略 `done` 时视为尚未完成，继续轮询。授权日志只记录阶段、固定错误分类和 HTTP 状态，不记录授权码、令牌、完整链接或上游响应正文。网络失败、授权码拒绝及项目初始化失败返回各自的安全提示。
+Gemini 使用部署方在 Google Cloud 注册的 Web application OAuth 客户端。将 `{api.identity_public_origin}/auth/callback` 的完整地址登记为 Authorized redirect URI。公开部署使用 HTTPS，本机开发支持 HTTP 回环地址。运行时通过 `CPR_GEMINI_OAUTH_CLIENT_ID` 和 `CPR_GEMINI_OAUTH_CLIENT_SECRET` 提供该部署的注册信息。更换客户端后重新创建授权流程；既有刷新令牌仍由签发它的客户端管理。
+
+授权请求使用 S256 PKCE，申请 `openid`、`email` 和 `https://www.googleapis.com/auth/cloud-platform`。管理员在 Google 确认授权后，复制 Ovload 回调页面地址栏中的完整 URL，粘贴回同一个管理页面。公开回调页只展示固定说明，响应设置 `Cache-Control: no-store` 和 `Referrer-Policy: no-referrer`。网关在管理端兑换时检查关联操作人、一次性 state、PKCE、客户端 ID、回调地址、唯一的 code 和 state，并用 Google UserInfo 的 sub 绑定账号；重新授权必须验证相同主体。管理端能读取 Google 确认过的邮箱。反向代理和接入日志应仅记录回调路径，避免记录含 code 或 state 的查询串。
 
 `POST /api/admin/accounts/models/preview` 接受与账号导入相同的 `provider`、`data`、`outboundProxyId`，仅查询模型，不持久化账号、凭据、分组或配置版本。API Key 的 `data` 为 `{schema_version:1,name,api_key,base_url}`。调用所填上游的模型列表接口（Claude/Gemini 按原生协议认证和分页），返回 `{models:[{id,label}]}`。需要账号管理权限和 CSRF；保留 HTTPS、DNS/代理策略、并发及响应体限制，密钥只在请求体和上游认证头中传递。
 

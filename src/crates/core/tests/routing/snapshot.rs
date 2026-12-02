@@ -185,6 +185,17 @@ fn same_name_native_and_adapted_sources_keep_account_capabilities_separate() {
     let scope = native.all_account_scope();
     let b_only = Arc::new(scope.restricted_to(&Default::default(), &[b.clone()].into()));
     assert!(native.public_models_for_scope(&b_only).is_empty());
+    assert!(
+        native
+            .plan(&id, &super::operation(), Arc::clone(&b_only), &Default::default())
+            .is_err()
+    );
+    let native_plan = native
+        .plan(&id, &super::operation(), Arc::clone(&scope), &Default::default())
+        .unwrap();
+    let scheduled = native_plan.candidates()[0].account_scope();
+    assert!(scheduled.allows(&ProviderAccountId::new("acct_a").unwrap()));
+    assert!(!scheduled.allows(&b));
     let snapshot = native.with_extensions(Some(ExtensionSetReference::new(
         ExtensionSetId::new("adapted".into()).unwrap(),
         Arc::new(ModelLease(vec![contribution.clone()])),
@@ -1870,6 +1881,400 @@ fn group_prices_inherit_gateway_rates_and_freeze_multiplier_and_overrides() {
 }
 
 #[test]
+fn model_pricing_gate_resolves_aliases_partial_fields_and_explicit_zero() {
+    use ovload_core::{metering::PricingOverrides, validation::RoutingError};
+    let snapshot = super::snapshot();
+    let scope = (*snapshot.all_account_scope()).clone().with_pricing(Some((15000,
+        serde_json::from_value(serde_json::json!({"modelPrices":{"gpt-5.4":{"output":"0"}}})).unwrap()
+    )));
+    let operation = super::operation();
+    let plan = snapshot.plan(&PublicModelId::new("gpt-5.4").unwrap(), &operation,
+        Arc::new(scope), &Default::default()).unwrap();
+    assert!(matches!(plan.clone().require_model_pricing(&operation, &PricingOverrides::new()),
+        Err(RoutingError::ModelPricingUnavailable)));
+    let defaults = serde_json::from_value(serde_json::json!({"openai":{"gpt-5.5":{
+        "multiplierBps":10000,"bands":{"standard":{"input":"2","output":"8","cacheRead":"0.5","cacheWrite":"2"}}
+    }}})).unwrap();
+    let frozen = plan.require_model_pricing(&operation, &defaults).unwrap().pricing();
+    let price = &frozen["openai"]["gpt-5.5"];
+    assert_eq!(price.multiplier_bps, 15000);
+    assert_eq!(price.bands["standard"].input.decimal().canonical(), "2");
+    assert_eq!(price.bands["standard"].output.decimal().canonical(), "0");
+    assert_eq!(price.bands["standard"].cache_read.decimal().canonical(), "0.5");
+}
+
+#[test]
+fn explicit_pricing_parent_is_scoped_to_provider_and_freezes_exact_variant_price() {
+    use ovload_core::{
+        account::ProviderAccountId, metering::PricingOverrides, routing::PublicModelProtocol,
+    };
+    struct Catalog;
+    impl ProviderCatalogPort for Catalog {
+        fn catalog_generations(&self) -> BTreeMap<ProviderKind, ProviderCatalogGeneration> {
+            [(
+                ProviderKind::new("gemini").unwrap(),
+                ProviderCatalogGeneration::new(1),
+            )]
+            .into()
+        }
+        fn query_model_capabilities(
+            &self,
+            _: &ProviderKind,
+        ) -> BoxFuture<'_, Result<Vec<ProviderModelCapabilities>, ProviderCatalogUnavailable>>
+        {
+            let model = |id: &str| {
+                ProviderModelCapabilities::new(
+                    UpstreamModelId::new(id).unwrap(),
+                    super::capabilities(),
+                )
+            };
+            Box::pin(async move {
+                Ok(vec![
+                    model("selectable-id")
+                        .with_pricing_parent(UpstreamModelId::new("basic").unwrap()),
+                    model("basic-unknown-effort"),
+                ])
+            })
+        }
+    }
+    let facts = SnapshotFacts::new(
+        revision(1),
+        revision(1),
+        super::settings(),
+        vec![],
+        vec![],
+        vec![SnapshotProviderAccountFacts::new(
+            ProviderAccountId::new("acct_gemini").unwrap(),
+            "gemini",
+        )],
+        vec![],
+    );
+    let snapshot = block_on(
+        RuntimeSnapshotCompiler::new(
+            Arc::new(TestSnapshotStore::new(Ok(facts))),
+            Arc::new(Catalog),
+        )
+        .compile(),
+    )
+    .unwrap();
+    let scope = snapshot.all_account_scope();
+    let priced = |input: &str| {
+        serde_json::json!({"multiplierBps":10000,"bands":{"standard":{
+        "input":input,"output":"8","cacheRead":"1","cacheWrite":"2"}}})
+    };
+    let id = PublicModelId::new("selectable-id").unwrap();
+    let wrong_platform =
+        serde_json::from_value(serde_json::json!({"openai":{"basic":priced("3")}})).unwrap();
+    assert!(
+        snapshot
+            .available_public_models(&scope, PublicModelProtocol::Gemini, &wrong_platform)
+            .is_empty()
+    );
+    let defaults: PricingOverrides =
+        serde_json::from_value(serde_json::json!({"gemini":{"basic":priced("3")}})).unwrap();
+    let operation = super::operation();
+    for (overrides, expected) in [
+        (serde_json::json!({}), Some("3")),
+        (serde_json::json!({"basic":priced("4")}), Some("4")),
+        (
+            serde_json::json!({"basic":priced("4"),"selectable-id":priced("0")}),
+            Some("0"),
+        ),
+        (
+            serde_json::json!({"basic":{"deleted":true,"multiplierBps":10000}}),
+            None,
+        ),
+        (
+            serde_json::json!({"selectable-id":{"deleted":true,"multiplierBps":10000}}),
+            None,
+        ),
+    ] {
+        let override_map: PricingOverrides =
+            serde_json::from_value(serde_json::json!({"gemini":overrides})).unwrap();
+        let snapshot = snapshot
+            .with_settings(&snapshot.settings().clone().with_pricing(override_map))
+            .unwrap();
+        let ids = snapshot.available_public_models(&scope, PublicModelProtocol::Gemini, &defaults);
+        let plan = snapshot
+            .plan(&id, &operation, scope.clone(), &Default::default())
+            .and_then(|plan| plan.require_model_pricing(&operation, &defaults));
+        if let Some(expected) = expected {
+            assert_eq!(ids, vec![id.clone()]);
+            let prices = plan.unwrap().pricing();
+            assert_eq!(prices["gemini"].len(), 1);
+            assert_eq!(
+                prices["gemini"][id.as_str()].bands["standard"]
+                    .input
+                    .decimal()
+                    .canonical(),
+                expected
+            );
+        } else {
+            assert!(ids.is_empty());
+            assert!(matches!(
+                plan,
+                Err(ovload_core::validation::RoutingError::ModelPricingUnavailable)
+            ));
+        }
+    }
+    let group = scope.as_ref().clone().with_pricing(Some((
+        12_000,
+        serde_json::from_value(serde_json::json!({
+            "modelPrices":{"basic":{"cacheRead":"0"},"selectable-id":{"output":"5"}}
+        }))
+        .unwrap(),
+    )));
+    let frozen = snapshot
+        .plan(&id, &operation, Arc::new(group), &Default::default())
+        .unwrap()
+        .require_model_pricing(&operation, &defaults)
+        .unwrap()
+        .pricing();
+    let variant = &frozen["gemini"][id.as_str()];
+    assert_eq!(variant.multiplier_bps, 12_000);
+    assert_eq!(variant.bands["standard"].output.decimal().canonical(), "5");
+    assert_eq!(
+        variant.bands["standard"].cache_read.decimal().canonical(),
+        "0"
+    );
+}
+
+#[test]
+fn public_catalog_checks_group_alias_operation_and_partial_prices_on_one_provider() {
+    let snapshot = super::snapshot();
+    let public = PublicModelId::new("chat").unwrap();
+    let scope = snapshot
+        .all_account_scope()
+        .as_ref()
+        .clone()
+        .with_model_routes(Some(BTreeMap::from([("chat".into(), "gpt-5.5".into())])))
+        .with_pricing(Some((
+            10_000,
+            serde_json::from_value(serde_json::json!({
+                "modelPrices": {"chat": {"output":"0"}}
+            }))
+            .unwrap(),
+        )));
+    let openai = ovload_core::routing::PublicModelProtocol::OpenAi;
+    assert!(
+        snapshot
+            .available_public_models(&scope, openai, &Default::default())
+            .is_empty()
+    );
+    let rates = serde_json::json!({"input":"0","output":"1","cacheRead":"0","cacheWrite":"0"});
+    let defaults = serde_json::from_value(serde_json::json!({
+        "xai": {"gpt-5.5": {"multiplierBps":10000,"bands":{"standard":rates}}}
+    }))
+    .unwrap();
+    assert!(
+        snapshot
+            .available_public_models(&scope, openai, &defaults)
+            .is_empty()
+    );
+    let defaults = serde_json::from_value(serde_json::json!({
+        "openai": {"gpt-5.5": {"multiplierBps":10000,"bands":{"standard":rates}}}
+    }))
+    .unwrap();
+    let published = snapshot.available_public_models(&scope, openai, &defaults);
+    assert!(published.contains(&public));
+    assert!(!published.contains(&PublicModelId::new("gpt-5.5").unwrap()));
+    assert!(
+        snapshot
+            .available_public_models(
+                &scope,
+                ovload_core::routing::PublicModelProtocol::Gemini,
+                &defaults
+            )
+            .is_empty()
+    );
+}
+
+#[test]
+fn public_catalog_requires_matching_operation_fee_and_authorized_account() {
+    use ovload_core::account::ProviderAccountId;
+    let provider = ProviderKind::new("openai").unwrap();
+    let model = PublicModelId::new("search-only").unwrap();
+    let snapshot = ovload_core::routing::RuntimeSnapshot::new(
+        revision(1),
+        super::settings(),
+        vec![provider],
+        vec![super::model(
+            "openai",
+            model.as_str(),
+            ModelCapabilities::new([OperationKind::Search].into(), None),
+        )],
+        vec![],
+    )
+    .unwrap()
+    .with_account_directory(super::account_directory());
+    let scope = snapshot.all_account_scope();
+    let priced = serde_json::from_value(serde_json::json!({"openai":{
+        "search-only":{"multiplierBps":10000,"searchCallUsd":"0"}
+    }}))
+    .unwrap();
+    assert_eq!(
+        snapshot.available_public_models(
+            &scope,
+            ovload_core::routing::PublicModelProtocol::OpenAi,
+            &priced
+        ),
+        vec![model.clone()]
+    );
+    assert!(
+        snapshot
+            .available_public_models(
+                &scope,
+                ovload_core::routing::PublicModelProtocol::Gemini,
+                &priced
+            )
+            .is_empty()
+    );
+    let restricted = scope
+        .as_ref()
+        .clone()
+        .excluding_account(ProviderAccountId::new("acct_openai").unwrap());
+    assert!(
+        snapshot
+            .available_public_models(
+                &restricted,
+                ovload_core::routing::PublicModelProtocol::OpenAi,
+                &priced
+            )
+            .is_empty()
+    );
+}
+
+#[test]
+fn gemini_discovery_and_generation_route_only_to_gemini_native_candidates() {
+    use ovload_core::{
+        account::ProviderAccountId,
+        operation::{GenerateRequest, Operation, ProtocolPayload},
+        routing::{PublicModelProtocol, RuntimeAccount, RuntimeAccountDirectory, RuntimeSnapshot},
+    };
+    let gemini = ProviderKind::new("gemini").unwrap();
+    let openai = ProviderKind::new("openai").unwrap();
+    let directory = RuntimeAccountDirectory::new(BTreeMap::from([
+        (
+            ProviderAccountId::new("acct_gemini").unwrap(),
+            RuntimeAccount::new(gemini.clone(), Default::default()),
+        ),
+        (
+            ProviderAccountId::new("acct_openai").unwrap(),
+            RuntimeAccount::new(openai.clone(), Default::default()),
+        ),
+    ]));
+    let snapshot = RuntimeSnapshot::new(
+        revision(1),
+        super::settings(),
+        vec![gemini.clone(), openai],
+        vec![
+            super::model("openai", "shared", super::capabilities()),
+            super::model("gemini", "shared", super::capabilities()),
+            super::model(
+                "gemini",
+                "search",
+                ModelCapabilities::new([OperationKind::Search].into(), None),
+            ),
+        ],
+        vec![],
+    )
+    .unwrap()
+    .with_account_directory(Arc::new(directory));
+    let scope = snapshot.all_account_scope();
+    let band =
+        serde_json::json!({"standard":{"input":"0","output":"0","cacheRead":"0","cacheWrite":"0"}});
+    let prices = serde_json::from_value(serde_json::json!({"gemini":{
+        "shared":{"multiplierBps":10000,"bands":band},
+        "search":{"multiplierBps":10000,"searchCallUsd":"0"}
+    }}))
+    .unwrap();
+    let public = PublicModelId::new("shared").unwrap();
+    assert_eq!(
+        snapshot.available_public_models(&scope, PublicModelProtocol::Gemini, &prices),
+        vec![public.clone()]
+    );
+    let operation = Operation::Generate(GenerateRequest::from_protocol_payload(
+        ProtocolPayload::json_object("gemini", Default::default()).unwrap(),
+    ));
+    let plan = snapshot
+        .plan(&public, &operation, scope, &Default::default())
+        .unwrap();
+    assert_eq!(plan.candidates().len(), 1);
+    assert_eq!(plan.candidates()[0].provider(), &gemini);
+}
+
+#[test]
+fn model_pricing_gate_requires_complete_native_image_tariff() {
+    use ovload_core::validation::RoutingError;
+    let snapshot = super::snapshot();
+    let operation = super::image_operation();
+    let plan = snapshot.plan_provider_endpoint(&ProviderKind::new("openai").unwrap(), None,
+        &operation, snapshot.all_account_scope(), &Default::default()).unwrap();
+    let rate = serde_json::json!({"input":"0","output":"0","cacheRead":"0","cacheWrite":"0"});
+    for (bands, allowed) in [
+        (serde_json::json!({"standard":rate}), false),
+        (serde_json::json!({"standard":rate,"image":rate}), true),
+    ] {
+        let catalog = serde_json::from_value(serde_json::json!({"openai":{"gpt-image-2":{
+            "multiplierBps":10000,"bands":bands
+        }}})).unwrap();
+        let result = plan.clone().require_model_pricing(&operation, &catalog);
+        if allowed {
+            assert!(result.is_ok());
+        } else {
+            assert!(matches!(result, Err(RoutingError::ModelPricingUnavailable)));
+        }
+    }
+}
+
+#[test]
+fn model_pricing_gate_refuses_unmetered_standalone_search_with_or_without_model() {
+    use ovload_core::{operation::{Operation, RawJsonPayload, StandaloneSearchRequest}, validation::RoutingError};
+    let snapshot = super::snapshot();
+    let rate = serde_json::json!({"input":"1","output":"1","cacheRead":"1","cacheWrite":"1"});
+    let catalog = serde_json::from_value(serde_json::json!({"openai":{"gpt-5.5":{
+        "multiplierBps":10000,"bands":{"standard":rate}
+    }}})).unwrap();
+    for body in [r#"{"query":"hello"}"#, r#"{"model":"gpt-5.5","query":"hello"}"#] {
+        let operation = Operation::Search(StandaloneSearchRequest::from_raw_json(
+            RawJsonPayload::new("openai", bytes::Bytes::from_static(body.as_bytes())).unwrap()));
+        let plan = snapshot.plan_provider_endpoint(&ProviderKind::new("openai").unwrap(), None,
+            &operation, snapshot.all_account_scope(), &Default::default()).unwrap();
+        assert!(matches!(plan.require_model_pricing(&operation, &catalog), Err(RoutingError::ModelPricingUnavailable)));
+    }
+}
+
+#[test]
+fn model_pricing_gate_freezes_only_the_matching_success_fee() {
+    use ovload_core::operation::{Operation, ProviderHttpMethod, ProviderHttpRequest, RawHttpPayload, RawJsonPayload, StandaloneSearchRequest};
+    let provider = ProviderKind::new("openai").unwrap();
+    let snapshot = ovload_core::routing::RuntimeSnapshot::new(
+        ovload_core::routing::ConfigRevision::new(1).unwrap(), super::settings(),
+        vec![provider.clone()], vec![], vec![],
+    ).unwrap().with_account_directory(super::account_directory());
+    let catalog = serde_json::from_value(serde_json::json!({"openai":{
+        "alpha-search":{"multiplierBps":10000,"searchCallUsd":"0.01"},
+        "gpt-5.5":{"multiplierBps":10000,"realtimeSessionUsd":"0.20"}
+    }})).unwrap();
+    let bound = UpstreamModelId::new("gpt-5.5").unwrap();
+    let search = |body: &'static str| Operation::Search(StandaloneSearchRequest::from_raw_json(
+        RawJsonPayload::new("openai", bytes::Bytes::from_static(body.as_bytes())).unwrap()));
+    let live = Operation::ProviderHttp(ProviderHttpRequest::new("realtime-calls", ProviderHttpMethod::Post,
+        None, vec![], RawHttpPayload::new("openai", bytes::Bytes::new()).unwrap()).unwrap());
+    for (operation, model, allowed) in [
+        (search(r#"{"query":"coffee"}"#), None, true),
+        (search(r#"{"model":"gpt-5.5","query":"coffee"}"#), None, false),
+        (search(r#"{"model":false}"#), None, false),
+        (live.clone(), Some(&bound), true),
+        (live, None, false),
+    ] {
+        let plan = snapshot.plan_provider_endpoint(&provider, model, &operation,
+            snapshot.all_account_scope(), &Default::default()).unwrap();
+        assert_eq!(plan.require_model_pricing(&operation, &catalog).is_ok(), allowed);
+    }
+}
+
+#[test]
 fn group_mappings_do_not_hide_unmapped_account_models() {
     let snapshot = super::snapshot();
     let scope = (*snapshot.all_account_scope())
@@ -1887,5 +2292,145 @@ fn group_mappings_do_not_hide_unmapped_account_models() {
                 &Default::default()
             )
             .is_ok()
+    );
+}
+
+#[test]
+fn group_catalog_diagnostics_use_same_alias_account_and_price_gates_as_discovery() {
+    use ovload_core::{
+        account::ProviderAccountId,
+        routing::{AccountGroupId, PublicModelProtocol},
+    };
+
+    struct Catalog;
+    impl ProviderCatalogPort for Catalog {
+        fn catalog_generations(&self) -> BTreeMap<ProviderKind, ProviderCatalogGeneration> {
+            [(
+                ProviderKind::new("gemini").unwrap(),
+                ProviderCatalogGeneration::new(1),
+            )]
+            .into()
+        }
+
+        fn query_model_capabilities(
+            &self,
+            _: &ProviderKind,
+        ) -> BoxFuture<'_, Result<Vec<ProviderModelCapabilities>, ProviderCatalogUnavailable>>
+        {
+            Box::pin(async {
+                let a = ProviderAccountId::new("acct_a").unwrap();
+                let b = ProviderAccountId::new("acct_b").unwrap();
+                Ok([
+                    ("a-free", vec![a.clone()]),
+                    ("a-unpriced", vec![a.clone()]),
+                    ("b-only", vec![b.clone()]),
+                    ("shared", vec![a, b]),
+                ]
+                .into_iter()
+                .map(|(model, owners)| {
+                    ProviderModelCapabilities::new(
+                        UpstreamModelId::new(model).unwrap(),
+                        super::capabilities(),
+                    )
+                    .with_catalog_accounts(owners.into_iter().collect())
+                })
+                .collect())
+            })
+        }
+    }
+
+    let group_a = AccountGroupId::new("grp_00000000000000000000000000000001").unwrap();
+    let group_b = AccountGroupId::new("grp_00000000000000000000000000000002").unwrap();
+    let account_a = ProviderAccountId::new("acct_a").unwrap();
+    let account_b = ProviderAccountId::new("acct_b").unwrap();
+    let key = ClientApiKeyId::new("key_a").unwrap();
+    let facts = SnapshotFacts::new(
+        revision(1),
+        revision(1),
+        super::settings(),
+        vec![SnapshotClientPolicyFacts::new(
+            key.clone(),
+            1,
+            vec![group_a.clone()],
+            RateLimits::unlimited(),
+        )],
+        vec![
+            SnapshotAccountGroupFacts::new(group_a.clone(), "A".into(), true)
+                .with_pricing(10_000, serde_json::from_value(serde_json::json!({
+                    "modelPrices": {"alias": {"input":"0", "output":"0", "cacheRead":"0", "cacheWrite":"0"}}
+                })).unwrap())
+                .with_model_routes(Some([("alias".into(), "a-free".into())].into())),
+            SnapshotAccountGroupFacts::new(group_b.clone(), "B".into(), true),
+        ],
+        vec![
+            SnapshotProviderAccountFacts::new(account_a.clone(), "gemini"),
+            SnapshotProviderAccountFacts::new(account_b.clone(), "gemini"),
+        ],
+        vec![
+            SnapshotAccountGroupMemberFacts::new(group_a.clone(), account_a.clone()),
+            SnapshotAccountGroupMemberFacts::new(group_b.clone(), account_b.clone()),
+        ],
+    );
+    let snapshot = block_on(
+        RuntimeSnapshotCompiler::new(
+            Arc::new(TestSnapshotStore::new(Ok(facts))),
+            Arc::new(Catalog),
+        )
+        .compile(),
+    )
+    .unwrap();
+    let zero = serde_json::json!({"multiplierBps":10000, "bands":{"standard":{
+        "input":"0","output":"0","cacheRead":"0","cacheWrite":"0"
+    }}});
+    let prices = serde_json::from_value(
+        serde_json::json!({"gemini":{"shared":zero, "b-only":zero}}),
+    )
+    .unwrap();
+    let result = snapshot
+        .group_catalog_diagnostics(&group_a, &account_a, &prices)
+        .unwrap();
+    let actual: Vec<_> = result
+        .rows
+        .iter()
+        .filter(|row| row.published)
+        .map(|row| row.public_model_id.as_str())
+        .collect();
+    assert_eq!(actual, ["alias", "shared"]);
+    let scope = snapshot.client_policy(&key).unwrap().account_scope();
+    assert_eq!(
+        snapshot
+            .available_public_models(scope, PublicModelProtocol::Gemini, &prices)
+            .iter()
+            .map(|id| id.as_str())
+            .collect::<Vec<_>>(),
+        actual
+    );
+    assert!(result.rows.iter().any(|row| row.model_id == "a-unpriced"
+        && row.group_authorized
+        && !row.priced
+        && row.reason == "missing_price"));
+    assert!(
+        result
+            .rows
+            .iter()
+            .any(|row| row.public_model_id == "a-free" && row.reason == "alias_hidden")
+    );
+    assert!(result.rows.iter().all(|row| row.model_id != "b-only"));
+    let outside = snapshot
+        .group_catalog_diagnostics(&group_a, &account_b, &prices)
+        .unwrap();
+    assert!(!outside.account_in_scope);
+    assert!(outside.rows.is_empty());
+    let other = snapshot
+        .group_catalog_diagnostics(&group_b, &account_b, &prices)
+        .unwrap();
+    assert_eq!(
+        other
+            .rows
+            .iter()
+            .filter(|r| r.published)
+            .map(|r| r.model_id.as_str())
+            .collect::<Vec<_>>(),
+        ["b-only", "shared"]
     );
 }

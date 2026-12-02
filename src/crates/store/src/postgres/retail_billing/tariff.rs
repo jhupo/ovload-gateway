@@ -26,7 +26,7 @@ struct FrozenPrice {
     multiplier_bps: u32,
     card: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    group_token_prices: Option<ovload_core::metering::TokenPriceOverride>,
+    group_token_prices: Option<ovload_core::metering::GroupTokenPrices>,
 }
 
 pub(super) struct SelectedTariff {
@@ -106,7 +106,7 @@ async fn select(
     revision_id: Uuid,
     target: &RetailBillingTarget,
     multiplier_bps: u32,
-    custom: Option<&ovload_core::metering::TokenPriceOverride>,
+    custom: Option<&ovload_core::metering::GroupTokenPrices>,
 ) -> Result<SelectedTariff, RetailBillingError> {
     let revision = super::super::retail_pricing::read::load_revision(tx, revision_id, false)
         .await
@@ -256,7 +256,7 @@ pub(super) async fn frozen(
 
 fn apply_group_token_prices(
     card: &RetailRateCard,
-    custom: Option<&ovload_core::metering::TokenPriceOverride>,
+    custom: Option<&ovload_core::metering::GroupTokenPrices>,
 ) -> Result<RetailRateCard, RetailBillingError> {
     let Some(custom) = custom else {
         return Ok(card.clone());
@@ -265,11 +265,11 @@ fn apply_group_token_prices(
         .rates()
         .map(|rate| {
             let value = match rate.dimension() {
-                UsageDimension::UncachedInputTokens => Some(custom.input),
-                UsageDimension::OutputTokens => Some(custom.output),
-                UsageDimension::CacheReadInputTokens => Some(custom.cache_read),
+                UsageDimension::UncachedInputTokens => custom.input,
+                UsageDimension::OutputTokens => custom.output,
+                UsageDimension::CacheReadInputTokens => custom.cache_read,
                 UsageDimension::CacheWriteInputTokens5m
-                | UsageDimension::CacheWriteInputTokens1h => Some(custom.cache_write),
+                | UsageDimension::CacheWriteInputTokens1h => custom.cache_write,
                 _ => None,
             };
             match value {
@@ -314,7 +314,7 @@ mod group_price_tests {
             .unwrap(),
         );
         let original = RetailRateCard::new(rates).unwrap();
-        let custom: ovload_core::metering::TokenPriceOverride = serde_json::from_value(
+        let custom: ovload_core::metering::GroupTokenPrices = serde_json::from_value(
             json!({"input":"1","output":"2","cacheRead":"0.25","cacheWrite":"0.5"}),
         )
         .unwrap();

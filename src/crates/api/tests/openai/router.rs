@@ -104,17 +104,14 @@ async fn browser_identity_requires_configured_origin_and_always_uses_secure_host
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
-        let cookie = response.headers()["set-cookie"].to_str().unwrap();
-        assert!(cookie.starts_with("__Host-ovload_management=;"));
-        let attrs: Vec<_> = cookie.split(';').map(str::trim).collect();
-        for attribute in [
-            "Path=/",
-            "Secure",
-            "HttpOnly",
-            "SameSite=Strict",
-            "Max-Age=0",
-        ] {
-            assert!(attrs.contains(&attribute));
+        let cookies = response.headers().get_all("set-cookie");
+        for name in ["__Host-ovload_management=;", "__Host-ovload_customer=;"] {
+            let cookie = cookies.iter().map(|header| header.to_str().unwrap())
+                .find(|cookie| cookie.starts_with(name)).expect("logout clears both sessions");
+            let attrs: Vec<_> = cookie.split(';').map(str::trim).collect();
+            for attribute in ["Path=/", "Secure", "HttpOnly", "SameSite=Strict", "Max-Age=0"] {
+                assert!(attrs.contains(&attribute));
+            }
         }
 
         let response = app
@@ -195,5 +192,8 @@ async fn configured_cors_origin_assembles_router_and_answers_preflight() {
         .expect("allow-headers present");
     assert!(allow_headers.contains("authorization"));
     assert!(allow_headers.contains("x-api-key"));
+    assert!(allow_headers.split(',').any(|name| name.trim() == "x-goog-api-key"));
+    assert!(response.headers()["access-control-allow-methods"]
+        .to_str().unwrap().split(',').any(|method| method.trim() == "PUT"));
     assert!(allow_headers.contains("x-request-id"));
 }

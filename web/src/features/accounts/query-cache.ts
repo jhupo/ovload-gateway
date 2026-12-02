@@ -4,6 +4,7 @@ import { useIdentitySession } from '@/stores/identity-session'
 const accountQueryFamilies = [
   'upstream-accounts',
   'upstream-account-detail',
+  'account-group-catalog',
   'upstream-account-models',
   'account-supported-models',
   'account-test-models',

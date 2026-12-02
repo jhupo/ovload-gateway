@@ -137,6 +137,18 @@ different provider account inside the operation uses the same retail tariff.
 
 ### Billable dimensions
 
+In the OpenAI OAuth model pricing editor, `searchCallUsd` prices one successful
+standalone search HTTP request, including a request containing multiple queries.
+A search with a model uses that model's price. A model-less request uses the
+`alpha-search` catalog entry. `realtimeSessionUsd` prices one successful session
+creation on the resolved live model, normally `gpt-live-1-codex`. Sideband
+connections and hangups do not create another charge.
+
+Both fees use USD decimal strings with up to ten fractional digits. A missing
+fee blocks that operation before the upstream request. An explicit zero permits
+it at no charge. A token-only price cannot substitute for either fee. Web search
+inside a generation request continues to follow that generation's billing path.
+
 Rates are component-based and usage quantities must be disjoint:
 
 | Component | Unit and rule |

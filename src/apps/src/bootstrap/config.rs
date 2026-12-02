@@ -64,6 +64,8 @@ impl LoadableConfig for GatewayConfig {
             .resolve_and_validate(&runtime_data_dir)
             .map_err(|_| ConfigError::InvalidField("openai"))?;
         self.gemini
+            .configure_oauth_origin(&self.api.identity_public_origin);
+        self.gemini
             .resolve_and_validate(&runtime_data_dir)
             .map_err(|_| ConfigError::InvalidField("gemini"))?;
         Ok(())

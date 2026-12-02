@@ -70,4 +70,19 @@ describe('account quota windows', () => {
     expect(quotaWindowPercent(-1)).toBe(0)
     expect(quotaWindowPercent(110)).toBe(100)
   })
+
+  it('uses each reported Gemini quota group and its actual duration', () => {
+    const sample = {
+      ...window('summary/neon-1h/1h', 3600, 'neon', 18),
+      windowLabelDisplay: 'Neon',
+    }
+    const result = quotaPoolGroups('gemini', [
+      sample,
+      { ...window('summary/3p-weekly/weekly', 604800, '3p'), windowLabelDisplay: 'Partner' },
+    ])
+    expect(result.map(({ label, slots }) => [label, slots.map((s) => s.duration)])).toEqual([
+      ['Neon', ['1H']],
+      ['Partner', ['7D']],
+    ])
+  })
 })

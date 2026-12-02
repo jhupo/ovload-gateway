@@ -21,7 +21,7 @@ export const numericFields = {
     tab: 'codex',
   },
   refreshMarginSeconds: { min: 1, max: Number.MAX_SAFE_INTEGER, tab: 'basic' },
-  refreshConcurrency: { min: 1, max: u32Max, tab: 'basic' },
+  refreshConcurrency: { min: 0, max: u32Max, tab: 'basic' },
   maxConcurrentPerAccount: { min: 0, max: u32Max, tab: 'basic' },
   maxWaitingPerKey: { min: 0, max: 1000, tab: 'basic' },
   maxWaitingPerAccount: { min: 0, max: 1000, tab: 'basic' },

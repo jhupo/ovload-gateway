@@ -2,7 +2,6 @@
 //!
 //! 本模块严禁包含账号凭据、OAuth、`v1internal` 私有包装或网络传输策略（ADR 0011）。
 
-pub mod chat_completions;
 pub mod codec;
 pub mod image;
 pub mod messages;
@@ -18,17 +17,8 @@ pub use codec::{
 };
 pub use stream_decoder::{
     BoundedGenerateContentStreamDecoder, CapturedThoughtSignature, DecodedGeminiChunk,
-    MAX_SSE_EVENT_BYTES,
+    GeminiStreamPart, MAX_SSE_EVENT_BYTES,
 };
-
-/// 显式有向入站协议转换器标识（ADR 0011：禁止多跳隐式链式转换）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum InboundToGeminiConverter {
-    OpenAiResponses,
-    OpenAiChatCompletions,
-    AnthropicMessages,
-    GeminiNative,
-}
 
 /// 纯协议层错误分类
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -120,6 +110,8 @@ pub struct GeminiInlineData {
 #[serde(rename_all = "camelCase")]
 pub struct GeminiGenerationConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f64>,
@@ -129,6 +121,12 @@ pub struct GeminiGenerationConfig {
     pub max_output_tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_sequences: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_mime_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_schema: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_json_schema: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_config: Option<GeminiThinkingConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -146,7 +144,7 @@ pub struct GeminiThinkingConfig {
     pub thinking_level: Option<String>,
 }
 
-/// Gemini 原生 `usageMetadata` 五元组，按上游实际回报保存，严禁伪造零值
+/// Gemini 原生 `usageMetadata`，只保存上游实际回报的字段。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeminiUsageMetadata {
@@ -156,4 +154,21 @@ pub struct GeminiUsageMetadata {
     pub thoughts_token_count: Option<u64>,
     pub tool_use_prompt_token_count: Option<u64>,
     pub total_token_count: Option<u64>,
+}
+
+impl GeminiUsageMetadata {
+    pub(super) fn merge(&mut self, update: Self) {
+        self.prompt_token_count = update.prompt_token_count.or(self.prompt_token_count);
+        self.cached_content_token_count = update
+            .cached_content_token_count
+            .or(self.cached_content_token_count);
+        self.candidates_token_count = update
+            .candidates_token_count
+            .or(self.candidates_token_count);
+        self.thoughts_token_count = update.thoughts_token_count.or(self.thoughts_token_count);
+        self.tool_use_prompt_token_count = update
+            .tool_use_prompt_token_count
+            .or(self.tool_use_prompt_token_count);
+        self.total_token_count = update.total_token_count.or(self.total_token_count);
+    }
 }

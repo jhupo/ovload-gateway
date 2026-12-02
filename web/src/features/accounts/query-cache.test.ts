@@ -36,6 +36,7 @@ describe('account query invalidation', () => {
       ['upstream-accounts', 'owner-one', 'page=2'],
       ['upstream-account-detail', 'owner-one', 'account-one'],
       ['upstream-account-detail', 'owner-one', 'account-two'],
+      ['account-group-catalog', 'owner-one', 'account-one', 'group-one'],
       ['upstream-account-models', 'owner-one', 'account-one'],
       ['upstream-account-models', 'owner-one', 'account-two'],
       ['account-test-models', 'owner-one', 'account-one'],
@@ -43,6 +44,7 @@ describe('account query invalidation', () => {
     const unaffected = [
       ['upstream-accounts', 'owner-two', 'page=1'],
       ['upstream-account-detail', 'owner-two', 'account-one'],
+      ['account-group-catalog', 'owner-two', 'account-one', 'group-one'],
       ['upstream-account-models', 'owner-two', 'account-one'],
       ['account-test-models', 'owner-two', 'account-one'],
       ['account-group-options', 'owner-one'],

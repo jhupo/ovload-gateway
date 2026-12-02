@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use super::{
-    GeminiFunctionCall, GeminiInlineData, GeminiUsageMetadata, ProtocolGeminiError,
-    StreamTerminalUsage, parse_usage_metadata,
+    GeminiFunctionCall, GeminiUsageMetadata, ProtocolGeminiError, StreamTerminalUsage,
+    parse_usage_metadata,
 };
 
 /// 单条 SSE 事件硬上限（8 MiB，兼顾生图 `inlineData` 与内存有界保护）
@@ -18,13 +18,17 @@ pub struct CapturedThoughtSignature {
     pub signature: String,
 }
 
-/// 单帧解码出的结构化 Gemini 流事件
+#[derive(Debug, Clone, PartialEq)]
+pub enum GeminiStreamPart {
+    Reasoning(String),
+    Text(String),
+    FunctionCall(GeminiFunctionCall),
+}
+
+/// Single GenerateContent SSE response with ordered primary candidate parts.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecodedGeminiChunk {
-    pub thinking_deltas: Vec<String>,
-    pub text_deltas: Vec<String>,
-    pub function_calls: Vec<GeminiFunctionCall>,
-    pub inline_images: Vec<GeminiInlineData>,
+    pub parts: Vec<GeminiStreamPart>,
     pub captured_signatures: Vec<CapturedThoughtSignature>,
     pub finish_reason: Option<String>,
     pub usage: Option<GeminiUsageMetadata>,
@@ -38,6 +42,7 @@ pub struct BoundedGenerateContentStreamDecoder {
     max_frame_bytes: usize,
     terminal_usage: StreamTerminalUsage,
     active_thought_text: String,
+    native_tool_call_ids: bool,
 }
 
 impl Default for BoundedGenerateContentStreamDecoder {
@@ -54,27 +59,41 @@ impl BoundedGenerateContentStreamDecoder {
             max_frame_bytes,
             terminal_usage: StreamTerminalUsage::Unknown,
             active_thought_text: String::new(),
+            native_tool_call_ids: false,
         }
+    }
+
+    /// Keep generated call IDs visible in native output when the upstream requires their echo.
+    #[must_use]
+    pub fn with_native_tool_call_ids(mut self, enabled: bool) -> Self {
+        self.native_tool_call_ids = enabled;
+        self
     }
 
     /// 增量喂入上游 SSE 字节分片，严格保证缓冲不超过 `max_frame_bytes`
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<DecodedGeminiChunk>, ProtocolGeminiError> {
-        if self.line_buffer.len().saturating_add(bytes.len()) > self.max_frame_bytes {
-            return Err(ProtocolGeminiError::FrameTooLarge {
-                max_bytes: self.max_frame_bytes,
-            });
-        }
-        self.line_buffer.extend_from_slice(bytes);
         let mut out = Vec::new();
-        while let Some(pos) = memchr::memchr(b'\n', &self.line_buffer) {
-            let mut line: Vec<u8> = self.line_buffer.drain(..=pos).collect();
-            if line.ends_with(b"\n") {
-                line.pop();
+        for segment in bytes.split_inclusive(|byte| *byte == b'\n') {
+            if self.line_buffer.len().saturating_add(segment.len()) > self.max_frame_bytes {
+                return Err(ProtocolGeminiError::FrameTooLarge {
+                    max_bytes: self.max_frame_bytes,
+                });
             }
-            if line.ends_with(b"\r") {
-                line.pop();
+            if !segment.ends_with(b"\n") {
+                self.line_buffer.extend_from_slice(segment);
+                continue;
             }
-            if let Some(chunk) = self.decode_sse_line(&line)? {
+            let chunk = if self.line_buffer.is_empty() {
+                self.decode_sse_line(segment)?
+            } else {
+                self.line_buffer.extend_from_slice(segment);
+                let mut line = std::mem::take(&mut self.line_buffer);
+                let chunk = self.decode_sse_line(&line)?;
+                line.clear();
+                self.line_buffer = line;
+                chunk
+            };
+            if let Some(chunk) = chunk {
                 out.push(chunk);
             }
         }
@@ -82,7 +101,9 @@ impl BoundedGenerateContentStreamDecoder {
     }
 
     /// 流结束时冲洗尾部缓冲并返回最终捕获的 Usage 观测（绝不伪造 0）
-    pub fn finish(&mut self) -> Result<(Option<DecodedGeminiChunk>, StreamTerminalUsage), ProtocolGeminiError> {
+    pub fn finish(
+        &mut self,
+    ) -> Result<(Option<DecodedGeminiChunk>, StreamTerminalUsage), ProtocolGeminiError> {
         let trailing = if self.line_buffer.is_empty() {
             None
         } else {
@@ -97,7 +118,10 @@ impl BoundedGenerateContentStreamDecoder {
         &self.terminal_usage
     }
 
-    fn decode_sse_line(&mut self, line: &[u8]) -> Result<Option<DecodedGeminiChunk>, ProtocolGeminiError> {
+    fn decode_sse_line(
+        &mut self,
+        line: &[u8],
+    ) -> Result<Option<DecodedGeminiChunk>, ProtocolGeminiError> {
         let text = std::str::from_utf8(line)
             .map_err(|_| ProtocolGeminiError::MalformedStreamEvent)?
             .trim();
@@ -111,80 +135,135 @@ impl BoundedGenerateContentStreamDecoder {
         if data.is_empty() || data == "[DONE]" {
             return Ok(None);
         }
-        let value: Value =
+        let mut value: Value =
             serde_json::from_str(data).map_err(|_| ProtocolGeminiError::MalformedStreamEvent)?;
-        // 兼容 v1internal {"response": {...}} 与标准原生 {...} 两种顶层形态
-        let response = value.get("response").unwrap_or(&value);
-        let mut chunk = DecodedGeminiChunk {
-            raw_payload: Some(response.clone()),
-            ..Default::default()
+        if value.get("error").is_some() {
+            return Err(ProtocolGeminiError::MalformedStreamEvent);
+        }
+        // Cloud Code wraps the public GenerateContent response under "response".
+        let mut response = match value.as_object_mut() {
+            Some(object) => object.remove("response").unwrap_or(value),
+            None => return Err(ProtocolGeminiError::MalformedStreamEvent),
         };
+        if !response.is_object() || response.get("error").is_some() {
+            return Err(ProtocolGeminiError::MalformedStreamEvent);
+        }
+        let mut chunk = DecodedGeminiChunk::default();
+
+        if response
+            .pointer("/promptFeedback/blockReason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED")
+        {
+            chunk.finish_reason = Some("SAFETY".into());
+        }
 
         if let Some(usage_val) = response.get("usageMetadata")
             && let StreamTerminalUsage::Observed(usage) = parse_usage_metadata(usage_val)
         {
-            self.terminal_usage = StreamTerminalUsage::Observed(usage.clone());
-            chunk.usage = Some(usage);
+            match &mut self.terminal_usage {
+                StreamTerminalUsage::Observed(previous) => previous.merge(usage),
+                StreamTerminalUsage::Unknown => {
+                    self.terminal_usage = StreamTerminalUsage::Observed(usage)
+                }
+            }
+            if let StreamTerminalUsage::Observed(total) = &self.terminal_usage {
+                chunk.usage = Some(total.clone());
+            }
         }
 
-        if let Some(candidates) = response.get("candidates").and_then(Value::as_array)
-            && let Some(first) = candidates.first()
-        {
-            if let Some(reason) = first.get("finishReason").and_then(Value::as_str) {
-                chunk.finish_reason = Some(reason.to_owned());
-            }
-            if let Some(parts) = first
-                .get("content")
-                .and_then(|c| c.get("parts"))
-                .and_then(Value::as_array)
-            {
-                for part in parts {
-                    let is_thought = part.get("thought").and_then(Value::as_bool).unwrap_or(false);
-                    let sig = part
-                        .get("thoughtSignature")
-                        .or_else(|| part.get("thought_signature"))
+        if let Some(candidates) = response.get_mut("candidates").and_then(Value::as_array_mut) {
+            for (index, candidate) in candidates.iter_mut().enumerate() {
+                if index > 0 && !self.native_tool_call_ids {
+                    break;
+                }
+                if index == 0
+                    && let Some(reason) = candidate
+                        .get("finishReason")
                         .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-
-                    if let Some(text_part) = part.get("text").and_then(Value::as_str) {
-                        if is_thought {
-                            self.active_thought_text.push_str(text_part);
-                            chunk.thinking_deltas.push(text_part.to_owned());
-                        } else {
-                            chunk.text_deltas.push(text_part.to_owned());
-                        }
-                    }
-
-                    let mut call_id_for_sig = None;
-                    if let Some(fc) = part.get("functionCall")
-                        && let Ok(parsed_fc) = serde_json::from_value::<GeminiFunctionCall>(fc.clone())
-                    {
-                        call_id_for_sig = parsed_fc.id.clone();
-                        chunk.function_calls.push(parsed_fc);
-                    }
-
-                    if let Some(inline) = part.get("inlineData")
-                        && let Ok(parsed_img) = serde_json::from_value::<GeminiInlineData>(inline.clone())
-                    {
-                        chunk.inline_images.push(parsed_img);
-                    }
-
-                    if let Some(signature) = sig {
-                        let thought_snapshot = if self.active_thought_text.is_empty() {
-                            None
-                        } else {
-                            Some(self.active_thought_text.clone())
-                        };
-                        chunk.captured_signatures.push(CapturedThoughtSignature {
-                            tool_call_id: call_id_for_sig,
-                            thought_text: thought_snapshot,
-                            signature,
-                        });
+                        .filter(|reason| {
+                            !reason.is_empty() && *reason != "FINISH_REASON_UNSPECIFIED"
+                        })
+                {
+                    chunk.finish_reason = Some(reason.to_owned());
+                }
+                if let Some(parts) = candidate
+                    .pointer_mut("/content/parts")
+                    .and_then(Value::as_array_mut)
+                {
+                    for part in parts {
+                        self.decode_part(part, index == 0, &mut chunk)?;
                     }
                 }
             }
         }
+        chunk.raw_payload = Some(response);
         Ok(Some(chunk))
+    }
+    fn decode_part(
+        &mut self,
+        part: &mut Value,
+        primary: bool,
+        chunk: &mut DecodedGeminiChunk,
+    ) -> Result<(), ProtocolGeminiError> {
+        let thought = part
+            .get("thought")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if primary && let Some(text) = part.get("text").and_then(Value::as_str) {
+            if thought {
+                if self.active_thought_text.len().saturating_add(text.len()) > self.max_frame_bytes
+                {
+                    return Err(ProtocolGeminiError::FrameTooLarge {
+                        max_bytes: self.max_frame_bytes,
+                    });
+                }
+                self.active_thought_text.push_str(text);
+                chunk
+                    .parts
+                    .push(GeminiStreamPart::Reasoning(text.to_owned()));
+            } else {
+                chunk.parts.push(GeminiStreamPart::Text(text.to_owned()));
+            }
+        }
+        let mut tool_call_id = None;
+        if let Some(value) = part.get_mut("functionCall") {
+            let mut call: GeminiFunctionCall = serde_json::from_value(value.clone())
+                .map_err(|_| ProtocolGeminiError::MalformedStreamEvent)?;
+            if call.args.is_null() {
+                call.args = serde_json::json!({});
+            }
+            if call.name.is_empty() || !call.args.is_object() {
+                return Err(ProtocolGeminiError::MalformedStreamEvent);
+            }
+            if call.id.as_deref().is_none_or(str::is_empty) {
+                let id = format!("call_{}", uuid::Uuid::new_v4().simple());
+                if self.native_tool_call_ids {
+                    value["id"] = Value::String(id.clone());
+                }
+                call.id = Some(id);
+            }
+            tool_call_id.clone_from(&call.id);
+            if primary {
+                chunk.parts.push(GeminiStreamPart::FunctionCall(call));
+            }
+        }
+        if let Some(signature) = part
+            .get("thoughtSignature")
+            .and_then(Value::as_str)
+            .filter(|signature| !signature.is_empty())
+        {
+            let thought_text =
+                (primary && tool_call_id.is_none() && !self.active_thought_text.is_empty())
+                    .then(|| std::mem::take(&mut self.active_thought_text));
+            if primary || tool_call_id.is_some() {
+                chunk.captured_signatures.push(CapturedThoughtSignature {
+                    tool_call_id,
+                    thought_text,
+                    signature: signature.to_owned(),
+                });
+            }
+        }
+        Ok(())
     }
 }

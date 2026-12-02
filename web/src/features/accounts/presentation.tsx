@@ -21,9 +21,10 @@ import {
 } from '@/components/ui/tooltip'
 import { TokenCount } from '@/components/token-count'
 import {
+  orderedQuotaWindows,
+  quotaDuration,
   quotaPoolGroups,
   quotaWindowPercent,
-  type QuotaPoolGroup,
 } from './quota-windows'
 
 export function AccountIdentity({ account }: { account: UpstreamAccount }) {
@@ -123,84 +124,6 @@ const quotaTextTone = {
   success: 'text-badge-success-foreground',
 }
 
-function QuotaPoolSection({
-  group,
-  showHeader,
-  inPopover,
-  columns,
-}: {
-  group: QuotaPoolGroup
-  showHeader: boolean
-  inPopover: boolean
-  columns: boolean
-}) {
-  const { t, i18n } = useTranslation()
-  const percent = quotaNumberFormat(i18n.language)
-  return (
-    <div className='space-y-2.5'>
-      {showHeader && (
-        <div className='flex items-center justify-between gap-2 text-xs font-semibold text-foreground'>
-          <span>{group.label}</span>
-        </div>
-      )}
-      <div className={columns ? 'grid gap-3 sm:grid-cols-2' : 'space-y-3'}>
-        {group.slots.map((slot) => {
-          const value = quotaWindowPercent(slot.window?.usedPercent)
-          const label =
-            slot.duration === '5H'
-              ? t('accounts.fiveHour')
-              : t('accounts.weekly')
-          const reset = slot.window?.resetAtDisplay || '—'
-          const tone = quotaTone(value)
-          return (
-            <div key={`${group.id}:${slot.duration}`} className='space-y-1.5'>
-              <div
-                className={cn(
-                  'flex items-center justify-between gap-2 tabular-nums',
-                  inPopover ? 'text-xs font-medium' : 'text-sm'
-                )}
-              >
-                <span className='flex items-center gap-1.5'>
-                  <Badge
-                    variant='outline'
-                    className='h-4 px-1.5 font-mono text-[10px]'
-                  >
-                    {slot.duration}
-                  </Badge>
-                  <span>{label}</span>
-                </span>
-                <span
-                  className={cn(
-                    'shrink-0 font-medium',
-                    value === null
-                      ? 'text-muted-foreground'
-                      : quotaTextTone[tone]
-                  )}
-                >
-                  {value === null ? '—' : percent.format(value / 100)}
-                </span>
-              </div>
-              <Progress
-                value={value}
-                tone={tone}
-                className={inPopover ? 'h-1.5' : 'h-2'}
-                aria-label={`${group.label} ${label} · ${t('accounts.used')}`}
-                aria-valuetext={
-                  value === null ? t('upstreamAccounts.unknown') : undefined
-                }
-              />
-              <div className='flex flex-wrap justify-between gap-x-2 text-[11px] text-muted-foreground tabular-nums'>
-                <span>{t('accounts.resets')}</span>
-                <span>{reset}</span>
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
 export function QuotaWindows({
   account,
   columns = false,
@@ -210,27 +133,53 @@ export function QuotaWindows({
   columns?: boolean
   inPopover?: boolean
 }) {
-  const { t } = useTranslation()
-  const groups = quotaPoolGroups(account.provider ?? '', account.quota.windows)
-  if (!groups.length)
+  const { t, i18n } = useTranslation()
+  const percent = quotaNumberFormat(i18n.language)
+  const windows = orderedQuotaWindows(account.quota.windows)
+  if (!windows.length)
     return (
       <span className='text-xs text-muted-foreground'>
         {t('accounts.quotaUnavailable')}
       </span>
     )
-  const multiple = groups.length > 1
   return (
-    <div className={multiple ? 'space-y-4 divide-y' : 'space-y-3'}>
-      {groups.map((group) => (
-        <div key={group.id} className={multiple ? 'pt-3 first:pt-0' : undefined}>
-          <QuotaPoolSection
-            group={group}
-            showHeader={multiple}
-            inPopover={inPopover}
-            columns={columns}
-          />
-        </div>
-      ))}
+    <div className={columns ? 'grid gap-3 sm:grid-cols-2' : 'space-y-3'}>
+      {windows.map((window) => {
+        const value = quotaWindowPercent(window.usedPercent)
+        const duration = quotaDuration(window.windowSeconds)
+        const tone = quotaTone(value)
+        return (
+          <div key={window.key} className='space-y-1.5'>
+            <div className={cn(
+              'flex items-center justify-between gap-2 tabular-nums',
+              inPopover ? 'text-xs font-medium' : 'text-sm'
+            )}>
+              <span className='flex min-w-0 items-center gap-1.5'>
+                {duration && (
+                  <Badge variant='outline' className='h-4 shrink-0 px-1.5 font-mono text-[10px]'>
+                    {duration}
+                  </Badge>
+                )}
+                <span className='break-words'>{window.labelDisplay}</span>
+              </span>
+              <span className={cn('shrink-0 font-medium', value === null ? 'text-muted-foreground' : quotaTextTone[tone])}>
+                {value === null ? '—' : percent.format(value / 100)}
+              </span>
+            </div>
+            <Progress
+              value={value}
+              tone={tone}
+              className={inPopover ? 'h-1.5' : 'h-2'}
+              aria-label={`${window.labelDisplay} · ${t('accounts.used')}`}
+              aria-valuetext={value === null ? t('upstreamAccounts.unknown') : undefined}
+            />
+            <div className='flex flex-wrap justify-between gap-x-2 text-[11px] text-muted-foreground tabular-nums'>
+              <span>{t('accounts.resets')}</span>
+              <span>{window.resetAtDisplay || '—'}</span>
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -307,10 +256,10 @@ export function AccountQuotaCell({
       setPreview((current) => (current === 'hover' ? null : current))
     }, 180)
   }
-  const title =
-    (account.provider ?? '').toLocaleLowerCase('en-US') === 'gemini'
-      ? 'Gemini'
-      : t('upstreamAccounts.quotaWindow')
+  const title = primaryGroup.label || t('upstreamAccounts.sharedQuota')
+  const otherLabels = extraPools
+    .map((group) => group.label || t('upstreamAccounts.sharedQuota'))
+    .join(', ')
 
   return (
     <Popover
@@ -331,6 +280,7 @@ export function AccountQuotaCell({
           <PopoverTrigger asChild>
             <button
               type='button'
+              aria-label={otherLabels ? `${title}, ${otherLabels}` : title}
               className='block w-full space-y-1.5 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
               onClick={(event) => {
                 if (preview === 'hover') {
@@ -339,39 +289,41 @@ export function AccountQuotaCell({
                 }
               }}
             >
-              {(extraPools.length > 0 || capacity) && (
+              {(primaryGroup.label || extraPools.length > 0) && (
                 <div className='flex items-center justify-between gap-1 text-[11px] text-muted-foreground'>
                   <div className='flex min-w-0 items-center gap-1'>
-                    <span className='shrink-0 font-medium text-foreground/80'>
-                      {primaryGroup.label}
+                    <span className='truncate font-medium text-foreground/80'>
+                      {title}
                     </span>
                     {extraPools.length > 0 && (
                       <Badge
                         variant='secondary'
-                        className='h-4 shrink-0 px-1 text-[10px] font-normal'
+                        title={otherLabels}
+                        className='block h-4 truncate px-1 text-[10px] font-normal'
                       >
-                        +Claude/GPT
+                        +{otherLabels}
                       </Badge>
                     )}
                   </div>
-                  {capacity && <div className='shrink-0'>{capacity}</div>}
                 </div>
               )}
               <div className='space-y-1'>
-                {primaryGroup.slots.map((slot) => {
+                {primaryGroup.slots.slice(0, 2).map((slot) => {
                   const value = quotaWindowPercent(slot.window?.usedPercent)
                   const tone = quotaTone(value)
                   return (
                     <div
-                      key={slot.duration}
+                      key={slot.window?.key ?? slot.duration}
                       className='grid grid-cols-[1.5rem_minmax(0,1fr)_2.5rem] items-center gap-1.5 tabular-nums'
                     >
                       <span className='font-mono text-[10px] font-medium text-muted-foreground'>
-                        {slot.duration}
+                        {slot.duration || '—'}
                       </span>
                       <Progress
                         value={value}
                         tone={tone}
+                        aria-label={slot.window?.labelDisplay ?? `${title} ${slot.duration}`}
+                        aria-valuetext={value === null ? t('upstreamAccounts.unknown') : undefined}
                         className='h-1.5'
                       />
                       <span
@@ -390,6 +342,7 @@ export function AccountQuotaCell({
               </div>
             </button>
           </PopoverTrigger>
+          {capacity}
         </div>
       </PopoverAnchor>
       <PopoverContent

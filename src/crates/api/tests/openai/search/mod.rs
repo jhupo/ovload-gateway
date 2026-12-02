@@ -89,7 +89,11 @@ impl ExecutionService for SearchExecution {
         })
     }
 
-    fn public_models(&self, _: &AuthenticatedClient) -> Vec<PublicModelId> {
+    fn public_models(
+        &self,
+        _: &AuthenticatedClient,
+        _: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
         Vec::new()
     }
 

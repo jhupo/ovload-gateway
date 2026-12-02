@@ -6,7 +6,7 @@ export const FIVE_HOUR_WINDOW_SECONDS = 18_000
 export const WEEKLY_WINDOW_SECONDS = 604_800
 
 export type QuotaSlot = {
-  duration: '5H' | '7D'
+  duration: string
   window: AccountQuotaWindow | null
 }
 
@@ -52,10 +52,12 @@ function classifyGeminiPool(
   return null
 }
 
-function isWeeklyWindow(window: AccountQuotaWindow) {
-  if (window.windowSeconds != null)
-    return window.windowSeconds >= WEEKLY_WINDOW_SECONDS
-  return window.key.toLocaleLowerCase('en-US').endsWith(':7d')
+export function quotaDuration(seconds: number | null | undefined) {
+  if (seconds == null || !Number.isInteger(seconds) || seconds <= 0) return ''
+  if (seconds % 86_400 === 0) return `${seconds / 86_400}D`
+  if (seconds % 3600 === 0) return `${seconds / 3600}H`
+  if (seconds % 60 === 0) return `${seconds / 60}M`
+  return `${seconds}S`
 }
 
 function mergeSlotWindow(
@@ -87,11 +89,6 @@ function mergeSlotWindow(
   }
 }
 
-/**
- * 将账号配额窗口按业务池归一化为标准的 5H + 7D 结构：
- * - Gemini：拆分为「Gemini」与「Claude / GPT」两个共享池，不平铺单模型明细
- * - OpenAI / GPT 及其他平台：直接按 5H / 7D 主窗口展示
- */
 export function quotaPoolGroups(
   provider: string,
   windows: readonly AccountQuotaWindow[]
@@ -99,71 +96,57 @@ export function quotaPoolGroups(
   if (!windows.length) return []
 
   if (provider.toLocaleLowerCase('en-US') === 'gemini') {
-    const pools = new Map<
-      'gemini' | 'claude_gpt',
-      {
-        label: string
-        fiveHour: AccountQuotaWindow | null
-        weekly: AccountQuotaWindow | null
+    const pools = new Map<string, QuotaPoolGroup>()
+    for (const window of orderedQuotaWindows(windows)) {
+      const summary = window.key.startsWith('summary/') && !!window.limitId
+      const pool = summary
+        ? {
+            id: window.limitId!,
+            label: window.windowLabelDisplay ?? window.labelDisplay,
+          }
+        : classifyGeminiPool(window)
+      // Older snapshots may have per-model samples without a shared pool.
+      if (!pool && window.key.startsWith('tab_')) continue
+      const group = pool ?? {
+        id: window.limitId ?? window.key,
+        label: window.limitName ?? window.labelDisplay,
       }
-    >()
-    for (const window of windows) {
-      const pool = classifyGeminiPool(window)
-      if (!pool) continue
-      const entry = pools.get(pool.id) ?? {
-        label: pool.label,
-        fiveHour: null,
-        weekly: null,
-      }
-      if (isWeeklyWindow(window)) {
-        entry.weekly = mergeSlotWindow(entry.weekly, window)
-      } else {
-        entry.fiveHour = mergeSlotWindow(entry.fiveHour, window)
-      }
-      pools.set(pool.id, entry)
-    }
-    const orderedIds: ('gemini' | 'claude_gpt')[] = ['gemini', 'claude_gpt']
-    return orderedIds
-      .filter((id) => pools.has(id))
-      .map((id) => {
-        const entry = pools.get(id)!
-        return {
-          id,
-          label: entry.label,
-          slots: [
-            { duration: '5H', window: entry.fiveHour },
-            { duration: '7D', window: entry.weekly },
-          ],
+      const entry: QuotaPoolGroup = pools.get(group.id) ?? { ...group, slots: [] }
+      if (summary) entry.label = group.label
+      const duration = quotaDuration(window.windowSeconds)
+      const slot = entry.slots.find((item) => item.duration === duration)
+      if (slot) slot.window = mergeSlotWindow(slot.window, window)
+      else entry.slots.push({ duration, window })
+      if (!summary && pool) {
+        for (const expected of ['5H', '7D'] as const) {
+          if (!entry.slots.some((item) => item.duration === expected))
+            entry.slots.push({ duration: expected, window: null })
         }
-      })
+      }
+      pools.set(group.id, entry)
+    }
+    const seconds = (slot: QuotaSlot) => {
+      if (slot.window) return slot.window.windowSeconds ?? Number.POSITIVE_INFINITY
+      return slot.duration === '5H' ? FIVE_HOUR_WINDOW_SECONDS : WEEKLY_WINDOW_SECONDS
+    }
+    for (const pool of pools.values())
+      pool.slots.sort((left, right) => seconds(left) - seconds(right))
+    return [...pools.values()].sort((a, b) =>
+      Number(b.id === 'gemini') - Number(a.id === 'gemini') ||
+      a.label.localeCompare(b.label)
+    )
   }
 
-  const ordered = orderedQuotaWindows(windows)
-  const fiveHour =
-    ordered.find((w) => w.windowSeconds === FIVE_HOUR_WINDOW_SECONDS) ?? null
-  const weekly =
-    ordered.find((w) => w.windowSeconds === WEEKLY_WINDOW_SECONDS) ?? null
-  if (fiveHour || weekly) {
-    return [
-      {
-        id: 'primary',
-        label: 'GPT',
-        slots: [
-          { duration: '5H', window: fiveHour },
-          { duration: '7D', window: weekly },
-        ],
-      },
-    ]
+  const pools = new Map<string, QuotaPoolGroup>()
+  for (const window of orderedQuotaWindows(windows)) {
+    const id = window.limitId ?? 'primary'
+    const pool: QuotaPoolGroup = pools.get(id) ?? {
+      id,
+      label: window.limitName ?? window.limitId ?? '',
+      slots: [],
+    }
+    pool.slots.push({ duration: quotaDuration(window.windowSeconds), window })
+    pools.set(id, pool)
   }
-  const fallback =
-    ordered.find((w) => w.role === 'primary') ?? ordered[0] ?? null
-  return fallback
-    ? [
-        {
-          id: fallback.limitId ?? 'primary',
-          label: fallback.limitName ?? fallback.labelDisplay,
-          slots: [{ duration: '5H', window: fallback }],
-        },
-      ]
-    : []
+  return [...pools.values()]
 }

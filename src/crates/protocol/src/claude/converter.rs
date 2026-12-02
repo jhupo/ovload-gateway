@@ -198,7 +198,9 @@ pub fn responses_to_messages_request(
         {
             last.get_mut("content")
                 .and_then(Value::as_array_mut)
-                .ok_or(ProtocolClaudeError::InvalidRequest("invalid message content"))?
+                .ok_or(ProtocolClaudeError::InvalidRequest(
+                    "invalid message content",
+                ))?
                 .extend(blocks);
         } else {
             messages.push(json!({ "role": role, "content": blocks }));
@@ -283,30 +285,51 @@ pub fn responses_to_messages_request(
         .and_then(Value::as_array)
         .filter(|t| !t.is_empty())
     {
-        let converted_tools: Vec<Value> = tools
-            .iter()
-            .filter_map(|tool| {
-                let kind = tool.get("type").and_then(Value::as_str).unwrap_or("function");
-                if matches!(kind, "web_search" | "web_search_preview") {
-                    return Some(json!({
-                        "type": "web_search_20250305",
-                        "name": "web_search"
-                    }));
+        let mut converted_tools = Vec::with_capacity(tools.len());
+        for tool in tools {
+            let kind = tool
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("function");
+            if matches!(kind, "web_search" | "web_search_preview") {
+                let mut search = json!({"type": "web_search_20250305", "name": "web_search"});
+                if let Some(filters) = tool.get("filters").filter(|value| !value.is_null()) {
+                    let invalid =
+                        || ProtocolClaudeError::InvalidRequest("unsupported web search filters");
+                    let filters = filters.as_object().ok_or_else(invalid)?;
+                    if filters.keys().any(|key| key != "allowed_domains") {
+                        return Err(invalid());
+                    }
+                    if let Some(domains) = filters.get("allowed_domains") {
+                        let domains = domains.as_array().ok_or_else(invalid)?;
+                        if domains.is_empty()
+                            || domains
+                                .iter()
+                                .any(|d| d.as_str().is_none_or(|s| s.trim().is_empty()))
+                        {
+                            return Err(invalid());
+                        }
+                        search["allowed_domains"] = Value::Array(domains.clone());
+                    }
                 }
-                let name = tool.get("name").and_then(Value::as_str)?;
-                let mut out = json!({
-                    "name": name,
-                    "input_schema": tool.get("parameters")
-                        .or_else(|| tool.get("input_schema"))
-                        .cloned()
-                        .unwrap_or_else(|| json!({"type": "object", "properties": {}})),
-                });
-                if let Some(desc) = tool.get("description") {
-                    out["description"] = desc.clone();
-                }
-                Some(out)
-            })
-            .collect();
+                converted_tools.push(search);
+                continue;
+            }
+            let Some(name) = tool.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let mut out = json!({
+                "name": name,
+                "input_schema": tool.get("parameters")
+                    .or_else(|| tool.get("input_schema"))
+                    .cloned()
+                    .unwrap_or_else(|| json!({"type": "object", "properties": {}})),
+            });
+            if let Some(desc) = tool.get("description") {
+                out["description"] = desc.clone();
+            }
+            converted_tools.push(out);
+        }
         if !converted_tools.is_empty() {
             native.insert("tools".to_owned(), Value::Array(converted_tools));
         }
@@ -317,10 +340,9 @@ pub fn responses_to_messages_request(
                 Some("none") => json!({ "type": "none" }),
                 Some("required") => json!({ "type": "any" }),
                 _ => {
-                    let name = choice
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .ok_or(ProtocolClaudeError::InvalidRequest("tool_choice name required"))?;
+                    let name = choice.get("name").and_then(Value::as_str).ok_or(
+                        ProtocolClaudeError::InvalidRequest("tool_choice name required"),
+                    )?;
                     json!({ "type": "tool", "name": name })
                 }
             };
@@ -380,15 +402,14 @@ fn decode_signature_if_present(encrypted: &str) -> Option<String> {
 }
 
 fn convert_content_part(part: &Value) -> Result<Value, ProtocolClaudeError> {
-    let obj = part
-        .as_object()
-        .ok_or(ProtocolClaudeError::InvalidRequest("content part must be object"))?;
+    let obj = part.as_object().ok_or(ProtocolClaudeError::InvalidRequest(
+        "content part must be object",
+    ))?;
     match obj.get("type").and_then(Value::as_str) {
         Some("input_text" | "output_text" | "text") => {
-            let text = obj
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or(ProtocolClaudeError::InvalidRequest("text part missing text"))?;
+            let text = obj.get("text").and_then(Value::as_str).ok_or(
+                ProtocolClaudeError::InvalidRequest("text part missing text"),
+            )?;
             Ok(json!({ "type": "text", "text": text }))
         }
         Some("input_image") => {
@@ -409,7 +430,9 @@ fn convert_content_part(part: &Value) -> Result<Value, ProtocolClaudeError> {
                     "source": { "type": "url", "url": url }
                 }))
             } else {
-                Err(ProtocolClaudeError::InvalidRequest("invalid image URL scheme"))
+                Err(ProtocolClaudeError::InvalidRequest(
+                    "invalid image URL scheme",
+                ))
             }
         }
         Some("input_file") => {
@@ -460,7 +483,9 @@ fn parse_data_url(raw: &str) -> Result<Option<(String, String)>, ProtocolClaudeE
         .filter(|m| !m.is_empty() && m.contains('/'))
         .ok_or(ProtocolClaudeError::InvalidRequest("invalid data URL mime"))?;
     if !parts.any(|p| p.eq_ignore_ascii_case("base64")) {
-        return Err(ProtocolClaudeError::InvalidRequest("data URL must be base64"));
+        return Err(ProtocolClaudeError::InvalidRequest(
+            "data URL must be base64",
+        ));
     }
     Ok(Some((mime.to_owned(), data.to_owned())))
 }

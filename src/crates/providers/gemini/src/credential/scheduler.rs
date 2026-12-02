@@ -20,18 +20,40 @@ use ovload_core::{
 };
 
 use crate::provider::GeminiProvider;
-use crate::transport::catalog::{channel_supports_model, resolve_model_group};
-
-use super::model::GeminiCredentialEnvelope;
+use crate::transport::catalog::channel_supports_model;
 
 pub struct SelectedGeminiAccount {
     pub account: ovload_core::account::ProviderAccount,
-    pub envelope: GeminiCredentialEnvelope,
+    pub cooldown_scope: ProviderCooldownScope,
     pub _guard: Box<dyn ProviderLeaseGuard>,
 }
 
 pub struct GeminiAccountScheduler {
     provider: Arc<GeminiProvider>,
+}
+
+fn validate_operation(operation: &Operation) -> Result<(), ProviderError> {
+    match operation {
+        Operation::Generate(request) if request.protocol_payload().protocol() == "claude" => {
+            ovload_protocol::gemini::messages::validate_options(request.protocol_payload().body())
+                .map_err(|_| {
+                    ProviderError::new(ProviderErrorKind::Unsupported, UpstreamSendState::NotSent)
+                })
+        }
+        Operation::Generate(request) if request.protocol_payload().protocol() == "openai" => {
+            ovload_protocol::gemini::responses::validate_hosted_options(
+                request.protocol_payload().body(),
+            )
+            .map_err(|_| {
+                ProviderError::new(ProviderErrorKind::Unsupported, UpstreamSendState::NotSent)
+            })
+        }
+        Operation::Generate(request) if request.protocol_payload().protocol() == "gemini" => Ok(()),
+        _ => Err(ProviderError::new(
+            ProviderErrorKind::InvalidRequest,
+            UpstreamSendState::NotSent,
+        )),
+    }
 }
 
 impl GeminiAccountScheduler {
@@ -50,16 +72,21 @@ impl GeminiAccountScheduler {
             Some(required_id) => vec![self.provider.repository().get_account(required_id).await?],
             None => self.provider.repository().list_accounts().await?,
         };
-        let group_scope = ProviderCooldownScope::model_group(resolve_model_group(model.as_str()));
         let cooldowns = self.provider.ports().cooldowns();
         let leases = self.provider.ports().leases();
         let is_diagnostic = context.is_diagnostic_required_account();
+        let effort = crate::provider::dispatch::extract_requested_effort(request.operation())?;
+        let mut catalog_mismatch = false;
+        let mut capacity_limited = false;
 
         for account in accounts {
             if context
                 .required_account()
                 .is_some_and(|required| required != account.id())
             {
+                continue;
+            }
+            if !account.enabled() && !is_diagnostic {
                 continue;
             }
             if !is_diagnostic
@@ -79,16 +106,41 @@ impl GeminiAccountScheduler {
             {
                 continue;
             }
-            if !is_diagnostic
-                && (cooldowns.read(account.id()).await.ok().flatten().is_some()
-                    || cooldowns
-                        .read_scoped(account.id(), &group_scope)
-                        .await
-                        .ok()
-                        .flatten()
-                        .is_some())
-            {
+            if is_diagnostic {
+                self.provider
+                    .account_catalog(account.id(), false)
+                    .await
+                    .map_err(|_| {
+                        ProviderError::new(
+                            ProviderErrorKind::ProviderInfrastructureUnavailable,
+                            UpstreamSendState::NotSent,
+                        )
+                    })?;
+            }
+            let Some(cooldown_scope) =
+                self.provider
+                    .catalog_cooldown_scope(&account, model, effort.as_deref())
+            else {
+                catalog_mismatch = true;
                 continue;
+            };
+            if !is_diagnostic {
+                let (global, scoped) = tokio::try_join!(
+                    cooldowns.read(account.id()),
+                    cooldowns.read_scoped(account.id(), &cooldown_scope),
+                )
+                .map_err(|_| {
+                    ProviderError::new(
+                        ProviderErrorKind::ProviderInfrastructureUnavailable,
+                        UpstreamSendState::NotSent,
+                    )
+                })?;
+                if global.is_some_and(|c| c.credential_revision() == account.revision())
+                    || scoped.is_some_and(|c| c.credential_revision() == account.revision())
+                {
+                    capacity_limited = true;
+                    continue;
+                }
             }
             let Ok(envelope) = self
                 .provider
@@ -122,14 +174,19 @@ impl GeminiAccountScheduler {
             {
                 return Ok(SelectedGeminiAccount {
                     account,
-                    envelope,
+                    cooldown_scope,
                     _guard: guard,
                 });
             }
+            capacity_limited = true;
         }
 
         Err(ProviderError::new(
-            ProviderErrorKind::AccountCapacityUnavailable,
+            if catalog_mismatch && !capacity_limited {
+                ProviderErrorKind::InvalidRequest
+            } else {
+                ProviderErrorKind::AccountCapacityUnavailable
+            },
             UpstreamSendState::NotSent,
         ))
     }
@@ -142,20 +199,22 @@ impl AccountScheduler for GeminiAccountScheduler {
         request: ProviderRequest,
         context: AttemptContext,
     ) -> Result<ScheduledProviderAttempt, ProviderError> {
-        if request.candidate().provider() != self.provider.kind()
-            || !matches!(request.operation(), Operation::Generate(_))
-        {
+        if request.candidate().provider() != self.provider.kind() {
             return Err(ProviderError::new(
                 ProviderErrorKind::InvalidRequest,
                 UpstreamSendState::NotSent,
             ));
         }
+        validate_operation(request.operation())?;
         let model = request
             .candidate()
             .upstream_model()
             .cloned()
             .ok_or_else(|| {
-                ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent)
+                ProviderError::new(
+                    ProviderErrorKind::InvalidRequest,
+                    UpstreamSendState::NotSent,
+                )
             })?;
         let selected = self.select_account(&request, &model, &context).await?;
         let account_id = selected.account.id().clone();
@@ -185,6 +244,7 @@ impl AccountScheduler for GeminiAccountScheduler {
                                         UpstreamSendState::NotSent,
                                     ));
                                 }
+                                validate_operation(&operation)?;
                                 crate::provider::dispatch::stream_attempt(
                                     provider,
                                     selected,
@@ -199,5 +259,76 @@ impl AccountScheduler for GeminiAccountScheduler {
                     .await
             }),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ovload_core::operation::{GenerateRequest, ProtocolPayload};
+    use serde_json::json;
+
+    #[test]
+    fn explicit_reasoning_levels_from_either_protocol_must_agree() {
+        let parse = |protocol, body: serde_json::Value| {
+            let op = Operation::Generate(GenerateRequest::from_protocol_payload(
+                ProtocolPayload::json_object(protocol, body.as_object().unwrap().clone()).unwrap(),
+            ));
+            crate::provider::dispatch::extract_requested_effort(&op)
+        };
+        let native = json!({"generationConfig":{"thinkingConfig":{"thinkingLevel":"EXTRA_HIGH"}}});
+        assert_eq!(parse("gemini", native).unwrap().as_deref(), Some("xhigh"));
+        let messages = json!({"output_config":{"effort":"high"}});
+        assert_eq!(
+            parse("claude", messages.clone()).unwrap().as_deref(),
+            Some("high")
+        );
+        assert_eq!(parse("openai", messages).unwrap(), None);
+        let conflict = json!({"reasoning":{"effort":"high"},"reasoning_effort":"low"});
+        assert_eq!(
+            parse("openai", conflict).unwrap_err().kind(),
+            ProviderErrorKind::InvalidRequest
+        );
+        assert!(parse("openai", json!({"reasoning_effort": 3})).is_err());
+    }
+
+    #[test]
+    fn responses_search_filter_is_rejected_before_send() {
+        let body = json!({"input":"search","tools":[{"type":"web_search","filters":{"allowed_domains":["example.org"]}}]});
+        let op = Operation::Generate(GenerateRequest::from_protocol_payload(
+            ProtocolPayload::json_object("openai", body.as_object().unwrap().clone()).unwrap(),
+        ));
+        let error = validate_operation(&op).unwrap_err();
+        assert_eq!(error.kind(), ProviderErrorKind::Unsupported);
+        assert_eq!(error.send_state(), UpstreamSendState::NotSent);
+    }
+
+    #[test]
+    fn messages_custom_tools_are_admitted_for_generation() {
+        let body = json!({
+            "model":"shared-model","messages":[{"role":"user","content":"lookup"}],
+            "max_tokens":64,"tools":[{"name":"lookup","input_schema":{"type":"object"}}],
+            "tool_choice":{"type":"tool","name":"lookup"}
+        });
+        let operation = Operation::Generate(GenerateRequest::from_protocol_payload(
+            ProtocolPayload::json_object("claude", body.as_object().unwrap().clone()).unwrap(),
+        ));
+        validate_operation(&operation).unwrap();
+    }
+
+    #[test]
+    fn unimplemented_messages_features_are_rejected_before_send() {
+        for options in [
+            json!({"tools": [{"type": "web_search_20250305", "name": "web_search"}]}),
+            json!({"context_management": {"edits": []}}),
+        ] {
+            let body = options.as_object().unwrap().clone();
+            let operation = Operation::Generate(GenerateRequest::from_protocol_payload(
+                ProtocolPayload::json_object("claude", body).unwrap(),
+            ));
+            let error = validate_operation(&operation).unwrap_err();
+            assert_eq!(error.kind(), ProviderErrorKind::Unsupported);
+            assert_eq!(error.send_state(), UpstreamSendState::NotSent);
+        }
     }
 }

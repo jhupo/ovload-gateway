@@ -1,13 +1,16 @@
-//! `fetchAvailableModels` 与 `retrieveUserQuota` 配额同步及 `GOOGLE_ONE_AI` 积分池探测
+//! 模型目录、按渠道同步的配额窗口以及 `GOOGLE_ONE_AI` 积分池探测
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
 use crate::credential::model::GeminiChannelKind;
-use crate::transport::catalog::split_thinking_effort_suffix;
+use crate::transport::catalog::{
+    GeminiCatalogSnapshot, channel_supports_model, split_thinking_effort_suffix,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeminiQuotaWindowSample {
@@ -30,33 +33,38 @@ pub fn aggregate_quota_pool_samples(
     reference_time: DateTime<Utc>,
 ) -> Vec<GeminiQuotaWindowSample> {
     let mut pools: BTreeMap<(u8, String, i64), GeminiQuotaWindowSample> = BTreeMap::new();
+    let mut grouped = BTreeMap::new();
     for sample in samples {
-        let Some((order, pool_id, pool_label)) = classify_quota_pool(&sample.key, sample.limit_id.as_deref()) else {
+        if sample.key.starts_with("summary/") && sample.limit_id.is_some() {
+            grouped.insert(sample.key.clone(), sample.clone());
+            continue;
+        }
+        let Some((order, pool_id, pool_label)) =
+            classify_quota_pool(&sample.key, sample.limit_id.as_deref())
+        else {
             continue;
         };
         let window_seconds = sample
             .window_seconds
             .or_else(|| infer_window_seconds(sample.reset_at, reference_time))
             .unwrap_or(FIVE_HOUR_SECONDS);
-        let duration_tag = if window_seconds >= SEVEN_DAY_SECONDS { "7d" } else { "5h" };
+        let duration_tag = if window_seconds >= SEVEN_DAY_SECONDS {
+            "7d"
+        } else {
+            "5h"
+        };
         let key = format!("{pool_id}:{duration_tag}");
         let label = format!("{pool_label} ({})", duration_tag.to_ascii_uppercase());
         pools
             .entry((order, pool_id.to_owned(), window_seconds))
             .and_modify(|existing| {
                 if let Some(used) = sample.used_percent {
-                    existing.used_percent = Some(
-                        existing
-                            .used_percent
-                            .map_or(used, |prev| prev.max(used)),
-                    );
+                    existing.used_percent =
+                        Some(existing.used_percent.map_or(used, |prev| prev.max(used)));
                 }
                 if let Some(reset) = sample.reset_at {
-                    existing.reset_at = Some(
-                        existing
-                            .reset_at
-                            .map_or(reset, |prev| prev.min(reset)),
-                    );
+                    existing.reset_at =
+                        Some(existing.reset_at.map_or(reset, |prev| prev.min(reset)));
                 }
                 existing.limit_reached |= sample.limit_reached;
             })
@@ -70,10 +78,25 @@ pub fn aggregate_quota_pool_samples(
                 limit_reached: sample.limit_reached,
             });
     }
-    pools.into_values().collect()
+    // Summary buckets carry explicit group identity and duration. Keep them intact,
+    // including when this function runs again while reading a persisted observation.
+    for bucket in grouped.values() {
+        let pool = match bucket.limit_id.as_deref() {
+            Some("gemini") => (0, "gemini"),
+            Some("3p" | "claude" | "claude_gpt") => (1, "claude_gpt"),
+            _ => continue,
+        };
+        if let Some(seconds) = bucket.window_seconds {
+            pools.remove(&(pool.0, pool.1.to_owned(), seconds));
+        }
+    }
+    pools.into_values().chain(grouped.into_values()).collect()
 }
 
-fn classify_quota_pool(key: &str, limit_id: Option<&str>) -> Option<(u8, &'static str, &'static str)> {
+fn classify_quota_pool(
+    key: &str,
+    limit_id: Option<&str>,
+) -> Option<(u8, &'static str, &'static str)> {
     let candidate = limit_id.unwrap_or(key).to_ascii_lowercase();
     if candidate.starts_with("tab_") {
         return None;
@@ -81,16 +104,17 @@ fn classify_quota_pool(key: &str, limit_id: Option<&str>) -> Option<(u8, &'stati
     if candidate == "gemini" || candidate.starts_with("gemini") {
         return Some((0, "gemini", "Gemini"));
     }
-    if candidate == "claude_gpt"
-        || candidate.starts_with("claude")
-        || candidate.starts_with("gpt")
+    if candidate == "claude_gpt" || candidate.starts_with("claude") || candidate.starts_with("gpt")
     {
         return Some((1, "claude_gpt", "Claude / GPT"));
     }
     None
 }
 
-fn infer_window_seconds(reset_at: Option<DateTime<Utc>>, reference_time: DateTime<Utc>) -> Option<i64> {
+fn infer_window_seconds(
+    reset_at: Option<DateTime<Utc>>,
+    reference_time: DateTime<Utc>,
+) -> Option<i64> {
     let reset = reset_at?;
     let delta = reset.signed_duration_since(reference_time).num_seconds();
     if delta > 86_400 {
@@ -102,11 +126,379 @@ fn infer_window_seconds(reset_at: Option<DateTime<Utc>>, reference_time: DateTim
 
 #[derive(Debug, Clone, Default)]
 pub struct GeminiQuotaSyncResult {
-    /// `(raw_model_id, optional_display_name)`
-    pub raw_models: Vec<(String, Option<String>)>,
+    pub catalog: GeminiCatalogSnapshot,
+    pub(crate) http_status: u16,
+    pub discovered_models: Vec<String>,
+    pub(crate) decisions: Vec<ModelDecision>,
+    pub(crate) unrecognized_fields: BTreeSet<&'static str>,
     /// 聚合后的真实配额窗口列表
     pub quota_windows: Vec<GeminiQuotaWindowSample>,
     pub google_one_ai_credits_available: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AvailableModelsResponse {
+    models: BTreeMap<String, RawModel>,
+    #[serde(default)]
+    grouped_models: BTreeMap<String, GroupedModel>,
+    #[serde(default)]
+    agent_model_sorts: Vec<AgentModelSort>,
+    #[serde(default)]
+    image_generation_model_ids: Vec<String>,
+    #[serde(default)]
+    tiered_model_ids: BTreeMap<String, TierSelection>,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Visibility {
+    disabled: bool,
+    is_disabled: bool,
+    is_internal: bool,
+    internal: bool,
+    hidden: bool,
+    is_hidden: bool,
+    is_visible: Option<bool>,
+}
+
+impl Visibility {
+    fn exclusion(&self) -> Option<&'static str> {
+        if self.disabled || self.is_disabled {
+            Some("disabled")
+        } else if self.internal || self.is_internal {
+            Some("internal")
+        } else if self.hidden || self.is_hidden || self.is_visible == Some(false) {
+            Some("hidden")
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawModel {
+    display_name: Option<String>,
+    label: Option<String>,
+    quota_info: Option<serde_json::Map<String, Value>>,
+    quota_group_id: Option<String>,
+    thinking_level: Option<Value>,
+    #[serde(default)]
+    supported_output_modalities: Vec<String>,
+    #[serde(flatten)]
+    visibility: Visibility,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupedModel {
+    display_name: Option<String>,
+    #[serde(default)]
+    supported_thinking_levels: Vec<ThinkingLevel>,
+    #[serde(flatten)]
+    visibility: Visibility,
+    #[serde(flatten)]
+    extra: BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThinkingLevel {
+    thinking_suffix: Option<String>,
+    thinking_display_name: Option<String>,
+    #[serde(flatten)]
+    visibility: Visibility,
+}
+
+#[derive(serde::Deserialize)]
+struct AgentModelSort {
+    groups: Vec<SortGroup>,
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+    #[serde(flatten)]
+    visibility: Visibility,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SortGroup {
+    model_ids: Vec<String>,
+    display_name: Option<String>,
+    #[serde(flatten)]
+    visibility: Visibility,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum TierSelection {
+    Candidates(Vec<String>),
+    Explicit {
+        #[serde(rename = "requestableModelId")]
+        requestable: String,
+        #[serde(rename = "modelIds", default)]
+        candidates: Vec<String>,
+        #[serde(flatten)]
+        visibility: Visibility,
+    },
+    Unknown(serde::de::IgnoredAny),
+}
+
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub(crate) struct ModelDecision {
+    id: String,
+    display_name: Option<String>,
+    sources: BTreeSet<&'static str>,
+    sort_order: Option<usize>,
+    sort_labels: BTreeSet<String>,
+    tiered_candidates: Vec<String>,
+    pricing_parent: Option<String>,
+    thinking_level: Option<String>,
+    quota_group: Option<String>,
+    operations: Vec<&'static str>,
+    reason: &'static str,
+    #[serde(skip)]
+    visible_generation_candidate: bool,
+    #[serde(skip)]
+    families: BTreeSet<(String, String)>,
+    #[serde(skip)]
+    selection_exclusion: Option<&'static str>,
+}
+
+impl ModelDecision {
+    fn generation_source(&mut self, source: &'static str, visible: bool) {
+        self.sources.insert(source);
+        self.visible_generation_candidate |= visible;
+    }
+}
+
+impl AvailableModelsResponse {
+    fn qualify(
+        &self,
+        channel: GeminiChannelKind,
+    ) -> (
+        GeminiCatalogSnapshot,
+        Vec<ModelDecision>,
+        BTreeSet<&'static str>,
+    ) {
+        let mut rows = BTreeMap::<String, ModelDecision>::new();
+        let mut unrecognized = BTreeSet::new();
+        for (id, raw) in &self.models {
+            let row = rows.entry(id.clone()).or_default();
+            row.sources.insert("models");
+            row.display_name = self.model_display_name(id, raw);
+            if let Some(level) = &raw.thinking_level {
+                match level.as_str().map(str::to_ascii_lowercase).as_deref() {
+                    Some("extra_high" | "xhigh") => row.thinking_level = Some("xhigh".into()),
+                    Some(name @ ("minimal" | "low" | "medium" | "high" | "max")) => {
+                        row.thinking_level = Some(name.to_owned());
+                    }
+                    _ => {
+                        unrecognized.insert("models.thinkingLevel");
+                    }
+                }
+            }
+            row.quota_group = raw
+                .quota_group_id
+                .as_deref()
+                .or_else(|| raw.quota_info.as_ref()?.get("quotaGroupId")?.as_str())
+                .filter(|name| !name.is_empty() && name.trim() == *name)
+                .map(str::to_owned);
+        }
+        for (id, group) in &self.grouped_models {
+            let group_exclusion = group.visibility.exclusion();
+            let visible = group_exclusion.is_none();
+            if group.supported_thinking_levels.is_empty() {
+                let row = rows.entry(id.clone()).or_default();
+                row.selection_exclusion = group_exclusion;
+                if group.extra.is_empty() {
+                    row.generation_source("groupedModels", visible);
+                } else {
+                    unrecognized.insert("groupedModels");
+                    row.sources.insert("groupedModels.unrecognized");
+                }
+            }
+            for level in &group.supported_thinking_levels {
+                let Some(suffix) = level
+                    .thinking_suffix
+                    .as_deref()
+                    .filter(|value| !value.is_empty())
+                else {
+                    unrecognized.insert("groupedModels.supportedThinkingLevels");
+                    continue;
+                };
+                let row = rows.entry(format!("{id}-{suffix}")).or_default();
+                let exclusion = group_exclusion.or_else(|| level.visibility.exclusion());
+                row.selection_exclusion = row.selection_exclusion.or(exclusion);
+                let authorized = exclusion.is_none();
+                row.generation_source("groupedModels.supportedThinkingLevels", authorized);
+                if authorized {
+                    row.families.insert((id.clone(), suffix.to_owned()));
+                }
+            }
+        }
+        let mut position = 0;
+        for sort in &self.agent_model_sorts {
+            for group in &sort.groups {
+                let visible =
+                    sort.visibility.exclusion().is_none() && group.visibility.exclusion().is_none();
+                for id in &group.model_ids {
+                    let row = rows.entry(id.clone()).or_default();
+                    row.generation_source("agentModelSorts", visible);
+                    row.sort_order.get_or_insert(position);
+                    row.sort_labels.extend(
+                        [&sort.display_name, &group.display_name]
+                            .into_iter()
+                            .flatten()
+                            .cloned(),
+                    );
+                    position += 1;
+                }
+            }
+        }
+        for id in &self.image_generation_model_ids {
+            rows.entry(id.clone())
+                .or_default()
+                .sources
+                .insert("imageGenerationModelIds");
+        }
+        for (tier, selection) in &self.tiered_model_ids {
+            let row = rows.entry(tier.clone()).or_default();
+            row.sources.insert("tieredModelIds");
+            let candidates = match selection {
+                TierSelection::Candidates(candidates) => candidates,
+                TierSelection::Explicit {
+                    requestable,
+                    candidates,
+                    visibility,
+                } => {
+                    rows.entry(requestable.clone())
+                        .or_default()
+                        .generation_source(
+                            "tieredModelIds.requestableModelId",
+                            visibility.exclusion().is_none(),
+                        );
+                    candidates
+                }
+                TierSelection::Unknown(_) => {
+                    unrecognized.insert("tieredModelIds");
+                    continue;
+                }
+            };
+            rows.get_mut(tier)
+                .unwrap()
+                .tiered_candidates
+                .clone_from(candidates);
+            for candidate in candidates {
+                rows.entry(candidate.clone())
+                    .or_default()
+                    .sources
+                    .insert("tieredModelIds.candidate");
+            }
+        }
+        let mut selected = Vec::new();
+        for (id, row) in &mut rows {
+            row.id.clone_from(id);
+            if row.families.len() == 1
+                && let Some((family, level)) = row.families.pop_first()
+            {
+                row.pricing_parent = Some(family);
+                row.thinking_level = Some(level);
+            }
+            let raw = self.models.get(id);
+            row.reason = if id.trim() != id || id.is_empty() {
+                "invalid_model_id"
+            } else if raw.is_none() {
+                "missing_raw_model"
+            } else if let Some(exclusion) = raw
+                .and_then(|model| model.visibility.exclusion())
+                .or(row.selection_exclusion)
+            {
+                exclusion
+            } else if !channel_supports_model(channel, id) {
+                "channel_excluded"
+            } else if row.visible_generation_candidate
+                && (!row.sources.contains("imageGenerationModelIds")
+                    || raw.is_some_and(|m| {
+                        m.supported_output_modalities
+                            .iter()
+                            .any(|v| v.eq_ignore_ascii_case("text"))
+                    }))
+            {
+                row.operations.push("generate");
+                if row.sources.contains("imageGenerationModelIds") {
+                    row.operations.push("image_generation");
+                }
+                selected.push(crate::transport::catalog::GeminiCatalogModel {
+                    id: id.clone(),
+                    display_name: row.display_name.clone().unwrap_or_else(|| id.clone()),
+                    pricing_parent: row.pricing_parent.clone(),
+                    thinking_level: row.thinking_level.clone(),
+                    quota_group: row.quota_group.clone(),
+                });
+                "selectable"
+            } else if row.sources.contains("imageGenerationModelIds") {
+                row.operations.push("image_generation");
+                "image_operation_unimplemented"
+            } else if row.sources.iter().any(|s| {
+                matches!(
+                    *s,
+                    "groupedModels"
+                        | "groupedModels.supportedThinkingLevels"
+                        | "agentModelSorts"
+                        | "tieredModelIds.requestableModelId"
+                )
+            }) {
+                "selection_hidden"
+            } else if row.sources.iter().any(|s| s.starts_with("tieredModelIds")) {
+                "tiered_indirect"
+            } else if row.sources.contains("groupedModels.unrecognized") {
+                "unrecognized_selection"
+            } else {
+                "raw_only"
+            };
+        }
+        (
+            GeminiCatalogSnapshot::from_qualified_models(selected),
+            rows.into_values().collect(),
+            unrecognized,
+        )
+    }
+
+    fn model_display_name(&self, model_id: &str, info: &RawModel) -> Option<String> {
+        let (base, suffix) = split_thinking_effort_suffix(model_id);
+        if let Some(group) = self.grouped_models.get(base)
+            && let Some(label) = group
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            if let Some(effort) = suffix {
+                if let Some(level) = group
+                    .supported_thinking_levels
+                    .iter()
+                    .find(|level| level.thinking_suffix.as_deref() == Some(effort))
+                {
+                    let name = level
+                        .thinking_display_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(effort);
+                    return Some(format!("{label} {name}"));
+                }
+            } else {
+                return Some(label.to_owned());
+            }
+        }
+        [info.display_name.as_deref(), info.label.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .map(str::to_owned)
+    }
 }
 
 /// 同步指定账号当前可用模型清单、真实配额窗口并探测 `GOOGLE_ONE_AI` 积分池资格
@@ -116,123 +508,144 @@ pub async fn fetch_available_models_and_credits(
     channel: GeminiChannelKind,
     access_token: &SecretString,
     project_id: Option<&str>,
+    catalog_timeout: Option<Duration>,
+    deadline: tokio::time::Instant,
 ) -> Result<GeminiQuotaSyncResult, reqwest::Error> {
     let url = format!("{origin}/v1internal:fetchAvailableModels");
     let body = project_id
         .filter(|p| !p.is_empty())
         .map_or_else(|| json!({}), |p| json!({ "project": p }));
-    let doc: Value = client
+    let mut request = client
         .post(&url)
         .bearer_auth(access_token.expose_secret())
-        .header(reqwest::header::USER_AGENT, channel.http_user_agent("quota"))
-        .json(&body)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+        .header(
+            reqwest::header::USER_AGENT,
+            crate::config::GATEWAY_USER_AGENT,
+        )
+        .json(&body);
+    if let Some(timeout) = catalog_timeout {
+        request = request.timeout(timeout);
+    }
+    let response = request.send().await?.error_for_status()?;
+    let http_status = response.status().as_u16();
+    let doc: AvailableModelsResponse = response.json().await?;
 
-    let mut raw_models = Vec::new();
+    let (catalog, decisions, unrecognized_fields) = doc.qualify(channel);
     let mut credits = false;
     let mut windows_by_base: BTreeMap<String, GeminiQuotaWindowSample> = BTreeMap::new();
 
-    if let Some(map) = doc.get("models").and_then(Value::as_object) {
-        for (model_id, info) in map {
-            let display_name = info
-                .get("displayName")
-                .or_else(|| info.get("label"))
+    for (model_id, info) in &doc.models {
+        let display_name = doc.model_display_name(model_id, info);
+
+        if let Some(quota) = &info.quota_info {
+            if quota.get("creditType").and_then(Value::as_str) == Some("GOOGLE_ONE_AI") {
+                credits = true;
+            }
+            let remaining = quota
+                .get("remainingFraction")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && (0.0..=1.0).contains(v));
+            let used_percent = quota
+                .get("utilization")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .or_else(|| {
+                    remaining.map(|v| ((1.0 - v) * 100.0 * 1_000_000.0).round() / 1_000_000.0)
+                });
+            let reset_at = quota
+                .get("resetTime")
+                .or_else(|| quota.get("resetAt"))
                 .and_then(Value::as_str)
-                .map(str::to_owned);
-            raw_models.push((model_id.clone(), display_name.clone()));
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
 
-            if let Some(quota) = info.get("quotaInfo").and_then(Value::as_object) {
-                if quota.get("creditType").and_then(Value::as_str) == Some("GOOGLE_ONE_AI") {
-                    credits = true;
-                }
-                let remaining = quota
-                    .get("remainingFraction")
-                    .and_then(Value::as_f64)
-                    .filter(|v| v.is_finite() && (0.0..=1.0).contains(v));
-                let used_percent = quota
-                    .get("utilization")
-                    .and_then(Value::as_f64)
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .or_else(|| {
-                        remaining.map(|v| ((1.0 - v) * 100.0 * 1_000_000.0).round() / 1_000_000.0)
+            if used_percent.is_some() || reset_at.is_some() {
+                let (base_id, _) = split_thinking_effort_suffix(model_id);
+                let key = base_id.to_owned();
+                let limit_reached =
+                    remaining.is_some_and(|r| r <= 0.0) || used_percent.is_some_and(|u| u >= 100.0);
+                let window_seconds = quota
+                    .get("windowSeconds")
+                    .or_else(|| quota.get("limitWindowSeconds"))
+                    .and_then(Value::as_i64)
+                    .filter(|v| *v > 0);
+                windows_by_base
+                    .entry(key.clone())
+                    .or_insert_with(|| GeminiQuotaWindowSample {
+                        key: key.clone(),
+                        label: display_name.unwrap_or(key),
+                        limit_id: None,
+                        window_seconds,
+                        used_percent,
+                        reset_at,
+                        limit_reached,
                     });
-                let reset_at = quota
-                    .get("resetTime")
-                    .or_else(|| quota.get("resetAt"))
-                    .and_then(Value::as_str)
-                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-                    .map(|dt| dt.with_timezone(&Utc));
-
-                if used_percent.is_some() || reset_at.is_some() {
-                    let (base_id, _) = split_thinking_effort_suffix(model_id);
-                    let key = base_id.to_owned();
-                    let limit_reached = remaining.is_some_and(|r| r <= 0.0)
-                        || used_percent.is_some_and(|u| u >= 100.0);
-                    let window_seconds = quota
-                        .get("windowSeconds")
-                        .or_else(|| quota.get("limitWindowSeconds"))
-                        .and_then(Value::as_i64)
-                        .filter(|v| *v > 0);
-                    windows_by_base
-                        .entry(key.clone())
-                        .or_insert_with(|| GeminiQuotaWindowSample {
-                            key: key.clone(),
-                            label: display_name.unwrap_or(key),
-                            limit_id: None,
-                            window_seconds,
-                            used_percent,
-                            reset_at,
-                            limit_reached,
-                        });
-                }
             }
         }
     }
 
     let mut quota_windows: Vec<GeminiQuotaWindowSample> = windows_by_base.into_values().collect();
 
-    // 若 fetchAvailableModels 未包含 quotaInfo，尝试补充拉取 retrieveUserQuota
-    if quota_windows.is_empty()
-        && let Ok(extra) = fetch_retrieve_user_quota(client, origin, channel, access_token, project_id).await
+    let quota_method = match channel {
+        GeminiChannelKind::Antigravity => Some("retrieveUserQuotaSummary"),
+        GeminiChannelKind::GeminiCli if quota_windows.is_empty() => Some("retrieveUserQuota"),
+        GeminiChannelKind::GeminiCli => None,
+    };
+    // Near the caller's deadline, publish the already-read catalog immediately.
+    let quota_timeout = Duration::from_secs(2);
+    if let Some(method) = quota_method
+        && deadline.saturating_duration_since(tokio::time::Instant::now())
+            > quota_timeout + Duration::from_millis(100)
     {
-        quota_windows = extra;
+        // The supplementary quota RPC cannot invalidate a successful catalog read.
+        let url = format!("{origin}/v1internal:{method}");
+        if let Ok(document) =
+            fetch_quota_document(client, &url, access_token, &body, quota_timeout).await
+        {
+            match channel {
+                GeminiChannelKind::Antigravity => quota_windows.extend(summary_windows(&document)),
+                GeminiChannelKind::GeminiCli => quota_windows.extend(cli_quota_windows(&document)),
+            }
+        }
     }
 
     let quota_windows = aggregate_quota_pool_samples(&quota_windows, Utc::now());
 
     Ok(GeminiQuotaSyncResult {
-        raw_models,
+        catalog,
+        http_status,
+        discovered_models: doc.models.into_keys().collect(),
+        decisions,
+        unrecognized_fields,
         quota_windows,
         google_one_ai_credits_available: credits,
     })
 }
 
-async fn fetch_retrieve_user_quota(
+async fn fetch_quota_document(
     client: &reqwest::Client,
-    origin: &str,
-    channel: GeminiChannelKind,
+    url: &str,
     access_token: &SecretString,
-    project_id: Option<&str>,
-) -> Result<Vec<GeminiQuotaWindowSample>, reqwest::Error> {
-    let url = format!("{origin}/v1internal:retrieveUserQuota");
-    let body = project_id
-        .filter(|p| !p.is_empty())
-        .map_or_else(|| json!({}), |p| json!({ "project": p }));
-    let doc: Value = client
-        .post(&url)
+    body: &Value,
+    timeout: Duration,
+) -> Result<Value, reqwest::Error> {
+    client
+        .post(url)
+        .timeout(timeout)
         .bearer_auth(access_token.expose_secret())
-        .header(reqwest::header::USER_AGENT, channel.http_user_agent("quota"))
-        .json(&body)
+        .header(
+            reqwest::header::USER_AGENT,
+            crate::config::GATEWAY_USER_AGENT,
+        )
+        .json(body)
         .send()
         .await?
         .error_for_status()?
         .json()
-        .await?;
+        .await
+}
 
+fn cli_quota_windows(doc: &Value) -> Vec<GeminiQuotaWindowSample> {
     let mut windows = Vec::new();
     if let Some(groups) = doc.get("groups").and_then(Value::as_array) {
         for group in groups {
@@ -252,7 +665,66 @@ async fn fetch_retrieve_user_quota(
             }
         }
     }
-    Ok(windows)
+    windows
+}
+
+fn summary_windows(doc: &Value) -> Vec<GeminiQuotaWindowSample> {
+    let Some(groups) = doc.get("groups").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut samples = Vec::new();
+    for group in groups {
+        let Some(buckets) = group.get("buckets").and_then(Value::as_array) else {
+            continue;
+        };
+        for bucket in buckets {
+            if let Some(sample) = summary_bucket(group, bucket) {
+                samples.push(sample);
+            }
+        }
+    }
+    samples
+}
+
+fn summary_bucket(group: &Value, bucket: &Value) -> Option<GeminiQuotaWindowSample> {
+    let id = bucket.get("bucketId")?.as_str()?.trim();
+    if id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
+        return None;
+    }
+    let window = bucket.get("window")?.as_str()?.to_ascii_lowercase();
+    let window_seconds = match window.as_str() {
+        "5h" => FIVE_HOUR_SECONDS,
+        "weekly" => SEVEN_DAY_SECONDS,
+        "1h" => 3600,
+        _ => return None,
+    };
+    let fraction = bucket.get("remainingFraction")?.as_f64()?;
+    if !(0.0..=1.0).contains(&fraction) {
+        return None;
+    }
+    let pool = id
+        .rsplit_once('-')
+        .filter(|(stem, suffix)| !stem.is_empty() && suffix.eq_ignore_ascii_case(&window))
+        .map_or(id, |(stem, _)| stem);
+    let label = group
+        .get("displayName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(pool);
+    Some(GeminiQuotaWindowSample {
+        key: format!("summary/{id}/{window}"),
+        label: label.to_owned(),
+        limit_id: Some(pool.to_owned()),
+        window_seconds: Some(window_seconds),
+        used_percent: Some(((1.0 - fraction) * 100_000_000.0).round() / 1_000_000.0),
+        reset_at: bucket
+            .get("resetTime")
+            .and_then(Value::as_str)
+            .and_then(|time| DateTime::parse_from_rfc3339(time).ok())
+            .map(|time| time.to_utc()),
+        limit_reached: fraction == 0.0,
+    })
 }
 
 fn parse_bucket(bucket: &Value) -> Option<GeminiQuotaWindowSample> {
@@ -270,9 +742,7 @@ fn parse_bucket(bucket: &Value) -> Option<GeminiQuotaWindowSample> {
         .get("utilization")
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite() && *v >= 0.0)
-        .or_else(|| {
-            remaining.map(|v| ((1.0 - v) * 100.0 * 1_000_000.0).round() / 1_000_000.0)
-        });
+        .or_else(|| remaining.map(|v| ((1.0 - v) * 100.0 * 1_000_000.0).round() / 1_000_000.0));
     let reset_at = bucket
         .get("resetTime")
         .or_else(|| bucket.get("resetAt"))
@@ -298,4 +768,196 @@ fn parse_bucket(bucket: &Value) -> Option<GeminiQuotaWindowSample> {
         reset_at,
         limit_reached,
     })
+}
+
+#[cfg(test)]
+mod quota_summary_tests {
+    use super::*;
+
+    #[test]
+    fn group_windows_survive_aggregation_and_persisted_read() {
+        let mut samples = summary_windows(&json!({"groups": [
+            {"displayName": "Gemini Models", "buckets": [
+                {"bucketId": "gemini-5h", "window": "5H", "remainingFraction": 0.83},
+                {"bucketId": "gemini-weekly", "window": "WEEKLY", "remainingFraction": 0.0,
+                 "resetTime": "2026-12-02T06:30:00Z"}
+            ]},
+            {"displayName": "Claude and GPT models", "buckets": [
+                {"bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 0.25}
+            ]},
+            {"displayName": "Gemini Neon", "buckets": [
+                {"bucketId": "gemini-neon-wtu-weekly", "window": "weekly", "remainingFraction": 0.5}
+            ]}
+        ]}));
+        // A weekly bucket may reset sooner than the short window.
+        let now = "2026-12-02T06:15:00Z".parse::<DateTime<Utc>>().unwrap();
+        let model = parse_bucket(&json!({
+            "modelId": "gemini-pro", "windowSeconds": 18000, "remainingFraction": 0.05
+        }))
+        .unwrap();
+        samples.push(model);
+        let result = aggregate_quota_pool_samples(&samples, now);
+        assert_eq!(result.len(), 4);
+        assert_eq!(aggregate_quota_pool_samples(&result, now), result);
+        let by_key: BTreeMap<_, _> = result.iter().map(|w| (w.key.as_str(), w)).collect();
+        let short = by_key["summary/gemini-5h/5h"];
+        assert_eq!(short.used_percent, Some(17.0));
+        assert_eq!(short.window_seconds, Some(FIVE_HOUR_SECONDS));
+        let weekly = by_key["summary/gemini-weekly/weekly"];
+        assert_eq!(weekly.window_seconds, Some(SEVEN_DAY_SECONDS));
+        assert!(weekly.limit_reached);
+        assert_eq!(weekly.limit_id.as_deref(), short.limit_id.as_deref());
+        assert_eq!(by_key["summary/3p-weekly/weekly"].used_percent, Some(75.0));
+        assert_eq!(
+            by_key["summary/gemini-neon-wtu-weekly/weekly"].label,
+            "Gemini Neon"
+        );
+    }
+
+    #[test]
+    fn unmeasured_or_unknown_buckets_do_not_create_usage_figures() {
+        let doc = json!({"groups": [{"buckets": [
+            {"window": "weekly", "remainingFraction": 1.0},
+            {"bucketId": "gemini-weekly", "window": "weekly"},
+            {"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": -1.0},
+            {"bucketId": "gemini-future", "window": "other", "remainingFraction": 1.0}
+        ]}]});
+        assert!(summary_windows(&doc).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod available_models_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_empty_catalog_is_valid() {
+        let response: AvailableModelsResponse =
+            serde_json::from_value(json!({"models": {}})).unwrap();
+        assert!(response.models.is_empty());
+    }
+
+    #[test]
+    fn group_names_label_only_returned_model_variants() {
+        let response: AvailableModelsResponse = serde_json::from_value(json!({
+            "models": {"alpha-low": {}, "alpha-high": {"label":"other"}},
+            "groupedModels":{
+                "alpha":{"displayName":"Alpha","supportedThinkingLevels":[{"thinkingSuffix":"low"}]},
+                "unlisted":{"displayName":"Unlisted"}
+            }
+        })).unwrap();
+        assert_eq!(response.models.len(), 2);
+        assert_eq!(
+            response
+                .model_display_name("alpha-low", &response.models["alpha-low"])
+                .as_deref(),
+            Some("Alpha low")
+        );
+        assert_eq!(
+            response
+                .model_display_name("alpha-high", &response.models["alpha-high"])
+                .as_deref(),
+            Some("other")
+        );
+    }
+
+    #[test]
+    fn publishes_only_observed_and_selectable_exact_models() {
+        let response: AvailableModelsResponse = serde_json::from_value(json!({
+            "models": {"alpha-low":{}, "alpha-high":{}, "beta":{}, "helper":{}, "internal":{"isInternal":true}, "ordered":{}},
+            "groupedModels": {"alpha":{"supportedThinkingLevels":[{"thinkingSuffix":"low"},{"thinkingSuffix":"max"}]},
+                              "beta":{}},
+            "agentModelSorts":[{"groups":[{"modelIds":["ordered","missing","internal"]}]}]
+        })).unwrap();
+        let (catalog, _, _) = response.qualify(GeminiChannelKind::Antigravity);
+        assert_eq!(catalog.models()[0].pricing_parent.as_deref(), Some("alpha"));
+        assert!(
+            catalog.models()[1..]
+                .iter()
+                .all(|m| m.pricing_parent.is_none())
+        );
+        assert_eq!(
+            catalog
+                .models()
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha-low", "beta", "ordered"]
+        );
+    }
+
+    #[test]
+    fn missing_or_malformed_model_maps_fail_decoding() {
+        for doc in [
+            json!({}),
+            json!({"error": {}}),
+            json!({"models": null}),
+            json!({"models": []}),
+            json!({"models": {"alpha": null}}),
+            json!({"models": {}, "agentModelSorts": "unrecognized"}),
+            json!({"models": {"alpha": {"disabled": "yes"}}}),
+        ] {
+            assert!(serde_json::from_value::<AvailableModelsResponse>(doc).is_err());
+        }
+    }
+
+    #[test]
+    fn qualification_keeps_per_operation_evidence_and_visibility() {
+        let response: AvailableModelsResponse = serde_json::from_value(json!({
+            "models": {
+                "family-high": {"quotaInfo": {"quotaGroupId": "pool-b"}},
+                "orchestrator": {}, "image": {}, "chooser": {}, "backend": {},
+                "standalone-high": {}, "hidden": {}, "disabled": {"disabled": true},
+                "internal": {"isInternal": true}, "future": {}
+            },
+            "groupedModels": {"family": {"displayName": "Family", "supportedThinkingLevels": [
+                {"thinkingSuffix":"high", "thinkingDisplayName":"High"}
+            ]}, "future": {"futureSelector": ["new-format"]}},
+            "agentModelSorts": [{"displayName":"Top", "groups": [
+                {"modelIds": ["orchestrator", "family-high", "disabled", "internal", "missing"]},
+                {"hidden": true, "modelIds": ["hidden"]}
+            ]}],
+            "imageGenerationModelIds": ["image", "disabled"],
+            "tieredModelIds": {
+                "chooser": ["backend", "family-high"],
+                "explicit": {"requestableModelId": "standalone-high", "modelIds": ["backend"]},
+                "unknown": {"newSelector": true}
+            }
+        }))
+        .unwrap();
+        let (catalog, decisions, unrecognized) = response.qualify(GeminiChannelKind::Antigravity);
+        let by_id: BTreeMap<_, _> = decisions.iter().map(|row| (row.id.as_str(), row)).collect();
+        assert_eq!(
+            catalog
+                .models()
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["family-high", "orchestrator", "standalone-high"]
+        );
+        let high = &catalog.models()[0];
+        assert_eq!(high.quota_group.as_deref(), Some("pool-b"));
+        assert_eq!(high.pricing_parent.as_deref(), Some("family"));
+        assert_eq!(high.display_name, "Family High");
+        assert_eq!(catalog.models()[2].pricing_parent, None);
+        assert_eq!(by_id["family-high"].sources.len(), 4);
+        assert_eq!(by_id["orchestrator"].sort_order, Some(0));
+        assert_eq!(
+            by_id["chooser"].tiered_candidates,
+            ["backend", "family-high"]
+        );
+        assert_eq!(by_id["image"].operations, ["image_generation"]);
+        for (id, reason) in [
+            ("missing", "missing_raw_model"),
+            ("image", "image_operation_unimplemented"),
+            ("disabled", "disabled"),
+            ("internal", "internal"),
+            ("hidden", "selection_hidden"),
+            ("backend", "tiered_indirect"),
+            ("future", "unrecognized_selection"),
+        ] {
+            assert_eq!(by_id[id].reason, reason, "{id}");
+        }
+        assert_eq!(unrecognized, ["groupedModels", "tieredModelIds"].into());
+    }
 }

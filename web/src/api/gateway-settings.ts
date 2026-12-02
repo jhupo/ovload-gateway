@@ -50,7 +50,7 @@ export const gatewaySettingsSchema = z.object({
   requestLocationEnabled: z.boolean(),
   requestLocation: requestLocationSchema,
   refreshMarginSeconds: uint.positive(),
-  refreshConcurrency: u32.positive(),
+  refreshConcurrency: u32,
   maxConcurrentPerAccount: u32,
   maxWaitingPerKey: u32.max(1000),
   maxWaitingPerAccount: u32.max(1000),

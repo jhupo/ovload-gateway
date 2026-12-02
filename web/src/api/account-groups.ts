@@ -19,7 +19,7 @@ export type GroupPricing = {
   }
   modelPrices: Record<
     string,
-    { input: string; output: string; cacheRead: string; cacheWrite: string }
+    { input?: string; output?: string; cacheRead?: string; cacheWrite?: string }
   >
 }
 export type AccountGroup = {

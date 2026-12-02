@@ -157,6 +157,7 @@ async fn connect(
     } else {
         postgres::connect_and_migrate(&database_url, config.pool).await?
     };
+    config.pool.max_connections = pool.options().get_max_connections();
     let observability_query_budget = postgres::ObservabilityQueryBudget::try_new(
         config.pool.observability_max_connections(),
         config.pool.acquire_timeout(),
@@ -341,7 +342,7 @@ async fn connect(
         redis_connection.clone(),
         REDIS_NAMESPACE,
     )?);
-    let gemini_metadata = Arc::new(postgres::PgGeminiAccountMetadataRepository::new(pool.clone()));
+    let gemini_metadata = Arc::new(postgres::PgGeminiAccountMetadataRepository::new(pool.clone(), credential_cipher));
     let provider_ports = ProviderStorePorts::new(
         account_store,
         provider_leases,

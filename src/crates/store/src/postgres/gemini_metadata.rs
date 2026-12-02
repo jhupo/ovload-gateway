@@ -13,16 +13,21 @@ use sqlx::{PgPool, Row};
 #[derive(Clone)]
 pub struct PgGeminiAccountMetadataRepository {
     pool: PgPool,
+    cipher: super::ProviderCredentialCipher,
 }
 
 impl PgGeminiAccountMetadataRepository {
     #[must_use]
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub const fn new(pool: PgPool, cipher: super::ProviderCredentialCipher) -> Self {
+        Self { pool, cipher }
     }
 }
 
 impl GeminiAccountMetadataPort for PgGeminiAccountMetadataRepository {
+    fn project_reference(&self, project: &str) -> String {
+        self.cipher.project_reference(project)
+    }
+
     fn read_metadata<'a>(
         &'a self,
         account_id: &'a ProviderAccountId,

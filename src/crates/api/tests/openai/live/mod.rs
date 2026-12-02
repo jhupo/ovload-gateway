@@ -72,7 +72,11 @@ impl ExecutionService for LiveCapture {
         })
     }
 
-    fn public_models(&self, _: &AuthenticatedClient) -> Vec<ovload_core::routing::PublicModelId> {
+    fn public_models(
+        &self,
+        _: &AuthenticatedClient,
+        _: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<ovload_core::routing::PublicModelId> {
         Vec::new()
     }
 

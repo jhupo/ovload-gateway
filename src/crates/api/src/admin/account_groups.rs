@@ -373,11 +373,40 @@ where
     Router::new()
         .route("/api/admin/account-groups", get(list::<S>))
         .route("/api/admin/account-groups/options", get(list_options::<S>))
+        .route("/api/admin/account-groups/catalog-diagnostics", get(catalog_diagnostics::<S>))
         .route("/api/admin/account-groups/create", post(create::<S>))
         .route("/api/admin/account-groups/update", post(update::<S>))
         .route("/api/admin/account-groups/enable", post(enable::<S>))
         .route("/api/admin/account-groups/disable", post(disable::<S>))
         .route("/api/admin/account-groups/delete", post(delete::<S>))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GroupCatalogQuery {
+    account_id: String,
+    group_id: String,
+}
+
+async fn catalog_diagnostics<S>(
+    _auth: AdminAuth,
+    State(state): State<S>,
+    AdminQuery(query): AdminQuery<GroupCatalogQuery>,
+) -> Result<impl IntoResponse, AdminError>
+where
+    S: SessionState + Send + Sync,
+{
+    let group = group_id(query.group_id)?;
+    let account = ovload_core::account::ProviderAccountId::new(query.account_id)
+        .map_err(|_| AdminError::bad_request("账号 ID 不合法"))?;
+    let result = state
+        .group_catalog_diagnostics(&group, &account)
+        .map_err(|_| AdminError::service_unavailable())?
+        .ok_or_else(|| AdminError::not_found("账号分组不存在"))?;
+    Ok(AdminResponse::new(
+        StatusCode::OK,
+        AdminEnvelope::ok(result),
+    ))
 }
 
 async fn list_options<S>(

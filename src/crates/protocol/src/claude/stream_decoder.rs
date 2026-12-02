@@ -135,10 +135,21 @@ pub struct ClaudeNativeSseDecoder {
 
 #[derive(Debug, Clone)]
 enum AccumulatedBlock {
-    Text { text: String },
-    Thinking { thinking: String, signature: String },
-    RedactedThinking { data: String },
-    ToolUse { id: String, name: String, json: String },
+    Text {
+        text: String,
+    },
+    Thinking {
+        thinking: String,
+        signature: String,
+    },
+    RedactedThinking {
+        data: String,
+    },
+    ToolUse {
+        id: String,
+        name: String,
+        json: String,
+    },
 }
 
 impl ClaudeNativeSseDecoder {
@@ -158,12 +169,11 @@ impl ClaudeNativeSseDecoder {
     }
 
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<ClaudeStreamEvent>, ProtocolClaudeError> {
-        self.bytes_read = self
-            .bytes_read
-            .checked_add(chunk.len())
-            .ok_or(ProtocolClaudeError::PayloadTooLarge {
+        self.bytes_read = self.bytes_read.checked_add(chunk.len()).ok_or(
+            ProtocolClaudeError::PayloadTooLarge {
                 max_bytes: MAX_CLAUDE_STREAM_BYTES,
-            })?;
+            },
+        )?;
         if self.bytes_read > MAX_CLAUDE_STREAM_BYTES {
             return Err(ProtocolClaudeError::PayloadTooLarge {
                 max_bytes: MAX_CLAUDE_STREAM_BYTES,
@@ -228,13 +238,20 @@ impl ClaudeNativeSseDecoder {
             .values()
             .map(|b| match b {
                 AccumulatedBlock::Text { text } => json!({ "type": "text", "text": text }),
-                AccumulatedBlock::Thinking { thinking, signature } => {
+                AccumulatedBlock::Thinking {
+                    thinking,
+                    signature,
+                } => {
                     json!({ "type": "thinking", "thinking": thinking, "signature": signature })
                 }
                 AccumulatedBlock::RedactedThinking { data } => {
                     json!({ "type": "redacted_thinking", "data": data })
                 }
-                AccumulatedBlock::ToolUse { id, name, json: args } => {
+                AccumulatedBlock::ToolUse {
+                    id,
+                    name,
+                    json: args,
+                } => {
                     let input: Value = if args.trim().is_empty() {
                         json!({})
                     } else {
@@ -349,8 +366,10 @@ impl ClaudeNativeSseDecoder {
                             .and_then(Value::as_str)
                             .unwrap_or_default()
                             .to_owned();
-                        self.blocks
-                            .insert(index, AccumulatedBlock::RedactedThinking { data: data.clone() });
+                        self.blocks.insert(
+                            index,
+                            AccumulatedBlock::RedactedThinking { data: data.clone() },
+                        );
                         block_event = Some(ClaudeBlockEvent::RedactedThinking { index, data });
                     }
                     Some("tool_use") | Some("server_tool_use") => {
@@ -393,7 +412,8 @@ impl ClaudeNativeSseDecoder {
                             .and_then(Value::as_str)
                             .ok_or(ProtocolClaudeError::MalformedStreamEvent)?
                             .to_owned();
-                        if let Some(AccumulatedBlock::Text { text: acc }) = self.blocks.get_mut(&index)
+                        if let Some(AccumulatedBlock::Text { text: acc }) =
+                            self.blocks.get_mut(&index)
                         {
                             acc.push_str(&text);
                         }
@@ -460,7 +480,10 @@ impl ClaudeNativeSseDecoder {
                 if let Some(reason) = value.pointer("/delta/stop_reason").and_then(Value::as_str) {
                     self.stop_reason = Some(reason.to_owned());
                 }
-                if let Some(seq) = value.pointer("/delta/stop_sequence").and_then(Value::as_str) {
+                if let Some(seq) = value
+                    .pointer("/delta/stop_sequence")
+                    .and_then(Value::as_str)
+                {
                     self.stop_sequence = Some(seq.to_owned());
                 }
             }
@@ -698,7 +721,7 @@ impl ClaudeToResponsesTranslator {
                             "type": "response.reasoning_summary_part.added",
                             "output_index": index,
                             "item_id": item["id"],
-                            "content_index": 0,
+                            "summary_index": 0,
                             "part": part
                         }),
                         wire,
@@ -750,16 +773,18 @@ impl ClaudeToResponsesTranslator {
             _ => "response.output_text.delta",
         };
         let id = item["id"].clone();
-        self.emit(
-            json!({
-                "type": ev_type,
-                "output_index": index,
-                "item_id": id,
-                "content_index": 0,
-                "delta": delta
-            }),
-            wire,
-        )
+        let mut event = json!({
+            "type": ev_type,
+            "output_index": index,
+            "item_id": id,
+            "delta": delta
+        });
+        match kind.as_str() {
+            "reasoning" => event["summary_index"] = json!(0),
+            "function_call" => {}
+            _ => event["content_index"] = json!(0),
+        }
+        self.emit(event, wire)
     }
 
     fn complete(&mut self, wire: &mut Vec<u8>) -> Result<(), ProtocolClaudeError> {
@@ -793,6 +818,7 @@ impl ClaudeToResponsesTranslator {
                             "type": "response.function_call_arguments.done",
                             "output_index": index,
                             "item_id": item["id"],
+                            "name": item["name"],
                             "arguments": item["arguments"]
                         }),
                         wire,
@@ -809,7 +835,7 @@ impl ClaudeToResponsesTranslator {
                                 "type": "response.reasoning_summary_text.done",
                                 "output_index": index,
                                 "item_id": item["id"],
-                                "content_index": 0,
+                                "summary_index": 0,
                                 "text": part["text"]
                             }),
                             wire,
@@ -819,7 +845,7 @@ impl ClaudeToResponsesTranslator {
                                 "type": "response.reasoning_summary_part.done",
                                 "output_index": index,
                                 "item_id": item["id"],
-                                "content_index": 0,
+                                "summary_index": 0,
                                 "part": part
                             }),
                             wire,

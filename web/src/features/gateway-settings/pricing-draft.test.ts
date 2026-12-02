@@ -170,3 +170,33 @@ test('deleted prices mask built-in and synced rows while preserving other provid
       .bands.standard.input
   ).toBe('3')
 })
+
+test('OpenAI operation fees preserve zero, precision, inheritance and removal of an override', () => {
+  const catalog: ProcurementCatalog = {
+    defaults: { openai: { sample: { ...price(), searchCallUsd: '1' } } },
+    synced: { openai: { sample: { ...price(), realtimeSessionUsd: '0.1250' } } },
+    overrides: { openai: { sample: { ...price(), searchCallUsd: '0' } } },
+    syncedAt: null,
+    syncedAtDisplay: null,
+  }
+  const editor = priceEditorEntry(pricingRows(catalog)[0])
+  expect(normalizedPrice(editor)).toMatchObject({ searchCallUsd: '0', realtimeSessionUsd: '0.125' })
+  expect(normalizedPrice({ ...editor, searchCallUsd: undefined })).not.toHaveProperty('searchCallUsd')
+  expect(pricingErrors({ ...editor, searchCallUsd: '0.00000000001' }, true)).toHaveProperty('searchCallUsd')
+  expect(pricingErrors({ ...editor, provider: 'openai_api' }, true)).toHaveProperty('provider')
+  delete catalog.overrides.openai.sample
+  expect(priceEditorEntry(pricingRows(catalog)[0]).searchCallUsd).toBe('1')
+})
+
+test('operation-only OpenAI models accept decimal(20,10) fees and omit empty token rates', () => {
+  for (const key of ['searchCallUsd', 'realtimeSessionUsd'] as const) {
+    const draft = { ...entry('openai'), bands: { standard: emptyPrices() }, [key]: '0.0000000001' }
+    expect(pricingErrors(draft, false)).toEqual({})
+    expect(normalizedPrice(draft)).toEqual({ multiplierBps: 10_000, bands: {}, [key]: '0.0000000001' })
+    expect(pricingErrors({ ...draft, [key]: '9999999999.9999999999' }, false)).toEqual({})
+    expect(pricingErrors({ ...draft, [key]: '9999999999.9999999999', multiplierBps: 20_000 }, false)).toHaveProperty(key)
+    expect(pricingErrors({ ...draft, [key]: '10000000000' }, false)).toHaveProperty(key)
+    expect(pricingErrors({ ...draft, [key]: '0' }, false)).toEqual({})
+    expect(pricingErrors({ ...draft, bands: { standard: { ...emptyPrices(), input: '5' } } }, false)).not.toEqual({})
+  }
+})

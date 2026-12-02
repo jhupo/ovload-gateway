@@ -123,7 +123,11 @@ impl ExecutionService for ImageExecution {
         self.authenticate_request(request)
     }
 
-    fn public_models(&self, _: &AuthenticatedClient) -> Vec<PublicModelId> {
+    fn public_models(
+        &self,
+        _: &AuthenticatedClient,
+        _: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
         Vec::new()
     }
 

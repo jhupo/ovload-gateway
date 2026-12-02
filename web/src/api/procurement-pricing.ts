@@ -7,6 +7,8 @@ export type ProcurementRates = {
   cacheWrite: string
 }
 export type ProcurementPrice = {
+  searchCallUsd?: string
+  realtimeSessionUsd?: string
   deleted?: boolean
   multiplierBps: number
   bands: Record<string, ProcurementRates>

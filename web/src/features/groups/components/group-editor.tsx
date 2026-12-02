@@ -147,7 +147,7 @@ export function GroupEditor({
           !model.trim() ||
           /\s/.test(model) ||
           Object.values(rates).some(
-            (v) => !/^\d+(\.\d{1,4})?$/.test(v) || Number(v) > 1000000
+            (v) => v !== undefined && (!/^\d+(\.\d{1,4})?$/.test(v) || Number(v) > 1000000)
           )
       )
     )

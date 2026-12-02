@@ -57,6 +57,7 @@ use task::{WorkerContribution, WorkerDefinitionError};
 /// Store 提供给数据面 Core 的封闭能力集合
 #[derive(Clone)]
 pub struct CoreStorePorts {
+    model_pricing_defaults: Arc<metering::PricingOverrides>,
     execution: Arc<dyn ExecutionStore>,
     model_key_authority: Arc<dyn ModelKeyAuthority>,
     diagnostics: Arc<dyn diagnostics::OperationalDiagnostics>,
@@ -73,6 +74,11 @@ pub struct CoreStorePorts {
 }
 
 impl CoreStorePorts {
+    #[must_use]
+    pub fn with_model_pricing_defaults(mut self, defaults: metering::PricingOverrides) -> Self {
+        self.model_pricing_defaults = Arc::new(defaults);
+        self
+    }
     pub fn with_content_audit(mut self, port: Arc<dyn content_audit::ContentAudit>) -> Self {
         self.content_audit = Some(port);
         self
@@ -94,6 +100,7 @@ impl CoreStorePorts {
         diagnostics: Arc<dyn diagnostics::OperationalDiagnostics>,
     ) -> Self {
         Self {
+            model_pricing_defaults: Arc::default(),
             execution,
             model_key_authority,
             diagnostics,
@@ -226,6 +233,7 @@ fn build_execution_service(
     frontend_authentication: Option<engine::authentication::FrontendAuthenticationExtensionIndex>,
 ) -> DefaultExecutionService {
     let mut service = DefaultExecutionService::new(
+        Arc::clone(&ports.model_pricing_defaults),
         snapshots,
         (
             ports.model_key_authority.clone(),

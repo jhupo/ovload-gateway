@@ -77,6 +77,7 @@ import {
   emptyPrices,
   newPricingEntry,
   normalizedPrice,
+  operationPriceFields,
   priceBands,
   priceFields,
   pricingErrors,
@@ -174,7 +175,7 @@ function PriceEditor({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         inputMode={money ? 'decimal' : 'text'}
-        maxLength={money ? 16 : 160}
+        maxLength={money ? 21 : 160}
         spellCheck={false}
         autoComplete='off'
         disabled={pending || (existing && path === 'model')}
@@ -244,6 +245,8 @@ function PriceEditor({
                   patch({
                     provider: provider as PricingEntry['provider'],
                     bands: { standard: emptyPrices() },
+                    searchCallUsd: undefined,
+                    realtimeSessionUsd: undefined,
                   })
                   setBand('standard')
                 }}
@@ -273,6 +276,8 @@ function PriceEditor({
                   patch({
                     provider: provider as PricingEntry['provider'],
                     bands: { standard: emptyPrices() },
+                    searchCallUsd: undefined,
+                    realtimeSessionUsd: undefined,
                   })
                   setBand('standard')
                 }}
@@ -342,7 +347,7 @@ function PriceEditor({
                 </SelectContent>
               </Select>
               {draft.bands[band] &&
-                (band !== 'standard' ||
+                (band !== 'standard' || draft.provider === 'openai' ||
                   (!requiresStandardPricingBand(draft.provider) &&
                     entries.some(
                       (item) => item.id === entry.id && item.knownModel
@@ -385,9 +390,25 @@ function PriceEditor({
               )}
             </div>
           )}
+          {draft.provider === 'openai' && (
+            <div className='space-y-3'>
+              <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
+                {operationPriceFields.map((key) =>
+                  field(
+                    key,
+                    t('procurementPricing.' + key),
+                    draft[key] ?? '',
+                    (value) => patch({ [key]: value === '' ? undefined : value }),
+                    true
+                  )
+                )}
+              </div>
+              <p className='text-sm text-muted-foreground'>{t('procurementPricing.operationFeesHint')}</p>
+            </div>
+          )}
           {errors['bands.standard.input'] && !draft.bands.standard && (
             <span id={id + 'standard-error'} className='sr-only'>
-              {t('procurementPricing.standardRequired')}
+              {t('procurementPricing.' + errors['bands.standard.input'])}
             </span>
           )}
           <DialogFooter>

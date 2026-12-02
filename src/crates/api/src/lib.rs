@@ -237,11 +237,12 @@ pub fn initialize(
         router = router.layer(
             CorsLayer::new()
                 .allow_origin(origins)
-                .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::PATCH])
+                .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::PATCH])
                 .allow_headers([
                     axum::http::header::AUTHORIZATION,
                     axum::http::header::CONTENT_TYPE,
                     HeaderName::from_static("x-api-key"),
+                    HeaderName::from_static("x-goog-api-key"),
                     HeaderName::from_static("anthropic-version"),
                     HeaderName::from_static("anthropic-beta"),
                     HeaderName::from_static("x-csrf-token"),
@@ -343,6 +344,29 @@ impl ApiState {
 }
 
 impl auth::SessionState for ApiState {
+    fn group_catalog_diagnostics(
+        &self,
+        group: &ovload_core::routing::AccountGroupId,
+        account: &ovload_core::account::ProviderAccountId,
+    ) -> Result<
+        Option<ovload_core::routing::snapshot::GroupCatalogDiagnostics>,
+        ovload_core::routing::ProviderCatalogUnavailable,
+    > {
+        self.openai()
+            .execution()
+            .group_catalog_diagnostics(group, account)
+    }
+
+    fn customer_catalog(
+        &self,
+        group: &ovload_core::routing::AccountGroupId,
+    ) -> Option<Vec<ovload_core::routing::PublicModelId>> {
+        self.openai()
+            .execution()
+            .request_settings()?
+            .snapshot()
+            .public_models_for_group(group)
+    }
     fn admin_services(&self) -> &AdminServices {
         &self.admin
     }

@@ -30,6 +30,7 @@ async fn pricing_store(name: &str) -> Option<(TestDatabase, ovload_store::StoreB
     .unwrap();
     let runtime = tempfile::tempdir().unwrap();
     crate::support::write_provider_key(runtime.path());
+    config.resolve_credential_key_path(runtime.path());
     config.resolve_and_validate(runtime.path()).unwrap();
     let bundle = ovload_store::initialize(config).await.unwrap();
     Some((database, bundle))
@@ -46,7 +47,7 @@ async fn concurrent_price_edits_preserve_other_models_and_sync_preserves_manual_
         request_id: "pricing-test".to_owned(),
     };
     let pricing: ModelPriceOverride = serde_json::from_value(json!({
-        "multiplierBps":12500,
+        "multiplierBps":12500, "searchCallUsd":"0.0123456789", "realtimeSessionUsd":"0",
         "bands":{"standard":{"input":"2","output":"10","cacheRead":"0","cacheWrite":"1"}}
     }))
     .unwrap();
@@ -115,6 +116,9 @@ async fn concurrent_price_edits_preserve_other_models_and_sync_preserves_manual_
         serde_json::from_value(serde_json::to_value(&frozen.settings).unwrap()["pricing"].clone())
             .unwrap();
     assert_eq!(frozen_pricing["openai"]["model-a"].multiplier_bps, 20000);
+    let frozen_model = &frozen_pricing["openai"]["model-a"];
+    assert_eq!(frozen_model.operation_cost("search").unwrap().total().amount().canonical(), "0.0246913578");
+    assert_eq!(frozen_model.operation_cost("realtime").unwrap().total().amount().canonical(), "0");
     assert_eq!(frozen_pricing["openai"]["model-a"].bands, pricing.bands);
 
     settings
@@ -132,6 +136,9 @@ async fn concurrent_price_edits_preserve_other_models_and_sync_preserves_manual_
     );
     assert_eq!(restored_pricing["openai"]["model-b"], pricing);
     assert_eq!(frozen_pricing["openai"]["model-a"].multiplier_bps, 20000);
+    let frozen_model = &frozen_pricing["openai"]["model-a"];
+    assert_eq!(frozen_model.operation_cost("search").unwrap().total().amount().canonical(), "0.0246913578");
+    assert_eq!(frozen_model.operation_cost("realtime").unwrap().total().amount().canonical(), "0");
     let audits: i64 = sqlx::query_scalar("select count(*) from admin_audit_events where action in ('pricing.update', 'pricing.sync')")
         .fetch_one(&database.pool).await.unwrap();
     assert_eq!(audits, 6);

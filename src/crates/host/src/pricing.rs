@@ -55,9 +55,17 @@ pub fn decode_catalog(body: &[u8]) -> Result<PricingSyncPreview, AdminError> {
         prices: BTreeMap::new(),
         skipped: Vec::new(),
     };
-    for provider in ["openai", "xai"] {
+    for (source, provider) in [
+        ("openai", "openai"),
+        ("xai", "xai"),
+        ("anthropic", "claude"),
+        ("google", "gemini"),
+    ] {
+        if catalog.get(source).is_none() && matches!(provider, "claude" | "gemini") {
+            continue;
+        }
         let models = catalog
-            .get(provider)
+            .get(source)
             .and_then(|p| p.get("models"))
             .and_then(Value::as_object)
             .ok_or_else(source_error)?;
@@ -77,6 +85,9 @@ pub fn decode_catalog(body: &[u8]) -> Result<PricingSyncPreview, AdminError> {
             }
         }
         if !prices.is_empty() {
+            if matches!(provider, "openai" | "xai") {
+                result.prices.insert(format!("{provider}_api"), prices.clone());
+            }
             result.prices.insert(provider.to_owned(), prices);
         }
     }
@@ -106,7 +117,11 @@ fn model_price(provider: &str, model: &Value) -> Option<ModelPriceOverride> {
             return None;
         }
         if let Some(tier) = tiers.first() {
-            let expected = if provider == "xai" { 200_000 } else { 272_000 };
+            let expected = match provider {
+                "xai" => 200_000,
+                "openai" => 272_000,
+                _ => return None,
+            };
             if tier.pointer("/tier/size")?.as_u64()? != expected {
                 return None;
             }
@@ -119,6 +134,8 @@ fn model_price(provider: &str, model: &Value) -> Option<ModelPriceOverride> {
         bands.insert("long_standard".to_owned(), rates(long)?);
     }
     Some(ModelPriceOverride {
+        search_call_usd: None,
+        realtime_session_usd: None,
         deleted: false,
         multiplier_bps: 10_000,
         bands,

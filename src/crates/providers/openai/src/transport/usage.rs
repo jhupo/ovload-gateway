@@ -731,6 +731,8 @@ pub(crate) fn pricing_catalog()
             (
                 rule.model.to_owned(),
                 ModelPriceOverride {
+                    search_call_usd: None,
+                    realtime_session_usd: None,
                     deleted: false,
                     multiplier_bps: 10_000,
                     bands,
@@ -738,6 +740,11 @@ pub(crate) fn pricing_catalog()
             )
         })
         .collect();
+    for &(alias, canonical) in PRICING_ALIASES {
+        if let Some(price) = catalog.get(canonical).cloned() {
+            catalog.insert(alias.to_owned(), price);
+        }
+    }
     for model in IMAGE_MODELS {
         let bands = [("standard", IMAGE_TEXT_RATES), ("image", IMAGE_TOKEN_RATES)]
             .into_iter()
@@ -756,6 +763,8 @@ pub(crate) fn pricing_catalog()
         catalog.insert(
             (*model).to_owned(),
             ModelPriceOverride {
+                search_call_usd: None,
+                realtime_session_usd: None,
                 deleted: false,
                 multiplier_bps: 10_000,
                 bands,
@@ -936,7 +945,7 @@ fn reasoning_model(model: &str) -> bool {
 
 fn pricing_tier(service_tier: Option<&str>) -> Option<PricingTier> {
     match service_tier {
-        None | Some("default" | "standard") => Some(PricingTier::Standard),
+        None | Some("auto" | "default" | "standard") => Some(PricingTier::Standard),
         Some("flex") => Some(PricingTier::Flex),
         Some("fast" | "priority") => Some(PricingTier::Fast),
         Some("ultrafast") => Some(PricingTier::Ultrafast),
@@ -1026,40 +1035,41 @@ fn normalize_model_name(model: &str) -> String {
 
 // 仅已核验的别名和快照可以共用价格；未知后缀、未来日期和微调模型
 // 不得直接继承父型号的价格
+const PRICING_ALIASES: &[(&str, &str)] = &[
+    ("gpt-3.5-turbo-0125", "gpt-3.5-turbo"),
+    ("gpt-4-0613", "gpt-4"),
+    ("gpt-4-turbo-2024-04-09", "gpt-4-turbo"),
+    ("gpt-4.1-2025-04-14", "gpt-4.1"),
+    ("gpt-4.1-mini-2025-04-14", "gpt-4.1-mini"),
+    ("gpt-4.1-nano-2025-04-14", "gpt-4.1-nano"),
+    ("gpt-4o-2024-08-06", "gpt-4o"),
+    ("gpt-4o-2024-11-20", "gpt-4o"),
+    ("gpt-4o-mini-2024-07-18", "gpt-4o-mini"),
+    ("gpt-5-2025-08-07", "gpt-5"),
+    ("gpt-5-mini-2025-08-07", "gpt-5-mini"),
+    ("gpt-5-nano-2025-08-07", "gpt-5-nano"),
+    ("gpt-5-pro-2025-10-06", "gpt-5-pro"),
+    ("gpt-5.1-2025-11-13", "gpt-5.1"),
+    ("gpt-5.2-2025-12-11", "gpt-5.2"),
+    ("gpt-5.2-pro-2025-12-11", "gpt-5.2-pro"),
+    ("gpt-5.4-2026-03-05", "gpt-5.4"),
+    ("gpt-5.4-mini-2026-03-17", "gpt-5.4-mini"),
+    ("gpt-5.4-nano-2026-03-17", "gpt-5.4-nano"),
+    ("gpt-5.4-pro-2026-03-05", "gpt-5.4-pro"),
+    ("gpt-5.5-2026-04-23", "gpt-5.5"),
+    ("gpt-5.5-pro-2026-04-23", "gpt-5.5-pro"),
+    ("gpt-daybreak-blue-latest", "gpt-5.6-sol"),
+    ("gpt-daybreak-red-latest", "gpt-5.6-cyber"),
+    ("o1-2024-12-17", "o1"),
+    ("o1-pro-2025-03-19", "o1-pro"),
+    ("o3-2025-04-16", "o3"),
+    ("o3-mini-2025-01-31", "o3-mini"),
+    ("o3-pro-2025-06-10", "o3-pro"),
+    ("o4-mini-2025-04-16", "o4-mini"),
+];
+
 fn pricing_model_name(model: &str) -> &str {
-    match model {
-        "gpt-3.5-turbo-0125" => "gpt-3.5-turbo",
-        "gpt-4-0613" => "gpt-4",
-        "gpt-4-turbo-2024-04-09" => "gpt-4-turbo",
-        "gpt-4.1-2025-04-14" => "gpt-4.1",
-        "gpt-4.1-mini-2025-04-14" => "gpt-4.1-mini",
-        "gpt-4.1-nano-2025-04-14" => "gpt-4.1-nano",
-        "gpt-4o-2024-08-06" => "gpt-4o",
-        "gpt-4o-2024-11-20" => "gpt-4o",
-        "gpt-4o-mini-2024-07-18" => "gpt-4o-mini",
-        "gpt-5-2025-08-07" => "gpt-5",
-        "gpt-5-mini-2025-08-07" => "gpt-5-mini",
-        "gpt-5-nano-2025-08-07" => "gpt-5-nano",
-        "gpt-5-pro-2025-10-06" => "gpt-5-pro",
-        "gpt-5.1-2025-11-13" => "gpt-5.1",
-        "gpt-5.2-2025-12-11" => "gpt-5.2",
-        "gpt-5.2-pro-2025-12-11" => "gpt-5.2-pro",
-        "gpt-5.4-2026-03-05" => "gpt-5.4",
-        "gpt-5.4-mini-2026-03-17" => "gpt-5.4-mini",
-        "gpt-5.4-nano-2026-03-17" => "gpt-5.4-nano",
-        "gpt-5.4-pro-2026-03-05" => "gpt-5.4-pro",
-        "gpt-5.5-2026-04-23" => "gpt-5.5",
-        "gpt-5.5-pro-2026-04-23" => "gpt-5.5-pro",
-        "gpt-daybreak-blue-latest" => "gpt-5.6-sol",
-        "gpt-daybreak-red-latest" => "gpt-5.6-cyber",
-        "o1-2024-12-17" => "o1",
-        "o1-pro-2025-03-19" => "o1-pro",
-        "o3-2025-04-16" => "o3",
-        "o3-mini-2025-01-31" => "o3-mini",
-        "o3-pro-2025-06-10" => "o3-pro",
-        "o4-mini-2025-04-16" => "o4-mini",
-        _ => model,
-    }
+    PRICING_ALIASES.iter().find(|(alias, _)| *alias == model).map_or(model, |(_, canonical)| *canonical)
 }
 
 fn model_matches_rule(model: &str, rule: &str) -> bool {

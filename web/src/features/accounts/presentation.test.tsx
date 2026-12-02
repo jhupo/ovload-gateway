@@ -117,3 +117,25 @@ test('keeps unavailable usage indeterminate rather than claiming zero percent', 
     .toHaveAttribute('aria-valuetext', 'Unknown')
   expect(screen.container.textContent).not.toContain('0%')
 })
+
+test('summarizes the reported Gemini pool names and keeps the actual window duration', async () => {
+  const screen = await render(
+    <AccountQuotaCell account={{
+      authenticationKind: 'oauth',
+      provider: 'gemini',
+      quota: {
+        ...quota,
+        windows: [
+          { ...quota.windows[1], key: 'summary/neon/5h', limitId: 'neon', labelDisplay: 'Neon' },
+          { ...quota.windows[0], key: 'summary/orbit/weekly', limitId: 'orbit', labelDisplay: 'Orbit' },
+        ],
+      },
+    }} />
+  )
+  const summary = screen.getByRole('button', { name: 'Neon, Orbit' })
+  await expect.element(summary.getByText('+Orbit')).toBeVisible()
+  await userEvent.click(summary)
+  const details = screen.getByRole('dialog')
+  await expect.element(details.getByRole('progressbar', { name: /Orbit/ })).toHaveAttribute('aria-valuenow', '31')
+  await expect.element(details.getByText('7D', { exact: true })).toBeVisible()
+})

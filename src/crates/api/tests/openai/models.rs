@@ -168,9 +168,16 @@ impl ExecutionService for ModelsExecution {
         })
     }
 
-    fn public_models(&self, client: &AuthenticatedClient) -> Vec<PublicModelId> {
-        ["model-a", "model-b"]
-            .into_iter()
+    fn public_models(
+        &self,
+        client: &AuthenticatedClient,
+        protocol: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
+        let ids: &[&str] = match protocol {
+            ovload_core::routing::PublicModelProtocol::OpenAi => &["model-a", "model-b"],
+            ovload_core::routing::PublicModelProtocol::Gemini => &["model-a"],
+        };
+        ids.iter()
             .map(|model| PublicModelId::new(client.snapshot().mapped_model(model)).expect("model"))
             .collect()
     }
@@ -683,4 +690,34 @@ async fn models_should_authenticate_old_cli_requests() {
         .expect("unauthenticated models response");
 
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn cherry_studio_gemini_query_key_authenticates_only_native_routes() {
+    let router = api_router(ModelsExecution::new()).await;
+    for (uri, expected) in [
+        (
+            "/v1beta/models?key=sk%5Fmodels_test&pageSize=1000",
+            StatusCode::OK,
+        ),
+        ("/v1beta/models?key=wrong", StatusCode::UNAUTHORIZED),
+        ("/v1beta/models?key=a&key=b", StatusCode::BAD_REQUEST),
+        ("/v1/models?key=sk_models_test", StatusCode::UNAUTHORIZED),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        if expected == StatusCode::OK {
+            assert_eq!(response.headers()["cache-control"], "private, no-store");
+            let body = to_bytes(response.into_body(), 4096).await.unwrap();
+            let doc: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(doc["models"].as_array().unwrap().len(), 1);
+            assert_eq!(doc["models"][0]["name"], "models/model-a");
+            assert_eq!(doc["models"][0]["supportedGenerationMethods"],
+                serde_json::json!(["generateContent", "streamGenerateContent"]));
+        }
+    }
 }

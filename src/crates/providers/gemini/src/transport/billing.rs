@@ -67,7 +67,7 @@ const ANTIGRAVITY_GPT_OSS_RATES: BuiltinGeminiRates = BuiltinGeminiRates {
 
 const GEMINI_PRICING_RULES: &[(&[&str], BuiltinGeminiRates)] = &[
     (&["gemini-2.5-pro"], GEMINI_25_PRO_RATES),
-    (&["gemini-2.5-flash", "gemini-2.5-flash-image"], GEMINI_25_FLASH_RATES),
+    (&["gemini-2.5-flash", "gemini-2.5-flash-image", "gemini-2.5-flash-thinking"], GEMINI_25_FLASH_RATES),
     (&["gemini-2.5-flash-lite"], GEMINI_25_FLASH_LITE_RATES),
     (
         &[
@@ -83,8 +83,10 @@ const GEMINI_PRICING_RULES: &[(&[&str], BuiltinGeminiRates)] = &[
         &[
             "gemini-3-flash",
             "gemini-3.8-flash",
+            "gemini-3.8-flash-tiered",
             "gemini-4-argon",
             "gemini-4-hydrogen",
+            "gemini-4-hydrogen-sonar",
         ],
         GEMINI_FLASH_NEXT_RATES,
     ),
@@ -170,6 +172,8 @@ fn builtin_model_override(rates: BuiltinGeminiRates) -> Option<ModelPriceOverrid
     bands.insert("flex".to_owned(), build_band(rates, 1, 2)?);
     bands.insert("fast".to_owned(), build_band(rates, 2, 1)?);
     Some(ModelPriceOverride {
+        search_call_usd: None,
+        realtime_session_usd: None,
         deleted: false,
         multiplier_bps: 10_000,
         bands,
@@ -324,6 +328,19 @@ mod tests {
     }
 
     #[test]
+    fn advertised_variant_prices_match_their_existing_billing_rules() {
+        let catalog = pricing_catalog();
+        for (alias, base) in [
+            ("gemini-4-hydrogen-sonar", "gemini-4-hydrogen"),
+            ("gemini-3.8-flash-tiered", "gemini-3.8-flash"),
+            ("gemini-2.5-flash-thinking", "gemini-2.5-flash"),
+        ] {
+            assert_eq!(catalog.get(alias).unwrap(), &catalog[base]);
+        }
+        assert!(!catalog.contains_key("unpriced-preview"));
+    }
+
+    #[test]
     fn strips_thinking_effort_suffix_for_builtin_pricing() {
         let base = billing_breakdown("claude-opus-5-5", &sample_usage(), None).unwrap();
         let suffixed = billing_breakdown("claude-opus-5-5-high", &sample_usage(), None).unwrap();
@@ -355,6 +372,8 @@ mod tests {
             },
         );
         let partial = ModelPriceOverride {
+            search_call_usd: None,
+            realtime_session_usd: None,
             deleted: false,
             multiplier_bps: 10_000,
             bands,

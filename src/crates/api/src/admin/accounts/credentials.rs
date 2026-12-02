@@ -272,13 +272,21 @@ impl UpdateAccountRequest {
     }
 }
 
-/// 编辑 OpenAI 账号的连接设置；OAuth 仅接受传输方式
+/// 编辑已存储账号的连接设置，配额项目仅适用于 Gemini OAuth。
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccountConnectionUpdateRequest {
     pub base_url: Option<String>,
     pub transport: String,
     pub api_key: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_quota_project_update")]
+    pub quota_project_id: Option<Option<String>>,
+}
+
+fn deserialize_quota_project_update<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }
 
 impl AccountConnectionUpdateRequest {
@@ -308,7 +316,37 @@ impl AccountConnectionUpdateRequest {
         if let Some(key) = self.api_key {
             material.insert("api_key".to_owned(), Value::String(key));
         }
+        if let Some(project) = self.quota_project_id {
+            material.insert(
+                "quota_project_id".to_owned(),
+                project.map_or(Value::Null, Value::String),
+            );
+        }
         ProviderDocument::new(OpaqueProviderData::new(material))
+    }
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+
+    #[test]
+    fn quota_project_update_distinguishes_omitted_set_and_clear() {
+        for (input, expected) in [
+            (serde_json::json!({"transport":"http"}), None),
+            (
+                serde_json::json!({"transport":"http","quotaProjectId":"my-quota-project"}),
+                Some(Value::String("my-quota-project".into())),
+            ),
+            (
+                serde_json::json!({"transport":"http","quotaProjectId":null}),
+                Some(Value::Null),
+            ),
+        ] {
+            let update: AccountConnectionUpdateRequest = serde_json::from_value(input).unwrap();
+            let data = provider_document_value(update.into_document());
+            assert_eq!(data.get("quota_project_id"), expected.as_ref());
+        }
     }
 }
 

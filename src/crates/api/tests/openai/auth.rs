@@ -52,7 +52,11 @@ impl ExecutionService for EnvelopeAuthentication {
         Box::pin(async move { Ok(client) })
     }
 
-    fn public_models(&self, _: &AuthenticatedClient) -> Vec<PublicModelId> {
+    fn public_models(
+        &self,
+        _: &AuthenticatedClient,
+        _: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
         Vec::new()
     }
 
@@ -266,6 +270,7 @@ async fn http_settings_freeze_before_plan_resolution_and_apply_before_admission(
     let snapshot = snapshot.with_settings(&settings).unwrap();
     let snapshots = super::RuntimeSnapshotHandle::new(snapshot);
     let execution = Arc::new(super::DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         snapshots.clone(),
         (
             super::model_key_authority("key_api_test", "sk_entry"),

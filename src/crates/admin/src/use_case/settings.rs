@@ -270,13 +270,13 @@ impl SettingsService for DefaultSettingsService {
                 {
                     return Err(AdminError::invalid("xAI 不支持此价格档位"));
                 }
-                if !pricing.bands.contains_key("standard")
+                if !pricing.has_base_price()
                     && command
                         .models
                         .iter()
                         .any(|model| deleted(model) || !defaults.is_some_and(|p| p.contains_key(model)))
                 {
-                    return Err(AdminError::invalid("未知模型必须提供标准档价格"));
+                    return Err(AdminError::invalid("未知模型必须提供标准档价格或单次操作费用"));
                 }
             }
             PricingChange::Multiplier(bps) if *bps > 1_000_000 => {
@@ -289,10 +289,10 @@ impl SettingsService for DefaultSettingsService {
                             .overrides
                             .get(&command.provider)
                             .and_then(|p| p.get(model))
-                            .is_some_and(|p| p.bands.contains_key("standard"))
+                            .is_some_and(|p| p.has_base_price())
                 }) =>
             {
-                return Err(AdminError::invalid("请先为未知模型配置标准档价格"));
+                return Err(AdminError::invalid("请先为未知模型配置标准档价格或单次操作费用"));
             }
             _ => {}
         }

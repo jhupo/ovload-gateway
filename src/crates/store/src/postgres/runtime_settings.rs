@@ -2,7 +2,6 @@
 
 //! `runtime_settings` 单例与 config revision 的 PostgreSQL owner
 
-use std::num::NonZeroU32;
 use std::time::Duration;
 use std::{collections::BTreeMap, fmt};
 
@@ -282,8 +281,9 @@ impl ProviderRuntimePolicyPort for PgRuntimeSettingsRepository {
             let settings = RuntimeSettingsRepository::load_runtime_settings(self)
                 .await
                 .map_err(|source| crate::provider_unavailable("load refresh policy", source))?;
-            let concurrency = NonZeroU32::new(settings.values.refresh_concurrency)
-                .ok_or_else(|| provider_invalid("decode refresh policy"))?;
+            let concurrency = ovload_core::concurrency::sizing::refresh_concurrency(
+                settings.values.refresh_concurrency,
+            );
             ProviderRefreshPolicy::try_new(
                 Duration::from_secs(settings.values.refresh_margin_seconds),
                 concurrency,

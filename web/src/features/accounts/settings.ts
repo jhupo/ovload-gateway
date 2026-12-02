@@ -2,7 +2,7 @@ import type { AccountSettings } from '@/api/upstream-accounts'
 
 export const defaultSettings: AccountSettings = {
   notes: '',
-  enabled: false,
+  enabled: true,
   concurrencyLimit: 8,
   weight: 1,
   groupIds: [],

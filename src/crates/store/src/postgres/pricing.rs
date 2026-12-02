@@ -226,7 +226,7 @@ impl PgControlPlaneRepository {
                 && (matches!(
                     command.change,
                     PricingChange::Reset | PricingChange::Multiplier(_)
-                ) || matches!(&command.change, PricingChange::Replace(price) if !price.bands.contains_key("standard")))
+                ) || matches!(&command.change, PricingChange::Replace(price) if !price.has_base_price()))
             {
                 return Err(invalid_pricing());
             }
@@ -245,6 +245,8 @@ impl PgControlPlaneRepository {
                     models
                         .entry(model)
                         .or_insert_with(|| ModelPriceOverride {
+                            search_call_usd: None,
+                            realtime_session_usd: None,
                             deleted: false,
                             multiplier_bps: 10_000,
                             bands: Default::default(),

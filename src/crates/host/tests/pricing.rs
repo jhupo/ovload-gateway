@@ -16,6 +16,8 @@ fn source_selects_supported_providers_and_preserves_free_prices() {
             "wrong-tier":{"modalities":{"output":["text"]},"cost":{"input":1,"output":2,"tiers":[{"tier":{"size":200000},"input":2,"output":4}]}}
         }},
         "xai":{"models":{}},
+        "google":{"models":{"gemini-example":{"modalities":{"output":["text"]},"cost":{"input":1,"output":2}}}},
+        "anthropic":{"models":{"claude-example":{"modalities":{"output":["text"]},"cost":{"input":2,"output":3}}}},
         "unrelated":{"models":{"secret":{}}}
     });
     let result = decode_catalog(&serde_json::to_vec(&catalog).unwrap()).unwrap();
@@ -29,6 +31,9 @@ fn source_selects_supported_providers_and_preserves_free_prices() {
         2500
     );
     assert_eq!(result.skipped.len(), 3);
+    assert_eq!(result.prices["openai_api"], result.prices["openai"]);
+    assert!(result.prices["gemini"].contains_key("gemini-example"));
+    assert!(result.prices["claude"].contains_key("claude-example"));
     assert!(!result.prices.contains_key("unrelated"));
 }
 

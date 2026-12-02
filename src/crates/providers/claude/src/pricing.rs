@@ -141,6 +141,8 @@ fn builtin_model_override(rates: BuiltinClaudeRates) -> Option<ModelPriceOverrid
     bands.insert("flex".to_owned(), build_band(rates, 1, 2)?);
     bands.insert("fast".to_owned(), build_band(rates, 2, 1)?);
     Some(ModelPriceOverride {
+        search_call_usd: None,
+        realtime_session_usd: None,
         deleted: false,
         multiplier_bps: 10_000,
         bands,
@@ -221,6 +223,8 @@ mod tests {
             },
         );
         let partial = ModelPriceOverride {
+            search_call_usd: None,
+            realtime_session_usd: None,
             deleted: false,
             multiplier_bps: 12_000,
             bands,

@@ -12,7 +12,7 @@ use super::*;
 const FORMAT: &str = "ovload.aes256gcm.v1";
 
 #[derive(Clone)]
-pub struct ProviderCredentialCipher(Arc<LessSafeKey>);
+pub struct ProviderCredentialCipher(Arc<LessSafeKey>, Arc<ring::hmac::Key>);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,9 +24,16 @@ struct Envelope {
 
 impl ProviderCredentialCipher {
     pub fn new(key: SecretBox<[u8; 32]>) -> StoreResult<Self> {
+        let context = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.expose_secret());
+        let derived = ring::hmac::sign(&context, b"ovload/gemini/project-observation/v1");
+        let project_key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, derived.as_ref());
         let key =
             UnboundKey::new(&aead::AES_256_GCM, key.expose_secret()).map_err(|_| cipher_error())?;
-        Ok(Self(Arc::new(LessSafeKey::new(key))))
+        Ok(Self(Arc::new(LessSafeKey::new(key)), Arc::new(project_key)))
+    }
+
+    pub(crate) fn project_reference(&self, project: &str) -> String {
+        hex::encode(ring::hmac::sign(&self.1, project.as_bytes()).as_ref())
     }
 
     pub(crate) async fn load(path: PathBuf) -> StoreResult<Self> {
@@ -171,5 +178,22 @@ fn cipher_error() -> StoreError {
         entity: "provider credential encryption",
         message: "credential key, envelope or encrypted storage is unavailable or invalid"
             .to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod project_reference_tests {
+    use super::*;
+
+    #[test]
+    fn stable_project_reference_uses_the_deployment_key_and_versioned_purpose() {
+        let secret = std::array::from_fn(|i| i as u8);
+        let cipher = |key| ProviderCredentialCipher::new(SecretBox::new(Box::new(key))).unwrap();
+        let first = cipher(secret);
+        let known = "248e493fd7152e012bb6cb73e3c8fea7e69688d459b13b18f4e14d4d10c8513b";
+        assert_eq!(first.project_reference("sample-project"), known);
+        assert_eq!(cipher(secret).project_reference("sample-project"), known);
+        assert_ne!(first.project_reference("another-project"), known);
+        assert_ne!(cipher([0u8; 32]).project_reference("sample-project"), known);
     }
 }

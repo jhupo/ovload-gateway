@@ -20,6 +20,8 @@ pub struct GeminiAccountMetadataRecord {
 
 /// 受 `provider_accounts.revision` CAS 围栏保护的 Gemini 元数据端口（ADR 0027 / ADR 0032）
 pub trait GeminiAccountMetadataPort: Send + Sync {
+    fn project_reference(&self, project: &str) -> String;
+
     fn read_metadata<'a>(
         &'a self,
         account_id: &'a ProviderAccountId,

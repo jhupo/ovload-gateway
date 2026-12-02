@@ -3,7 +3,7 @@
 mod group_controls;
 pub use group_controls::{GroupControls, GroupUserOverride};
 mod group_pricing;
-pub use group_pricing::{GroupPricing, PeakPricing};
+pub use group_pricing::{GroupPricing, GroupTokenPrices, PeakPricing};
 use std::fmt;
 use std::str::FromStr;
 
@@ -11,7 +11,7 @@ use crate::validation::MeteringError;
 
 mod pricing;
 pub use pricing::{
-    ModelPriceOverride, PricingOverrides, TokenPrice, TokenPriceOverride,
+    ModelPriceOverride, OperationFee, PricingOverrides, TokenPrice, TokenPriceOverride,
     evaluate_token_price_override, merge_model_price_override, merge_pricing,
 };
 

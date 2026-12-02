@@ -602,6 +602,7 @@ fn passthrough_header_name(name: &str, connection_headers: &[String]) -> bool {
     if connection_headers
         .iter()
         .any(|connection_header| connection_header.eq_ignore_ascii_case(name))
+        || ovload_protocol::openai::is_client_credential_header(name)
         || is_transport_managed_request_header(name)
     {
         return false;
@@ -610,12 +611,8 @@ fn passthrough_header_name(name: &str, connection_headers: &[String]) -> bool {
     !matches!(
         name,
         // 下游鉴权和账号 cookie 绝不能成为上游账号身份
-        "authorization"
-            | "x-api-key"
-            // Codex 的服务端托管认证标记只用于客户端能力判断，不代表上游身份
-            | "x-openai-actor-authorization"
-            | "cookie"
-            | "cookie2"
+        // Codex 的服务端托管认证标记只用于客户端能力判断，不代表上游身份
+        "x-openai-actor-authorization"
             | "chatgpt-account-id"
             | "chatgpt-project-id"
             | "openai-organization"

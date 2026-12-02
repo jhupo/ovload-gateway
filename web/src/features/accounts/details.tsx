@@ -49,6 +49,8 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { QueryState } from '@/components/query-state'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { TokenCount } from '@/components/token-count'
+import { GeminiObservation } from './gemini-observation'
+import { GeminiGroupCatalog } from './gemini-group-catalog'
 import { type AccountPanel } from './panels'
 import {
   AccountIdentity,
@@ -162,6 +164,8 @@ export function AccountDetails({
     refetchInterval: panel === 'usage' ? 15_000 : false,
   })
   const current = detail.data?.account ?? account
+  const geminiObservation =
+    current.provider === 'gemini' ? current.quota.gemini : null
   const personal = useQuery({
     queryKey: ['upstream-account-personal-info', owner, account.id],
     queryFn: ({ signal }) => upstreamAccounts.personalInfo(account.id, signal),
@@ -186,7 +190,10 @@ export function AccountDetails({
     setRefreshing(true)
     try {
       if (panel === 'profile') await personal.refetch({ throwOnError: true })
-      else if (panel === 'models') {
+      else if (
+        panel === 'models' &&
+        !(current.provider === 'gemini' && current.capabilities.quotaRefresh)
+      ) {
         await upstreamAccounts.syncModels(account.id)
         await client.invalidateQueries({
           queryKey: ['upstream-account-models', owner, account.id],
@@ -201,8 +208,15 @@ export function AccountDetails({
         if (ownsSession()) await invalidateAccountQueries(client, owner)
       }
     } catch (error) {
-      if (ownsSession() && !(error instanceof ApiError && error.status === 401))
+      if (ownsSession() && !(error instanceof ApiError && error.status === 401)) {
         toast.error(error instanceof Error ? error.message : t('auth.error'))
+        if (current.provider === 'gemini' && (panel === 'models' || panel === 'usage')) {
+          await Promise.all([
+            client.invalidateQueries({ queryKey: ['upstream-account-detail', owner, account.id] }),
+            client.invalidateQueries({ queryKey: ['account-group-catalog', owner, account.id] }),
+          ])
+        }
+      }
     } finally {
       if (ownsSession() && mounted.current) setRefreshing(false)
     }
@@ -354,6 +368,14 @@ export function AccountDetails({
                 {t('upstreamAccounts.loading')}
               </div>
             )}
+            {(panel === 'usage' || panel === 'models') &&
+              geminiObservation && (
+                <GeminiObservation
+                  observation={geminiObservation}
+                  catalogObservedAt={current.quota.refreshedAt}
+                  formatDate={f.date}
+                />
+              )}
             {panel === 'usage' &&
               (detail.data ? (
                 <Usage account={detail.data.account} />
@@ -381,6 +403,9 @@ export function AccountDetails({
                 }}
                 canManage={canManage}
               />
+            )}
+            {panel === 'models' && current.provider === 'gemini' && canRead && owner && (
+              <GeminiGroupCatalog account={current} owner={owner} />
             )}
             {panel === 'models' && (
               <Models accountId={account.id} owner={owner} enabled={canRead} />

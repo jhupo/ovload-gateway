@@ -82,3 +82,23 @@ fn converts_reasoning_tools_images_and_structured_outputs_to_claude_messages() {
     assert_eq!(msgs[2]["role"], "user");
     assert_eq!(msgs[2]["content"][0]["type"], "tool_result");
 }
+
+#[test]
+fn claude_web_search_preserves_domain_restrictions_or_rejects() {
+    let convert = |filters| {
+        responses_to_messages_request(&as_map(json!({
+            "model":"claude", "input":"hello", "tools":[{"type":"web_search","filters":filters}]
+        })))
+    };
+    let domains = json!(["example.com", "docs.example.org"]);
+    let body = convert(json!({"allowed_domains":domains})).unwrap();
+    assert_eq!(body["tools"][0]["allowed_domains"], domains);
+    for filters in [
+        json!([]),
+        json!({"allowed_domains":[]}),
+        json!({"allowed_domains":[1]}),
+        json!({"unsupported":["example.com"]}),
+    ] {
+        assert!(convert(filters).is_err());
+    }
+}

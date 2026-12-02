@@ -1182,6 +1182,8 @@ pub(crate) fn pricing_catalog() -> ovload_admin::model::pricing::ProviderPricing
                 (
                     (*model).to_owned(),
                     ModelPriceOverride {
+                        search_call_usd: None,
+                        realtime_session_usd: None,
                         deleted: false,
                         multiplier_bps: 10_000,
                         bands,

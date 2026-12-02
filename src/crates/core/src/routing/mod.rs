@@ -1,6 +1,7 @@
 //! Provider、模型目录、精确模型映射与请求级候选计划
 
 mod catalog;
+mod pricing;
 pub mod extensions;
 pub mod request_settings;
 pub mod snapshot;
@@ -132,6 +133,21 @@ impl ConfigRevision {
     #[must_use]
     pub const fn get(self) -> u64 {
         self.0.get()
+    }
+}
+
+/// Model discovery contracts served by the HTTP gateway.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicModelProtocol {
+    OpenAi,
+    Gemini,
+}
+
+impl PublicModelProtocol {
+    #[must_use]
+    pub fn allows_provider(self, provider: &ProviderKind) -> bool {
+        // The Gemini response encoder consumes native Gemini wire events.
+        self == Self::OpenAi || provider.as_str() == "gemini"
     }
 }
 
@@ -561,6 +577,9 @@ impl ProviderCandidate {
 /// 一次请求冻结的 Provider 尝试顺序
 #[derive(Debug, Clone)]
 pub struct RoutingPlan {
+    pricing_parents: Arc<pricing::PricingParents>,
+    configured_prices: Arc<crate::metering::PricingOverrides>,
+    pricing_model: Option<String>,
     request_body_limit: usize,
     pricing: Arc<crate::metering::PricingOverrides>,
     request_location: Option<crate::account::RequestLocation>,

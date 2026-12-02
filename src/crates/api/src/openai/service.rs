@@ -65,9 +65,13 @@ impl OpenAiService {
             .map_err(map_authentication_error)
     }
 
-    pub(crate) fn public_models(&self, client: &AuthenticatedClient) -> Vec<String> {
+    pub(crate) fn public_models(
+        &self,
+        client: &AuthenticatedClient,
+        protocol: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<String> {
         self.execution
-            .public_models(client)
+            .public_models(client, protocol)
             .into_iter()
             .map(|model| model.as_str().to_owned())
             .collect()

@@ -40,7 +40,9 @@ store:
     # Required: 16-128 UTF-8 bytes, nonblank, without control characters.
     password: &redis_password ''
   pool:
-    max_connections: 20
+    # 0 selects a budget from CPU, memory and the PostgreSQL connection limits.
+    # For multiple gateway replicas sharing one database, set a per-replica budget.
+    max_connections: 0
     acquire_timeout_seconds: 5
     observability_timeout_seconds: 120
 
@@ -75,3 +77,16 @@ openai:
   stream_max_retries: 5
   residency: null
   account_routing_override: null
+
+gemini:
+  # Optional callback registered for the configured OAuth client. When omitted,
+  # the callback uses api.identity_public_origin + /auth/callback.
+  # oauth_redirect_uri: 'https://authorization.example/oauth-callback'
+  # Account discovery and inference can have different authorized origins.
+  control_plane:
+    antigravity: 'https://daily-cloudcode-pa.googleapis.com'
+    gemini_cli: 'https://cloudcode-pa.googleapis.com'
+  # Default inference origins depend on the account channel. Override both to
+  # use an explicit primary and secondary for every channel.
+  # inference_origin: 'https://inference.example'
+  # inference_failover_origin: 'https://secondary.example'

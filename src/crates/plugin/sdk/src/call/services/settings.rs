@@ -237,6 +237,11 @@ pub struct ModelPriceOverride {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
     pub multiplier_bps: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_call_usd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realtime_session_usd: Option<String>,
+    #[serde(default)]
     pub bands: BTreeMap<String, TokenPriceOverride>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

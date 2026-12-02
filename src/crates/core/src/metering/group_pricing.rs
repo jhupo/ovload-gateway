@@ -1,5 +1,5 @@
 //! Group overrides are frozen into each request; absent models inherit gateway prices.
-use super::TokenPriceOverride;
+use super::{TokenPrice, TokenPriceOverride};
 use chrono::{DateTime, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -10,7 +10,32 @@ pub struct GroupPricing {
     #[serde(default)]
     pub peak: Option<PeakPricing>,
     #[serde(default)]
-    pub model_prices: BTreeMap<String, TokenPriceOverride>,
+    pub model_prices: BTreeMap<String, GroupTokenPrices>,
+}
+
+/// Absent fields inherit their corresponding catalog rates. Explicit zero is a price.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct GroupTokenPrices {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<TokenPrice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<TokenPrice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<TokenPrice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<TokenPrice>,
+}
+
+impl GroupTokenPrices {
+    pub fn resolve(&self, base: Option<&TokenPriceOverride>) -> Option<TokenPriceOverride> {
+        Some(TokenPriceOverride {
+            input: self.input.or_else(|| base.map(|p| p.input))?,
+            output: self.output.or_else(|| base.map(|p| p.output))?,
+            cache_read: self.cache_read.or_else(|| base.map(|p| p.cache_read))?,
+            cache_write: self.cache_write.or_else(|| base.map(|p| p.cache_write))?,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

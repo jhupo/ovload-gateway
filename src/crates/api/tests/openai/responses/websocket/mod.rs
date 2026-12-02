@@ -426,7 +426,11 @@ impl ExecutionService for AtomicFailureExecution {
         })
     }
 
-    fn public_models(&self, _: &AuthenticatedClient) -> Vec<PublicModelId> {
+    fn public_models(
+        &self,
+        _: &AuthenticatedClient,
+        _: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
         vec![PublicModelId::new("model-a").expect("public model")]
     }
 
@@ -1074,6 +1078,7 @@ async fn websocket_disconnect_during_core_settlement_finishes_charge_before_rele
     });
     let execution = Arc::new(
         DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(snapshot("sk_ws_settlement", "openai")),
             (
                 crate::openai::model_key_authority("key_api_test", "sk_ws_settlement"),
