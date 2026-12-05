@@ -14,6 +14,10 @@ export const healthStyles = {
       'border-transparent bg-[var(--badge-danger)] text-[var(--badge-danger-foreground)]',
     bar: 'bg-[var(--badge-danger-foreground)]',
   },
+  empty: {
+    badge: 'bg-muted text-muted-foreground',
+    bar: 'bg-muted-foreground/30',
+  },
   insufficient: {
     badge:
       'border-transparent bg-[var(--badge-info)] text-[var(--badge-info-foreground)]',

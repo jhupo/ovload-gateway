@@ -92,5 +92,7 @@ export async function apiRequest<T>(
       initiatingSessionId
     )
   }
-  return { data: payload as T, etag: response.headers.get('ETag') }
+  const rawEtag = response.headers.get('ETag')
+  const etag = rawEtag ? rawEtag.trim().replace(/^W\//i, '') : null
+  return { data: payload as T, etag }
 }

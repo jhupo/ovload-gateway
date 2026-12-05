@@ -90,7 +90,11 @@ export function NativeProfileSettings({
           <Select
             value={String(configuration.preset)}
             disabled={blocked}
-            onValueChange={(preset) => onChange({ preset })}
+            onValueChange={(preset) => {
+              if (preset && preset !== String(configuration.preset)) {
+                onChange({ preset })
+              }
+            }}
           >
             <SelectTrigger id={id} className='h-9 w-full min-w-0'>
               <SelectValue />

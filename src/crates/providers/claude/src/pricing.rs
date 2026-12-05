@@ -123,27 +123,22 @@ fn ticks_to_token_price(ticks: u128) -> Option<TokenPrice> {
         .ok()
 }
 
-fn build_band(rates: BuiltinClaudeRates, num: u128, den: u128) -> Option<TokenPriceOverride> {
-    let scale = |ticks: u128| -> Option<TokenPrice> {
-        ticks_to_token_price(ticks.checked_mul(num)?.checked_div(den)?)
-    };
+fn token_prices(rates: BuiltinClaudeRates) -> Option<TokenPriceOverride> {
     Some(TokenPriceOverride {
-        input: scale(rates.input_ticks)?,
-        output: scale(rates.output_ticks)?,
-        cache_read: scale(rates.cache_read_ticks)?,
-        cache_write: scale(rates.cache_write_ticks)?,
+        input: ticks_to_token_price(rates.input_ticks)?,
+        output: ticks_to_token_price(rates.output_ticks)?,
+        cache_read: ticks_to_token_price(rates.cache_read_ticks)?,
+        cache_write: ticks_to_token_price(rates.cache_write_ticks)?,
     })
 }
 
 fn builtin_model_override(rates: BuiltinClaudeRates) -> Option<ModelPriceOverride> {
-    let mut bands = BTreeMap::new();
-    bands.insert("standard".to_owned(), build_band(rates, 1, 1)?);
-    bands.insert("flex".to_owned(), build_band(rates, 1, 2)?);
-    bands.insert("fast".to_owned(), build_band(rates, 2, 1)?);
     Some(ModelPriceOverride {
+        search_call_usd: None,
+        realtime_session_usd: None,
         deleted: false,
         multiplier_bps: 10_000,
-        bands,
+        bands: BTreeMap::from([("standard".into(), token_prices(rates)?)]),
     })
 }
 
@@ -164,15 +159,15 @@ pub(crate) fn evaluate(
     service_tier: Option<&str>,
     pricing: Option<&ModelPriceOverride>,
 ) -> Option<CalculatedCostBreakdown> {
-    let (band, tier) = match service_tier.map(str::trim) {
-        None | Some("default" | "auto" | "standard") => ("standard", "default"),
-        Some("flex" | "batch") => ("flex", "flex"),
-        Some("priority" | "fast") => ("fast", "priority"),
+    let tier = match service_tier.map(str::trim) {
+        None | Some("default" | "auto" | "standard") => "default",
+        Some("flex" | "batch") => "flex",
+        Some("priority" | "fast") => "priority",
         Some(_) => return None,
     };
     let base = builtin_rates(model).and_then(builtin_model_override);
     let resolved = merge_model_price_override(base, pricing)?;
-    evaluate_token_price_override(usage, band, tier, &resolved)
+    evaluate_token_price_override(usage, tier, &resolved)
 }
 
 #[cfg(test)]
@@ -204,12 +199,12 @@ mod tests {
 
         let prio_cost = evaluate("claude-sonnet-4-6", &sample_usage(), Some("priority"), None)
             .expect("sonnet priority pricing");
-        assert_eq!(prio_cost.total_amount().amount().canonical(), "0.00999");
-        assert_eq!(prio_cost.multiplier_percent(), 200);
+        assert_eq!(prio_cost.total_amount().amount().canonical(), "0.004995");
+        assert_eq!(prio_cost.multiplier_percent(), 100);
     }
 
     #[test]
-    fn partial_override_inherits_builtin_bands() {
+    fn standard_override_applies_to_batch() {
         let mut bands = BTreeMap::new();
         bands.insert(
             "standard".to_owned(),
@@ -221,14 +216,17 @@ mod tests {
             },
         );
         let partial = ModelPriceOverride {
+            search_call_usd: None,
+            realtime_session_usd: None,
             deleted: false,
             multiplier_bps: 12_000,
             bands,
         };
         let flex = evaluate("claude-sonnet-4-6", &sample_usage(), Some("batch"), Some(&partial))
-            .expect("batch tier inherits builtin flex band");
+            .expect("batch tier uses the standard override");
         assert_eq!(flex.custom_multiplier_bps(), 12_000);
         assert_eq!(flex.service_tier(), Some("flex"));
+        assert_eq!(flex.output_amount().amount().canonical(), "0.0048");
     }
 
     #[test]

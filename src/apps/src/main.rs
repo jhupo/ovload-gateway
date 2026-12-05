@@ -38,10 +38,15 @@ fn run() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             runtime()?.block_on(ovload_gateway::bootstrap::run())?;
             Ok(ExitCode::SUCCESS)
         }
+        Some("docker-updater") => {
+            reject_extra_arguments(arguments)?;
+            runtime()?.block_on(ovload_host::system_update::run_docker_updater())?;
+            Ok(ExitCode::SUCCESS)
+        }
         Some("help" | "--help" | "-h") => {
             reject_extra_arguments(arguments)?;
             println!(
-                "Usage: ovload-gateway [serve]\n       ovload-gateway plugin <instance-id> <command> [options]\n       ovload-gateway identity <bootstrap-owner|provision-operator|reset-password> <username> --password-file <path>\n\n  --help     Show help without loading configuration\n  --version  Show version\n  plugin --help  List enabled plugin commands without starting HTTP"
+                "Usage: ovload-gateway [serve]\n       ovload-gateway docker-updater\n       ovload-gateway plugin <instance-id> <command> [options]\n       ovload-gateway identity <bootstrap-owner|provision-operator|reset-password> <username> --password-file <path>\n\n  --help     Show help without loading configuration\n  --version  Show version\n  plugin --help  List enabled plugin commands without starting HTTP"
             );
             Ok(ExitCode::SUCCESS)
         }
@@ -147,9 +152,10 @@ fn run() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             io::stderr().lock().write_all(output.stderr.as_bytes())?;
             Ok(ExitCode::from(output.exit_code))
         }
-        Some(_) => {
-            Err(invalid_cli("unknown command; expected serve, plugin, identity, or --help").into())
-        }
+        Some(_) => Err(invalid_cli(
+            "unknown command; expected serve, docker-updater, plugin, identity, or --help",
+        )
+        .into()),
     }
 }
 

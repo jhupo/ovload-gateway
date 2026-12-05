@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { QRCodeSVG } from 'qrcode.react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { payments, type PaymentOrder, type PaymentQuote } from '@/api/payments'
+import { payments, type PaymentOrder, type PaymentQuote, type RechargeMethod } from '@/api/payments'
 import { useIdentitySession } from '@/stores/identity-session'
 import { Button } from '@/components/ui/button'
 import {
@@ -59,6 +59,9 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
     queryKey: ['payment-config', owner],
     queryFn: ({ signal }) => payments.config(signal),
   })
+  const [preferred, setPreferred] = useState<RechargeMethod>()
+  const methods = config.data?.methods ?? []
+  const method = preferred && methods.includes(preferred) ? preferred : methods[0]
   const trimmedAmount = amount.trim()
   const amountValidationError = validateAmount(amount, isEn)
   const showAmountError = amountTouched && amountValidationError !== null
@@ -68,10 +71,10 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
     return () => clearTimeout(timer)
   }, [amount])
   const quote = useQuery({
-    queryKey: ['payment-quote', owner, quotedAmount],
+    queryKey: ['payment-quote', owner, quotedAmount, method],
     queryFn: ({ signal }) =>
       payments.command<PaymentQuote>(
-        { action: 'quote', amount: quotedAmount },
+        { action: 'quote', amount: quotedAmount, method },
         signal
       ),
     enabled: !!config.data?.enabled && AMOUNT_PATTERN.test(quotedAmount) && Number(quotedAmount) > 0,
@@ -99,13 +102,15 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
     }
   }, [order.data, client, owner])
   async function create() {
-    if (pending || !quote.data || trimmedAmount !== quotedAmount) return
-    if (key.current.amount !== trimmedAmount)
-      key.current = { amount: trimmedAmount, id: crypto.randomUUID() }
+    if (!method || pending || !quote.data || trimmedAmount !== quotedAmount) return
+    const intent = method + ':' + trimmedAmount
+    if (key.current.amount !== intent)
+      key.current = { amount: intent, id: crypto.randomUUID() }
     setPending(true)
     try {
       const result = await payments.command<PaymentOrder>({
         action: 'create',
+        method,
         amount: trimmedAmount,
         idempotencyKey: key.current.id,
         mobile: window.matchMedia('(max-width: 767px)').matches,
@@ -144,7 +149,20 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
   }
   const current = order.data
   const url = current?.checkout?.url
-  const validUrl = url?.startsWith('https://') ? url : undefined
+  const wechat = current?.method === 'wechat'
+  const validUrl = url?.startsWith(wechat ? 'weixin://wxpay/bizpayurl' : 'https://') ? url : undefined
+  async function refresh() {
+    if (!wechat || !active) { await order.refetch(); return }
+    setPending(true)
+    try {
+      const result = await payments.command<PaymentOrder>({ action: 'refresh', id: active })
+      client.setQueryData(['payment-order', owner, active], result)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t('auth.error'))
+    } finally {
+      setPending(false)
+    }
+  }
   return (
     <>
       <form
@@ -249,7 +267,7 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
               message={(config.error ?? quote.error)?.message}
             />
           )}
-          <PaymentMethods enabled={!!config.data?.enabled && !pending} />
+          <PaymentMethods methods={methods} selected={method} onSelect={setPreferred} disabled={pending} />
           {active && (
             <Button
               type='button'
@@ -265,10 +283,11 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
         </div>
         <BalanceCheckout
           balanceUsd={balanceUsd}
+          method={method}
           quote={quote.data}
           calculating={isCalculatingQuote}
           disabled={
-            !config.data?.enabled ||
+            !method ||
             !isAmountValid ||
             !quote.data ||
             quote.isFetching ||
@@ -301,11 +320,12 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
                       <QRCodeSVG
                         value={validUrl}
                         size={192}
-                        title={tr('alipay')}
+                        title={tr(current.method ?? 'alipay')}
                       />
                     </div>
                   )}
-                  {validUrl && (
+                  {wechat && validUrl && <p className='text-center text-sm'>{t('paymentSettings.wechatScan')}</p>}
+                  {!wechat && validUrl && (
                     <Button asChild>
                       <a
                         href={validUrl}
@@ -336,8 +356,8 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
                 <Button
                   type='button'
                   variant='outline'
-                  disabled={order.isFetching}
-                  onClick={() => void order.refetch()}
+                  disabled={order.isFetching || pending}
+                  onClick={() => void refresh()}
                 >
                   {t('integrationSettings.refreshStatus')}
                 </Button>

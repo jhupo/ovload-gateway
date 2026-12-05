@@ -55,6 +55,35 @@ impl PgCustomerUsageStore {
 
 #[async_trait]
 impl CustomerUsageStore for PgCustomerUsageStore {
+    async fn options(
+        &self,
+        current: &IdentitySession,
+        filter: &CustomerUsageFilter,
+    ) -> IdentityResult<serde_json::Value> {
+        let (mut tx, tenant, user) = self.begin(current).await?;
+        let result = sqlx::query_scalar(include_str!("options.sql"))
+            .bind(tenant.as_uuid())
+            .bind(user.as_uuid())
+            .bind(filter.from())
+            .bind(filter.to())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(result)
+    }
+    async fn overview(&self, current: &IdentitySession) -> IdentityResult<serde_json::Value> {
+        let (mut tx, tenant, user) = self.begin(current).await?;
+        let result = sqlx::query_scalar(include_str!("overview.sql"))
+            .bind(tenant.as_uuid())
+            .bind(user.as_uuid())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(result)
+    }
+
     async fn monitoring(
         &self,
         current: &IdentitySession,
@@ -215,6 +244,7 @@ impl CustomerUsageStore for PgCustomerUsageStore {
                 return Err(IdentityError::Invalid);
             }
             items.push(CustomerUsageDay {
+                bucket_start: row.try_get("bucket_start").map_err(db_error)?,
                 date: row.try_get("date").map_err(db_error)?,
                 summary,
             });

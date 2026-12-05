@@ -447,6 +447,12 @@ fn cold_live_call_stream(request: ColdLiveCall) -> EventStream {
 
         let response_meta = ResponseMeta::for_provider_endpoint(&request_id);
         yield ProviderEvent::canonical(GatewayEvent::Started(response_meta.clone()));
+        if let Some(cost) = request.context.pricing().get(PROVIDER_NAME)
+            .and_then(|prices| prices.get(request.upstream_model.as_str()))
+            .and_then(|price| price.operation_cost("realtime"))
+        {
+            yield ProviderEvent::canonical(GatewayEvent::CalculatedCost(cost));
+        }
         let wire = ProtocolWireEvent::raw_http_body(PROVIDER_NAME, response.body).map_err(|_| {
             provider_error(ProviderErrorKind::Protocol, UpstreamSendState::Sent)
         })?;

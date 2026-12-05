@@ -76,6 +76,7 @@ pub struct ProviderModelCapabilities {
     capabilities: ModelCapabilities,
     presentation: Option<ModelPresentation>,
     catalog_accounts: Option<BTreeSet<ProviderAccountId>>,
+    pricing_parent: Option<UpstreamModelId>,
 }
 
 impl ProviderModelCapabilities {
@@ -86,6 +87,7 @@ impl ProviderModelCapabilities {
             capabilities,
             presentation: None,
             catalog_accounts: None,
+            pricing_parent: None,
         }
     }
 
@@ -93,6 +95,18 @@ impl ProviderModelCapabilities {
     pub fn with_presentation(mut self, presentation: ModelPresentation) -> Self {
         self.presentation = Some(presentation);
         self
+    }
+
+    /// An explicitly declared model family whose default price applies to this variant.
+    #[must_use]
+    pub fn with_pricing_parent(mut self, parent: UpstreamModelId) -> Self {
+        self.pricing_parent = Some(parent);
+        self
+    }
+
+    #[must_use]
+    pub const fn pricing_parent(&self) -> Option<&UpstreamModelId> {
+        self.pricing_parent.as_ref()
     }
 
     /// 声明发现此模型的账号；仅用于目录可见性，不作为推理能力白名单

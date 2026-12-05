@@ -7,6 +7,7 @@ mod api_key;
 mod credential;
 mod provider;
 mod reasoning_replay;
+mod tool_choice;
 pub mod transport;
 
 pub use api_key::{XaiApiBundle, initialize_xai_api};

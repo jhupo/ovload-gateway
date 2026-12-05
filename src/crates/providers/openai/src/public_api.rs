@@ -19,8 +19,7 @@ use ovload_admin::model::accounts::{
     CredentialState as AdminCredentialState, ProviderAccountCapabilities,
 };
 use ovload_admin::model::observability::{
-    CalculatedBillingBreakdown, CurrencyCost, DashboardWireProfile, DecimalAmount,
-    ProviderBillingInput,
+    CalculatedBillingBreakdown, DashboardWireProfile, ProviderBillingInput,
 };
 use ovload_admin::model::provider_credentials::{
     AuthorizationStarted, CompleteAuthorization, CredentialCommitGuard,
@@ -58,7 +57,7 @@ use ovload_core::event::{
     GatewayEvent, ProviderEvent, ProviderResponseObservation, ProviderResponseTimings,
     UpstreamHttpVersion,
 };
-use ovload_core::metering::{CalculatedCost, CalculatedCostBreakdown, ModelPriceOverride, Money, Usage};
+use ovload_core::metering::{CalculatedCost, CalculatedCostBreakdown, ModelPriceOverride, Usage};
 use ovload_core::operation::{GenerateRequest, Operation, OperationKind, ProtocolPayload};
 use ovload_core::provider_ports::{
     ProviderConcurrencyPool, ProviderCooldown, ProviderLeaseAcquisition, ProviderLeaseGuard,
@@ -87,7 +86,7 @@ use crate::transport::canonical::{
 use crate::transport::privacy;
 use crate::transport::tls::build_reqwest_client_with_custom_ca;
 use crate::transport::usage::{
-    OpenAiBillingUsage, openai_billing_breakdown, openai_billing_breakdown_with_override,
+    OpenAiBillingUsage, openai_billing_breakdown_with_override,
 };
 
 const OPENAI_API_PROVIDER_NAME: &str = "openai_api";
@@ -753,7 +752,19 @@ impl OpenAiApiProvider {
                 _ => Ok(()),
             }
         };
-        let _ = tokio::time::timeout(Duration::from_secs(2), update).await;
+        let reason = match tokio::time::timeout(Duration::from_secs(2), update).await {
+            Ok(Ok(())) => return,
+            Ok(Err(())) => "write_failed",
+            Err(_) => "timeout",
+        };
+        tracing::warn!(
+            provider = "openai",
+            account_id = %account.id(),
+            credential_revision = account.revision().get(),
+            operation = "record_provider_failure_state",
+            reason,
+            "Provider credential state update failed"
+        );
     }
 
     async fn record_success(&self, account: &ProviderAccount, diagnostic: bool) {
@@ -771,7 +782,19 @@ impl OpenAiApiProvider {
                 .map_err(|_| ())?;
             Ok::<(), ()>(())
         };
-        let _ = tokio::time::timeout(Duration::from_secs(2), update).await;
+        let reason = match tokio::time::timeout(Duration::from_secs(2), update).await {
+            Ok(Ok(())) => return,
+            Ok(Err(())) => "write_failed",
+            Err(_) => "timeout",
+        };
+        tracing::warn!(
+            provider = "openai",
+            account_id = %account.id(),
+            credential_revision = account.revision().get(),
+            operation = "record_provider_success_state",
+            reason,
+            "Provider credential state update failed"
+        );
     }
 
     async fn write_state(
@@ -1213,9 +1236,7 @@ fn run_native_stream(
         let mut decoder = CodexCanonicalDecoder::new(model.as_str()).with_raw_sse_passthrough();
         let mut stream = response.bytes_stream();
         let explicit_pricing = context
-            .pricing()
-            .get(provider.kind.as_str())
-            .and_then(|models| models.get(model.as_str()));
+            .model_pricing(&provider.kind, model.as_str());
         loop {
             let next = tokio::select! {
                 biased;
@@ -1353,17 +1374,6 @@ fn observe_openai_api_timings(
     true
 }
 
-fn api_currency_cost(money: Money) -> Result<CurrencyCost, ProviderAdminError> {
-    Ok(CurrencyCost {
-        currency: money.currency().as_str().to_owned(),
-        amount: money
-            .amount()
-            .canonical()
-            .parse::<DecimalAmount>()
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Unavailable))?,
-    })
-}
-
 struct ManagedConnection {
     provider: Arc<OpenAiApiProvider>,
     selected: Arc<SelectedAccount>,
@@ -1397,9 +1407,7 @@ impl UpstreamAccountConnection for ManagedConnection {
             usage,
             service_tier.or(self.requested_service_tier.as_deref()),
             self.context
-                .pricing()
-                .get(self.provider.kind.as_str())
-                .and_then(|models| models.get(self.model.as_str())),
+                .model_pricing(&self.provider.kind, self.model.as_str()),
         )
         .map(|b| b.calculated_cost())
     }
@@ -1604,6 +1612,10 @@ fn admin_request_error(error: ProviderError) -> ProviderAdminError {
 
 #[async_trait]
 impl ProviderAdmin for OpenAiApiProvider {
+    fn pricing_catalog(&self) -> ovload_admin::model::pricing::ProviderPricingCatalog {
+        crate::transport::usage::pricing_catalog()
+    }
+
     fn account_capabilities(
         &self,
         _account_id: &ProviderAccountId,
@@ -1748,47 +1760,7 @@ impl ProviderAdmin for OpenAiApiProvider {
         &self,
         input: &ProviderBillingInput,
     ) -> Result<Option<CalculatedBillingBreakdown>, ProviderAdminError> {
-        let (Some(input_tokens), Some(output_tokens)) = (input.input_tokens, input.output_tokens)
-        else {
-            return Ok(None);
-        };
-        let Some(breakdown) = openai_billing_breakdown(
-            &input.upstream_model_id,
-            OpenAiBillingUsage::new(
-                input_tokens,
-                output_tokens,
-                input.cached_input_tokens.unwrap_or_default(),
-                input.cache_write_input_tokens.unwrap_or_default(),
-            ),
-            input.service_tier.as_deref(),
-        ) else {
-            return Ok(None);
-        };
-        let total_amount = api_currency_cost(breakdown.total_amount())?;
-        if total_amount != input.total {
-            return Ok(None);
-        }
-        Ok(Some(CalculatedBillingBreakdown {
-            long_context_billing_applied: false,
-            image: None,
-            custom_multiplier_bps: breakdown.custom_multiplier_bps(),
-            input_amount: api_currency_cost(breakdown.input_amount())?,
-            output_amount: api_currency_cost(breakdown.output_amount())?,
-            cache_read_amount: api_currency_cost(breakdown.cache_read_amount())?,
-            cache_write_amount: api_currency_cost(breakdown.cache_write_amount())?,
-            standard_amount: api_currency_cost(breakdown.standard_amount())?,
-            total_amount,
-            input_price_per_million: api_currency_cost(breakdown.input_price_per_million())?,
-            output_price_per_million: api_currency_cost(breakdown.output_price_per_million())?,
-            cache_read_price_per_million: api_currency_cost(
-                breakdown.cache_read_price_per_million(),
-            )?,
-            cache_write_price_per_million: api_currency_cost(
-                breakdown.cache_write_price_per_million(),
-            )?,
-            service_tier: breakdown.service_tier().map(str::to_owned),
-            multiplier_percent: breakdown.multiplier_percent(),
-        }))
+        crate::admin::reconstruct_calculated_billing(input)
     }
     fn evaluate_usage_pricing(
         &self,

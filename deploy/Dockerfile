@@ -20,14 +20,16 @@ COPY tests/ tests/
 ARG CARGO_PROFILE=release
 ARG CARGO_BUILD_JOBS=0
 ARG RUN_BACKEND_TESTS=false
+ARG CPR_VERSION
 ARG CPR_GIT_SHA=unknown
 ARG CPR_BUILD_TIME=unknown
+ARG CPR_BUILD_TYPE=docker
 ENV CARGO_PROFILE_DEV_DEBUG=0 \
     CARGO_PROFILE_DEV_INCREMENTAL=false \
     CARGO_PROFILE_DEV_OPT_LEVEL=0 \
     CARGO_PROFILE_TEST_DEBUG=0 \
     CARGO_PROFILE_TEST_INCREMENTAL=false \
-    CPR_BUILD_TYPE=docker
+    CPR_BUILD_TYPE=$CPR_BUILD_TYPE
 # Keep Cargo artifacts in a BuildKit cache so later builds reuse unchanged crates.
 RUN --mount=type=cache,id=ovload-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=ovload-cargo-git,target=/usr/local/cargo/git \

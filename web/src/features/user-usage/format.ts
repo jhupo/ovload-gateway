@@ -19,14 +19,20 @@ export function useUsageFormat() {
     second: '2-digit',
     hourCycle: 'h23',
   })
+  const compact = new Intl.NumberFormat('en', {
+    notation: 'compact',
+    maximumFractionDigits: 2,
+  })
   return {
+    compact: (value: number | null | undefined) =>
+      value == null ? '—' : compact.format(value),
     number: (value: number | null | undefined) =>
       value == null ? '\u2014' : number.format(value),
     money: (value: string | null | undefined) =>
       formatUsd(value, i18n.language),
     date: (value: string) => date.format(new Date(value)),
-    duration: (value: number | null) =>
-      value === null
+    duration: (value: number | null | undefined) =>
+      value == null
         ? '\u2014'
         : value < 1000
           ? `${number.format(value)} ms`

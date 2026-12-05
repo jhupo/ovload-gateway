@@ -48,6 +48,13 @@ pub trait ApplicationSettingsStore: Send + Sync {
         input: Value,
         origin: &str,
     ) -> IdentityResult<Value>;
+    async fn wechat_notification(
+        &self,
+        _id: uuid::Uuid,
+        _message: crate::model::application_settings::WechatMessage,
+    ) -> IdentityResult<()> {
+        Err(IdentityError::Unavailable)
+    }
     async fn payment_notification(&self, input: Vec<(String, String)>) -> IdentityResult<()>;
 }
 pub struct UnavailableApplicationSettings;

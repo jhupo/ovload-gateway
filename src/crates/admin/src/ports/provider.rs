@@ -8,10 +8,13 @@ use async_trait::async_trait;
 use heck::ToUpperCamelCase;
 use ovload_core::{
     account::ProviderAccountId,
+    identity::is_builtin_account_platform,
+    metering::{canonical_pricing_provider, standardize_pricing},
     operation::Operation,
     routing::{ProviderKind, UpstreamModelId},
 };
 
+use crate::model::accounts::{AccountRecord, AccountTestModel};
 use crate::model::observability::{
     CalculatedBillingBreakdown, DashboardWireProfile, ProviderBillingInput,
 };
@@ -45,8 +48,15 @@ pub enum ProviderAdminErrorKind {
     Ambiguous,
     Unavailable,
     CredentialRefreshRequired,
+    UpstreamPermissionDenied,
     BadGateway,
     Internal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileCredentialRevisions {
+    pub selected: ovload_core::account::CredentialRevision,
+    pub verified: ovload_core::account::CredentialRevision,
 }
 
 /// 不携带 OAuth 请求材料的管理错误
@@ -257,7 +267,30 @@ pub trait ProviderAdmin: Send + Sync {
         let id = model.to_ascii_lowercase();
         if ["image", "dall-e", "embedding", "tts", "whisper", "audio", "video", "realtime", "moderation", "imagen", "veo"].iter().any(|part| id.contains(part)) { None } else { Some("text") }
     }
-    fn extra_connection_test_models(&self, _authentication: &str) -> Vec<crate::model::accounts::AccountTestModel> { Vec::new() }
+    fn extra_connection_test_models(&self, _account: &AccountRecord) -> Vec<AccountTestModel> { Vec::new() }
+
+    fn connection_test_kind_for_account(&self, account: &AccountRecord, model: &str) -> Option<&'static str> {
+        self.connection_test_kind(model, &account.authentication_kind)
+    }
+
+    async fn connection_test_models(&self, id: &ProviderAccountId, account: &AccountRecord) -> Result<Vec<AccountTestModel>, ProviderAdminError> {
+        let mut models: Vec<_> = self.models(id, false).await?.models.into_iter().filter_map(|model| {
+            let kind = self.connection_test_kind_for_account(account, model.id.as_str())?;
+            Some(AccountTestModel { id: model.id.as_str().to_owned(), label: model.name, kind, compact: kind == "text" && self.supports_compact_test() })
+        }).collect();
+        for model in self.extra_connection_test_models(account) {
+            if !models.iter().any(|existing| existing.id == model.id) { models.push(model); }
+        }
+        Ok(models)
+    }
+
+    async fn resolve_connection_test_kind(&self, _id: &ProviderAccountId, account: &AccountRecord, model: &str) -> Result<Option<&'static str>, ProviderAdminError> {
+        Ok(self.connection_test_kind_for_account(account, model))
+    }
+
+    async fn connection_test_operation_for_kind(&self, model: &UpstreamModelId, input: &str, _kind: &str, effort: Option<&str>) -> Result<Operation, ProviderAdminError> {
+        self.connection_test_operation_with_reasoning(model, input, effort).await
+    }
     fn connection_test_images(&self, _wire: &[ovload_core::event::ProtocolWireEvent]) -> Vec<String> { Vec::new() }
 
     /// 返回该 Provider 实际持有的 Dashboard 上游身份画像
@@ -358,6 +391,19 @@ pub trait ProviderAdmin: Send + Sync {
         Err(ProviderAdminError::new(ProviderAdminErrorKind::Unsupported))
     }
 
+    /// Profile and its selected and verified credential revisions, if the provider refreshes on read.
+    async fn profile_statistics_with_revision(
+        &self,
+        account_id: &ProviderAccountId,
+    ) -> Result<
+        (ProviderProfileStatistics, Option<ProfileCredentialRevisions>),
+        ProviderAdminError,
+    > {
+        self.profile_statistics(account_id)
+            .await
+            .map(|profile| (profile, None))
+    }
+
     /// 打开 Provider 官方头像字节流；不支持该能力的 Provider 使用默认拒绝
     async fn profile_avatar(
         &self,
@@ -410,10 +456,15 @@ pub struct ProviderAdminRegistry {
 
 impl ProviderAdminRegistry {
     pub fn pricing_catalog(&self) -> ovload_core::metering::PricingOverrides {
-        self.providers
-            .iter()
-            .map(|(kind, provider)| (kind.as_str().to_owned(), provider.pricing_catalog()))
-            .collect()
+        standardize_pricing(
+            self.providers
+                .iter()
+                .filter(|(kind, _)| {
+                    is_builtin_account_platform(canonical_pricing_provider(kind.as_str()))
+                })
+                .map(|(kind, provider)| (kind.as_str().to_owned(), provider.pricing_catalog()))
+                .collect(),
+        )
     }
 
     /// 创建无重复 ProviderKind 的注册表

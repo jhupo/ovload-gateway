@@ -138,7 +138,13 @@ export function RequestProfileSettings({
       label={t(name)}
       error={errors[name] ? t(errors[name]) : undefined}
     >
-      <Select value={selected} onValueChange={change} disabled={blocked}>
+      <Select
+        value={selected}
+        onValueChange={(next) => {
+          if (next && next !== selected) change(next)
+        }}
+        disabled={blocked}
+      >
         <SelectTrigger
           id={`${id}-${name}`}
           className='w-full min-w-0'

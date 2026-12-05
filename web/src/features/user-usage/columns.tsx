@@ -4,40 +4,54 @@ import type { CustomerUsageRecord } from '@/api/customer-usage'
 import { Badge } from '@/components/ui/badge'
 import { useUsageFormat } from './format'
 import { MetricPreview, MetricRows } from './metric-preview'
+import { outputRate } from './record-facts'
 
-export function useUsageColumns(): ColumnDef<CustomerUsageRecord>[] {
+export function useUsageColumns(
+  openRequest: (id: string) => void
+): ColumnDef<CustomerUsageRecord>[] {
   const { t } = useTranslation()
   const tr = (key: string) => t(`liveUsage.${key}`)
   const format = useUsageFormat()
+  const field = (
+    key:
+      | 'reasoning_effort'
+      | 'endpoint'
+      | 'ip'
+      | 'group_name'
+      | 'transport'
+      | 'billing_unit'
+      | 'user_agent'
+      | 'funding'
+  ): ColumnDef<CustomerUsageRecord> => ({
+    id: key,
+    accessorFn: (row) => row.context?.[key],
+    meta: { label: tr(key) },
+    header: tr(key),
+    cell: ({ getValue }) => {
+      const value = getValue<string | null>()
+      const text =
+        value && ['transport', 'funding', 'billing_unit'].includes(key)
+          ? tr('values.' + value)
+          : value
+      return (
+        <span className='block max-w-56 truncate' title={text ?? undefined}>
+          {text || '—'}
+        </span>
+      )
+    },
+  })
   return [
     {
-      accessorKey: 'started_at',
-      enableHiding: false,
-      header: tr('time'),
-      cell: ({ row: { original: record } }) => (
-        <MetricPreview
-          label={tr('request')}
-          details={
-            <MetricRows
-              entries={[
-                [tr('requestId'), record.request_id],
-                [
-                  tr('completed'),
-                  record.completed_at
-                    ? format.date(record.completed_at)
-                    : '\u2014',
-                ],
-              ]}
-            />
-          }
+      accessorKey: 'api_key_id',
+      header: tr('key'),
+      meta: { label: tr('key') },
+      cell: ({ row: { original: r } }) => (
+        <span
+          title={r.api_key_id}
+          className='block max-w-40 truncate font-medium'
         >
-          <time
-            dateTime={record.started_at}
-            className='text-xs whitespace-nowrap text-muted-foreground tabular-nums'
-          >
-            {format.date(record.started_at)}
-          </time>
-        </MetricPreview>
+          {r.context?.key_name || r.api_key_id}
+        </span>
       ),
     },
     {
@@ -51,19 +65,12 @@ export function useUsageColumns(): ColumnDef<CustomerUsageRecord>[] {
         </span>
       ),
     },
-    {
-      accessorKey: 'api_key_id',
-      meta: { label: tr('key') },
-      header: tr('key'),
-      cell: ({ getValue }) => (
-        <span
-          title={getValue<string>()}
-          className='block max-w-44 truncate font-mono text-xs text-muted-foreground'
-        >
-          {getValue<string>()}
-        </span>
-      ),
-    },
+    field('reasoning_effort'),
+    field('endpoint'),
+    field('ip'),
+    field('group_name'),
+    field('transport'),
+    field('billing_unit'),
     {
       accessorKey: 'operation',
       meta: { label: tr('operation') },
@@ -130,7 +137,7 @@ export function useUsageColumns(): ColumnDef<CustomerUsageRecord>[] {
             entries={[
               [tr('input'), format.number(record.input_tokens)],
               [tr('output'), format.number(record.output_tokens)],
-              [tr('totalTokens'), format.number(record.total_tokens)],
+              [tr('cacheRead'), format.compact(record.cached_input_tokens)],
             ]}
           />
         </MetricPreview>
@@ -162,9 +169,28 @@ export function useUsageColumns(): ColumnDef<CustomerUsageRecord>[] {
           entries={[
             [tr('firstToken'), format.duration(record.first_token_ms)],
             [tr('duration'), format.duration(record.latency_ms)],
+            [tr('outputRate'), outputRate(record)],
           ]}
         />
       ),
     },
+    {
+      accessorKey: 'started_at',
+      enableHiding: false,
+      header: tr('time'),
+      cell: ({ row: { original: record } }) => (
+        <button
+          type='button'
+          className='text-left underline underline-offset-2'
+          onClick={() => openRequest(record.request_id)}
+        >
+          <time dateTime={record.started_at}>
+            {format.date(record.started_at)}
+          </time>
+        </button>
+      ),
+    },
+    field('funding'),
+    field('user_agent'),
   ]
 }

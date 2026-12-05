@@ -370,7 +370,26 @@ struct DeliveryState {
     terminal: Option<TerminalKind>,
     done: bool,
     output_items: BTreeMap<u32, OutputItem>,
-    content_parts: BTreeSet<(u32, u32)>,
+    content_parts: BTreeSet<(u32, ResponsePartIndex)>,
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ResponsePartIndex {
+    Content(u32),
+    Summary(u32),
+    Reasoning(u32),
+}
+
+impl ResponsePartIndex {
+    fn parse(event_type: &str, value: &Value) -> Result<Self, ResponseValidationError> {
+        if event_type.starts_with("response.reasoning_summary_") {
+            required_index(value, "summary_index").map(Self::Summary)
+        } else if event_type.starts_with("response.reasoning_") {
+            required_index(value, "content_index").map(Self::Reasoning)
+        } else {
+            required_index(value, "content_index").map(Self::Content)
+        }
+    }
 }
 
 impl DeliveryState {
@@ -395,10 +414,10 @@ impl DeliveryState {
             "response.output_item.done" => self.output_item(&value, true),
             "response.content_part.added"
             | "response.reasoning_summary_part.added"
-            | "response.reasoning_part.added" => self.content_part(&value, false),
+            | "response.reasoning_part.added" => self.content_part(&event_type, &value, false),
             "response.content_part.done"
             | "response.reasoning_summary_part.done"
-            | "response.reasoning_part.done" => self.content_part(&value, true),
+            | "response.reasoning_part.done" => self.content_part(&event_type, &value, true),
             "response.output_text.delta"
             | "response.output_text.done"
             | "response.refusal.delta"
@@ -406,7 +425,7 @@ impl DeliveryState {
             | "response.reasoning_summary_text.delta"
             | "response.reasoning_summary_text.done"
             | "response.reasoning_text.delta"
-            | "response.reasoning_text.done" => self.content_event(&value),
+            | "response.reasoning_text.done" => self.content_event(&event_type, &value),
             "response.function_call_arguments.delta" | "response.custom_tool_call_input.delta" => {
                 self.tool_arguments(&event_type, &value, false)
             }
@@ -477,15 +496,19 @@ impl DeliveryState {
         Ok(())
     }
 
-    fn content_part(&mut self, value: &Value, done: bool) -> Result<(), ResponseValidationError> {
+    fn content_part(
+        &mut self,
+        event_type: &str,
+        value: &Value,
+        done: bool,
+    ) -> Result<(), ResponseValidationError> {
         self.require_active()?;
         self.validate_optional_event_response_id(value)?;
         let output_index = required_index(value, "output_index")?;
         if !self.output_items.contains_key(&output_index) {
             return Err(ResponseValidationError);
         }
-        let content_index = required_index(value, "content_index")?;
-        let key = (output_index, content_index);
+        let key = (output_index, ResponsePartIndex::parse(event_type, value)?);
         if done {
             if !self.content_parts.remove(&key) {
                 return Err(ResponseValidationError);
@@ -498,12 +521,16 @@ impl DeliveryState {
         Ok(())
     }
 
-    fn content_event(&self, value: &Value) -> Result<(), ResponseValidationError> {
+    fn content_event(
+        &self,
+        event_type: &str,
+        value: &Value,
+    ) -> Result<(), ResponseValidationError> {
         self.require_active()?;
         self.validate_optional_event_response_id(value)?;
         let key = (
             required_index(value, "output_index")?,
-            required_index(value, "content_index")?,
+            ResponsePartIndex::parse(event_type, value)?,
         );
         if !self.content_parts.contains(&key) {
             return Err(ResponseValidationError);
@@ -710,4 +737,51 @@ fn required_index(value: &Value, name: &str) -> Result<u32, ResponseValidationEr
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok())
         .ok_or(ResponseValidationError)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reasoning_summary_events_pass_responses_delivery_validation() {
+        let mut state = DeliveryState::default();
+        let mut apply = |event_type: &str, value| {
+            state.apply(ParsedFrame::Event {
+                event_type: event_type.to_owned(),
+                value,
+            })
+        };
+        let item = json!({"type":"reasoning","id":"rs_1","summary":[]});
+        apply("response.created", json!({"response":{"id":"resp_1"}})).unwrap();
+        apply(
+            "response.output_item.added",
+            json!({"output_index":0,"item":item}),
+        )
+        .unwrap();
+        let bad_index = json!({"output_index":0,"item_id":"rs_1","content_index":0});
+        assert!(apply("response.reasoning_summary_part.added", bad_index).is_err());
+        let summary = json!({"output_index":0,"item_id":"rs_1","summary_index":0});
+        assert!(apply("response.reasoning_summary_text.delta", summary.clone()).is_err());
+        for event_type in [
+            "response.reasoning_summary_part.added",
+            "response.reasoning_summary_text.delta",
+            "response.reasoning_summary_text.done",
+            "response.reasoning_summary_part.done",
+        ] {
+            apply(event_type, summary.clone()).unwrap();
+        }
+        assert!(apply("response.reasoning_summary_text.delta", summary).is_err());
+        apply(
+            "response.output_item.done",
+            json!({"output_index":0,"item":item}),
+        )
+        .unwrap();
+        apply(
+            "response.completed",
+            json!({"response":{"id":"resp_1","status":"completed","output":[item]}}),
+        )
+        .unwrap();
+    }
 }

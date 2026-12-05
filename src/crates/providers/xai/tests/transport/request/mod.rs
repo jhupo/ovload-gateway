@@ -425,7 +425,7 @@ fn explicit_session_should_enable_the_noop_native_cache_route() {
 }
 
 #[test]
-fn explicit_session_should_add_only_internal_x_search_to_client_tool_requests() {
+fn explicit_session_preserves_client_tool_declarations() {
     let request = raw_request(json!({
         "model": "client",
         "prompt_cache_key": "conversation-42",
@@ -450,7 +450,7 @@ fn explicit_session_should_add_only_internal_x_search_to_client_tool_requests() 
             "parameters": {"type": "object"}
         }))
     );
-    assert_eq!(body.pointer("/tools/1"), Some(&json!({"type": "x_search"})));
+    assert_eq!(body.pointer("/tools/1"), None);
     assert_eq!(body.pointer("/tool_choice"), Some(&json!("auto")));
 }
 
@@ -575,7 +575,7 @@ fn function_parameters_should_report_the_invalid_nullable_root_field() {
 }
 
 #[test]
-fn explicit_session_should_add_x_search_after_codex_additional_tools_normalization() {
+fn explicit_session_preserves_additional_tools_without_enabling_search() {
     let request = raw_request(json!({
         "model": "client",
         "prompt_cache_key": "conversation-42",
@@ -610,7 +610,7 @@ fn explicit_session_should_add_x_search_after_codex_additional_tools_normalizati
         Some(&json!(["input"]))
     );
     assert_eq!(body.pointer("/tools/1/name"), Some(&json!("read_file")));
-    assert_eq!(body.pointer("/tools/2"), Some(&json!({"type": "x_search"})));
+    assert_eq!(body.pointer("/tools/2"), None);
     assert_eq!(body.pointer("/tool_choice"), Some(&json!("auto")));
 }
 
@@ -663,29 +663,23 @@ fn additional_tools_should_replace_earlier_definition_and_drop_unsupported_types
 }
 
 #[test]
-fn explicit_session_should_drop_xai_unsupported_allowed_tools_choice() {
-    let request = raw_request(json!({
-        "model": "client",
-        "prompt_cache_key": "conversation-42",
-        "input": "first",
-        "tools": [{
-            "type": "function",
-            "name": "read_file",
-            "parameters": {"type": "object"}
-        }],
-        "tool_choice": {
-            "type": "allowed_tools",
-            "mode": "auto",
-            "tools": [{"type": "function", "name": "read_file"}]
-        }
-    }));
-
-    let encoded =
-        GrokResponsesRequest::encode(&request, "grok-4.5", &client_key()).expect("request");
-    let body = Value::Object(encoded.body().clone());
-
-    assert_eq!(body.pointer("/tool_choice"), None);
-    assert_eq!(body.pointer("/tools/1"), Some(&json!({"type": "x_search"})));
+fn explicit_session_honors_allowed_tools_in_auto_and_required_modes() {
+    for mode in ["auto", "required"] {
+        let request = raw_request(json!({
+            "model": "client", "prompt_cache_key": "conversation-42", "input": "first",
+            "tools": [
+                {"type":"function", "name":"read_file", "parameters":{"type":"object"}},
+                {"type":"function", "name":"write_file"}, {"type":"x_search"}
+            ],
+            "tool_choice":{"type":"allowed_tools","mode":mode,"tools":[{"type":"function","name":"read_file"}]}
+        }));
+        let encoded = GrokResponsesRequest::encode(&request, "grok-4.5", &client_key())
+            .expect("restricted tools");
+        let body = Value::Object(encoded.body().clone());
+        assert_eq!(body["tool_choice"], mode);
+        assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(body["tools"][0]["name"], "read_file");
+    }
 }
 
 #[test]
@@ -1288,17 +1282,14 @@ fn tool_search_history_should_load_returned_tools_at_the_original_turn() {
 }
 
 #[test]
-fn unsupported_tools_should_be_filtered_with_their_orphaned_choice() {
+fn unsupported_or_orphaned_forced_tool_choices_are_rejected() {
     let request = raw_request(json!({
         "model": "client",
         "input": "x",
         "tools": [{"type": "future_tool"}],
         "tool_choice": {"type": "future_tool"}
     }));
-    let encoded = GrokResponsesRequest::encode(&request, "grok-4.5", &client_key())
-        .expect("unsupported tool filter");
-    assert_eq!(encoded.body().get("tools"), None);
-    assert_eq!(encoded.body().get("tool_choice"), None);
+    assert!(GrokResponsesRequest::encode(&request, "grok-4.5", &client_key()).is_err());
 
     let request = raw_request(json!({
         "model": "client",
@@ -1306,11 +1297,7 @@ fn unsupported_tools_should_be_filtered_with_their_orphaned_choice() {
         "tools": [{"type": "function", "name": "kept"}],
         "tool_choice": {"type": "function", "name": "missing"}
     }));
-    let encoded = GrokResponsesRequest::encode(&request, "grok-4.5", &client_key())
-        .expect("orphaned function choice filter");
-    let body = Value::Object(encoded.body().clone());
-    assert_eq!(body.pointer("/tools/0/name"), Some(&json!("kept")));
-    assert_eq!(encoded.body().get("tool_choice"), None);
+    assert!(GrokResponsesRequest::encode(&request, "grok-4.5", &client_key()).is_err());
 }
 
 #[test]

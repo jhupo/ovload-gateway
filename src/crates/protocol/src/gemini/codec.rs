@@ -3,7 +3,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{GenerateContentPayload, GeminiUsageMetadata, ProtocolGeminiError};
+use super::{GeminiUsageMetadata, GenerateContentPayload, ProtocolGeminiError};
 
 /// 原生 Gemini 入站动作类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -74,10 +74,7 @@ pub fn parse_usage_metadata(value: &Value) -> StreamTerminalUsage {
         tool_use_prompt_token_count: read_u64("toolUsePromptTokenCount"),
         total_token_count: read_u64("totalTokenCount"),
     };
-    if usage.prompt_token_count.is_none()
-        && usage.candidates_token_count.is_none()
-        && usage.total_token_count.is_none()
-    {
+    if usage == GeminiUsageMetadata::default() {
         return StreamTerminalUsage::Unknown;
     }
     StreamTerminalUsage::Observed(usage)

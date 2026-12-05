@@ -331,6 +331,7 @@ impl ProviderAdmin for XaiAdminProvider {
         ovload_admin::model::accounts::ProviderAccountCapabilities {
             quota: oauth,
             quota_refresh: oauth,
+            profile: oauth,
             ..Default::default()
         }
     }
@@ -460,43 +461,7 @@ impl ProviderAdmin for XaiAdminProvider {
         &self,
         input: &ProviderBillingInput,
     ) -> Result<Option<CalculatedBillingBreakdown>, ProviderAdminError> {
-        let (Some(input_tokens), Some(output_tokens)) = (input.input_tokens, input.output_tokens)
-        else {
-            return Ok(None);
-        };
-        let Some(breakdown) = grok_billing_breakdown_with_tier(
-            &input.upstream_model_id,
-            input_tokens,
-            output_tokens,
-            input.cached_input_tokens.unwrap_or_default(),
-            input.service_tier.as_deref(),
-        ) else {
-            return Ok(None);
-        };
-        let total_amount = currency_cost(breakdown.total_amount())?;
-        if total_amount != input.total {
-            return Ok(None);
-        }
-        Ok(Some(CalculatedBillingBreakdown {
-            // 历史总额只能核对费用拆分，不能证明当时保存过长上下文标记
-            long_context_billing_applied: false,
-            image: None,
-            custom_multiplier_bps: breakdown.custom_multiplier_bps(),
-            input_amount: currency_cost(breakdown.input_amount())?,
-            output_amount: currency_cost(breakdown.output_amount())?,
-            cache_read_amount: currency_cost(breakdown.cache_read_amount())?,
-            cache_write_amount: currency_cost(breakdown.cache_write_amount())?,
-            standard_amount: currency_cost(breakdown.standard_amount())?,
-            total_amount,
-            input_price_per_million: currency_cost(breakdown.input_price_per_million())?,
-            output_price_per_million: currency_cost(breakdown.output_price_per_million())?,
-            cache_read_price_per_million: currency_cost(breakdown.cache_read_price_per_million())?,
-            cache_write_price_per_million: currency_cost(
-                breakdown.cache_write_price_per_million(),
-            )?,
-            service_tier: breakdown.service_tier().map(str::to_owned),
-            multiplier_percent: breakdown.multiplier_percent(),
-        }))
+        reconstruct_calculated_billing(input)
     }
 
     fn evaluate_usage_pricing(
@@ -1430,6 +1395,55 @@ fn valid_pending_text(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_PENDING_TEXT_BYTES
         && !value.chars().any(char::is_control)
+}
+
+pub(crate) fn reconstruct_calculated_billing(
+    input: &ProviderBillingInput,
+) -> Result<Option<CalculatedBillingBreakdown>, ProviderAdminError> {
+    let (Some(input_tokens), Some(output_tokens)) = (input.input_tokens, input.output_tokens)
+    else {
+        return Ok(None);
+    };
+    let cached = input.cached_input_tokens.unwrap_or_default();
+    let tier = input.service_tier.as_deref();
+    let standard = || crate::transport::canonical::grok_billing_breakdown_with_override(
+        &input.upstream_model_id, input_tokens, output_tokens, cached,
+        input.cache_write_input_tokens.unwrap_or_default(), tier, None,
+    );
+    let historical = || grok_billing_breakdown_with_tier(
+        &input.upstream_model_id, input_tokens, output_tokens, cached, tier,
+    );
+    // Use the stored total to verify any reconstructed breakdown.
+    let matches_total = |breakdown: &ovload_core::metering::CalculatedCostBreakdown| {
+        currency_cost(breakdown.total_amount()).is_ok_and(|total| total == input.total)
+    };
+    let Some(breakdown) = standard()
+        .filter(matches_total)
+        .or_else(|| historical().filter(matches_total))
+    else {
+        return Ok(None);
+    };
+    let total_amount = input.total.clone();
+    Ok(Some(CalculatedBillingBreakdown {
+        // 历史总额只能核对费用拆分，不能证明当时保存过长上下文标记
+        long_context_billing_applied: false,
+        image: None,
+        custom_multiplier_bps: breakdown.custom_multiplier_bps(),
+        input_amount: currency_cost(breakdown.input_amount())?,
+        output_amount: currency_cost(breakdown.output_amount())?,
+        cache_read_amount: currency_cost(breakdown.cache_read_amount())?,
+        cache_write_amount: currency_cost(breakdown.cache_write_amount())?,
+        standard_amount: currency_cost(breakdown.standard_amount())?,
+        total_amount,
+        input_price_per_million: currency_cost(breakdown.input_price_per_million())?,
+        output_price_per_million: currency_cost(breakdown.output_price_per_million())?,
+        cache_read_price_per_million: currency_cost(breakdown.cache_read_price_per_million())?,
+        cache_write_price_per_million: currency_cost(
+            breakdown.cache_write_price_per_million(),
+        )?,
+        service_tier: breakdown.service_tier().map(str::to_owned),
+        multiplier_percent: breakdown.multiplier_percent(),
+    }))
 }
 
 fn currency_cost(money: Money) -> Result<CurrencyCost, ProviderAdminError> {

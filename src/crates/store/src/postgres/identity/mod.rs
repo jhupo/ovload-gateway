@@ -121,6 +121,19 @@ impl IdentityStore for PgIdentityStore {
         sessions::session(self, audience, access_digest).await
     }
 
+    async fn customer_sessions(
+        &self,
+        current: &IdentitySession,
+    ) -> IdentityResult<Vec<ovload_admin::model::identity_access::CustomerSessionView>> {
+        sessions::list_owned(self, current).await
+    }
+    async fn revoke_customer_session(
+        &self,
+        current: &IdentitySession,
+        target: ovload_core::access::AccessSessionId,
+    ) -> IdentityResult<()> {
+        sessions::revoke_other(self, current, target).await
+    }
     async fn revoke_session(&self, current: &IdentitySession) -> IdentityResult<()> {
         sessions::revoke_session(self, current).await
     }

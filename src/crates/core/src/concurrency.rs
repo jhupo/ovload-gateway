@@ -1,5 +1,7 @@
 //! 随请求存活的有界等待位置；执行容量仍由原子准入/租约端口裁决
 
+pub mod sizing;
+
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, OnceLock};

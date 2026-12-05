@@ -2,9 +2,11 @@ name: ovload-gateway
 x-logging: &logging
   driver: json-file
   options: {max-size: 10m, max-file: '3'}
+x-gateway-image: &gateway-image ${OVLOAD_IMAGE:-ovload-gateway:local}
 services:
   gateway:
-    image: ${OVLOAD_IMAGE:-ovload-gateway:local}
+    image: *gateway-image
+    user: "10001:10001"
     restart: unless-stopped
     command: [serve]
     environment:
@@ -16,11 +18,14 @@ services:
       CPR_DEPLOYMENT_MODE: docker
       CPR_UPDATE_EXE_PATH: /usr/local/bin/ovload-gateway
       CPR_UPDATE_REPOSITORY: jhupo/ovload-gateway
+      CPR_DOCKER_UPDATER_ENABLED: ${OVLOAD_DOCKER_UPDATER_ENABLED:-true}
+      CPR_DOCKER_UPDATER_DIR: /app/.runtime/updater
       CPR_ENABLE_SELF_RESTART: 'false'
       CPR_IDENTITY_PUBLIC_ORIGIN: ${OVLOAD_PUBLIC_ORIGIN:?Set OVLOAD_PUBLIC_ORIGIN}
-      CPR_ANTIGRAVITY_CLIENT_ID: ${CPR_ANTIGRAVITY_CLIENT_ID:-}
-      CPR_ANTIGRAVITY_CLIENT_SECRET: ${CPR_ANTIGRAVITY_CLIENT_SECRET:-}
+      CPR_GEMINI_OAUTH_CLIENT_ID: ${CPR_GEMINI_OAUTH_CLIENT_ID:-}
+      CPR_GEMINI_OAUTH_CLIENT_SECRET: ${CPR_GEMINI_OAUTH_CLIENT_SECRET:-}
     depends_on:
+      updater: {condition: service_healthy}
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
     volumes:
@@ -38,6 +43,28 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 60s
+    logging: *logging
+  updater:
+    image: *gateway-image
+    user: "0:0"
+    command: [docker-updater]
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind: {create_host_path: false}
+      - runtime-data:/app/.runtime
+    networks: [edge]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD-SHELL, 'test -f /app/.runtime/updater/.sidecar/ready']
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5m
     logging: *logging
   postgres:
     image: ${POSTGRES_IMAGE:-postgres:17.9-bookworm}

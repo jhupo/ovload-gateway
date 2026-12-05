@@ -216,7 +216,7 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
       <div
         ref={viewportRef}
         data-testid='users-table-viewport'
-        className='@container min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card [&>[data-slot=table-container]]:overflow-visible'
+        className='@container min-h-0 flex-none overflow-auto overscroll-contain rounded-md border bg-card lg:flex-1 [&>[data-slot=table-container]]:overflow-visible'
       >
         {isMobile ? (
           <div

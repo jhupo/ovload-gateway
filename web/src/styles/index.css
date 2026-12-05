@@ -120,6 +120,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .CollapsibleContent[data-state],
   [data-slot='sheet-content'],
   [data-slot='sheet-overlay'],
   [data-slot='dialog-content'],

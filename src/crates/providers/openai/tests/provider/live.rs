@@ -207,6 +207,33 @@ async fn live_bootstrap_preserves_model_through_middleware_and_metadata() {
 }
 
 #[tokio::test]
+async fn live_session_charges_the_frozen_fee_once_on_success() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).and(path("/codex/realtime/calls"))
+        .respond_with(ResponseTemplate::new(201).insert_header("location", format!("/v1/live/{CALL}"))
+            .insert_header("content-type", "application/sdp").set_body_string("v=0\r\n"))
+        .expect(1).mount(&server).await;
+    let store = Arc::new(MemoryAccountStore::default());
+    create_account(&store, ACCOUNT).await;
+    let provider = crate::admin::initialized_test_provider(store, server.uri()).await;
+    let pricing = serde_json::from_value(json!({"openai":{(MODEL):{
+        "multiplierBps":15000,"realtimeSessionUsd":"0.25"
+    }}})).unwrap();
+    let mut events = provider.account_scheduler().prepare_attempt(live_request(),
+        super::contract::context_with_pricing("req_live_fee", CancellationToken::new(), FastMode::Default, pricing))
+        .await.unwrap();
+    let mut charges = Vec::new();
+    while let Some(event) = events.next().await {
+        for fact in event.unwrap().canonical_facts() {
+            if let ovload_core::event::GatewayEvent::CalculatedCost(cost) = fact {
+                charges.push(cost.total().amount().canonical());
+            }
+        }
+    }
+    assert_eq!(charges, ["0.375"]);
+}
+
+#[tokio::test]
 async fn live_create_uses_outbound_rewrite_without_changing_call_ownership() {
     let store = Arc::new(MemoryAccountStore::default());
     create_account(&store, ACCOUNT).await;

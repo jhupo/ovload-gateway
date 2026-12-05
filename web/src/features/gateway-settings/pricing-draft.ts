@@ -4,26 +4,15 @@ import type {
   ProcurementPrice,
   ProcurementRates,
 } from '@/api/procurement-pricing'
-import { requiresStandardPricingBand } from '@/lib/upstream-platforms'
+import { isAccountPlatform } from '@/lib/upstream-platforms'
 
-export const priceBands = [
-  'standard',
-  'fast',
-  'ultrafast',
-  'flex',
-  'long_standard',
-  'long_fast',
-  'long_ultrafast',
-  'long_flex',
-  'image',
-] as const
+export const operationPriceFields = ['searchCallUsd', 'realtimeSessionUsd'] as const
 export const priceFields = [
   'input',
   'output',
   'cacheRead',
   'cacheWrite',
 ] as const
-export type PriceBand = (typeof priceBands)[number]
 export type TokenPrices = ProcurementRates
 
 // Four decimal places per million tokens preserve the per-token USD precision.
@@ -38,6 +27,18 @@ export function canonicalPrice(value: string): string | null {
     .replace(/0+$/, '')
   return `${ticks / 10000n}${decimal ? '.' + decimal : ''}`
 }
+const maxOperationTicks = 99_999_999_999_999_999_999n
+function operationTicks(value: string): bigint | null {
+  if (!/^\d{1,10}(?:\.\d{0,10})?$/.test(value.trim())) return null
+  const [whole, fraction = ''] = value.trim().split('.')
+  return BigInt(whole + fraction.padEnd(10, '0'))
+}
+function canonicalOperationFee(value: string): string {
+  const [whole, fraction = ''] = value.trim().split('.')
+  const decimal = fraction.replace(/0+$/, '')
+  return BigInt(whole).toString() + (decimal ? '.' + decimal : '')
+}
+const operationAmount = z.string().refine((value) => operationTicks(value) !== null, 'operationFeeError')
 const amount = z
   .string()
   .refine((value) => canonicalPrice(value) !== null, 'priceError')
@@ -59,18 +60,12 @@ export const pricingEntrySchema = z.object({
         !/[\s\p{Cc}]/u.test(value),
       'modelError'
     ),
+  searchCallUsd: operationAmount.optional(),
+  realtimeSessionUsd: operationAmount.optional(),
   multiplierBps: z.number().int().min(0).max(1_000_000),
   bands: z
     .object({
       standard: rates.optional(),
-      fast: rates.optional(),
-      ultrafast: rates.optional(),
-      flex: rates.optional(),
-      long_standard: rates.optional(),
-      long_fast: rates.optional(),
-      long_ultrafast: rates.optional(),
-      long_flex: rates.optional(),
-      image: rates.optional(),
     })
     .strict(),
 })
@@ -86,7 +81,9 @@ export function priceEditorEntry(row: PricingRow): PricingEntry {
     provider: row.provider,
     model: row.model,
     multiplierBps: 10_000,
-    bands: structuredClone(row.effective.bands),
+    bands: standardBands(row.effective.bands.standard),
+    searchCallUsd: row.effective.searchCallUsd,
+    realtimeSessionUsd: row.effective.realtimeSessionUsd,
   }
 }
 export const emptyPrices = (): TokenPrices => ({
@@ -102,18 +99,21 @@ export const newPricingEntry = (provider: string): PricingEntry => ({
   multiplierBps: 10_000,
   bands: { standard: emptyPrices() },
 })
-export function supportedBands(provider: string): readonly PriceBand[] {
-  if (provider === 'claude' || provider === 'gemini' || provider === 'xai_api')
-    return ['standard']
-  if (provider === 'openai_api') return ['standard', 'fast', 'flex']
-  if (provider === 'xai')
-    return ['standard', 'fast', 'long_standard', 'long_fast']
-  return priceBands
+function hasOperationFee(entry: PricingEntry): boolean {
+  return entry.provider === 'openai' && operationPriceFields.some((key) => entry[key] !== undefined)
 }
+
+function omitEmptyStandardBand(entry: PricingEntry): PricingEntry {
+  const standard = entry.bands.standard
+  if (!standard || priceFields.some((key) => standard[key].trim() !== '')) return entry
+  return { ...entry, bands: {} }
+}
+
 export function pricingErrors(
   entry: PricingEntry,
   knownModel: boolean
 ): Record<string, string> {
+  entry = omitEmptyStandardBand(entry)
   const result = pricingEntrySchema.safeParse(entry)
   if (!result.success)
     return Object.fromEntries(
@@ -125,52 +125,72 @@ export function pricingErrors(
             ? 'providerError'
             : issue.path[0] === 'multiplierBps'
               ? 'multiplierError'
-              : issue.message === 'priceError'
+              : issue.message === 'priceError' || issue.message === 'operationFeeError'
                 ? issue.message
                 : 'invalid',
       ])
     )
   if (
-    (!knownModel || requiresStandardPricingBand(entry.provider)) &&
+    !isAccountPlatform(entry.provider) ||
+    (entry.provider !== 'openai' &&
+      operationPriceFields.some((field) => entry[field] !== undefined))
+  )
+    return { provider: 'providerError' }
+  for (const key of operationPriceFields) {
+    const value = entry[key]
+    if (value === undefined) continue
+    const ticks = operationTicks(value)
+    if (ticks === null || (ticks * BigInt(entry.multiplierBps) + 5_000n) / 10_000n > maxOperationTicks)
+      return { [key]: 'operationFeeError' }
+  }
+  if (
+    !hasOperationFee(entry) &&
+    !knownModel &&
     !entry.bands.standard
   )
-    return { 'bands.standard.input': 'standardRequired' }
-  const unsupported = priceBands.find(
-    (band) =>
-      entry.bands[band] && !supportedBands(entry.provider).includes(band)
-  )
-  return unsupported
-    ? { [`bands.${unsupported}.input`]: 'unsupportedBand' }
-    : {}
+    return { 'bands.standard.input': entry.provider === 'openai' ? 'openaiBaseRequired' : 'standardRequired' }
+  return {}
 }
 export function normalizedPrice(entry: PricingEntry): ProcurementPrice {
+  entry = omitEmptyStandardBand(entry)
   pricingEntrySchema.parse(entry)
   const canonical = (value: string): string => {
     const result = canonicalPrice(value)
     if (result === null) throw new Error('Invalid procurement rate')
     return result
   }
-  const bands: ProcurementPrice['bands'] = {}
-  for (const band of priceBands) {
-    const prices = entry.bands[band]
-    if (prices) {
-      bands[band] = {
-        input: canonical(prices.input),
-        output: canonical(prices.output),
-        cacheRead: canonical(prices.cacheRead),
-        cacheWrite: canonical(prices.cacheWrite),
+  const prices = entry.bands.standard
+  const bands: ProcurementPrice['bands'] = prices
+    ? {
+        standard: {
+          input: canonical(prices.input),
+          output: canonical(prices.output),
+          cacheRead: canonical(prices.cacheRead),
+          cacheWrite: canonical(prices.cacheWrite),
+        },
       }
-    }
+    : {}
+  const result: ProcurementPrice = { multiplierBps: entry.multiplierBps, bands }
+  for (const field of operationPriceFields) {
+    const value = entry[field]
+    if (entry.provider === 'openai' && value !== undefined)
+      result[field] = canonicalOperationFee(value)
   }
-  return { multiplierBps: entry.multiplierBps, bands }
+  return result
 }
+function standardBands(standard: ProcurementRates | undefined): ProcurementPrice['bands'] {
+  return standard ? { standard: { ...standard } } : {}
+}
+
 function merged(
   left: ProcurementPrice | undefined,
   right: ProcurementPrice | undefined
 ): ProcurementPrice {
   return {
     multiplierBps: right?.multiplierBps ?? left?.multiplierBps ?? 10_000,
-    bands: { ...left?.bands, ...right?.bands },
+    bands: standardBands(right?.bands.standard ?? left?.bands.standard),
+    searchCallUsd: right?.searchCallUsd ?? left?.searchCallUsd ?? undefined,
+    realtimeSessionUsd: right?.realtimeSessionUsd ?? left?.realtimeSessionUsd ?? undefined,
   }
 }
 export function pricingRows(catalog: ProcurementCatalog): PricingRow[] {
@@ -181,6 +201,7 @@ export function pricingRows(catalog: ProcurementCatalog): PricingRow[] {
     ...Object.keys(catalog.overrides),
   ])
   for (const provider of providers) {
+    if (!isAccountPlatform(provider)) continue
     const models = new Set([
       ...Object.keys(catalog.defaults[provider] ?? {}),
       ...Object.keys(catalog.synced[provider] ?? {}),
@@ -198,9 +219,14 @@ export function pricingRows(catalog: ProcurementCatalog): PricingRow[] {
         provider,
         model,
         multiplierBps: price.multiplierBps,
-        bands: structuredClone(price.bands),
+        bands: standardBands(price.bands.standard),
+        searchCallUsd: price.searchCallUsd ?? undefined,
+        realtimeSessionUsd: price.realtimeSessionUsd ?? undefined,
         source: override ? 'override' : synced ? 'synced' : 'builtin',
-        knownModel: !!(builtin || synced),
+        knownModel:
+          base.bands.standard !== undefined ||
+          base.searchCallUsd !== undefined ||
+          base.realtimeSessionUsd !== undefined,
         effective: merged(base, override),
       })
     }

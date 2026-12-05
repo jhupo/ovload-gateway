@@ -115,6 +115,7 @@ pub struct CodexCredentialCatalogSnapshot {
     observed_at: SystemTime,
     models: Vec<CodexCatalogModel>,
     scope_catalogs: BTreeMap<CodexCatalogScope, CatalogScopeSnapshot>,
+    paid_image_accounts: BTreeSet<ProviderAccountId>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -155,6 +156,22 @@ impl CodexCredentialCatalogSnapshot {
                     .entry(model.as_str())
                     .or_default()
                     .extend(catalog.accounts.iter().cloned());
+            }
+        }
+        accounts
+    }
+
+    pub(crate) fn image_catalog_accounts(&self) -> BTreeMap<&str, BTreeSet<ProviderAccountId>> {
+        let mut accounts = BTreeMap::<&str, BTreeSet<ProviderAccountId>>::new();
+        for (scope, catalog) in &self.scope_catalogs {
+            if scope.as_str() == "plan:free" { continue; }
+            for model in catalog.models.iter().filter(|model| is_image_model(model)) {
+                accounts.entry(model).or_default().extend(catalog.accounts.iter().cloned());
+            }
+        }
+        if !self.paid_image_accounts.is_empty() {
+            for &model in crate::transport::usage::IMAGE_MODELS {
+                accounts.entry(model).or_default().extend(self.paid_image_accounts.iter().cloned());
             }
         }
         accounts
@@ -605,6 +622,9 @@ impl CodexCredentialCatalogService {
     async fn fetch_catalog(&self) -> Result<FetchedCatalog, CodexCredentialCatalogError> {
         let accounts = self.repository.list_for_provider().await?;
         let groups = catalog_candidates_by_scope(accounts)?;
+        let paid_image_accounts = groups.values().flatten().filter(|account| {
+            paid_oauth_images(account.authentication_kind(), account.plan_type())
+        }).map(|account| account.id().clone()).collect();
         let client = CodexBackendClient::new(
             self.http.clone(),
             self.base_url.clone(),
@@ -673,6 +693,7 @@ impl CodexCredentialCatalogService {
                 .filter_map(|id| union.remove(&id))
                 .collect(),
             scope_catalogs,
+            paid_image_accounts,
         };
         Ok(FetchedCatalog { snapshot, etags })
     }
@@ -957,6 +978,16 @@ fn model_ids(models: &[CodexCatalogModel]) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn is_image_model(model: &str) -> bool {
+    model.starts_with("gpt-image-") || model.starts_with("dall-e-")
+}
+
+pub(crate) fn paid_oauth_images(authentication: &str, plan: Option<&str>) -> bool {
+    authentication == super::CODEX_AUTHENTICATION_KIND_OAUTH
+        && plan.is_some_and(|plan| matches!(plan.trim().to_ascii_lowercase().as_str(),
+            "plus" | "pro" | "team" | "business" | "enterprise"))
+}
+
 fn catalog_candidates_by_scope(
     accounts: Vec<ProviderAccount>,
 ) -> Result<BTreeMap<CodexCatalogScope, Vec<ProviderAccount>>, CodexCredentialCatalogError> {
@@ -1054,6 +1085,7 @@ fn same_catalog(
     right: &CodexCredentialCatalogSnapshot,
 ) -> bool {
     left.models == right.models && left.scope_catalogs == right.scope_catalogs
+        && left.paid_image_accounts == right.paid_image_accounts
 }
 
 fn validate_response_etag(etag: &str) -> Result<(), CodexCredentialCatalogError> {
@@ -1073,4 +1105,20 @@ fn eligible_catalog_account(account: &ProviderAccount, now: SystemTime) -> bool 
             account.credential_state(),
             CredentialState::Unknown | CredentialState::Ready
         )
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn only_known_paid_oauth_plans_supplement_the_image_catalog() {
+        for plan in ["Plus", "Pro", "Team", "Business", "Enterprise"] {
+            assert!(paid_oauth_images("oauth", Some(plan)));
+            assert!(!paid_oauth_images("api_key", Some(plan)));
+        }
+        for plan in [None, Some("free"), Some("unknown")] {
+            assert!(!paid_oauth_images("oauth", plan));
+        }
+    }
 }

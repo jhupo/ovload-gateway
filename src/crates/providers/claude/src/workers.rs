@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use futures::future::BoxFuture;
+use futures::{StreamExt, future::BoxFuture};
 use ovload_core::account::{CredentialState, ProviderAccountStore};
 use ovload_core::routing::ProviderKind;
 use ovload_core::task::{
@@ -96,26 +96,26 @@ impl ScheduledTask for ClaudeOAuthRefreshTask {
                 .await
                 .map_err(|e| WorkerTaskError::safe("Claude accounts unavailable").with_source(e))?;
             let threshold = SystemTime::now() + policy.margin();
-            for account in accounts {
-                if context.cancellation().is_cancelled() {
-                    return Ok(());
-                }
-                if !account.enabled()
-                    || account.authentication_kind() != "oauth"
-                    || !matches!(
+            let due = accounts.into_iter().filter(|account| {
+                account.enabled()
+                    && account.authentication_kind() == "oauth"
+                    && matches!(
                         account.credential_state(),
                         CredentialState::Unknown | CredentialState::Ready
                     )
-                    || account
+                    && account
                         .access_token_expires_at()
-                        .is_none_or(|exp| exp > threshold)
-                {
-                    continue;
-                }
+                        .is_some_and(|exp| exp <= threshold)
+            });
+            // Stop admitting work on shutdown; let in-flight credential rotations persist.
+            futures::stream::iter(due)
+                .take_while(|_| futures::future::ready(!context.cancellation().is_cancelled()))
+                .for_each_concurrent(policy.concurrency().get() as usize, |account| async move {
                 if let Err(err) = self.provider.fresh_account(account).await {
                     tracing::warn!(error = %err, "Claude background OAuth refresh skipped account");
                 }
-            }
+                })
+                .await;
             Ok(())
         })
     }

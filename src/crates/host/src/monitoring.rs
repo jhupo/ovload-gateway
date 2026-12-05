@@ -35,7 +35,9 @@ pub(crate) struct CaptureLayer(pub Arc<Capture>);
 struct Fields(serde_json::Map<String, Value>);
 impl Visit for Fields {
     fn record_u64(&mut self, field: &Field, value: u64) {
-        if field.name() == "upstream_status" && (100..=599).contains(&value) {
+        if matches!(field.name(), "http_status" | "upstream_status") && (100..=599).contains(&value) {
+            self.0.insert(field.name().into(), json!(value));
+        } else if field.name() == "credential_revision" {
             self.0.insert(field.name().into(), json!(value));
         } else {
             self.record_debug(field, &value);
@@ -66,6 +68,23 @@ impl Visit for Fields {
                 | "uri"
                 | "headers_ms"
                 | "event"
+                | "kind"
+                | "auth_failure"
+                | "failure_kind"
+                | "error_kind"
+                | "diagnostic_stage"
+                | "diagnostic_code"
+                | "send_state"
+                | "upstream_model"
+                | "probe_id"
+                | "source"
+                | "rpc"
+                | "upstream_reason"
+                | "upstream_error_status"
+                | "upstream_message"
+                | "observation_id"
+                | "project_reference"
+                | "channel"
         ) {
             self.0.insert(field.name().into(), json!(redact(value)));
         }
@@ -158,7 +177,10 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for CaptureLayer {
         event.record(&mut fields);
         let now = Utc::now();
         let seq = self.0.sequence.fetch_add(1, Ordering::Relaxed);
-        let row = json!({"id":format!("{}-{}-{seq}",now.timestamp_nanos_opt().unwrap_or_default(),std::process::id()),"occurredAt":now,"level":level,"component":meta.target(),"message":fields.0.get("message").and_then(Value::as_str).unwrap_or(meta.name()),"requestId":fields.0.get("request_id").or_else(||fields.0.get("model_request_id")),"provider":fields.0.get("provider").or_else(||fields.0.get("provider_kind")),"accountId":fields.0.get("account_id"),"fields":fields.0});
+        let request_id = fields.0.get("request_id")
+            .or_else(|| fields.0.get("model_request_id"))
+            .or_else(|| fields.0.get("probe_id"));
+        let row = json!({"id":format!("{}-{}-{seq}",now.timestamp_nanos_opt().unwrap_or_default(),std::process::id()),"occurredAt":now,"level":level,"component":meta.target(),"message":fields.0.get("message").and_then(Value::as_str).unwrap_or(meta.name()),"requestId":request_id,"provider":fields.0.get("provider").or_else(||fields.0.get("provider_kind")),"accountId":fields.0.get("account_id"),"fields":fields.0});
         let mut rows = self.0.records.lock().unwrap_or_else(|e| e.into_inner());
         if rows.len() >= 4096 {
             self.0.dropped.fetch_add(1, Ordering::Relaxed);
@@ -331,17 +353,33 @@ mod tests {
         let subscriber = tracing_subscriber::registry().with(CaptureLayer(capture.clone()));
         tracing::subscriber::with_default(subscriber, || {
             let span = tracing::info_span!("request", request_id = "monitoring-unit-request");
-            let _entered = span.enter();
-            tracing::info!(target:"ovload_test",upstream_status=Some(400u16),password="should-not-be-captured","request completed");
+            let entered = span.enter();
+            tracing::info!(target:"ovload_test",upstream_status=Some(400u16),http_status=403u16,
+                rpc="fetchAvailableModels",error_kind="http_error",upstream_reason="PERMISSION_DENIED",
+                authorization="should-not-be-captured", "request completed");
+            drop(entered);
+            tracing::warn!(target: "gateway_probe", probe_id = "req_probe_test",
+                diagnostic_code = "empty_image", send_state = "sent",
+                upstream_model = "test-model", prompt = "not-captured", "probe failed");
             tracing::info!(target:"gateway_startup","gateway ready");
             tracing::info!(target:"request_dump","raw request secret");
             tracing::info!(target:"oauth_recovery","raw OAuth secret");
         });
         let rows = capture.records.lock().unwrap();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         assert_eq!(rows[0]["requestId"], "monitoring-unit-request");
         assert_eq!(rows[0]["fields"]["upstream_status"], 400);
+        assert_eq!(rows[0]["fields"]["http_status"], 403);
+        assert_eq!(rows[0]["fields"]["rpc"], "fetchAvailableModels");
+        assert_eq!(rows[0]["fields"]["error_kind"], "http_error");
+        assert_eq!(rows[0]["fields"]["upstream_reason"], "PERMISSION_DENIED");
         assert!(!rows[0].to_string().contains("should-not-be-captured"));
+        assert_eq!(rows[1]["requestId"], "req_probe_test");
+        assert_eq!(rows[1]["fields"]["probe_id"], "req_probe_test");
+        assert_eq!(rows[1]["fields"]["diagnostic_code"], "empty_image");
+        assert_eq!(rows[1]["fields"]["send_state"], "sent");
+        assert_eq!(rows[1]["fields"]["upstream_model"], "test-model");
+        assert!(!rows[1].to_string().contains("not-captured"));
     }
     #[test]
     fn credentials_are_not_indexed() {

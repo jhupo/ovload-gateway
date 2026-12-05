@@ -714,6 +714,15 @@ impl AttemptContext {
         &self.request.pricing
     }
 
+    #[must_use]
+    pub fn model_pricing(
+        &self,
+        provider: &ProviderKind,
+        model: &str,
+    ) -> Option<&crate::metering::ModelPriceOverride> {
+        crate::metering::pricing_model_for_provider(self.pricing(), provider.as_str(), model)
+    }
+
     /// 本次逻辑请求首次解析的 Provider 身份，换号及传输重试保持不变
     #[must_use]
     pub const fn request_profile(&self) -> Option<&crate::account::OpaqueProviderData> {

@@ -332,36 +332,34 @@ export function Announcements() {
               {t('announcements.title')}
             </h1>
           </div>
-          <Button
-            ref={create}
-            onClick={(e) => {
-              trigger.current = e.currentTarget
-              setEditor({})
-            }}
-          >
-            <Plus aria-hidden='true' />
-            {t('announcements.create')}
-          </Button>
+          <div className='flex items-center gap-2'>
+            <Button
+              variant='outline'
+              size='icon'
+              className='size-9'
+              aria-label={t('announcements.refresh')}
+              onClick={() => void refresh()}
+            >
+              <RefreshCw aria-hidden='true' className='size-4' />
+            </Button>
+            <Button
+              ref={create}
+              onClick={(e) => {
+                trigger.current = e.currentTarget
+                setEditor({})
+              }}
+            >
+              <Plus aria-hidden='true' />
+              {t('announcements.create')}
+            </Button>
+          </div>
         </div>
         <div className='flex min-h-0 flex-1 flex-col gap-4'>
           <DataTableToolbarLayout
-            actions={
-              <>
-                <Button
-                  variant='outline'
-                  size='icon'
-                  className='size-8'
-                  aria-label={t('announcements.refresh')}
-                  onClick={() => void refresh()}
-                >
-                  <RefreshCw aria-hidden='true' className='size-4' />
-                </Button>
-                <DataTableViewOptions table={table} />
-              </>
-            }
+            actions={<DataTableViewOptions table={table} />}
           >
             <Input
-              className='h-8 w-full sm:w-64'
+              className='h-8 w-44 sm:w-56'
               placeholder={t('announcements.search')}
               aria-label={t('announcements.search')}
               maxLength={200}
@@ -377,19 +375,17 @@ export function Announcements() {
                 table.setPageIndex(0)
               }}
             />
-            <div className='flex flex-wrap gap-2'>
-              {filter('status', [
-                'all',
-                'draft',
-                'published',
-                'scheduled',
-                'archived',
-              ])}
-              {filter('delivery', ['all', 'silent', 'popup'])}
-            </div>
+            {filter('status', [
+              'all',
+              'draft',
+              'published',
+              'scheduled',
+              'archived',
+            ])}
+            {filter('delivery', ['all', 'silent', 'popup'])}
           </DataTableToolbarLayout>
           <div
-            className='min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card'
+            className='min-h-0 flex-none overflow-auto overscroll-contain rounded-md border bg-card xl:flex-1'
             data-testid='announcements-list'
           >
             <div className='hidden xl:block [&>[data-slot=table-container]]:overflow-visible'>

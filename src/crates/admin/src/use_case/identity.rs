@@ -300,6 +300,19 @@ impl IdentityService {
         Ok(())
     }
 
+    pub async fn customer_sessions(
+        &self,
+        current: &IdentitySession,
+    ) -> IdentityResult<Vec<crate::model::identity_access::CustomerSessionView>> {
+        self.store.customer_sessions(current).await
+    }
+    pub async fn revoke_customer_session(
+        &self,
+        current: &IdentitySession,
+        target: ovload_core::access::AccessSessionId,
+    ) -> IdentityResult<()> {
+        self.store.revoke_customer_session(current, target).await
+    }
     pub async fn revoke_session(&self, current: &IdentitySession) -> IdentityResult<()> {
         self.store.revoke_session(current).await
     }

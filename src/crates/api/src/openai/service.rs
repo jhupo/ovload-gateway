@@ -14,6 +14,7 @@ use ovload_core::engine::execution::{
 };
 use ovload_core::error::{GatewayError, GatewayErrorKind};
 use ovload_core::lifecycle::{ConnectionDraining, ConnectionGuard, ConnectionLifecycle};
+use ovload_core::operation::{ImageRequestKind, Operation};
 use ovload_core::routing::{
     ProviderCatalogUnavailable, ProviderKind, PublicModelDescriptor, PublicModelId, UpstreamModelId,
 };
@@ -65,9 +66,13 @@ impl OpenAiService {
             .map_err(map_authentication_error)
     }
 
-    pub(crate) fn public_models(&self, client: &AuthenticatedClient) -> Vec<String> {
+    pub(crate) fn public_models(
+        &self,
+        client: &AuthenticatedClient,
+        protocol: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<String> {
         self.execution
-            .public_models(client)
+            .public_models(client, protocol)
             .into_iter()
             .map(|model| model.as_str().to_owned())
             .collect()
@@ -147,12 +152,61 @@ impl OpenAiService {
     pub(crate) async fn start_prepared_provider_endpoint(
         &self,
         prepared: PreparedRootExecution,
-        operation: ovload_core::operation::Operation,
+        operation: Operation,
         upstream_model: Option<UpstreamModelId>,
         client_ip: Option<IpAddr>,
         user_agent: Option<String>,
         endpoint: String,
     ) -> Result<StartedExecution, GatewayError> {
+        let metadata = ExecutionRequestMetadata {
+            protocol: "openai".to_owned(),
+            endpoint,
+            transport: ClientTransport::HttpJson,
+            stream: false,
+            client_ip,
+            user_agent,
+            previous_response_id: None,
+        };
+        if let Operation::GenerateImage(image) = &operation
+            && image.kind() == ImageRequestKind::Generation
+        {
+            #[derive(serde::Deserialize)]
+            struct ImageTarget {
+                model: Option<String>,
+            }
+            let target: ImageTarget =
+                serde_json::from_slice(image.payload().body()).map_err(|_| {
+                    GatewayError::new(
+                        GatewayErrorKind::InvalidRequest,
+                        "invalid image generation request",
+                    )
+                })?;
+            if let Some(model) = target.model {
+                let public_model = PublicModelId::from_client_wire(model).map_err(|_| {
+                    GatewayError::new(GatewayErrorKind::InvalidRequest, "invalid image model")
+                })?;
+                let client = prepared.client();
+                let legacy = public_model.as_str().starts_with("gpt-image-")
+                    || public_model.as_str().starts_with("dall-e-");
+                if !legacy
+                    || client
+                        .snapshot()
+                        .routes_image_model(&public_model, client.policy().account_scope())
+                {
+                    return self
+                        .execution
+                        .start_prepared(
+                            prepared,
+                            PreparedExecutionRequest {
+                                public_model,
+                                operation,
+                                metadata,
+                            },
+                        )
+                        .await;
+                }
+            }
+        }
         let provider = ProviderKind::new("openai").map_err(|_| {
             GatewayError::new(
                 GatewayErrorKind::Internal,
@@ -165,15 +219,7 @@ impl OpenAiService {
                 provider,
                 upstream_model,
                 operation,
-                ExecutionRequestMetadata {
-                    protocol: "openai".to_owned(),
-                    endpoint,
-                    transport: ClientTransport::HttpJson,
-                    stream: false,
-                    client_ip,
-                    user_agent,
-                    previous_response_id: None,
-                },
+                metadata,
             )
             .await
     }

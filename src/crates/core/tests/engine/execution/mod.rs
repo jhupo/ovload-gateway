@@ -118,7 +118,16 @@ impl ClientBudgetPort for Budget {
 }
 
 fn service(admissions: Arc<Admissions>, budget: Arc<Budget>) -> DefaultExecutionService {
+    service_with_prices(admissions, budget, crate::execution_prices::catalog())
+}
+
+fn service_with_prices(
+    admissions: Arc<Admissions>,
+    budget: Arc<Budget>,
+    prices: Arc<ovload_core::metering::PricingOverrides>,
+) -> DefaultExecutionService {
     DefaultExecutionService::new(
+        prices,
         RuntimeSnapshotHandle::new(start_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -189,6 +198,37 @@ fn default_request_has_no_total_deadline_and_explicit_timeout_can_be_cleared() {
         assert_eq!(prepared.deadline_at().at(), Some(prepared.started_at()));
         assert!(prepared.deadline_at().is_elapsed());
     });
+}
+
+#[test]
+fn model_pricing_gate_rejects_before_admission_and_charge_across_transports() {
+    let admissions = Arc::new(Admissions::default());
+    let budget = Arc::new(Budget::default());
+    let service = service_with_prices(admissions.clone(), budget.clone(), Arc::default());
+    let client = service.authenticate_fixture("sk_start_test").unwrap();
+    assert!(
+        service
+            .public_models(&client, ovload_core::routing::PublicModelProtocol::OpenAi)
+            .is_empty()
+    );
+    assert!(!service.contains_public_model(&client, &PublicModelId::new("gpt-start").unwrap()));
+    for transport in [
+        ClientTransport::HttpJson,
+        ClientTransport::HttpSse,
+        ClientTransport::WebSocket,
+    ] {
+        let Err(error) = block_on(service.start(request(&service, transport))) else {
+            panic!("an unpriced request reached execution");
+        };
+        assert_eq!(error.kind(), GatewayErrorKind::InvalidRequest);
+        assert_eq!(error.client_error_code(), Some("model_pricing_unavailable"));
+        assert_eq!(
+            error.client_message(),
+            "Pricing is unavailable for the requested model."
+        );
+    }
+    assert!(admissions.limits.lock().unwrap().is_empty());
+    assert!(budget.charges.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -344,6 +384,7 @@ fn reused_client_uses_updated_limits_for_each_execution() {
     let admissions = Arc::new(Admissions::default());
     let authority = Arc::new(crate::model_keys::FixtureAuthority::default());
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         snapshots.clone(),
         (
             authority.clone(),
@@ -386,6 +427,7 @@ fn reused_client_cannot_start_after_key_disable_or_snapshot_suspension() {
         let snapshots = RuntimeSnapshotHandle::new(start_snapshot());
         let admissions = Arc::new(Admissions::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             snapshots.clone(),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -493,6 +535,7 @@ fn reused_client_is_reauthenticated_by_the_current_frontend_plan_without_identit
         let snapshots = RuntimeSnapshotHandle::new(initial);
         let admissions = Arc::new(Admissions::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             snapshots.clone(),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -521,20 +564,42 @@ fn reused_client_is_reauthenticated_by_the_current_frontend_plan_without_identit
             ])),
             identities: BTreeMap::from([(
                 "external-user".into(),
-                ClientApiKeyId::new("another-key").unwrap(),
+                ClientApiKeyId::new("child").unwrap(),
             )]),
             exclusive: true,
             calls: AtomicUsize::new(0),
         });
-        snapshots.publish(
-            start_snapshot().with_extensions(Some(authentication_generation(
-                &authentication,
-                "authentication-second",
-                replacement_plan.clone(),
-            ))),
-        );
-        let mut next = request(&service, ClientTransport::WebSocket);
-        next.client = client;
+        // The replacement principal maps to a currently valid key. Admission must still
+        // reject the change from the identity frozen on the original connection.
+        let replacement = RuntimeSnapshot::new(
+            ConfigRevision::new(2).unwrap(),
+            client.snapshot().settings().clone(),
+            vec![ProviderKind::new("openai").unwrap()],
+            vec![],
+            vec![ClientPolicy::new(
+                ClientApiKeyId::new("child").unwrap(), 1,
+                client.snapshot().all_account_scope(), true, RateLimits::unlimited(),
+            )],
+        ).unwrap();
+        snapshots.publish(replacement.with_extensions(Some(authentication_generation(
+            &authentication,
+            "authentication-second",
+            replacement_plan.clone(),
+        ))));
+        let next = StartExecution {
+            client,
+            public_model: PublicModelId::new("gpt-start").unwrap(),
+            operation: start_operation(),
+            metadata: ExecutionRequestMetadata {
+                protocol: "openai".into(),
+                endpoint: "/v1/responses".into(),
+                transport: ClientTransport::WebSocket,
+                stream: true,
+                client_ip: None,
+                user_agent: None,
+                previous_response_id: None,
+            },
+        };
         let result = service.start(next).await;
         assert!(matches!(result, Err(error) if error.kind() == GatewayErrorKind::Unauthorized));
         assert_eq!(replacement_plan.calls.load(Ordering::SeqCst), 1);
@@ -588,6 +653,7 @@ fn early_failure_service(
     budget: Arc<Budget>,
 ) -> DefaultExecutionService {
     DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(start_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -972,6 +1038,7 @@ fn retry_policy_can_stop_but_cannot_bypass_replay_safety() {
                 )
                 .unwrap();
             let service = DefaultExecutionService::new(
+                crate::execution_prices::catalog(),
                 RuntimeSnapshotHandle::new(request_policy_snapshot(
                     generation,
                     &[ProviderKind::new("openai").unwrap()],
@@ -1188,6 +1255,7 @@ fn explicit_key_model_execution_preserves_http_origin_and_leaves_background_orig
         for has_origin in [true, false] {
             let store = Arc::new(TrackingExecutionStore::default());
             let service = DefaultExecutionService::new(
+                crate::execution_prices::catalog(),
                 RuntimeSnapshotHandle::new(request_policy_snapshot(
                     super::extensions::reference("origin-fixture"),
                     &[ProviderKind::new("openai").unwrap()],
@@ -1288,6 +1356,7 @@ fn completed_parent_rejects_new_nested_execution_and_cancels_an_active_child() {
             .register(generation.id().clone(), Arc::new(NestedRoutingPolicy))
             .unwrap();
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(request_policy_snapshot(
                 generation,
                 &[
@@ -1441,6 +1510,7 @@ fn native_response_processing_uses_the_real_translation_boundary() {
             .register(generation.id().clone(), observer.clone())
             .unwrap();
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(request_policy_snapshot(
                 generation,
                 &[ProviderKind::new("xai").unwrap()],
@@ -1556,6 +1626,7 @@ fn response_translation_zero_output_preserves_canonical_usage_and_finalization()
         let generation = super::extensions::reference("translated-facts");
         let store = Arc::new(TrackingExecutionStore::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(request_policy_snapshot(
                 generation,
                 &[ProviderKind::new("xai").unwrap()],
@@ -1677,6 +1748,7 @@ fn native_response_failure_after_downstream_commit_is_not_replayed() {
         .unwrap();
         let generation = super::extensions::reference("native-response-failure");
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(request_policy_snapshot(
                 generation,
                 &[ProviderKind::new("xai").unwrap()],
@@ -1756,6 +1828,7 @@ fn model_routing_policy_selects_native_provider() {
             ProviderKind::new(target).unwrap(),
         ];
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(request_policy_snapshot(generation, &providers)),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -1810,6 +1883,7 @@ fn model_routing_reject_stops_before_provider_execution() {
             .register(generation.id().clone(), policy)
             .unwrap();
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(request_policy_snapshot(
                 generation,
                 &[ProviderKind::new("openai").unwrap()],
@@ -1897,6 +1971,7 @@ fn model_routing_cannot_expand_the_frozen_key_model_scope() {
         .with_account_directory(directory)
         .with_extensions(Some(generation));
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(snapshot),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -1983,6 +2058,7 @@ fn scheduler_reject_is_a_terminal_policy_rejection_before_upstream_send() {
             .register(generation.id().clone(), observer.clone())
             .unwrap();
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(request_policy_snapshot(
                 generation,
                 &[ProviderKind::new("openai").unwrap()],
@@ -2190,6 +2266,7 @@ fn observation_service(
         ..Budget::default()
     });
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(fallback_observation_snapshot(generation)),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -2231,6 +2308,7 @@ fn fallback_exhaustion_observation_uses_the_last_actual_provider_not_the_candida
             .register(generation.id().clone(), observer.clone())
             .unwrap();
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(fallback_observation_snapshot(generation)),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -2299,6 +2377,7 @@ fn routing_external_effect_stops_a_not_sent_provider_retry() {
             .register(generation.id().clone(), observer.clone())
             .unwrap();
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(fallback_observation_snapshot(generation)),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -2479,6 +2558,7 @@ fn charged_service_with_diagnostics(
     diagnostics: Arc<crate::RecordingDiagnostics>,
 ) -> DefaultExecutionService {
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(start_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -2834,11 +2914,30 @@ use ovload_core::runtime::RuntimeSnapshotHandle;
 use ovload_core::upstream::{UpstreamSendState, UpstreamTransport};
 use serde_json::{Value, json};
 
+fn assert_persisted_probe(store: &TrackingExecutionStore, model: &str) {
+    let requests = store.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert_eq!(request.protocol, "admin_connection_test");
+    assert_eq!(request.endpoint, "/api/admin/accounts/connection-test");
+    assert_eq!(request.request_kind.as_deref(), Some("account_connection_test"));
+    assert_eq!(request.requested_model.as_ref().unwrap().as_str(), model);
+    assert!(request.model_key_identity.is_none());
+    assert_eq!(request.client_api_key_ref.as_str(), "admin_connection_test");
+}
+
 #[test]
-fn account_probe_should_not_write_to_the_persistent_execution_store() {
+fn account_probe_persists_a_request_when_the_tariff_is_deleted() {
     let store = Arc::new(TrackingExecutionStore::default());
+    let snapshot = probe_snapshot();
+    let pricing = BTreeMap::from([(
+        "openai".to_owned(),
+        BTreeMap::from([("gpt-probe".to_owned(), ovload_core::metering::ModelPriceOverride::deleted())]),
+    )]);
+    let settings = snapshot.settings().clone().with_pricing(pricing);
     let service = DefaultExecutionService::new(
-        RuntimeSnapshotHandle::new(probe_snapshot()),
+        crate::execution_prices::catalog(),
+        RuntimeSnapshotHandle::new(snapshot.with_settings(&settings).unwrap()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
             Arc::new(RecordingClientApiKeyUsage::default()),
@@ -2852,6 +2951,7 @@ fn account_probe_should_not_write_to_the_persistent_execution_store() {
 
     let error = block_on(service.probe(
         AccountProbeRequest {
+            probe_id: Some(ModelRequestId::new("req_admin_probe_test").unwrap()),
             account_id: ProviderAccountId::new("acct_probe").expect("account ID"),
             provider_kind: ProviderKind::new("openai").expect("provider kind"),
             upstream_model: UpstreamModelId::new("gpt-probe").expect("model ID"),
@@ -2864,13 +2964,15 @@ fn account_probe_should_not_write_to_the_persistent_execution_store() {
     assert_eq!(error.kind(), GatewayErrorKind::NoAvailableProvider);
     assert_eq!(error.source(), AccountProbeErrorSource::Gateway);
     assert_eq!(error.send_state(), None);
-    assert!(!store.touched.load(Ordering::SeqCst));
+    assert_persisted_probe(&store, "gpt-probe");
+    assert_eq!(store.requests.lock().unwrap()[0].id.as_str(), "req_admin_probe_test");
 }
 
 #[test]
 fn image_probe_routes_without_requiring_a_text_catalog_entry() {
     let store = Arc::new(TrackingExecutionStore::default());
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(probe_snapshot().with_account_directory(Arc::new(RuntimeAccountDirectory::new(BTreeMap::from([(
             ProviderAccountId::new("acct_probe").unwrap(), RuntimeAccount::new(ProviderKind::new("openai").unwrap(), BTreeSet::new())
         )]))))),
@@ -2887,6 +2989,7 @@ fn image_probe_routes_without_requiring_a_text_catalog_entry() {
 
     let error = block_on(service.probe(
         AccountProbeRequest {
+            probe_id: None,
             account_id: ProviderAccountId::new("acct_probe").expect("account ID"),
             provider_kind: ProviderKind::new("openai").expect("provider kind"),
             upstream_model: UpstreamModelId::new("gpt-image-2").expect("model ID"),
@@ -2899,15 +3002,16 @@ fn image_probe_routes_without_requiring_a_text_catalog_entry() {
     assert_eq!(error.kind(), GatewayErrorKind::NoAvailableProvider);
     assert_eq!(error.source(), AccountProbeErrorSource::Gateway);
     assert_eq!(error.send_state(), None);
-    assert!(!store.touched.load(Ordering::SeqCst));
+    assert_persisted_probe(&store, "gpt-image-2");
 }
 
 #[test]
-fn probe_failures_should_be_observable_without_a_model_request_row() {
+fn probe_failures_record_the_request_and_sanitized_diagnostic() {
     let store = Arc::new(TrackingExecutionStore::default());
     let providers = ProviderRegistry::new([Arc::new(FailingProvider) as Arc<dyn Provider>])
         .expect("provider registry");
     let service = DefaultExecutionService::new(
+        Arc::default(),
         RuntimeSnapshotHandle::new(probe_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -2922,6 +3026,7 @@ fn probe_failures_should_be_observable_without_a_model_request_row() {
 
     let error = block_on(service.probe(
         AccountProbeRequest {
+            probe_id: None,
             account_id: ProviderAccountId::new("acct_probe").expect("account ID"),
             provider_kind: ProviderKind::new("openai").expect("provider kind"),
             upstream_model: UpstreamModelId::new("gpt-probe").expect("model ID"),
@@ -2947,7 +3052,7 @@ fn probe_failures_should_be_observable_without_a_model_request_row() {
         &Bytes::from_static(br#"{"error":{"message":"source upstream failure"}}"#),
     );
     assert!(!format!("{error:?}").contains("source upstream failure"));
-    assert!(!store.touched.load(Ordering::SeqCst));
+    assert_persisted_probe(&store, "gpt-probe");
     assert_eq!(store.probe_failures(), vec!["transport".to_owned()]);
 }
 
@@ -2957,6 +3062,7 @@ fn provider_local_probe_failure_should_remain_distinct_from_upstream() {
     let providers = ProviderRegistry::new([Arc::new(LocalFailingProvider) as Arc<dyn Provider>])
         .expect("provider registry");
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(probe_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -2971,6 +3077,7 @@ fn provider_local_probe_failure_should_remain_distinct_from_upstream() {
 
     let error = block_on(service.probe(
         AccountProbeRequest {
+            probe_id: None,
             account_id: ProviderAccountId::new("acct_probe").expect("account ID"),
             provider_kind: ProviderKind::new("openai").expect("provider kind"),
             upstream_model: UpstreamModelId::new("gpt-probe").expect("model ID"),
@@ -3002,6 +3109,7 @@ fn diagnostic_probe_does_not_apply_data_plane_account_model_policy() {
         )]),
     )));
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(snapshot),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -3017,6 +3125,7 @@ fn diagnostic_probe_does_not_apply_data_plane_account_model_policy() {
 
     let error = block_on(service.probe(
         AccountProbeRequest {
+            probe_id: None,
             account_id,
             provider_kind: provider,
             upstream_model: UpstreamModelId::new("gpt-probe").expect("model"),
@@ -3038,6 +3147,7 @@ fn probe_observation_store_failure_preserves_the_provider_error() {
     let providers = ProviderRegistry::new([Arc::new(FailingProvider) as Arc<dyn Provider>])
         .expect("provider registry");
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(probe_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -3052,6 +3162,7 @@ fn probe_observation_store_failure_preserves_the_provider_error() {
 
     let error = block_on(service.probe(
         AccountProbeRequest {
+            probe_id: None,
             account_id: ProviderAccountId::new("acct_probe").expect("account ID"),
             provider_kind: ProviderKind::new("openai").expect("provider kind"),
             upstream_model: UpstreamModelId::new("gpt-probe").expect("model ID"),
@@ -3062,7 +3173,7 @@ fn probe_observation_store_failure_preserves_the_provider_error() {
     .expect_err("the provider error must survive observation failure");
 
     assert_eq!(error.kind(), GatewayErrorKind::UpstreamUnavailable);
-    assert!(!store.touched.load(Ordering::SeqCst));
+    assert_persisted_probe(&store, "gpt-probe");
     assert!(store.probe_failures().is_empty());
 }
 
@@ -3191,6 +3302,7 @@ fn client_catalog_forwards_scope_maps_whole_objects_and_omits_unroutable_models(
                 )),
             )));
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(snapshot),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -3352,6 +3464,7 @@ impl Provider for ColdFailingProvider {
 fn successful_authentication_should_record_client_key_usage() {
     let usage = Arc::new(RecordingClientApiKeyUsage::default());
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(client_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -3375,6 +3488,7 @@ fn successful_authentication_should_record_client_key_usage() {
 fn client_key_verification_should_not_record_client_key_usage() {
     let usage = Arc::new(RecordingClientApiKeyUsage::default());
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(client_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -3399,6 +3513,7 @@ fn request_verification_should_apply_entry_authentication_without_recording_key_
     block_on(async {
         let usage = Arc::new(RecordingClientApiKeyUsage::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(client_snapshot()),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -3433,6 +3548,7 @@ fn provider_endpoint_should_persist_its_real_v1_endpoint() {
 fn assert_provider_endpoint_observation(model: Option<&str>) {
     let store = Arc::new(TrackingExecutionStore::default());
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(client_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -3493,6 +3609,7 @@ fn assert_provider_endpoint_observation(model: Option<&str>) {
 fn known_catalog_should_reject_a_model_that_the_provider_did_not_publish() {
     let store = Arc::new(TrackingExecutionStore::default());
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(start_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -3543,6 +3660,7 @@ fn known_catalog_should_reject_a_model_that_the_provider_did_not_publish() {
 #[test]
 fn continuation_owned_by_another_client_api_key_should_fail_closed() {
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(start_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -3574,6 +3692,7 @@ fn continuation_owned_by_another_client_api_key_should_fail_closed() {
 #[test]
 fn invalid_continuation_record_should_not_be_forwarded_as_an_external_handle() {
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(start_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -4046,6 +4165,7 @@ fn account_wait_inherits_the_budget_spent_during_client_admission() {
         let settings = snapshot.settings().clone().with_concurrency_queues(1, 0, 1);
         let snapshot = snapshot.with_settings(&settings).unwrap();
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(snapshot),
             (
                 std::sync::Arc::new(
@@ -4174,6 +4294,7 @@ fn queue_service(
     );
     let snapshot = snapshot.with_settings(&settings).unwrap();
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(snapshot),
         (
             std::sync::Arc::new(
@@ -4310,6 +4431,7 @@ fn reused_websocket_client_gets_group_fast_policy_from_each_new_request_snapshot
     let admissions = Arc::new(Admissions::default());
     let provider = Arc::new(ChargedProvider::default());
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         snapshots.clone(),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -4363,6 +4485,7 @@ fn request_settings_recompute_routing_and_admission_without_changing_sibling_or_
         let admissions = Arc::new(Admissions::default());
         let provider = Arc::new(ChargedProvider::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             snapshots.clone(),
             (
                 std::sync::Arc::new(
@@ -4536,6 +4659,7 @@ fn execution_settings_must_match_the_prepared_key() {
 fn repeated_connection_failures_never_block_later_requests_for_the_provider() {
     let store = Arc::new(TrackingExecutionStore::default());
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(client_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -4593,6 +4717,7 @@ fn entry_settings_freeze_authentication_and_rebase_only_explicit_overrides() {
         use ovload_core::routing::request_settings::RequestSettings;
         let snapshots = RuntimeSnapshotHandle::new(start_snapshot());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             snapshots.clone(),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -4739,6 +4864,7 @@ fn unchanged_and_precompiled_request_settings_reuse_the_frozen_snapshot() {
     ));
 
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(start_snapshot()),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -4835,6 +4961,7 @@ fn child_settings_recompute_key_scope_without_inheriting_parent_defaults() {
         .unwrap();
         let snapshots = RuntimeSnapshotHandle::new(snapshot);
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             snapshots.clone(),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -4927,6 +5054,7 @@ fn image_policy_stays_frozen_for_prepared_requests_and_refreshes_for_the_next_tu
         let snapshots = RuntimeSnapshotHandle::new(snapshot(1, false));
         let admissions = Arc::new(Admissions::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             snapshots.clone(),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),

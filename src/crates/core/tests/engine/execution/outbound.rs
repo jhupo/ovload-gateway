@@ -119,6 +119,7 @@ fn fixture(catch_error: bool) -> Fixture {
         .unwrap();
     let providers = ProviderRegistry::new([provider.clone() as Arc<dyn Provider>]).unwrap();
     let service = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(fallback_observation_snapshot(generation)),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),

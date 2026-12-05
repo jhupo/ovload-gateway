@@ -74,7 +74,12 @@ export function useWorkspaceSettings<T>(kind: SettingsKind, fallback: T) {
       if (useIdentitySession.getState().session?.id !== session?.id) return
       client.setQueryData(queryKey, result)
       setEditing(null)
-      await client.invalidateQueries({ queryKey: visibilityKey })
+      await Promise.all([
+        client.invalidateQueries({ queryKey: visibilityKey }),
+        kind === 'pages'
+          ? client.invalidateQueries({ queryKey: ['channel-status'] })
+          : Promise.resolve(),
+      ])
       toast.success(t('generalSettings.saved'))
     },
     onError: (error) =>

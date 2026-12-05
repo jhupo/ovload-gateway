@@ -286,12 +286,12 @@ async fn load_settings(
             row.provider_request_profiles_json.0,
         )?)
         .with_pricing({
-            super::pricing::validate_pricing(&row.pricing_synced_json.0)?;
-            super::pricing::validate_pricing(&row.pricing_overrides_json.0)?;
-            ovload_core::metering::merge_pricing(
-                row.pricing_synced_json.0,
-                &row.pricing_overrides_json.0,
-            )
+            use ovload_core::metering::{merge_pricing, standardize_pricing};
+            let synced = standardize_pricing(row.pricing_synced_json.0);
+            let overrides = standardize_pricing(row.pricing_overrides_json.0);
+            super::pricing::validate_pricing(&synced)?;
+            super::pricing::validate_pricing(&overrides)?;
+            merge_pricing(synced, &overrides)
         })
         .with_request_location(row.request_location_json.0, row.request_location_enabled)
         .with_codex_privacy_policy(row.codex_privacy_policy_json.0)

@@ -20,9 +20,9 @@ import {
 } from '@/api/procurement-pricing'
 import { useIdentitySession } from '@/stores/identity-session'
 import {
-  accountPlatform,
-  accountProviderLabel,
-  providerConnectionLabel,
+  isAccountPlatform,
+  pricingProviderLabel,
+  pricingProviderOptions,
 } from '@/lib/upstream-platforms'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -53,7 +53,7 @@ import {
 } from '@/components/ui/table'
 import { DataTablePagination } from '@/components/data-table'
 import { RequestErrorToast } from '@/components/request-error-toast'
-import { priceBands, priceFields } from './pricing-draft'
+import { priceFields } from './pricing-draft'
 
 type SyncRow = {
   id: string
@@ -71,6 +71,7 @@ function syncRows(
 ): SyncRow[] {
   const rows: SyncRow[] = []
   for (const provider of Object.keys(catalog.defaults)) {
+    if (!isAccountPlatform(provider)) continue
     const models = new Set([
       ...Object.keys(preview.prices[provider] ?? {}),
       ...Object.keys(catalog.synced[provider] ?? {}),
@@ -91,7 +92,13 @@ function syncRows(
           ? 'removed'
           : !previous
             ? 'new'
-            : JSON.stringify(previous) === JSON.stringify(next)
+            : previous.multiplierBps === next.multiplierBps &&
+                previous.searchCallUsd === next.searchCallUsd &&
+                previous.realtimeSessionUsd === next.realtimeSessionUsd &&
+                priceFields.every(
+                  (field) =>
+                    previous.bands.standard?.[field] === next.bands.standard?.[field]
+                )
               ? 'unchanged'
               : 'updated',
       })
@@ -99,9 +106,11 @@ function syncRows(
   }
   for (const skipped of preview.skipped) {
     const separator = skipped.indexOf('/')
+    const provider = skipped.slice(0, separator)
+    if (!isAccountPlatform(provider)) continue
     rows.push({
       id: 'unsupported:' + skipped,
-      provider: skipped.slice(0, separator),
+      provider,
       model: skipped.slice(separator + 1),
       previous: undefined,
       next: undefined,
@@ -147,7 +156,6 @@ function SyncPreviewTable({
     [rows]
   )
   const [selection, setSelection] = useState<RowSelectionState>(() => changes)
-  const [band, setBand] = useState('standard')
   const columns = useMemo<ColumnDef<SyncRow>[]>(
     () => [
       {
@@ -189,12 +197,11 @@ function SyncPreviewTable({
         ),
       },
       {
-        id: 'provider',
-        accessorFn: (row) => accountPlatform(row.provider),
+        accessorKey: 'provider',
         header: t('modelPricing.provider'),
-        cell: ({ row }) => providerConnectionLabel(row.original.provider),
+        cell: ({ row }) => pricingProviderLabel(row.original.provider),
         filterFn: (row, id, values: string[]) =>
-          values.includes(accountPlatform(row.getValue(id))),
+          values.includes(row.getValue(id)),
       },
       {
         accessorKey: 'change',
@@ -214,25 +221,13 @@ function SyncPreviewTable({
           </div>
         ),
       },
-      {
-        id: 'modelType',
-        header: tr('modelType'),
-        cell: ({ row }) => {
-          const bands = Object.keys(
-            row.original.next?.bands ?? row.original.previous?.bands ?? {}
-          )
-          return bands.length
-            ? bands.map((band) => t('modelPricing.bands.' + band)).join(' / ')
-            : tr('unknownType')
-        },
-      },
       ...priceFields.map(
         (field): ColumnDef<SyncRow> => ({
           id: field,
           header: t('modelPricing.' + field),
           cell: ({ row }) => {
-            const previous = row.original.previous?.bands[band]?.[field]
-            const next = row.original.next?.bands[band]?.[field]
+            const previous = row.original.previous?.bands.standard?.[field]
+            const next = row.original.next?.bands.standard?.[field]
             return (
               <div className='space-y-1 text-left tabular-nums'>
                 <div>{next ?? '\u2014'}</div>
@@ -247,7 +242,7 @@ function SyncPreviewTable({
         })
       ),
     ],
-    [band, disabled, t, tr]
+    [disabled, t, tr]
   )
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
@@ -300,25 +295,13 @@ function SyncPreviewTable({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value='all'>{tr('allProviders')}</SelectItem>
-              {[
-                ...new Set(rows.map((row) => accountPlatform(row.provider))),
-              ].map((provider) => (
-                <SelectItem key={provider} value={provider}>
-                  {accountProviderLabel(provider)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={band} onValueChange={setBand} disabled={disabled}>
-            <SelectTrigger size='sm' aria-label={t('modelPricing.band')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {priceBands.map((key) => (
-                <SelectItem key={key} value={key}>
-                  {t('modelPricing.bands.' + key)}
-                </SelectItem>
-              ))}
+              {pricingProviderOptions(rows.map((row) => row.provider)).map(
+                ({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                )
+              )}
             </SelectContent>
           </Select>
           <Button

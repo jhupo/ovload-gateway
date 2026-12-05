@@ -80,6 +80,7 @@ pub(super) fn record(row: &PgRow) -> IdentityResult<CustomerUsageRecord> {
             .map_err(db_error)?
             .map(|value| PublicModelId::new(value).map_err(|_| IdentityError::Unavailable))
             .transpose()?,
+        context: row.try_get("context").map_err(db_error)?,
         operation: row.try_get("operation").map_err(db_error)?,
         outcome,
         client_status_code: row
@@ -113,6 +114,8 @@ pub(super) fn record(row: &PgRow) -> IdentityResult<CustomerUsageRecord> {
 
 pub(super) fn summary(row: &PgRow) -> IdentityResult<CustomerUsageSummary> {
     Ok(CustomerUsageSummary {
+        cache_hit_bps: row.try_get("cache_hit_bps").map_err(db_error)?,
+        avg_latency_ms: row.try_get("avg_latency_ms").map_err(db_error)?,
         requests: unsigned(row, "requests")?,
         succeeded: unsigned(row, "succeeded")?,
         failed: unsigned(row, "failed")?,

@@ -615,6 +615,8 @@ impl SettingsStore for MemorySettingsStore {
                     models
                         .entry(model)
                         .or_insert_with(|| ovload_core::metering::ModelPriceOverride {
+                            search_call_usd: None,
+                            realtime_session_usd: None,
                             deleted: false,
                             multiplier_bps: 10_000,
                             bands: Default::default(),

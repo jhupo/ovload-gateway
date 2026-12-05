@@ -22,11 +22,8 @@ import { toast } from 'sonner'
 import { procurementPricingApi } from '@/api/procurement-pricing'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import {
-  accountPlatform,
-  accessMethodLabel,
-  platformOptions,
-  providerConnectionLabel,
-  requiresStandardPricingBand,
+  pricingProviderLabel,
+  pricingProviderOptions,
 } from '@/lib/upstream-platforms'
 import {
   AlertDialog,
@@ -49,13 +46,6 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import {
   Table,
@@ -77,13 +67,11 @@ import {
   emptyPrices,
   newPricingEntry,
   normalizedPrice,
-  priceBands,
+  operationPriceFields,
   priceFields,
   pricingErrors,
   pricingRows,
   priceEditorEntry,
-  supportedBands,
-  type PriceBand,
   type PricingEntry,
   type PricingRow,
 } from './pricing-draft'
@@ -111,9 +99,6 @@ function PriceEditor({
   const { t } = useTranslation()
   const tr = (key: string) => t('modelPricing.' + key)
   const [draft, setDraft] = useState(() => structuredClone(entry))
-  const [band, setBand] = useState<PriceBand>(
-    () => priceBands.find((key) => entry.bands[key]) ?? 'standard'
-  )
   const [errors, setErrors] = useState<Record<string, string>>({})
   const formRef = useRef<HTMLFormElement>(null)
   const id = useId()
@@ -146,8 +131,6 @@ function PriceEditor({
     }
     if (Object.keys(issues).length) {
       setErrors(issues)
-      const firstPath = Object.keys(issues)[0].split('.')
-      if (firstPath[0] === 'bands') setBand(firstPath[1] as PriceBand)
       toast.error(t('procurementPricing.' + Object.values(issues)[0]), {
         id: 'model-pricing-validation',
       })
@@ -174,7 +157,7 @@ function PriceEditor({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         inputMode={money ? 'decimal' : 'text'}
-        maxLength={money ? 16 : 160}
+        maxLength={money ? 21 : 160}
         spellCheck={false}
         autoComplete='off'
         disabled={pending || (existing && path === 'model')}
@@ -229,23 +212,20 @@ function PriceEditor({
               <UpstreamPlatformSelect
                 id={id + 'provider'}
                 className='w-full'
-                value={accountPlatform(draft.provider)}
+                value={draft.provider}
                 disabled={pending || existing}
-                options={platformOptions(providers)}
+                options={pricingProviderOptions(providers)}
                 aria-invalid={!!errors.provider}
                 aria-describedby={
                   errors.provider ? id + 'provider-error' : undefined
                 }
-                onValueChange={(platform) => {
-                  const provider = providers.find(
-                    (value) => accountPlatform(value) === platform
-                  )
-                  if (!provider) return
+                onValueChange={(provider) => {
                   patch({
-                    provider: provider as PricingEntry['provider'],
+                    provider,
                     bands: { standard: emptyPrices() },
+                    searchCallUsd: undefined,
+                    realtimeSessionUsd: undefined,
                   })
-                  setBand('standard')
                 }}
               />
               {errors.provider && (
@@ -258,137 +238,41 @@ function PriceEditor({
               patch({ model })
             )}
           </div>
-          {providers.filter(
-            (value) =>
-              accountPlatform(value) === accountPlatform(draft.provider)
-          ).length > 1 && (
-            <div className='space-y-2'>
-              <Label htmlFor={id + 'access-method'}>
-                {t('upstreamAccounts.accessMethod')}
-              </Label>
-              <Select
-                value={draft.provider}
-                disabled={pending || existing}
-                onValueChange={(provider) => {
-                  patch({
-                    provider: provider as PricingEntry['provider'],
-                    bands: { standard: emptyPrices() },
-                  })
-                  setBand('standard')
-                }}
-              >
-                <SelectTrigger id={id + 'access-method'} className='w-full'>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {providers
-                    .filter(
-                      (value) =>
-                        accountPlatform(value) ===
-                        accountPlatform(draft.provider)
-                    )
-                    .map((value) => (
-                      <SelectItem key={value} value={value}>
-                        {accessMethodLabel(
-                          value === accountPlatform(value) ? 'oauth' : 'api_key'
-                        )}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
           <Separator />
-          <div className='space-y-2'>
-            <Label htmlFor={id + 'band'}>{tr('band')}</Label>
-            <div className='flex min-w-0 items-center gap-3'>
-              <Select
-                value={Object.values(draft.bands).some(Boolean) ? band : ''}
-                disabled={pending}
-                onValueChange={(next) => {
-                  if (!next) return
-                  if (!draft.bands[next as PriceBand])
-                    patch({ bands: { ...draft.bands, [next]: emptyPrices() } })
-                  setBand(next as PriceBand)
-                }}
-              >
-                <SelectTrigger
-                  type='button'
-                  id={id + 'band'}
-                  className='h-9 min-w-0 flex-1'
-                  aria-invalid={
-                    !!errors['bands.standard.input'] && !draft.bands.standard
-                  }
-                  aria-describedby={
-                    errors['bands.standard.input'] && !draft.bands.standard
-                      ? id + 'standard-error'
-                      : undefined
-                  }
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {priceBands
-                    .filter(
-                      (key) =>
-                        draft.bands[key] ||
-                        supportedBands(draft.provider).includes(key)
-                    )
-                    .map((key) => (
-                      <SelectItem key={key} value={key}>
-                        {tr('bands.' + key)}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-              {draft.bands[band] &&
-                (band !== 'standard' ||
-                  (!requiresStandardPricingBand(draft.provider) &&
-                    entries.some(
-                      (item) => item.id === entry.id && item.knownModel
-                    ))) && (
-                  <Button
-                    type='button'
-                    variant='outline'
-                    className='h-9 shrink-0'
-                    disabled={pending}
-                    onClick={() => {
-                      const bands = { ...draft.bands }
-                      delete bands[band]
-                      patch({ bands })
-                      setBand(
-                        priceBands.find((key) => bands[key]) ?? 'standard'
-                      )
-                    }}
-                  >
-                    {tr('removeBand')}
-                  </Button>
-                )}
-            </div>
-          </div>
-          {draft.bands[band] && (
-            <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
-              {priceFields.map((key) =>
-                field(
-                  'bands.' + band + '.' + key,
-                  tr(key),
-                  draft.bands[band]?.[key] ?? '',
-                  (next) =>
-                    patch({
-                      bands: {
-                        ...draft.bands,
-                        [band]: { ...draft.bands[band], [key]: next },
+          <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
+            {priceFields.map((key) =>
+              field(
+                'bands.standard.' + key,
+                tr(key),
+                draft.bands.standard?.[key] ?? '',
+                (next) =>
+                  patch({
+                    bands: {
+                      standard: {
+                        ...(draft.bands.standard ?? emptyPrices()),
+                        [key]: next,
                       },
-                    }),
-                  true
-                )
-              )}
+                    },
+                  }),
+                true
+              )
+            )}
+          </div>
+          {draft.provider === 'openai' && (
+            <div className='space-y-3'>
+              <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
+                {operationPriceFields.map((key) =>
+                  field(
+                    key,
+                    t('procurementPricing.' + key),
+                    draft[key] ?? '',
+                    (value) => patch({ [key]: value === '' ? undefined : value }),
+                    true
+                  )
+                )}
+              </div>
+              <p className='text-sm text-muted-foreground'>{t('procurementPricing.operationFeesHint')}</p>
             </div>
-          )}
-          {errors['bands.standard.input'] && !draft.bands.standard && (
-            <span id={id + 'standard-error'} className='sr-only'>
-              {t('procurementPricing.standardRequired')}
-            </span>
           )}
           <DialogFooter>
             <Button
@@ -438,7 +322,10 @@ export function PricingSettings({
     [query.data]
   )
   const providers = useMemo(
-    () => Object.keys(query.data?.defaults ?? {}).sort(),
+    () =>
+      pricingProviderOptions(Object.keys(query.data?.defaults ?? {})).map(
+        ({ value }) => value
+      ),
     [query.data]
   )
   const [pending, setPending] = useState(false)
@@ -532,12 +419,11 @@ export function PricingSettings({
         ),
       },
       {
-        id: 'provider',
-        accessorFn: (row) => accountPlatform(row.provider),
+        accessorKey: 'provider',
         header: tr('provider'),
-        cell: ({ row }) => providerConnectionLabel(row.original.provider),
+        cell: ({ row }) => pricingProviderLabel(row.original.provider),
         filterFn: (row, id, values: string[]) =>
-          values.includes(accountPlatform(row.getValue(id))),
+          values.includes(row.getValue(id)),
       },
       ...priceFields.map(
         (field): ColumnDef<PricingRow> => ({
@@ -577,19 +463,6 @@ export function PricingSettings({
           <Badge variant='outline'>
             {t('procurementPricing.' + row.original.source)}
           </Badge>
-        ),
-      },
-      {
-        id: 'bands',
-        header: t('gatewayModels:modelType'),
-        accessorFn: (entry) =>
-          Object.keys(entry.effective.bands)
-            .map((band) => tr('bands.' + band))
-            .join(' / '),
-        cell: ({ getValue }) => (
-          <span className='block max-w-52 truncate' title={getValue<string>()}>
-            {getValue<string>()}
-          </span>
         ),
       },
       {
@@ -727,9 +600,7 @@ export function PricingSettings({
                 trigger.current = addRef.current
                 setEditor(
                   newPricingEntry(
-                    providers.includes('openai_api')
-                      ? 'openai_api'
-                      : providers[0]
+                    providers.includes('openai') ? 'openai' : providers[0]
                   )
                 )
               }}
@@ -745,7 +616,7 @@ export function PricingSettings({
           {
             columnId: 'provider',
             title: tr('provider'),
-            options: platformOptions(providers),
+            options: pricingProviderOptions(providers),
           },
         ]}
       />
@@ -764,17 +635,17 @@ export function PricingSettings({
         data-testid='model-pricing-table-scroll'
         className='min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card [&>[data-slot=table-container]]:overflow-visible'
       >
-        <Table aria-label={tr('catalog')} className='min-w-200'>
-            <TableHeader className='sticky top-0 z-10 bg-muted/40'>
+        <Table aria-label={tr('catalog')} className='min-w-220'>
+          <TableHeader className='sticky top-0 z-20 bg-card shadow-[inset_0_-1px_0_0_var(--border)]'>
             {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
+              <TableRow key={group.id} className='hover:bg-transparent'>
                 {group.headers.map((header) => (
                   <TableHead
                     key={header.id}
                     className={
                       header.column.id === 'actions'
-                        ? 'sticky right-0 z-20 bg-card'
-                        : undefined
+                        ? 'sticky right-0 z-30 border-l bg-card'
+                        : 'bg-card'
                     }
                   >
                     {header.isPlaceholder
@@ -797,7 +668,7 @@ export function PricingSettings({
                       key={cell.id}
                       className={
                         cell.column.id === 'actions'
-                          ? 'sticky right-0 bg-card'
+                          ? 'sticky right-0 z-10 border-l bg-card'
                           : undefined
                       }
                     >

@@ -3,6 +3,7 @@
 //! 系统更新测试入口与发行包、前置校验和本地安装夹具
 
 mod channels;
+mod docker;
 mod download;
 mod events;
 mod installation;
@@ -273,6 +274,8 @@ impl Fixture {
             update_lock_file: self.lock(),
             update_temp_dir: self.root.path().join("tmp"),
             self_restart_enabled: false,
+            docker_updater_enabled: false,
+            docker_updater_dir: self.root.path().join("updater"),
         }
     }
 

@@ -163,6 +163,30 @@ impl IdentityLifecycleStore for PgIdentityLifecycleStore {
     ) -> IdentityResult<()> {
         challenges::request_reset(self, email, challenge).await
     }
+    async fn registration_for_resend(
+        &self,
+        email_digest: [u8; 32],
+    ) -> IdentityResult<Option<[u8; 32]>> {
+        let digest: Option<Vec<u8>> = sqlx::query_scalar("select token_digest from identity_lifecycle_challenges where purpose='registration' and email_digest=$1 and consumed_at is null and expires_at>now() and created_at<=now()-interval '60 seconds' order by created_at desc limit 1")
+            .bind(email_digest.as_slice()).fetch_optional(&self.pool).await.map_err(db_error)?;
+        digest
+            .map(|d| d.try_into().map_err(|_| IdentityError::Unavailable))
+            .transpose()
+    }
+    async fn replace_registration(
+        &self,
+        previous: ChallengeRecord,
+        next: LifecycleChallenge,
+    ) -> IdentityResult<()> {
+        let mut tx = self.begin().await?;
+        let _policy = policy::lock(&mut tx).await?;
+        match challenges::lock_current(&mut tx, &previous).await {
+            Ok(()) => challenges::insert(&mut tx, &next, None).await?,
+            Err(IdentityError::Unauthorized) => (),
+            Err(err) => return Err(err),
+        }
+        commit(tx).await
+    }
     async fn challenge(
         &self,
         purpose: ChallengePurpose,

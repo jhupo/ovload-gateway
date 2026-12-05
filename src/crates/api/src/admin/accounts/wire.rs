@@ -363,6 +363,8 @@ pub use crate::admin::account_groups::AccountGroupRefView;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountQuotaView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gemini: Option<GeminiQuotaObservationView>,
     pub refreshed_at: Option<String>,
     pub refreshed_at_relative: Option<crate::time::RelativeTimeView>,
     pub limit_reached: bool,
@@ -373,6 +375,72 @@ pub struct AccountQuotaView {
     pub recovery_probe_required: bool,
     pub windows: Vec<AccountQuotaWindowView>,
     pub credits: Option<AccountQuotaCreditsView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeminiQuotaObservationView {
+    pub plan_observation: Option<GeminiPlanObservationView>,
+    pub plan_refresh_failed: bool,
+    pub catalog_observation: Option<GeminiCatalogObservationView>,
+    pub catalog_failure: Option<GeminiCatalogFailureView>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct GeminiCatalogFailureView {
+    pub channel: Option<String>,
+    pub source: Option<String>,
+    pub observation_id: Option<String>,
+    pub project_reference: Option<String>,
+    pub credential_revision: Option<u64>,
+    pub attempted_at: DateTime<Utc>,
+    pub reason: String,
+    pub http_status: Option<u16>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct GeminiPlanObservationView {
+    pub paid_tier: Option<String>,
+    pub current_tier: Option<String>,
+    pub observed_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct GeminiCatalogObservationView {
+    pub discovered_model_ids: Vec<String>,
+    pub selectable_model_ids: Vec<String>,
+    pub observation_id: Option<String>,
+    pub project_reference: Option<String>,
+    pub observed_at: Option<DateTime<Utc>>,
+    pub channel: Option<String>,
+    pub source: Option<String>,
+    pub credential_revision: Option<u64>,
+    pub http_status: Option<u16>,
+    #[serde(default)]
+    pub decisions: Vec<GeminiCatalogDecisionView>,
+    #[serde(default)]
+    pub unrecognized_fields: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct GeminiCatalogDecisionView {
+    pub id: String,
+    pub display_name: Option<String>,
+    pub reason: String,
+    pub sources: Vec<String>,
+    pub operations: Vec<String>,
+    pub pricing_parent: Option<String>,
+    pub thinking_level: Option<String>,
+    pub quota_group: Option<String>,
+    pub sort_order: Option<u64>,
+    #[serde(default)]
+    pub sort_labels: Vec<String>,
+    #[serde(default)]
+    pub tiered_candidates: Vec<String>,
 }
 
 /// 上游点数安全视图，不透出额度响应中的其他 Provider 字段
@@ -745,6 +813,7 @@ pub struct AccountPersonalInfoData {
     pub profile: Option<AccountProfileStatisticsData>,
     pub profile_error: Option<String>,
     pub subscription: Option<AccountSubscriptionData>,
+    pub subscription_error: Option<String>,
 }
 
 impl From<(AccountPersonalInfo, crate::time::TimePresenter)> for AccountPersonalInfoData {
@@ -762,6 +831,7 @@ impl From<(AccountPersonalInfo, crate::time::TimePresenter)> for AccountPersonal
             subscription: info
                 .subscription
                 .map(|value| AccountSubscriptionData::from((value, time))),
+            subscription_error: info.subscription_error.map(|error| error.message().to_owned()),
         }
     }
 }
@@ -808,6 +878,7 @@ pub struct AccountProfileStatisticsData {
     pub display_name: Option<String>,
     pub username: Option<String>,
     pub image_url: Option<String>,
+    pub plan_type: Option<String>,
     pub has_stats_error: bool,
     pub summary: AccountProfileStatisticsSummaryView,
     pub daily_usage: Option<Vec<AccountProfileDailyUsageView>>,
@@ -867,6 +938,7 @@ impl From<(ProviderProfileStatistics, crate::time::TimePresenter)>
             display_name: statistics.display_name,
             username: statistics.username,
             image_url: statistics.image_url,
+            plan_type: statistics.plan_type,
             has_stats_error: statistics.has_stats_error,
             summary: profile_statistics_summary_view(statistics.summary),
             daily_usage: statistics
@@ -1000,8 +1072,9 @@ pub struct AccountConnectionTestEvent {
 impl From<(DomainConnectionTestEvent, crate::time::TimePresenter)> for AccountConnectionTestEvent {
     fn from((event, time): (DomainConnectionTestEvent, crate::time::TimePresenter)) -> Self {
         let mut data = match event {
-            DomainConnectionTestEvent::Started { model } => serde_json::json!({
+            DomainConnectionTestEvent::Started { model, probe_id } => serde_json::json!({
                 "type": "test_start",
+                "probeId": probe_id,
                 "model": model,
                 "text": "正在连接上游"
             }),
@@ -1028,6 +1101,7 @@ impl From<(DomainConnectionTestEvent, crate::time::TimePresenter)> for AccountCo
                 "success": true
             }),
             DomainConnectionTestEvent::Failed {
+                probe_id,
                 source,
                 gateway_error_code,
                 send_state,
@@ -1039,6 +1113,7 @@ impl From<(DomainConnectionTestEvent, crate::time::TimePresenter)> for AccountCo
                 upstream_body,
             } => serde_json::json!({
                 "type": "error",
+                "probeId": probe_id,
                 "source": source.as_str(),
                 "gatewayErrorCode": gateway_error_code.as_str(),
                 "sendState": send_state.map(ovload_core::upstream::UpstreamSendState::as_str),

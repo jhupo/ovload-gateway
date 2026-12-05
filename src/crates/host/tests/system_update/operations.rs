@@ -266,7 +266,6 @@ async fn restart_should_conflict_while_another_system_operation_is_running() {
     });
     let mut config = fixture.config(&api_base);
     config.self_restart_enabled = true;
-    config.deployment_mode = "docker".to_owned();
     let shutdown = CancellationToken::new();
     let service = Arc::new(ProcessSystemOperations::new(shutdown.clone(), config));
     let update = tokio::spawn({
@@ -297,9 +296,9 @@ async fn restart_should_conflict_while_another_system_operation_is_running() {
         SystemOperationStatus::Failed
     );
     service
-        .restart(Arc::new(AllowingUpdatePreflight))
+        .restart_candidate()
         .await
-        .expect("restart after lock release");
+        .expect("restart check after lock release");
 }
 
 #[tokio::test]

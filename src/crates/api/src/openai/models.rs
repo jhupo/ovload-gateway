@@ -119,12 +119,13 @@ async fn models_response(
     }
 
     let data = service
-        .public_models(&client)
+        .public_models(&client, ovload_core::routing::PublicModelProtocol::OpenAi)
         .into_iter()
         .map(|model| openai_model_json(&model))
         .collect::<Vec<_>>();
     (
         StatusCode::OK,
+        [("cache-control", "private, no-store")],
         Json(json!({
             "object": "list",
             "data": data,
@@ -182,6 +183,7 @@ fn model_detail_response(
 
     (
         StatusCode::OK,
+        [("cache-control", "private, no-store")],
         Json(openai_model_json(public_model.as_str())),
     )
         .into_response()

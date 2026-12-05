@@ -61,7 +61,7 @@ where
         )
         .route(
             "/api/admin/accounts/connection-test",
-            get(test_account_connection::<S>).post(test_account_connection_post::<S>),
+            post(test_account_connection::<S>),
         )
         .route(
             "/api/admin/accounts/oauth/start",
@@ -575,7 +575,7 @@ where
 async fn test_account_connection<S>(
     _auth: AdminAuth,
     State(state): State<S>,
-    AdminQuery(query): AdminQuery<AccountTestQuery>,
+    AdminJson(query): AdminJson<AccountTestQuery>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, AdminError>
 where
     S: SessionState + Send + Sync,
@@ -655,9 +655,4 @@ where S: SessionState + Send + Sync {
     let id = request.into_id().map_err(map_wire_error)?;
     let models = state.admin_services().accounts().connection_test_models(&id).await.map_err(map_service_error)?;
     Ok(AdminResponse::new(StatusCode::OK, AdminEnvelope::ok(serde_json::json!({"models": models}))))
-}
-
-async fn test_account_connection_post<S>(auth: AdminAuth, state: State<S>, AdminJson(query): AdminJson<AccountTestQuery>) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, AdminError>
-where S: SessionState + Send + Sync {
-    test_account_connection(auth, state, AdminQuery(query)).await
 }

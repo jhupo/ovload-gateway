@@ -235,9 +235,9 @@ export function SystemLogs({
         </div>
       </div>
 
-      <div className='grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center'>
+      <div className='flex flex-wrap items-center gap-2'>
         <Input
-          className='col-span-2 h-9 w-full text-xs sm:w-64'
+          className='h-9 w-44 text-xs sm:w-56'
           aria-label={tr('searchPlaceholder')}
           placeholder={tr('searchPlaceholder')}
           value={search}
@@ -255,7 +255,7 @@ export function SystemLogs({
         >
           <SelectTrigger
             aria-label={tr('level')}
-            className='h-9 w-full text-xs sm:w-32'
+            className='h-9 w-28 text-xs sm:w-32'
           >
             <SelectValue />
           </SelectTrigger>
@@ -277,7 +277,7 @@ export function SystemLogs({
         >
           <SelectTrigger
             aria-label={tr('table.time')}
-            className='h-9 w-full text-xs sm:w-36'
+            className='h-9 w-36 text-xs'
           >
             <SelectValue />
           </SelectTrigger>

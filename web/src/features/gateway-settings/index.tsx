@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import {
-  ArrowLeftRight,
   Coins,
   RefreshCw,
   Save,
   RotateCcw,
   Settings2,
-  Network,
   Terminal,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -20,6 +18,7 @@ import {
 } from '@/api/gateway-settings'
 import { PlatformPreflightError } from '@/api/platform-client'
 import { allows, useIdentitySession } from '@/stores/identity-session'
+import { platformIds } from '@/lib/upstream-platforms'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -30,26 +29,37 @@ import { Main } from '@/components/layout/main'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
-import { AccountProtectionSettings, CodexSettings } from './codex-settings'
+import { AccountProtectionSettings } from './account-protection-settings'
 import {
-  fieldTab,
   gatewayDraft,
   gatewayErrors,
   gatewayReplacement,
   numericFields,
+  profileForField,
   type GatewayDraft,
   type GatewayErrors,
   type GatewayFieldName,
   type NumericField,
 } from './draft'
 import { GatewayField } from './fields'
-import { ModelMappingsSettings } from './model-mappings-settings'
 import { NativeProfileSettings } from './native-profile-settings'
 import { PricingSettings } from './pricing-settings'
 import type { ProfileConfiguration, ProfileProvider } from './profile-api'
 import { RequestProfileSettings } from './request-profile-settings'
 import { reconcileGatewayRevision } from './revision'
 import { SchedulingSettings } from './scheduling-settings'
+
+const gatewayTabs = [
+  { id: 'basic', icon: Settings2 },
+  { id: 'clientProfiles', icon: Terminal },
+  { id: 'modelPricing', icon: Coins },
+] as const
+
+type GatewayTab = (typeof gatewayTabs)[number]['id']
+
+function isGatewayTab(value: string): value is GatewayTab {
+  return gatewayTabs.some(({ id }) => id === value)
+}
 
 const fieldGrid =
   'grid min-w-0 grid-cols-1 gap-4 @xl/gateway:grid-cols-2 @3xl/gateway:grid-cols-3'
@@ -73,7 +83,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
   const { t } = useTranslation()
   const tr = (key: string) => t('gatewaySettings.' + key)
   const real = (key: string) => t('realGatewaySettings.' + key)
-  const [tab, setTab] = useState('basic')
+  const [tab, setTab] = useState<GatewayTab>('basic')
   const [saved, setSaved] = useState<GatewayDraft | null>(null)
   const [draft, setDraft] = useState<GatewayDraft | null>(null)
   const [loading, setLoading] = useState(canManage)
@@ -85,7 +95,9 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
   const [pricingPending, setPricingPending] = useState(false)
   const [localInvalid, setLocalInvalid] = useState(false)
   const [formGeneration, setFormGeneration] = useState(0)
-  const [discard, setDiscard] = useState<string | null>(null)
+  const [discard, setDiscard] = useState<
+    GatewayTab | 'reload' | 'reset' | null
+  >(null)
   const [errors, setErrors] = useState<GatewayErrors>({})
   const formRef = useRef<HTMLFormElement>(null)
   const loadController = useRef<AbortController | null>(null)
@@ -120,7 +132,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['data-local-invalid'],
+      attributeFilter: ['data-local-invalid', 'data-local-draft'],
     })
     return () => observer.disconnect()
   }, [tab, hasDraft, formGeneration])
@@ -203,7 +215,8 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
     setErrors(issues)
     const field = Object.keys(issues)[0] as GatewayFieldName | undefined
     if (field) {
-      setTab(fieldTab(field))
+      const provider = profileForField(field)
+      setTab(provider ? 'clientProfiles' : 'basic')
       const range =
         field in numericFields
           ? numericFields[field as NumericField]
@@ -218,11 +231,25 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
           : real('checkFields'),
         { id: 'gateway-settings-validation' }
       )
-      requestAnimationFrame(() =>
-        formRef.current
-          ?.querySelector<HTMLElement>(`[name="${field}"][aria-invalid="true"]`)
-          ?.focus()
-      )
+      requestAnimationFrame(() => {
+        const form = formRef.current
+        if (provider) {
+          const panel = form?.querySelector<HTMLElement>(
+            '[data-slot="tabs-content"][data-state="active"]'
+          )
+          const invalid = panel?.querySelector<HTMLElement>(
+            '[aria-invalid="true"]'
+          )
+          const target = invalid ?? panel
+          target?.focus()
+          return
+        }
+        const selector =
+          field === 'smartScheduling'
+            ? '[aria-invalid="true"]'
+            : `[name="${field}"][aria-invalid="true"]`
+        form?.querySelector<HTMLElement>(selector)?.focus()
+      })
       return
     }
     const controller = new AbortController()
@@ -262,6 +289,17 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
       if (saveController.current === controller) saveController.current = null
     }
   }
+  function canSwitchTabs() {
+    if (busy) return false
+    const invalid = formRef.current?.querySelector<HTMLElement>(
+      '[data-local-invalid="true"][data-local-draft="true"]'
+    )
+    if (!invalid) return true
+    invalid.focus()
+    toast.error(real('checkFields'))
+    return false
+  }
+
   const controlsDisabled = !canManage || !draft || busy
   async function pricingWritten() {
     try {
@@ -386,27 +424,13 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
           fillContent={tab === 'modelPricing'}
           value={tab}
           onValueChange={(value) => {
-            if (busy) return
-            const invalid = formRef.current?.querySelector<HTMLElement>(
-              '[data-local-invalid="true"][data-local-draft="true"]'
-            )
-            if (invalid) {
-              invalid.focus()
-              toast.error(real('checkFields'))
+            if (!isGatewayTab(value) || value === tab || !canSwitchTabs())
               return
-            }
-            if (pricingDirty && value !== tab) setDiscard(value)
+            if (pricingDirty) setDiscard(value)
             else setTab(value)
           }}
           label={tr('title')}
-          items={[
-            { id: 'basic', label: tr('basic'), icon: Settings2 },
-            { id: 'models', label: '模型映射', icon: ArrowLeftRight },
-            { id: 'codex', label: 'OpenAI / Codex', icon: Terminal },
-            { id: 'claude', label: 'Claude', icon: Terminal },
-            { id: 'xai', label: real('xai'), icon: Network },
-            { id: 'modelPricing', label: tr('modelPricing'), icon: Coins },
-          ]}
+          items={gatewayTabs.map(({ id, icon }) => ({ id, label: tr(id), icon }))}
         >
           <div
             className={cn(
@@ -417,15 +441,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
             )}
           >
             <h2 className='shrink-0 text-base font-semibold'>
-              {tab === 'models'
-                ? '模型映射'
-                : tab === 'codex'
-                  ? 'OpenAI / Codex'
-                  : tab === 'claude'
-                    ? 'Claude'
-                    : tab === 'xai'
-                      ? real('xai')
-                      : tr(tab)}
+              {tr(tab)}
             </h2>
             <Separator />
             {tab === 'modelPricing' ? (
@@ -497,26 +513,12 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                       </ConfigurationSection>
                     </>
                   )}
-                  {tab === 'models' && (
-                    <ModelMappingsSettings
-                      value={draft?.modelMappings ?? {}}
-                      disabled={controlsDisabled}
-                      error={errors.modelMappings}
-                      onChange={(next) => update('modelMappings', next)}
-                    />
-                  )}
-                  {tab === 'xai' && profile('xai')}
-                  {tab === 'claude' && profile('claude')}
-                  {tab === 'codex' && (
-                    <>
-                      <CodexSettings
-                        draft={draft}
-                        errors={errors}
-                        update={update}
-                        disabled={controlsDisabled}
-                      />
-                      {profile('openai')}
-                    </>
+                  {tab === 'clientProfiles' && (
+                    <div className='space-y-6'>
+                      {platformIds.map((provider) => (
+                        <div key={provider}>{profile(provider)}</div>
+                      ))}
+                    </div>
                   )}
                 </form>
               </>

@@ -10,6 +10,63 @@ export type RelativeTimeView =
   | { kind: 'just_now' }
   | { kind: 'elapsed'; value: number; unit: 'minute' | 'hour' | 'day' }
   | { kind: 'absolute'; value: string }
+export type GeminiQuotaObservation = {
+  planObservation: {
+    paidTier: string | null
+    currentTier: string | null
+    observedAt: string
+  } | null
+  planRefreshFailed: boolean
+  catalogFailure?: {
+    attemptedAt: string
+    channel?: string | null
+    source?: string | null
+    observationId?: string | null
+    credentialRevision?: number | null
+    projectReference?: string | null
+    reason: string
+    httpStatus: number | null
+  } | null
+  catalogObservation: {
+    discoveredModelIds: string[]
+    selectableModelIds: string[]
+    observedAt?: string | null
+    projectReference?: string | null
+    observationId?: string | null
+    channel?: string | null
+    source?: string | null
+    credentialRevision?: number | null
+    httpStatus?: number | null
+    unrecognizedFields?: string[]
+    decisions?: GeminiModelDecision[]
+  } | null
+}
+export type GeminiModelDecision = {
+  id: string
+  displayName: string | null
+  reason: string
+  operations: string[]
+  sources: string[]
+  pricingParent: string | null
+  thinkingLevel: string | null
+  quotaGroup: string | null
+  sortOrder: number | null
+  sortLabels: string[]
+  tieredCandidates: string[]
+}
+export type GroupCatalogDiagnostics = {
+  groupEnabled: boolean
+  accountInScope: boolean
+  configRevision: number
+  rows: {
+    modelId: string
+    publicModelId: string
+    groupAuthorized: boolean
+    priced: boolean
+    published: boolean
+    reason: string
+  }[]
+}
 export type UpstreamAccount = {
   configRevision: number
   id: string
@@ -45,6 +102,7 @@ export type UpstreamAccount = {
     consumeResetCredit: boolean
   }
   quota: {
+    gemini?: GeminiQuotaObservation | null
     refreshedAt: string | null
     refreshedAtRelative: RelativeTimeView | null
     credits: {
@@ -102,6 +160,7 @@ export type AccountPersonalInfo = {
     displayName: string | null
     username: string | null
     imageUrl: string | null
+    planType?: string | null
     hasStatsError: boolean
     summary: {
       totalTextTokens: number | null
@@ -144,6 +203,7 @@ export type AccountPersonalInfo = {
     }
   } | null
   profileError: string | null
+  subscriptionError?: string | null
   subscription: {
     startsAt: string | null
     startsAtDisplay: string | null
@@ -247,6 +307,11 @@ export function settingsFor(account: UpstreamAccount): AccountSettings {
   }
 }
 export const upstreamAccounts = {
+  groupCatalog: (accountId: string, groupId: string, signal: AbortSignal) =>
+    platformRequest<GroupCatalogDiagnostics>(
+      `/account-groups/catalog-diagnostics?${new URLSearchParams({ accountId, groupId })}`,
+      { signal }
+    ),
   list: (query: URLSearchParams, signal?: AbortSignal) =>
     platformRequest<
       NumberedPage<UpstreamAccount> & {

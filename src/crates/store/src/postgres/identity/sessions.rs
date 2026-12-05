@@ -117,6 +117,53 @@ pub(super) async fn session(
     Ok(Some(session))
 }
 
+pub(super) async fn list_owned(
+    store: &PgIdentityStore,
+    current: &IdentitySession,
+) -> IdentityResult<Vec<ovload_admin::model::identity_access::CustomerSessionView>> {
+    let mut tx = store.begin().await?;
+    let stored = lock_session(&mut tx, current).await?;
+    let IdentityOwner::Customer { tenant_id, user_id } = stored.owner else {
+        return Err(IdentityError::Forbidden);
+    };
+    let rows = sqlx::query("select id,created_at,last_seen_at,expires_at from identity_sessions where tenant_id=$1 and user_id=$2 and audience='customer' and not is_admin_key and authority_generation=$3 and revoked_at is null and expires_at>now() order by last_seen_at desc,id")
+        .bind(tenant_id.as_uuid()).bind(user_id.as_uuid()).bind(generation(stored.authority_generation)?).fetch_all(&mut *tx).await.map_err(db_error)?;
+    let mut result = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id: uuid::Uuid = row.try_get("id").map_err(db_error)?;
+        result.push(ovload_admin::model::identity_access::CustomerSessionView {
+            id,
+            current: id == stored.id.as_uuid(),
+            created_at: row.try_get("created_at").map_err(db_error)?,
+            last_seen_at: row.try_get("last_seen_at").map_err(db_error)?,
+            expires_at: row.try_get("expires_at").map_err(db_error)?,
+        });
+    }
+    commit(tx).await?;
+    Ok(result)
+}
+
+pub(super) async fn revoke_other(
+    store: &PgIdentityStore,
+    current: &IdentitySession,
+    target: AccessSessionId,
+) -> IdentityResult<()> {
+    let mut tx = store.begin().await?;
+    let stored = lock_session(&mut tx, current).await?;
+    if !matches!(stored.owner, IdentityOwner::Customer { .. }) {
+        return Err(IdentityError::Forbidden);
+    }
+    if target == stored.id {
+        return Err(IdentityError::Invalid);
+    }
+    if revoke_owned(&mut tx, stored.owner, target).await? != 0 {
+        let mut event = session_audit(&stored, "identity.session_revoked", None);
+        event.target_id = target.as_uuid();
+        audit(&mut tx, event).await?;
+    }
+    commit(tx).await
+}
+
 pub(super) async fn revoke_session(
     store: &PgIdentityStore,
     current: &IdentitySession,

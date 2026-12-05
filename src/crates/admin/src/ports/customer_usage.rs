@@ -13,6 +13,16 @@ use crate::model::{
 
 #[async_trait]
 pub trait CustomerUsageStore: Send + Sync {
+    async fn options(
+        &self,
+        _current: &IdentitySession,
+        _filter: &CustomerUsageFilter,
+    ) -> IdentityResult<serde_json::Value> {
+        Err(crate::model::identity_access::IdentityError::Unavailable)
+    }
+    async fn overview(&self, _current: &IdentitySession) -> IdentityResult<serde_json::Value> {
+        Err(crate::model::identity_access::IdentityError::Unavailable)
+    }
     async fn monitoring(
         &self,
         _current: &IdentitySession,

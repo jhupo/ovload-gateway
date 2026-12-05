@@ -1,4 +1,4 @@
-//! 进程内纯 Rust Chromium/Electron HTTP/2 指纹传输器、公网 SSRF 锁定拨号与按账号代理隔离池
+//! Gateway HTTP/2 client with public-address pinning and account-isolated connection pools.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,17 +14,12 @@ use tokio_rustls::TlsConnector;
 use crate::credential::model::GeminiChannelKind;
 
 use super::proxy_connector::{ProxyConnectorError, resolve_and_connect_public};
-use super::tls::{GeminiTlsError, build_antigravity_rustls_config};
-
-pub const CHROMIUM_H2_HEADER_TABLE_SIZE: u32 = 65_536;
-pub const CHROMIUM_H2_INITIAL_WINDOW_SIZE: u32 = 6_291_456;
-pub const CHROMIUM_H2_MAX_HEADER_LIST_SIZE: u32 = 262_144;
-pub const CHROMIUM_H2_CONNECTION_WINDOW_SIZE: u32 = 15_728_640;
+use super::tls::{GeminiTlsError, gateway_tls_config};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EndpointOrigin {
-    SandboxCloudCodePa,
-    ProdCloudCodePa,
+    Primary,
+    Failover,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -72,53 +67,25 @@ struct PooledEntry {
     last_used: Instant,
 }
 
-/// 按 `(AccountId, ProxyDigest, ChannelKind, Origin)` 隔离的 H2 指纹传输器
-pub struct HyperH2AntigravityTransport {
+/// Each account, proxy, channel and upstream origin has its own pool key.
+pub struct GatewayHttp2Transport {
     tls_config: Arc<rustls::ClientConfig>,
     pool: Mutex<HashMap<H2PoolKey, PooledEntry>>,
     max_sessions: usize,
     idle_timeout: Duration,
 }
 
-impl HyperH2AntigravityTransport {
+impl GatewayHttp2Transport {
     pub fn new(max_sessions: usize) -> Result<Self, GeminiTlsError> {
         Ok(Self {
-            tls_config: build_antigravity_rustls_config()?,
+            tls_config: gateway_tls_config()?,
             pool: Mutex::new(HashMap::new()),
             max_sessions: max_sessions.max(1),
             idle_timeout: Duration::from_secs(90),
         })
     }
 
-    #[must_use]
-    pub fn tls_config(&self) -> Arc<rustls::ClientConfig> {
-        Arc::clone(&self.tls_config)
-    }
-
-    /// 按 Chromium/Electron `SETTINGS` 参数执行 HTTP/2 客户端握手
-    pub async fn handshake_chromium_h2<S>(
-        tls_stream: S,
-    ) -> Result<
-        (
-            h2::client::SendRequest<Bytes>,
-            h2::client::Connection<S, Bytes>,
-        ),
-        h2::Error,
-    >
-    where
-        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-    {
-        h2::client::Builder::new()
-            .header_table_size(CHROMIUM_H2_HEADER_TABLE_SIZE)
-            .enable_push(false)
-            .initial_window_size(CHROMIUM_H2_INITIAL_WINDOW_SIZE)
-            .max_header_list_size(CHROMIUM_H2_MAX_HEADER_LIST_SIZE)
-            .initial_connection_window_size(CHROMIUM_H2_CONNECTION_WINDOW_SIZE)
-            .handshake(tls_stream)
-            .await
-    }
-
-    /// 直连场景：通过公网 IP 锁定拨号 + `aws-lc-rs` `X25519MLKEM768` TLS + Chromium H2 指纹池发起 POST 流请求
+    /// Open a TLS connection to a validated public address and pool its HTTP/2 sender.
     pub async fn send_direct_h2_post(
         &self,
         key: H2PoolKey,
@@ -130,7 +97,8 @@ impl HyperH2AntigravityTransport {
         let sender = match self.get_pooled_sender(&key).await {
             Some(existing) => existing,
             None => {
-                let parsed = url::Url::parse(origin_url).map_err(|_| H2DispatchError::InvalidOrigin)?;
+                let parsed =
+                    url::Url::parse(origin_url).map_err(|_| H2DispatchError::InvalidOrigin)?;
                 let host = parsed
                     .host_str()
                     .ok_or(H2DispatchError::InvalidOrigin)?
@@ -143,7 +111,7 @@ impl HyperH2AntigravityTransport {
                     .connect(server_name, tcp)
                     .await
                     .map_err(|_| H2DispatchError::TlsHandshake)?;
-                let (send_req, connection) = Self::handshake_chromium_h2(tls_stream)
+                let (send_req, connection) = h2::client::handshake(tls_stream)
                     .await
                     .map_err(|_| H2DispatchError::H2Protocol)?;
                 tokio::spawn(async move {
@@ -159,7 +127,9 @@ impl HyperH2AntigravityTransport {
             .await
             .map_err(|_| H2DispatchError::H2Protocol)?;
         let full_uri = format!("{origin_url}{path_and_query}");
-        let mut req_builder = http::Request::builder().method(http::Method::POST).uri(full_uri);
+        let mut req_builder = http::Request::builder()
+            .method(http::Method::POST)
+            .uri(full_uri);
         for (name, value) in &headers {
             req_builder = req_builder.header(name, value);
         }
@@ -179,7 +149,10 @@ impl HyperH2AntigravityTransport {
             .map_err(|_| H2DispatchError::H2Protocol)
     }
 
-    pub async fn get_pooled_sender(&self, key: &H2PoolKey) -> Option<h2::client::SendRequest<Bytes>> {
+    pub async fn get_pooled_sender(
+        &self,
+        key: &H2PoolKey,
+    ) -> Option<h2::client::SendRequest<Bytes>> {
         let mut guard = self.pool.lock().await;
         let now = Instant::now();
         guard.retain(|_, entry| now.duration_since(entry.last_used) <= self.idle_timeout);
@@ -212,21 +185,19 @@ impl HyperH2AntigravityTransport {
         );
     }
 
-    /// 代理出口场景与控制面（OAuth / Onboarding / 遥测）使用账号绑定 `reqwest::Client`（同用 `aws-lc-rs` rustls 配置）
+    /// Build the HTTP client for this account's proxy and control-plane requests.
     pub fn build_account_reqwest_client(
         &self,
         outbound_proxy_url: Option<&str>,
     ) -> Result<reqwest::Client, reqwest::Error> {
         let mut builder = reqwest::Client::builder()
+            .user_agent(crate::config::GATEWAY_USER_AGENT)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .use_preconfigured_tls((*self.tls_config).clone())
             .connect_timeout(Duration::from_secs(20))
             .pool_idle_timeout(self.idle_timeout);
-        if let Some(proxy_url) = outbound_proxy_url
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-        {
+        if let Some(proxy_url) = outbound_proxy_url.map(str::trim).filter(|v| !v.is_empty()) {
             let normalized = if let Some(rest) = proxy_url
                 .strip_prefix("socks5://")
                 .or_else(|| proxy_url.strip_prefix("SOCKS5://"))

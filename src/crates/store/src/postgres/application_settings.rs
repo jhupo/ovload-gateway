@@ -1,6 +1,7 @@
 //! Versioned integration settings, encrypted credentials and payment transactions.
 mod alipay;
 mod payments;
+mod wechat;
 use super::{
     ProviderCredentialCipher,
     identity::{access, db_error},
@@ -191,7 +192,14 @@ impl ApplicationSettingsStore for PgApplicationSettings {
         for (key, value) in input.as_object().ok_or(IdentityError::Invalid)? {
             let allowed = match kind {
                 "mail" => key == "smtpPassword",
-                "payment" => ["privateKey", "publicKey"].contains(&key.as_str()),
+                "payment" => [
+                    "privateKey",
+                    "publicKey",
+                    "wechatPrivateKey",
+                    "wechatPublicKey",
+                    "wechatApiV3Key",
+                ]
+                .contains(&key.as_str()),
                 "audit" => {
                     key.len() <= 64
                         && key
@@ -224,6 +232,25 @@ impl ApplicationSettingsStore for PgApplicationSettings {
             }
             if let Some(key) = d.secrets["publicKey"].as_str() {
                 alipay::public_key(key)?;
+            }
+            if let Some(key) = d.secrets["wechatPrivateKey"].as_str() {
+                alipay::private_key(key)?;
+            }
+            if let Some(key) = d.secrets["wechatPublicKey"].as_str() {
+                alipay::public_key(key)?;
+            }
+            if d.secrets["wechatApiV3Key"]
+                .as_str()
+                .is_some_and(|k| k.len() != 32 || !k.bytes().all(|c| c.is_ascii_graphic()))
+            {
+                return Err(IdentityError::Invalid);
+            }
+            if values["wechatEnabled"] == true
+                && wechat::SECRET_NAMES
+                    .iter()
+                    .any(|name| d.secrets[*name].as_str().is_none())
+            {
+                return Err(IdentityError::Invalid);
             }
             if values["enabled"] == true
                 && ["privateKey", "publicKey"]
@@ -350,6 +377,13 @@ impl ApplicationSettingsStore for PgApplicationSettings {
         origin: &str,
     ) -> IdentityResult<Value> {
         payments::command(self, s, input, origin).await
+    }
+    async fn wechat_notification(
+        &self,
+        id: uuid::Uuid,
+        message: ovload_admin::model::application_settings::WechatMessage,
+    ) -> IdentityResult<()> {
+        payments::wechat_notify(self, id, message).await
     }
     async fn payment_notification(&self, input: Vec<(String, String)>) -> IdentityResult<()> {
         payments::notify(self, input).await

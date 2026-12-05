@@ -1,6 +1,7 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { ChannelMonitoring } from '@/features/channels/monitoring'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/_authenticated/channels/monitoring')({
-  component: ChannelMonitoring,
+  beforeLoad: () => {
+    throw redirect({ to: '/page-settings' })
+  },
 })

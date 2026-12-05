@@ -38,7 +38,7 @@ use ovload_admin::{
             AccountUsage, AccountUsageWindowQuery, AccountUsageWindowResult, AccountsUpdateResult,
             BatchUpdateAccounts, DeleteAccounts, UpdateAccount,
         },
-        observability::TimeRange,
+        observability::{Granularity, RequestMetricPoint, RequestMetrics, TimeRange},
         provider_credentials::{
             AuthorizationCommit, AuthorizationCommitGuard, AuthorizationCredentialCommit,
             AuthorizationMutationTarget, AuthorizationStarted, CompleteAuthorization,
@@ -61,7 +61,8 @@ use ovload_admin::{
     },
     ports::{
         provider::{
-            ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind, ProviderAdminRegistry,
+            ProfileCredentialRevisions, ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind,
+            ProviderAdminRegistry,
         },
         store::{
             AccountRuntimeStore, AccountStore, AdminStoreError, AdminStoreErrorKind,
@@ -98,6 +99,7 @@ pub(super) struct FakeProviderAdmin {
     reset_credit_query_started: tokio::sync::Notify,
     reset_credit_query_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     profile_result: Mutex<Result<ProviderProfileStatistics, ProviderAdminErrorKind>>,
+    profile_revisions: Mutex<Option<ProfileCredentialRevisions>>,
     subscription_result: Mutex<Result<Option<ProviderSubscription>, ProviderAdminErrorKind>>,
     personal_info_barrier: Mutex<Option<Arc<tokio::sync::Barrier>>>,
 }
@@ -129,6 +131,7 @@ impl FakeProviderAdmin {
             reset_credit_query_started: tokio::sync::Notify::new(),
             reset_credit_query_gate: Mutex::new(None),
             profile_result: Mutex::new(Ok(empty_profile_statistics())),
+            profile_revisions: Mutex::default(),
             subscription_result: Mutex::new(Ok(None)),
             personal_info_barrier: Mutex::new(None),
         })
@@ -305,6 +308,14 @@ impl ProviderAdmin for FakeProviderAdmin {
             .unwrap()
             .clone()
             .map_err(ProviderAdminError::new)
+    }
+
+    async fn profile_statistics_with_revision(
+        &self,
+        id: &ProviderAccountId,
+    ) -> Result<(ProviderProfileStatistics, Option<ProfileCredentialRevisions>), ProviderAdminError> {
+        let profile = self.profile_statistics(id).await?;
+        Ok((profile, *self.profile_revisions.lock().unwrap()))
     }
 
     async fn subscription(
@@ -3135,6 +3146,7 @@ fn plugin_rotation_facts(account: &AccountRecord) -> PreparedCredentialRotationF
 fn empty_profile_statistics() -> ProviderProfileStatistics {
     ProviderProfileStatistics {
         display_name: Some("Preview user".to_owned()),
+        plan_type: None,
         username: None,
         image_url: None,
         has_stats_error: false,
@@ -3208,7 +3220,11 @@ async fn personal_info_should_query_both_parts_concurrently_once_on_every_reques
 
 #[tokio::test]
 async fn personal_info_should_keep_profile_when_subscription_is_missing_or_fails() {
-    for subscription in [Ok(None), Err(ProviderAdminErrorKind::Unavailable)] {
+    for (subscription, failed) in [
+        (Ok(None), false),
+        (Err(ProviderAdminErrorKind::Unavailable), true),
+        (Err(ProviderAdminErrorKind::Unsupported), false),
+    ] {
         let provider = FakeProviderAdmin::new("openai", events());
         *provider.subscription_result.lock().unwrap() = subscription;
         let services = accounts_service(provider, FakeAccountStore::new("openai", events())).await;
@@ -3219,6 +3235,71 @@ async fn personal_info_should_keep_profile_when_subscription_is_missing_or_fails
             .unwrap();
         assert_eq!(info.profile.unwrap(), empty_profile_statistics());
         assert_eq!(info.subscription, None);
+        assert_eq!(info.subscription_error.is_some(), failed);
+    }
+}
+
+#[tokio::test]
+async fn personal_info_uses_account_scoped_gateway_usage_only_when_provider_usage_is_missing() {
+    for (kind, upstream_daily, trend_succeeds) in [
+        ("openai", Some(Vec::new()), true),
+        ("gemini", None, true),
+        ("gemini", None, false),
+        ("claude", None, true),
+        ("xai", None, true),
+    ] {
+        let provider = FakeProviderAdmin::new(kind, events());
+        let mut original = empty_profile_statistics();
+        original.daily_usage = upstream_daily;
+        *provider.profile_result.lock().unwrap() = if matches!(kind, "claude" | "xai") {
+            Err(ProviderAdminErrorKind::Unsupported)
+        } else {
+            Ok(original.clone())
+        };
+        let now = Utc::now();
+        let point = |days, tokens| RequestMetricPoint {
+            bucket_start: now - chrono::Duration::days(days),
+            granularity: Granularity::Day,
+            metrics: RequestMetrics { total_tokens: tokens, ..Default::default() },
+            cost_coverage: Default::default(),
+            costs: Vec::new(),
+        };
+        let observability = Arc::new(super::UnavailableStore {
+            usage_trend_points: trend_succeeds.then(|| vec![point(2, 20), point(1, 30)]),
+            ..Default::default()
+        });
+        let services = super::AdminHarness::new()
+            .accounts(FakeAccountStore::new(kind, events()))
+            .provider(provider)
+            .observability(observability.clone())
+            .build().await;
+        let profile = services.accounts()
+            .personal_info(&ProviderAccountId::new("acct_test").unwrap()).await.unwrap()
+            .profile.unwrap();
+        let queries = observability.usage_trend_queries.lock().unwrap();
+        if original.daily_usage.is_some() {
+            assert!(queries.is_empty());
+            assert_eq!(profile, original);
+            continue;
+        }
+        let [(range, filter, granularity)] = queries.as_slice() else {
+            panic!("expected one usage trend query");
+        };
+        assert!((364..=365).contains(&(range.end - range.start).num_days()));
+        assert_eq!(*granularity, Granularity::Day);
+        assert_eq!(filter.provider_account_ref.as_deref(), Some("acct_test"));
+        assert_eq!(filter.provider_kind.as_deref(), Some(kind));
+        if trend_succeeds {
+            let daily_usage = profile.daily_usage.unwrap();
+            assert_eq!(daily_usage.len(), 365);
+            assert_eq!(daily_usage.iter().map(|day| day.tokens).sum::<u64>(), 50);
+            assert_eq!(profile.summary.total_text_tokens, Some(if kind == "gemini" { 123 } else { 50 }));
+            assert_eq!(profile.summary.peak_tokens, Some(30));
+            assert_eq!(profile.summary.current_streak_days, Some(2));
+            assert_eq!(profile.summary.longest_streak_days, Some(2));
+        } else {
+            assert_eq!(profile, original);
+        }
     }
 }
 
@@ -3290,6 +3371,48 @@ async fn personal_info_should_discard_results_when_account_changes_during_query(
             ovload_admin::model::AdminErrorKind::Conflict
         };
         assert_eq!(result.unwrap_err().kind(), expected);
+    }
+}
+
+#[tokio::test]
+async fn personal_info_accepts_the_verified_oauth_revision_with_the_same_identity() {
+    for (selected, initial_subject, updated_subject, should_succeed) in [
+        (1, Some("upstream-user"), Some("upstream-user"), true),
+        (1, None, None, true),
+        (1, Some("upstream-user"), Some("different-subject"), false),
+        (2, None, None, false),
+    ] {
+        let provider = FakeProviderAdmin::new("gemini", events());
+        let barrier = Arc::new(tokio::sync::Barrier::new(3));
+        *provider.personal_info_barrier.lock().unwrap() = Some(barrier.clone());
+        *provider.profile_revisions.lock().unwrap() = Some(ProfileCredentialRevisions {
+            selected: ovload_core::account::CredentialRevision::new(selected).unwrap(),
+            verified: ovload_core::account::CredentialRevision::new(2).unwrap(),
+        });
+        let store = FakeAccountStore::new("gemini", events());
+        let mut initial = account_record("gemini");
+        initial.upstream_user_id = initial_subject.map(str::to_owned);
+        store.set_accounts(vec![initial]);
+        let services = accounts_service(provider, store.clone()).await;
+        let account_id = ProviderAccountId::new("acct_test").unwrap();
+        let rotate = async {
+            barrier.wait().await;
+            let mut current = account_record("gemini");
+            current.credential_revision = revision(2);
+            current.upstream_user_id = updated_subject.map(str::to_owned);
+            store.set_accounts(vec![current]);
+            barrier.wait().await;
+        };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            tokio::join!(services.accounts().personal_info(&account_id), rotate)
+        })
+        .await
+        .unwrap();
+        if should_succeed {
+            assert_eq!(result.unwrap().profile.unwrap(), empty_profile_statistics());
+        } else {
+            assert_eq!(result.unwrap_err().kind(), ovload_admin::model::AdminErrorKind::Conflict);
+        }
     }
 }
 

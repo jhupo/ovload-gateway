@@ -4,12 +4,40 @@ use serde::Deserialize;
 
 pub const GOOGLE_OAUTH_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const GOOGLE_OAUTH_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-pub const GEMINI_CLIENT_ID_ENV: &str = "CPR_ANTIGRAVITY_CLIENT_ID";
-pub const GEMINI_CLIENT_SECRET_ENV: &str = "CPR_ANTIGRAVITY_CLIENT_SECRET";
+pub const GEMINI_CLIENT_ID_ENV: &str = "CPR_GEMINI_OAUTH_CLIENT_ID";
+pub const GEMINI_CLIENT_SECRET_ENV: &str = "CPR_GEMINI_OAUTH_CLIENT_SECRET";
 
-#[derive(Debug, Clone, Deserialize)]
+pub(crate) fn refresh_grant_rejected(status: u16, body: &str) -> bool {
+    #[derive(Deserialize)]
+    struct TokenError {
+        error: String,
+    }
+    status == 400
+        && serde_json::from_str::<TokenError>(body).is_ok_and(|e| e.error == "invalid_grant")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refresh_grant_rejected;
+
+    #[test]
+    fn client_configuration_errors_do_not_expire_user_grants() {
+        assert!(refresh_grant_rejected(400, r#"{"error":"invalid_grant"}"#));
+        for (status, body) in [
+            (401, r#"{"error":"invalid_client"}"#),
+            (400, r#"{"error":"unauthorized_client","error_description":"invalid_grant"}"#),
+            (500, "invalid_grant"),
+        ] {
+            assert!(!refresh_grant_rejected(status, body));
+        }
+    }
+}
+
+#[derive(Clone, Deserialize)]
 pub struct OAuthTokenResponse {
     pub access_token: String,
+    #[serde(default)]
+    pub scope: Option<String>,
     #[serde(default)]
     pub expires_in: Option<i64>,
     #[serde(default)]
@@ -18,7 +46,7 @@ pub struct OAuthTokenResponse {
     pub token_type: Option<String>,
 }
 
-/// Resolve Antigravity / Google OAuth client credentials from environment.
+/// Resolve the Google OAuth web client registered for this gateway deployment.
 #[must_use]
 pub fn resolve_oauth_client_credentials() -> Option<(String, String)> {
     let client_id = std::env::var(GEMINI_CLIENT_ID_ENV)

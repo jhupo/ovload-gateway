@@ -38,6 +38,10 @@ pub(super) fn router<S: SessionState + Clone + Send + Sync + 'static>(
             .route("/profile", get(profile::<S>).patch(update_profile::<S>))
             .route("/auth/registration-policy", get(public_policy::<S>))
             .route("/auth/registrations", post(register::<S>))
+            .route(
+                "/auth/email-verification-requests",
+                post(resend_verification::<S>),
+            )
             .route("/auth/registrations/verify", post(verify_registration::<S>))
             .route("/auth/password-reset", post(request_reset::<S>))
             .route("/auth/password-reset/confirm", post(reset_password::<S>)),
@@ -153,6 +157,22 @@ async fn register<S: SessionState>(
             },
             source,
         )
+        .await
+        .map_err(|e| request.error(e))?;
+    Ok(accepted())
+}
+async fn resend_verification<S: SessionState>(
+    State(state): State<S>,
+    request: IdentityRequest,
+    peer: Result<ConnectInfo<SocketAddr>, ExtensionRejection>,
+    payload: Result<Json<EmailInput>, JsonRejection>,
+) -> Result<Response, IdentityHttpError> {
+    request.verify_human(&state).await?;
+    let Json(value) = payload.map_err(|_| request.error(IdentityError::Invalid))?;
+    state
+        .admin_services()
+        .identity_lifecycle()
+        .resend_verification(value.email, source(&request, peer)?)
         .await
         .map_err(|e| request.error(e))?;
     Ok(accepted())

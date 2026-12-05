@@ -4,6 +4,7 @@ import type {
   ReferralDraft,
 } from './contracts/settings'
 import { apiRequest } from './client'
+import type { Audience } from './types'
 
 export type FeatureSettingsValues = {
   audit: AuditDraft
@@ -19,6 +20,47 @@ export type WorkspaceVisibility = {
   referral: boolean
   channelStatus: boolean
   lottery: boolean
+}
+export type ChannelStatusWindow = '90m' | '24h' | '7d' | '30d'
+export type ChannelMonitoringThresholds = {
+  samples: number
+  errorWarning: number
+  errorCritical: number
+  ttftTarget: number
+  ttftWarning: number
+  ttftCritical: number
+  cacheWarning: number
+  cacheCritical: number
+}
+export type ChannelStatusBucketDto = {
+  bucket: string
+  status: 'healthy' | 'degraded' | 'down' | 'paused' | 'empty'
+  availability: number | null
+  cacheRate: number | null
+  firstTokenMs: number | null
+  requests: number
+}
+export type ChannelStatusGroupDto = {
+  id: string
+  name: string
+  enabled: boolean
+  providerCounts: Record<string, number>
+  health: 'healthy' | 'warning' | 'critical' | 'paused' | 'empty' | 'insufficient'
+  availability: number | null
+  cacheRate: number | null
+  firstTokenMs: number | null
+  totalRequests: number
+  history: ChannelStatusBucketDto[]
+}
+export type ChannelStatusSnapshot = {
+  window: ChannelStatusWindow
+  fetchedAt: string
+  summary: {
+    availability: number | null
+    cacheRate: number | null
+  }
+  thresholds: ChannelMonitoringThresholds
+  groups: ChannelStatusGroupDto[]
 }
 export type SettingsDocument<T> = {
   revision: number
@@ -54,6 +96,18 @@ export const workspaceSettingsApi = {
         'customer',
         '/workspace/visibility',
         { public: true, signal }
+      )
+    ).data,
+  channelStatus: async (
+    audience: Audience,
+    window: ChannelStatusWindow,
+    signal?: AbortSignal
+  ) =>
+    (
+      await apiRequest<ChannelStatusSnapshot>(
+        audience,
+        `/channel-status?window=${encodeURIComponent(window)}`,
+        { signal }
       )
     ).data,
 }

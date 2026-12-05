@@ -686,8 +686,12 @@ fn change_command(
 }
 
 fn pricing_revision(request: &IdentityRequest) -> Result<(u64, u64), IdentityHttpError> {
-    let raw = request
-        .if_match()?
+    let header = request.if_match()?.trim();
+    let trimmed = header
+        .strip_prefix("W/")
+        .or_else(|| header.strip_prefix("w/"))
+        .unwrap_or(header);
+    let raw = trimmed
         .strip_prefix('"')
         .and_then(|raw| raw.strip_suffix('"'))
         .and_then(|raw| raw.split_once('.'))

@@ -38,6 +38,15 @@ pub struct IdentitySession {
     pub expires_at: DateTime<Utc>,
 }
 
+#[derive(Debug, serde::Serialize)]
+pub struct CustomerSessionView {
+    pub id: uuid::Uuid,
+    pub current: bool,
+    pub created_at: DateTime<Utc>,
+    pub last_seen_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone)]
 pub struct IdentityCredential {
     pub owner: IdentityOwner,

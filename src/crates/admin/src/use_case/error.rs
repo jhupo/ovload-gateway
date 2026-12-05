@@ -41,7 +41,9 @@ pub(super) fn map_provider_error(
         ProviderAdminErrorKind::Ambiguous => AdminErrorKind::UpstreamResultUnknown,
         ProviderAdminErrorKind::Unavailable => AdminErrorKind::Unavailable,
         ProviderAdminErrorKind::CredentialRefreshRequired => AdminErrorKind::Unavailable,
-        ProviderAdminErrorKind::BadGateway => AdminErrorKind::BadGateway,
+        ProviderAdminErrorKind::BadGateway | ProviderAdminErrorKind::UpstreamPermissionDenied => {
+            AdminErrorKind::BadGateway
+        }
         ProviderAdminErrorKind::Internal => AdminErrorKind::Internal,
     };
     let message = match kind {

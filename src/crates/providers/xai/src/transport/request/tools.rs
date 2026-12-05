@@ -8,7 +8,6 @@ pub(super) struct ToolNormalizer {
     identity_aliases: BTreeMap<ToolIdentity, String>,
     deferred_surfaces: Vec<String>,
     client_search_tool: Option<Map<String, Value>>,
-    server_search_eager: bool,
 }
 
 impl ToolNormalizer {
@@ -18,7 +17,6 @@ impl ToolNormalizer {
             identity_aliases: BTreeMap::new(),
             deferred_surfaces: Vec::new(),
             client_search_tool: None,
-            server_search_eager: false,
         }
     }
 
@@ -33,7 +31,6 @@ impl ToolNormalizer {
             identity_aliases,
             deferred_surfaces: Vec::new(),
             client_search_tool: None,
-            server_search_eager: false,
         }
     }
 
@@ -299,9 +296,7 @@ impl ToolNormalizer {
             .to_ascii_lowercase()
             .as_str()
         {
-            "" | "server" => {
-                self.server_search_eager = true;
-            }
+            "" | "server" => {}
             "client" => {
                 self.client_search_tool = Some(tool.clone());
             }
@@ -748,6 +743,9 @@ impl ToolNormalizer {
             return Ok(());
         }
         if normalized_tools.is_empty() {
+            if !matches!(choice.as_str(), Some("auto" | "none")) {
+                return Err(GrokRequestEncodeError::InvalidRequestNormalization);
+            }
             payload.remove("tool_choice");
             return Ok(());
         }
@@ -762,10 +760,6 @@ impl ToolNormalizer {
         match kind.as_str() {
             "tool_search" => {
                 if self.client_search_tool.is_none() {
-                    if self.server_search_eager {
-                        payload.insert("tool_choice".to_owned(), Value::String("auto".to_owned()));
-                        return Ok(());
-                    }
                     return Err(GrokRequestEncodeError::InvalidRequestNormalization);
                 }
                 let alias = self.alias(ToolIdentity::new(ToolKind::ToolSearch, "", "tool_search"));
@@ -809,7 +803,11 @@ impl ToolNormalizer {
                 );
             }
             "allowed_tools" => {
-                payload.remove("tool_choice");
+                crate::tool_choice::restrict_allowed_tools(payload, |namespace, name| {
+                    self.identity_aliases
+                        .get(&ToolIdentity::new(ToolKind::Function, namespace, name))
+                        .cloned()
+                })?;
             }
             "function" => {
                 self.normalize_function_tool_choice(payload, object, normalized_tools)?;
@@ -818,13 +816,12 @@ impl ToolNormalizer {
                 if let Some(hosted_kind) = normalize_hosted_tool_choice_kind(&kind) {
                     let matching = tools_of_type(normalized_tools, hosted_kind);
                     if matching.is_empty() {
-                        payload.remove("tool_choice");
-                        return Ok(());
+                        return Err(GrokRequestEncodeError::InvalidRequestNormalization);
                     }
                     object.insert("type".to_owned(), Value::String(hosted_kind.to_owned()));
                     payload.insert("tool_choice".to_owned(), Value::Object(object));
                 } else {
-                    payload.remove("tool_choice");
+                    return Err(GrokRequestEncodeError::InvalidRequestNormalization);
                 }
             }
         }
@@ -840,18 +837,16 @@ impl ToolNormalizer {
         if let Some(Value::Object(function)) = object.get_mut("function") {
             rewrite_function_choice(function, &self.identity_aliases)?;
             let name = string_field(function, "name").trim();
-            if !name.is_empty() && !has_named_tool(normalized_tools, "function", name) {
-                payload.remove("tool_choice");
-                return Ok(());
+            if name.is_empty() || !has_named_tool(normalized_tools, "function", name) {
+                return Err(GrokRequestEncodeError::InvalidRequestNormalization);
             }
             payload.insert("tool_choice".to_owned(), Value::Object(object));
             return Ok(());
         }
         rewrite_function_choice(&mut object, &self.identity_aliases)?;
         let name = string_field(&object, "name").trim();
-        if !name.is_empty() && !has_named_tool(normalized_tools, "function", name) {
-            payload.remove("tool_choice");
-            return Ok(());
+        if name.is_empty() || !has_named_tool(normalized_tools, "function", name) {
+            return Err(GrokRequestEncodeError::InvalidRequestNormalization);
         }
         payload.insert("tool_choice".to_owned(), Value::Object(object));
         Ok(())
@@ -1284,7 +1279,6 @@ impl ToolNormalizer {
         let call_id = required_trimmed_string(item, "call_id")?;
         let execution = string_field(item, "execution").trim().to_ascii_lowercase();
         if execution.is_empty() || execution == "server" {
-            self.server_search_eager = true;
             return Ok(boundary_message(
                 "A server-side tool search occurred here; selected tools are made available directly.",
             ));
@@ -1336,7 +1330,6 @@ impl ToolNormalizer {
                 ("output".to_owned(), Value::String(message)),
             ])
         } else {
-            self.server_search_eager = true;
             boundary_message(&message)
         };
         Ok(history)

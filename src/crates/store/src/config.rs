@@ -79,7 +79,7 @@ pub struct StorePoolConfig {
 impl Default for StorePoolConfig {
     fn default() -> Self {
         Self {
-            max_connections: 20,
+            max_connections: 0,
             acquire_timeout_seconds: 5,
             observability_timeout_seconds: 120,
         }
@@ -88,12 +88,12 @@ impl Default for StorePoolConfig {
 
 impl StorePoolConfig {
     pub(crate) fn validate(&self) -> StoreResult<()> {
-        if self.max_connections < 2 || self.acquire_timeout_seconds == 0 {
+        if self.max_connections == 1 || self.acquire_timeout_seconds == 0 {
             return Err(StoreError::InvalidData {
                 source: None,
                 entity: "store config",
                 message:
-                    "pool.max_connections must be at least 2 and acquire timeout must be positive"
+                    "pool.max_connections must be at least 2 or 0 for automatic sizing and acquire timeout must be positive"
                         .to_owned(),
             });
         }

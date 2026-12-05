@@ -21,6 +21,21 @@ pub trait ModelKeyStore: Send + Sync {
         cursor: Option<ClientApiKeyId>,
         limit: u16,
     ) -> IdentityResult<ModelKeyPage>;
+    async fn list_filtered(
+        &self,
+        actor: &IdentitySession,
+        owner: ModelKeyOwner,
+        cursor: Option<ClientApiKeyId>,
+        limit: u16,
+        search: &str,
+        statuses: &[String],
+    ) -> IdentityResult<ModelKeyPage> {
+        if search.is_empty() && statuses.is_empty() {
+            self.list(actor, owner, cursor, limit).await
+        } else {
+            Err(crate::model::identity_access::IdentityError::Unavailable)
+        }
+    }
     async fn get(
         &self,
         actor: &IdentitySession,

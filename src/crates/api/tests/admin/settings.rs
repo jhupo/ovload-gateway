@@ -274,11 +274,11 @@ fn settings_request_should_reject_unknown_rotation_strategy() {
 }
 
 #[tokio::test]
-async fn short_request_retention_round_trips_and_invalid_days_do_not_replace_it() {
+async fn request_retention_round_trips_and_invalid_days_do_not_replace_it() {
     let fixture = AdminTestFixture::new().await;
     fixture.insert_management_session();
     let mut body = update_body();
-    for days in [1, 3, 7, 15, 30, 31] {
+    for days in [1, 3, 7, 15, 30, 31, 32, 365] {
         body["usageRetentionDays"] = json!(days);
         let response = app(fixture.state())
             .oneshot(request(
@@ -295,7 +295,7 @@ async fn short_request_retention_round_trips_and_invalid_days_do_not_replace_it(
     }
     for (days, expected_status) in [
         (json!(0), StatusCode::BAD_REQUEST),
-        (json!(32), StatusCode::BAD_REQUEST),
+        (json!(366), StatusCode::BAD_REQUEST),
         (json!(u32::MAX), StatusCode::BAD_REQUEST),
         (json!(-1), StatusCode::UNPROCESSABLE_ENTITY),
         (json!(1.5), StatusCode::UNPROCESSABLE_ENTITY),
@@ -319,7 +319,7 @@ async fn short_request_retention_round_trips_and_invalid_days_do_not_replace_it(
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response_json(response).await["data"]["usageRetentionDays"],
-        31
+        365
     );
 }
 
@@ -433,8 +433,6 @@ fn settings_response_should_cover_the_full_runtime_settings_contract() {
         json!({
             "configRevision": 7,
             "providerRequestProfiles": {},
-            "openaiClientProfile": null,
-            "xaiClientProfile": null,
         "codexPrivacyPolicy": {"enabled":false,"onError":"skip_rule","rules":[]},
         "requestLocationEnabled": false,
         "requestLocation": {"country":"US", "region":"Ohio", "city":"Piketon", "timezone":"America/New_York"},
@@ -875,41 +873,29 @@ async fn settings_update_rejects_unknown_fields_without_writing() {
 }
 
 #[test]
-fn global_profile_can_be_omitted_but_cannot_be_cleared() {
-    for field in ["openaiClientProfile", "xaiClientProfile"] {
-        let mut body = update_body();
-        body.as_object_mut().unwrap().remove(field);
-        assert!(serde_json::from_value::<UpdateRuntimeSettingsRequest>(body.clone()).is_ok());
-        body[field] = json!(null);
-        assert!(serde_json::from_value::<UpdateRuntimeSettingsRequest>(body.clone()).is_err());
-        body[field] = json!({"versionMode":"latest"});
-        assert!(serde_json::from_value::<UpdateRuntimeSettingsRequest>(body).is_ok());
-    }
-}
+fn runtime_profile_updates_use_the_provider_request_profiles_map() {
+    let body = update_body();
+    let decoded = serde_json::from_value::<UpdateRuntimeSettingsRequest>(body.clone()).unwrap();
+    assert!(decoded.provider_request_profiles.is_empty());
 
-#[tokio::test]
-async fn generic_global_profiles_decode_native_providers_and_reject_legacy_conflicts() {
-    let mut body = update_body();
-    body["providerRequestProfiles"] = json!({
+    let mut generic = body.clone();
+    generic["providerRequestProfiles"] = json!({
         "openai":{"preset":"desktop"},
+        "claude":{"preset":"linux-x64"},
+        "gemini":null,
         "xai":{"preset":"managed"},
     });
-    body["openaiClientProfile"] = json!({"preset":"desktop"});
-    let decoded = serde_json::from_value::<UpdateRuntimeSettingsRequest>(body.clone()).unwrap();
-    assert!(decoded.provider_request_profiles.contains_key("xai"));
+    let decoded = serde_json::from_value::<UpdateRuntimeSettingsRequest>(generic).unwrap();
+    assert_eq!(decoded.provider_request_profiles.len(), 4);
+    assert_eq!(decoded.provider_request_profiles.get("gemini"), Some(&None));
 
-    body["openaiClientProfile"] = json!({"preset":"cli"});
-    let fixture = AdminTestFixture::new().await;
-    fixture.insert_management_session();
-    let response = app(fixture.state())
-        .oneshot(request(
-            Method::POST,
-            "/api/admin/settings/update",
-            Some(body),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    for field in ["openaiClientProfile", "xaiClientProfile"] {
+        for value in [json!(null), json!({"versionMode":"latest"})] {
+            let mut legacy = body.clone();
+            legacy[field] = value;
+            assert!(serde_json::from_value::<UpdateRuntimeSettingsRequest>(legacy).is_err());
+        }
+    }
 }
 
 #[tokio::test]

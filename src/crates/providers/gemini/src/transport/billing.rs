@@ -67,7 +67,7 @@ const ANTIGRAVITY_GPT_OSS_RATES: BuiltinGeminiRates = BuiltinGeminiRates {
 
 const GEMINI_PRICING_RULES: &[(&[&str], BuiltinGeminiRates)] = &[
     (&["gemini-2.5-pro"], GEMINI_25_PRO_RATES),
-    (&["gemini-2.5-flash", "gemini-2.5-flash-image"], GEMINI_25_FLASH_RATES),
+    (&["gemini-2.5-flash", "gemini-2.5-flash-image", "gemini-2.5-flash-thinking"], GEMINI_25_FLASH_RATES),
     (&["gemini-2.5-flash-lite"], GEMINI_25_FLASH_LITE_RATES),
     (
         &[
@@ -82,9 +82,13 @@ const GEMINI_PRICING_RULES: &[(&[&str], BuiltinGeminiRates)] = &[
     (
         &[
             "gemini-3-flash",
+            "gemini-3.1-flash-image",
+            "gemini-3.1-flash-image-preview",
             "gemini-3.8-flash",
+            "gemini-3.8-flash-tiered",
             "gemini-4-argon",
             "gemini-4-hydrogen",
+            "gemini-4-hydrogen-sonar",
         ],
         GEMINI_FLASH_NEXT_RATES,
     ),
@@ -152,27 +156,32 @@ fn ticks_to_token_price(ticks: u128) -> Option<TokenPrice> {
         .ok()
 }
 
-fn build_band(rates: BuiltinGeminiRates, num: u128, den: u128) -> Option<TokenPriceOverride> {
-    let scale = |ticks: u128| -> Option<TokenPrice> {
-        ticks_to_token_price(ticks.checked_mul(num)?.checked_div(den)?)
-    };
+fn token_prices(rates: BuiltinGeminiRates) -> Option<TokenPriceOverride> {
     Some(TokenPriceOverride {
-        input: scale(rates.input_ticks)?,
-        output: scale(rates.output_ticks)?,
-        cache_read: scale(rates.cache_read_ticks)?,
-        cache_write: scale(rates.input_ticks)?,
+        input: ticks_to_token_price(rates.input_ticks)?,
+        output: ticks_to_token_price(rates.output_ticks)?,
+        cache_read: ticks_to_token_price(rates.cache_read_ticks)?,
+        cache_write: ticks_to_token_price(rates.input_ticks)?,
     })
 }
 
-fn builtin_model_override(rates: BuiltinGeminiRates) -> Option<ModelPriceOverride> {
-    let mut bands = BTreeMap::new();
-    bands.insert("standard".to_owned(), build_band(rates, 1, 1)?);
-    bands.insert("flex".to_owned(), build_band(rates, 1, 2)?);
-    bands.insert("fast".to_owned(), build_band(rates, 2, 1)?);
+fn builtin_model_override(model: &str, rates: BuiltinGeminiRates) -> Option<ModelPriceOverride> {
+    let normalized = model.trim().to_ascii_lowercase();
+    let (base, _) = split_thinking_effort_suffix(&normalized);
+    let output_ticks = match base {
+        "gemini-2.5-flash-image" => 300_000,
+        "gemini-3.1-flash-image" | "gemini-3.1-flash-image-preview" => 600_000,
+        _ => rates.output_ticks,
+    };
     Some(ModelPriceOverride {
+        search_call_usd: None,
+        realtime_session_usd: None,
         deleted: false,
         multiplier_bps: 10_000,
-        bands,
+        bands: BTreeMap::from([(
+            "standard".into(),
+            token_prices(BuiltinGeminiRates { output_ticks, ..rates })?,
+        )]),
     })
 }
 
@@ -183,7 +192,7 @@ pub fn pricing_catalog() -> ProviderPricingCatalog {
         .iter()
         .flat_map(|(models, rates)| {
             models.iter().filter_map(|model| {
-                Some(((*model).to_owned(), builtin_model_override(*rates)?))
+                Some(((*model).to_owned(), builtin_model_override(model, *rates)?))
             })
         })
         .collect()
@@ -285,15 +294,16 @@ pub fn billing_breakdown_with_override(
     service_tier: Option<&str>,
     pricing: Option<&ModelPriceOverride>,
 ) -> Option<CalculatedCostBreakdown> {
-    let (band, tier) = match service_tier.map(str::trim) {
-        None | Some("default" | "standard") => ("standard", "default"),
-        Some("flex") => ("flex", "flex"),
-        Some("priority" | "fast") => ("fast", "priority"),
+    let tier = match service_tier.map(str::trim) {
+        None | Some("default" | "standard") => "default",
+        Some("flex") => "flex",
+        Some("priority" | "fast") => "priority",
+        Some("image") => "image",
         Some(_) => return None,
     };
-    let base = builtin_rates(model).and_then(builtin_model_override);
+    let base = builtin_rates(model).and_then(|rates| builtin_model_override(model, rates));
     let resolved = merge_model_price_override(base, pricing)?;
-    evaluate_token_price_override(usage, band, tier, &resolved)
+    evaluate_token_price_override(usage, tier, &resolved)
 }
 
 /// Evaluate exact USD cost breakdown using only the built-in Gemini catalog.
@@ -324,6 +334,19 @@ mod tests {
     }
 
     #[test]
+    fn advertised_variant_prices_match_their_existing_billing_rules() {
+        let catalog = pricing_catalog();
+        for (alias, base) in [
+            ("gemini-4-hydrogen-sonar", "gemini-4-hydrogen"),
+            ("gemini-3.8-flash-tiered", "gemini-3.8-flash"),
+            ("gemini-2.5-flash-thinking", "gemini-2.5-flash"),
+        ] {
+            assert_eq!(catalog.get(alias).unwrap(), &catalog[base]);
+        }
+        assert!(!catalog.contains_key("unpriced-preview"));
+    }
+
+    #[test]
     fn strips_thinking_effort_suffix_for_builtin_pricing() {
         let base = billing_breakdown("claude-opus-5-5", &sample_usage(), None).unwrap();
         let suffixed = billing_breakdown("claude-opus-5-5-high", &sample_usage(), None).unwrap();
@@ -338,12 +361,33 @@ mod tests {
         assert_eq!(std_cost.total_amount().amount().canonical(), "0.000755");
         let fast_cost =
             billing_breakdown("gemini-2.5-flash", &sample_usage(), Some("priority")).unwrap();
-        assert_eq!(fast_cost.total_amount().amount().canonical(), "0.00151");
-        assert_eq!(fast_cost.multiplier_percent(), 200);
+        assert_eq!(fast_cost.total_amount().amount().canonical(), "0.000755");
+        assert_eq!(fast_cost.multiplier_percent(), 100);
     }
 
     #[test]
-    fn partial_override_preserves_other_bands() {
+    fn image_catalog_bills_all_output_at_the_standard_rate() {
+        let catalog = pricing_catalog();
+        let mut usage = sample_usage();
+        usage.image_output_tokens = Some(150);
+        for (model, expected_output) in [
+            ("gemini-3.1-flash-image", "0.012"),
+            ("gemini-3.1-flash-image-preview", "0.012"),
+            ("gemini-2.5-flash-image", "0.006"),
+        ] {
+            assert_eq!(catalog[model].bands.keys().map(String::as_str).collect::<Vec<_>>(), ["standard"]);
+            let cost = billing_breakdown(model, &usage, Some("image")).unwrap();
+            assert_eq!(cost.output_amount().amount().canonical(), expected_output);
+            let mut unclassified = usage.clone();
+            unclassified.image_output_tokens = None;
+            unclassified.reasoning_output_tokens = Some(50);
+            let cost = billing_breakdown(model, &unclassified, Some("image")).unwrap();
+            assert_eq!(cost.output_amount().amount().canonical(), expected_output);
+        }
+    }
+
+    #[test]
+    fn standard_override_applies_to_priority() {
         let mut bands = BTreeMap::new();
         bands.insert(
             "standard".to_owned(),
@@ -355,6 +399,8 @@ mod tests {
             },
         );
         let partial = ModelPriceOverride {
+            search_call_usd: None,
+            realtime_session_usd: None,
             deleted: false,
             multiplier_bps: 10_000,
             bands,
@@ -365,7 +411,7 @@ mod tests {
             Some("fast"),
             Some(&partial),
         )
-        .expect("fast band inherited from builtin");
+        .expect("priority tier uses the standard override");
         assert_eq!(fast.service_tier(), Some("priority"));
     }
 }

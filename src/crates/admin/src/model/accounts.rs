@@ -276,6 +276,7 @@ pub struct DeleteAccounts {
 pub enum AccountConnectionTestEvent {
     Started {
         model: String,
+        probe_id: String,
     },
     Request {
         model: String,
@@ -289,6 +290,7 @@ pub enum AccountConnectionTestEvent {
     Image { url: String },
     Completed,
     Failed {
+        probe_id: String,
         source: AccountProbeErrorSource,
         gateway_error_code: GatewayErrorKind,
         send_state: Option<UpstreamSendState>,

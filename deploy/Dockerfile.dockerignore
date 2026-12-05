@@ -16,6 +16,7 @@ deploy/**
 !web/
 !web/**
 **/.git
+**/.runtime
 **/.env
 **/.env.*
 !**/.env.example

@@ -68,6 +68,24 @@ closes the provider trade and reconciles a payment racing with cancellation.
 `OVLOAD_ALIPAY_GATEWAY` overrides the official gateway only for isolated protocol
 fixtures or an Alipay sandbox. The default is the official HTTPS gateway.
 
+## WeChat Pay Native balance recharge
+
+In **Payment settings → WeChat Pay**, enter the direct merchant number, linked
+AppID, merchant API certificate serial number, WeChat Pay public key ID, merchant
+private key (PEM), WeChat Pay public key (PEM), and the 32-byte APIv3 key.
+Enable Native payments for the merchant in WeChat Pay and turn on both **WeChat
+Pay** and **Allow balance recharge** in Gateway. Customers scan the displayed
+code using WeChat on a second device. Alipay has its own switch.
+
+The configured HTTPS public origin must accept WeChat Pay notifications at
+`POST /api/payments/wechat/notify/{order_uuid}`. The gateway supplies the URL
+when creating each order. New clients send `method: "wechat"` with `quote`
+and `create`. The order dialog polls local status, and **Refresh status** can
+query WeChat directly. Successful signed provider evidence must match the
+frozen merchant, AppID, order reference, CNY currency and total amount before
+the wallet is credited. Turning off new orders leaves outstanding orders
+eligible to receive payment notifications.
+
 ## Audit nodes and backups
 
 Audit keys belong to their node IDs and are encrypted separately from public

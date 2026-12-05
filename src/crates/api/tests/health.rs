@@ -27,6 +27,29 @@ use tower::ServiceExt;
 use crate::support::RecordingDiagnostics;
 
 #[tokio::test]
+async fn gemini_oauth_callback_is_public_private_and_never_reflects_query_credentials() {
+    let router = crate::openai::api_router(Arc::new(UnusedExecution)).await;
+    let response = router
+        .oneshot(
+            Request::builder()
+                .uri("/auth/callback?code=sentinel-code&state=sentinel-state")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["referrer-policy"], "no-referrer");
+    let bytes = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(text.contains("complete URL"));
+    assert!(!text.contains("sentinel"));
+}
+
+#[tokio::test]
 async fn healthz_should_return_no_content_when_all_inputs_are_healthy() {
     let response = crate::openai::api_router(Arc::new(UnusedExecution))
         .await
@@ -334,7 +357,11 @@ impl ExecutionService for UnusedExecution {
         })
     }
 
-    fn public_models(&self, _: &AuthenticatedClient) -> Vec<PublicModelId> {
+    fn public_models(
+        &self,
+        _: &AuthenticatedClient,
+        _: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
         unreachable!("health check does not list models")
     }
 

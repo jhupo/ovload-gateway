@@ -13,6 +13,7 @@ use tower::ServiceExt;
 
 fn execution() -> Arc<DefaultExecutionService> {
     Arc::new(DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(snapshot_with_image_policy(
             "sk_image_policy",
             "openai",

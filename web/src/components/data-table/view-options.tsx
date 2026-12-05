@@ -12,17 +12,23 @@ import {
 } from '@/components/ui/dropdown-menu'
 
 type DataTableViewOptionsProps<TData> = {
+  showOnMobile?: boolean
   table: Table<TData>
 }
 
 export function DataTableViewOptions<TData>({
   table,
+  showOnMobile = false,
 }: DataTableViewOptionsProps<TData>) {
   const { t } = useTranslation()
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant='outline' size='sm' className='hidden lg:flex'>
+        <Button
+          variant='outline'
+          size='sm'
+          className={showOnMobile ? 'flex' : 'hidden lg:flex'}
+        >
           <MixerHorizontalIcon className='size-4' />
           {t('data_table.view')}
         </Button>

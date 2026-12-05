@@ -194,10 +194,33 @@ impl ContentAudit for PgContentAudit {
                         let keys:Value=serde_json::from_str(&keys).map_err(|_|())?;
                         if let Some(key)=node["id"].as_str().and_then(|id|keys[id].as_str()) {request=request.bearer_auth(key);}
                     } else if let Ok(key)=std::env::var("OVLOAD_AUDIT_API_KEY") {request=request.bearer_auth(key);}
-                    let mut response=request.send().await.map_err(|_|())?.error_for_status().map_err(|_|())?;
-                    let mut bytes=Vec::new();
-                    while let Some(chunk)=response.chunk().await.map_err(|_|())? { if bytes.len()+chunk.len()>262144 {return Err(());} bytes.extend_from_slice(&chunk); }
-                    let value:Value=serde_json::from_slice(&bytes).map_err(|_|())?;
+                    let mut response = request.send().await.map_err(|error| {
+                        let reason = if error.is_timeout() { "timeout" } else if error.is_connect() { "connection_failed" } else { "transport" };
+                        tracing::warn!(request_id = %plan.context.request_id, operation = "content_audit",
+                            stage, reason, "Content audit upstream request failed");
+                    })?;
+                    if !response.status().is_success() {
+                        tracing::warn!(request_id = %plan.context.request_id, operation = "content_audit",
+                            stage, upstream_status = response.status().as_u16(), "Content audit upstream returned an error");
+                        return Err(());
+                    }
+                    let upstream_status = response.status().as_u16();
+                    let mut bytes = Vec::new();
+                    while let Some(chunk) = response.chunk().await.map_err(|_| {
+                        tracing::warn!(request_id = %plan.context.request_id, operation = "content_audit",
+                            stage, upstream_status, reason = "body_read_failed", "Content audit upstream response could not be read");
+                    })? {
+                        if chunk.len() > 262_144 - bytes.len() {
+                            tracing::warn!(request_id = %plan.context.request_id, operation = "content_audit",
+                                stage, upstream_status, reason = "body_limit", "Content audit upstream response exceeded the limit");
+                            return Err(());
+                        }
+                        bytes.extend_from_slice(&chunk);
+                    }
+                    let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
+                        tracing::warn!(request_id = %plan.context.request_id, operation = "content_audit",
+                            stage, upstream_status, reason = "invalid_response", "Content audit upstream response could not be decoded");
+                    })?;
                     let mut hit=false; let mut flag=false; let mut risks=Vec::new(); let mut labels=Vec::new();
                     for (i,rule) in rules.iter().enumerate() {
                         let answer=&value["answers"][format!("rule_{i}")];
@@ -218,7 +241,11 @@ impl ContentAudit for PgContentAudit {
             };
             let evaluation = tokio::time::timeout(Duration::from_secs(30), evaluation)
                 .await
-                .unwrap_or(Err(()));
+                .unwrap_or_else(|_| {
+                    tracing::warn!(request_id = %plan.context.request_id, operation = "content_audit",
+                        stage, reason = "timeout", "Content audit evaluation timed out");
+                    Err(())
+                });
             let (hit, flag, risks, summary, failed) = match evaluation {
                 Ok((h, f, r, s)) => (h, f, r, s, false),
                 Err(()) => (
@@ -265,8 +292,12 @@ impl ContentAudit for PgContentAudit {
             tx.commit().await.map_err(unavailable)?;
             Ok::<(),GatewayError>(())
             }.await;
-                if persistence.is_err() && settings["failureAction"] == "block" {
-                    return Err(denied(settings));
+                if let Err(error) = persistence {
+                    tracing::warn!(request_id = %plan.context.request_id, operation = "write_content_audit",
+                        stage, error_kind = error.kind().as_str(), "Content audit record write failed");
+                    if settings["failureAction"] == "block" {
+                        return Err(denied(settings));
+                    }
                 }
             }
             if block { Err(denied(settings)) } else { Ok(()) }

@@ -371,7 +371,7 @@ export function DataTableFrame<T extends { id: string }>({
       <div
         ref={scrollRef}
         className={cn(
-          'min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card [&_[data-slot=table-container]]:overflow-visible',
+          'min-h-0 min-w-0 flex-none overflow-auto overscroll-contain rounded-md border bg-card lg:flex-1 [&_[data-slot=table-container]]:overflow-visible',
           viewportClassName
         )}
         aria-busy={loading}

@@ -51,9 +51,8 @@ proxy and protocol constraints. No existing account is reassigned automatically.
 | POST | `/accounts/delete` | Explicit provider and account IDs; permanent deletion |
 | POST | `/accounts/refresh` | Explicit upstream credential refresh; no automatic replay |
 | POST | `/accounts/quota/refresh` | Explicit supported upstream quota refresh |
-| GET | `/accounts/models?accountId=...` | Actual known model IDs from the selected provider |
+| GET | `/accounts/models?accountId=...` | Provider catalog for the account. OpenAI OAuth reuses its plan-scoped catalog. |
 | GET | `/accounts/personal-info?accountId=...` | Supported provider profile statistics and subscription; independent profile errors remain visible |
-| GET | `/accounts/quota-forecast?accountId=...` | Server-computed quota forecast with explicit source, incomplete evidence and unavailable reasons |
 | GET | `/accounts/reset-credits?accountId=...` | Supported provider reset credits and the observed available count |
 | POST | `/accounts/reset-credits` | Confirmed consumption with `accountId`, optional `creditId`, and a UUID-v4 `redeemRequestId` reused for an uncertain retry |
 
@@ -62,11 +61,26 @@ return access tokens, refresh tokens, API keys, proxy credentials or raw native
 credential documents. The database adapter owns encryption at rest.
 API-key connection settings expose only base URL and transport; the editor can
 submit a replacement API key without reading the current key. Empty replacement
-input preserves the current key. OAuth accounts expose transport only.
+input preserves the current key. Gemini OAuth also exposes its optional quota
+project in the account detail API.
 Rotation dispatch uses the stored account's provider, never a client-selected
 provider. Standard API rotations accept the flat provider document
 `{base_url, transport: "http", api_key?}`; an omitted key preserves the current
 credential. Credential and settings changes share the existing CAS/audit commit.
+
+Gemini OAuth accounts can optionally bind a Google Cloud quota project. Import
+accepts `data.quota_project_id`. To set it on an existing account, include
+`"connection": {"transport":"http","quotaProjectId":"my-quota-project"}` in
+the normal `POST /accounts/update` payload. Omit `quotaProjectId` to keep the
+binding or send `null` to clear it. The detail response exposes the current
+value in `credentialConfiguration.quota_project_id`. Reauthorizing the same
+Google account preserves the binding.
+
+Gemini OAuth inference sends `x-goog-user-project` only from that explicit
+binding. The shared `aicode-consumers` project is excluded. Discovered project
+IDs and client-supplied headers cannot select a quota project. Google enforces
+`serviceusage.services.use` for the authorized principal on the specified
+project. [Google Cloud quota project documentation](https://docs.cloud.google.com/docs/quotas/set-quota-project)
 
 The directory retains at most one page of 50 rows; requests are canceled when
 filters or the authenticated owner change. Mutations are fenced by the current
@@ -126,9 +140,8 @@ in-memory intents. No real reset consumption is performed during UI validation.
 - `POST /accounts/update` 支持可选 `name`：1～512 UTF-8 字节，不能全空白、含控制字符或首尾空格；省略保留名称。名称与连接设置、分组、调度参数及审计共享事务，修订冲突整体回滚。
 - 前端批量编辑调用现有 `POST /accounts/batch-update`，只提交选定的一个项目，支持启停、并发、权重、分组替换、代理和模型策略；选择范围为当前页。
 - 账号分组选项查询使用 `platform=all,<provider>`；混合平台批量分组只允许未限定平台的组，服务端仍执行平台约束。
-- 行菜单连接测试使用 `GET /accounts/connection-test?accountId=...&modelId=...` 的 SSE。只在用户启动后调用，关闭弹窗取消读取；只有 `test_complete` 成功事件才视为通过，断流不能当成成功。
-- 菜单和详情页按账号能力隐藏不支持的资料/预测/重置功能；Gemini 的模型额度窗口不参与周/月额度预测。
-- Claude/Gemini OAuth 账号支持额度刷新：Claude `/api/oauth/usage`，Gemini `v1internal:retrieveUserQuota`。请求使用账号出站代理和现有 OAuth 刷新链路，响应有超时和大小限制。
+- 菜单和详情页按账号能力隐藏不支持的资料和重置功能；Gemini 的模型额度窗口不参与周/月额度预测。
+- Claude/Gemini OAuth 账号支持额度刷新：Claude `/api/oauth/usage`，Gemini Antigravity `v1internal:retrieveUserQuotaSummary`。请求使用账号出站代理和现有 OAuth 刷新链路，响应有超时和大小限制。
 - 额度写入已有账号额度存储端口并带凭据修订校验。列表只读已保存观测，不触发上游；失败保留旧快照。缺少百分比保持未知，模型窗口触顶不直接冻结整个账号。API Key 账号不宣称订阅额度能力。
 
 参考：[sub2api 账号额度服务](https://github.com/Wei-Shaw/sub2api/blob/main/backend/internal/service/account_usage_service.go)、[Gemini CLI 额度处理](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/config/config.ts)。真实 OAuth 授权、真实上游额度响应和模型请求仍需要有效账号进行环境验收。
@@ -136,21 +149,24 @@ in-memory intents. No real reset consumption is performed during UI validation.
 
 ### 平台与接入方式
 
-管理界面以 OpenAI、Claude、Gemini、Grok 四个平台组织账号，各平台均支持 OAuth 和 API Key。存储仍保留适配器身份：OpenAI OAuth=`openai`、API Key=`openai_api`；Grok OAuth=`xai`、API Key=`xai_api`；Claude/Gemini 使用各自 provider 和 `authenticationKind` 区分接入方式。账号目录 `provider=openai`/`xai` 包括对应 API Key 账号，分组的平台约束也按平台匹配。
+管理界面以 OpenAI、Claude、Gemini、Grok 四个平台组织账号，Gemini 仅提供 OAuth。OpenAI、Claude 和 Grok 同时提供 OAuth 与 API Key。OpenAI 使用 `openai` 和 `openai_api`，Grok 使用 `xai` 和 `xai_api`，Claude 使用 `authenticationKind` 区分接入方式。账号目录 `provider=openai`/`xai` 包括对应 API Key 账号，分组的平台约束也按平台匹配。
 
-Gemini OAuth 使用 Antigravity CLI 的 Code Assist 授权流程，回调地址为 `https://antigravity.google/oauth-callback`。服务端按授权时绑定的账号出站代理执行令牌交换、用户资料读取和项目初始化；选择直接连接时不继承系统代理。Google 长任务省略 `done` 时视为尚未完成，继续轮询。授权日志只记录阶段、固定错误分类和 HTTP 状态，不记录授权码、令牌、完整链接或上游响应正文。网络失败、授权码拒绝及项目初始化失败返回各自的安全提示。
+Gemini 使用部署方在 Google Cloud 注册的 Web application OAuth 客户端。将 `gemini.oauth_redirect_uri` 指定的完整地址登记为 Authorized redirect URI。省略时使用 `{api.identity_public_origin}/auth/callback`。公开部署使用 HTTPS，本机开发支持 HTTP 回环地址。运行时通过 `CPR_GEMINI_OAUTH_CLIENT_ID` 和 `CPR_GEMINI_OAUTH_CLIENT_SECRET` 提供该部署的注册信息。更换客户端后重新创建授权流程；既有刷新令牌仍由签发它的客户端管理。
 
-`POST /api/admin/accounts/models/preview` 接受与账号导入相同的 `provider`、`data`、`outboundProxyId`，仅查询模型，不持久化账号、凭据、分组或配置版本。API Key 的 `data` 为 `{schema_version:1,name,api_key,base_url}`。调用所填上游的模型列表接口（Claude/Gemini 按原生协议认证和分页），返回 `{models:[{id,label}]}`。需要账号管理权限和 CSRF；保留 HTTPS、DNS/代理策略、并发及响应体限制，密钥只在请求体和上游认证头中传递。
+授权请求使用 S256 PKCE，申请 `openid`、`cloud-platform`、`userinfo.email` 和 `userinfo.profile`。管理员在 Google 确认授权后，复制 Ovload 回调页面地址栏中的完整 URL，粘贴回同一个管理页面。公开回调页只展示固定说明，响应设置 `Cache-Control: no-store` 和 `Referrer-Policy: no-referrer`。网关在管理端兑换时检查关联操作人、一次性 state、PKCE、客户端 ID、回调地址、唯一的 code 和 state，并用 Google UserInfo 的账号 ID 绑定账号；重新授权必须验证相同主体。管理端能读取 Google 确认过的邮箱。反向代理和接入日志应仅记录回调路径，避免记录含 code 或 state 的查询串。
+
+`POST /api/admin/accounts/models/preview` 接受与账号导入相同的 `provider`、`data`、`outboundProxyId`，仅查询模型，不持久化账号、凭据、分组或配置版本。API Key 的 `data` 为 `{schema_version:1,name,api_key,base_url}`。调用所填上游的模型列表接口（Claude 使用原生协议认证和分页），返回 `{models:[{id,label}]}`。需要账号管理权限和 CSRF；保留 HTTPS、DNS/代理策略、并发及响应体限制，密钥只在请求体和上游认证头中传递。
 
 已保存账号使用 `/accounts/models/refresh` 同步其授权可用模型；OAuth 新增完成后自动同步。账号的模型选择是对上游模型目录的进一步限制，不允许绕过上游支持列表。
 
+### Account connection tests
 
-### Account connection test models and media
+`POST /api/admin/accounts/connection-test/models` accepts `{ "accountId": "..." }` and returns a cached-or-fetched provider catalog projected as `{ "models": [{ "id": "...", "label": "...", "kind": "text" | "image", "compact": false }] }`. Use `POST /api/admin/accounts/models/refresh` to request a provider refresh. The known OpenAI image IDs supplement the test list for Plus, Pro, Team, Business and Enterprise OAuth accounts. Gemini takes its image IDs from the selected account's `imageGenerationModelIds`.
 
-`POST /api/admin/accounts/connection-test/models` accepts `{ "accountId": "..." }`, refreshes the provider model catalog, and returns `{ "models": [{ "id": "...", "label": "...", "kind": "text" | "image" }] }` inside the management envelope. Choices are provider-owned and include only implemented test paths. OpenAI OAuth adds its native image models on a copy of the test list; this does not modify the shared text catalog or an API Key account's upstream catalog.
+`POST /api/admin/accounts/connection-test` accepts `accountId`, `modelId` and optional `prompt`, `mode` (`regular` or `compact`) and `reasoningEffort`. It requires account-management permission. Management Cookie requests require CSRF and step-up. Prompts are limited to 2,000 characters. The probe uses the selected account and its egress configuration.
 
-`POST /api/admin/accounts/connection-test` accepts `{ "accountId": "...", "modelId": "...", "prompt"?: "..." }` and returns SSE. The management session, CSRF and step-up rules apply. The legacy GET entry remains compatible. Prompt length is limited to 2,000 characters; an empty image prompt uses the server default. Media uses the existing account probe, selected account, provider credentials and outbound proxy. Image probes route to the registered provider endpoint rather than the text model catalog.
+The SSE stream starts with `test_start` and ends with `test_complete` or `error`. A successful test requires a `test_complete` record with `success: true`. Start and error records carry `probeId` for log correlation. Error records can include source, send state, upstream HTTP status and provider or gateway error codes. Image records carry bounded, displayable media. Closing the dialog aborts the client request.
 
-In addition to `content`, `error`, and `test_complete`, the response may include `{ "type": "image", "image_url": "data:image/png;base64,..." }`. PNG/JPEG/WebP data and HTTPS image URLs are projected from provider output; raw provider payloads are never sent as image events. A successful image test requires at least one valid image. Native response collection and individual image sizes are bounded. Closing the dialog aborts the request.
+OpenAI OAuth supports text and image probes. Standard OpenAI API Key accounts support text and Compact probes where the upstream implements the Compact endpoint. Gemini image probes use the same generation operation as `POST /v1/images/generations`. The public endpoint routes explicit image models through the current model routing and account policies. Gemini accepts a prompt and one image, and returns inline `b64_json`. Its image model must have configured `standard` and `image` pricing bands. Image edits continue through the OpenAI endpoint.
 
-Current media test capability: OpenAI OAuth image generation. API Key, Gemini and Grok image tests and Compact tests are not advertised because these test paths are not implemented by the current providers. Text connection tests continue to use each provider's existing OAuth/API Key execution path. These unsupported entries must not be exposed by guessing capabilities in the frontend.
+Gemini OAuth account details read Google UserInfo and display the observed account plan. The shared personal-info response preserves profile and subscription errors independently.

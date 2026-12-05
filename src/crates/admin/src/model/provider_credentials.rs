@@ -892,10 +892,11 @@ pub struct ProviderSubscription {
 pub struct AccountPersonalInfo {
     pub profile: Result<ProviderProfileStatistics, AdminError>,
     pub subscription: Option<ProviderSubscription>,
+    pub subscription_error: Option<AdminError>,
 }
 
 /// Provider 官方个人资料中的累计摘要
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProviderProfileStatisticsSummary {
     pub total_text_tokens: Option<u64>,
     pub peak_tokens: Option<u64>,
@@ -923,7 +924,7 @@ pub struct ProviderProfileInvocation {
 }
 
 /// Provider 官方个人资料中的活动洞察
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProviderProfileActivityInsights {
     pub fast_mode_percent: Option<f64>,
     pub reasoning_effort: Option<String>,
@@ -935,11 +936,12 @@ pub struct ProviderProfileActivityInsights {
 }
 
 /// Provider 已解释的官方个人资料统计
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProviderProfileStatistics {
     pub display_name: Option<String>,
     pub username: Option<String>,
     pub image_url: Option<String>,
+    pub plan_type: Option<String>,
     pub has_stats_error: bool,
     pub summary: ProviderProfileStatisticsSummary,
     pub daily_usage: Option<Vec<ProviderProfileDailyUsage>>,

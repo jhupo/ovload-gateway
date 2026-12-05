@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   ChartNoAxesCombined,
   CreditCard,
   Gift,
@@ -67,6 +68,7 @@ export function useUserSidebarData(): SidebarData {
               title: label,
             })),
           },
+          { title: t('helpCenter.title'), url: '/user/developer', icon: BookOpen },
         ],
       },
     ]

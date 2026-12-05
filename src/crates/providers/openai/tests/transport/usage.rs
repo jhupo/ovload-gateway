@@ -454,21 +454,7 @@ fn billing_should_not_inherit_prices_for_unknown_models_or_tiers() {
             "{model}"
         );
     }
-    for (model, input, tier) in [
-        ("gpt-5.6-cyber", 272_001, None),
-        ("gpt-5.5-cyber", 272_001, None),
-        ("gpt-5.6-cyber", 1, Some("fast")),
-        ("gpt-5.3-codex", 1, Some("flex")),
-        ("gpt-6-astra", 1, Some("auto")),
-        ("gpt-6-astra", 1, Some("future")),
-        ("gpt-6.1-terra", 1, Some("ultrafast")),
-        ("gpt-6.1-terra", 272_001, Some("ultrafast")),
-        ("gpt-6-sol", 1, Some("ultrafast")),
-        ("gpt-6-sol", 272_001, Some("ultrafast")),
-        ("gpt-6-luna", 1, Some("ultrafast")),
-        ("gpt-6-luna", 272_001, Some("ultrafast")),
-        ("gpt-5.4", 1, Some("ultrafast")),
-    ] {
+    for (model, input, tier) in [("gpt-6-astra", 1, Some("future"))] {
         assert!(
             openai_billing_breakdown(model, billing_usage(input, 1, 0, 0), tier).is_none(),
             "{model} {tier:?}"
@@ -964,12 +950,12 @@ fn custom_price_has_exact_cache_and_multiplier_math() {
             Some("flex"),
             Some(&custom)
         )
-        .is_none()
+        .is_some()
     );
 }
 
 #[test]
-fn a_custom_long_tier_does_not_require_a_long_standard_band() {
+fn a_long_request_uses_standard_even_when_legacy_tier_rates_exist() {
     for (tier, band) in [("priority", "long_fast"), ("ultrafast", "long_ultrafast")] {
         let pricing = serde_json::from_value(json!({"multiplierBps":10000,"bands":{
             "standard":{"input":"2","output":"10","cacheRead":"0","cacheWrite":"0"},
@@ -983,20 +969,20 @@ fn a_custom_long_tier_does_not_require_a_long_standard_band() {
             Some(&pricing),
         )
         .unwrap();
-        assert_eq!(result.total_amount().amount().canonical(), "2.4");
+        assert_eq!(result.total_amount().amount().canonical(), "0.6");
         assert_eq!(result.standard_amount().amount().canonical(), "0.6");
-        assert!(result.long_context_billing_applied());
+        assert!(!result.long_context_billing_applied());
     }
 }
 
 #[test]
-fn multiplier_only_preserves_builtin_tiers_and_unknown_models_remain_unknown() {
+fn multiplier_only_scales_builtin_standard_for_any_tier() {
     let custom: ModelPriceOverride =
         serde_json::from_value(json!({"multiplierBps":20000,"bands":{}})).unwrap();
     for tier in [None, Some("priority"), Some("flex"), Some("ultrafast")] {
         for input in [100, 272_001] {
             let usage = billing_usage(input, 10, 20, 5);
-            let original = openai_billing_breakdown("gpt-6-astra", usage, tier).unwrap();
+            let original = openai_billing_breakdown_with_override("gpt-6-astra", usage, None, None).unwrap();
             let adjusted =
                 openai_billing_breakdown_with_override("gpt-6-astra", usage, tier, Some(&custom))
                     .unwrap();
@@ -1005,7 +991,7 @@ fn multiplier_only_preserves_builtin_tiers_and_unknown_models_remain_unknown() {
                 original.total_amount().amount().scaled() * 2
             );
             assert_eq!(adjusted.multiplier_percent(), original.multiplier_percent());
-            assert_eq!(adjusted.long_context_billing_applied(), input > 272_000);
+            assert!(!adjusted.long_context_billing_applied());
         }
     }
     assert!(

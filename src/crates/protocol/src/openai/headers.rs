@@ -18,6 +18,15 @@ pub fn parse_retry_after_seconds(value: &str) -> Option<u64> {
     )
 }
 
+/// Downstream API credentials must never cross into a provider request or client response.
+#[must_use]
+pub fn is_client_credential_header(name: &str) -> bool {
+    matches!(
+        name,
+        "authorization" | "x-api-key" | "x-goog-api-key" | "cookie" | "cookie2"
+    )
+}
+
 /// 判断小写请求头是否属于传输层管理的字段，不得作为业务扩展头透传
 ///
 /// API 入站和 Provider 编码共用此分类；`Connection` 动态声明的逐跳头由入站额外剥离
@@ -55,9 +64,10 @@ pub fn is_transport_managed_request_header(name: &str) -> bool {
 #[must_use]
 pub fn response_header_is_forwardable(name: &str, connection_options: &[String]) -> bool {
     let name = name.trim().to_ascii_lowercase();
-    if connection_options
-        .iter()
-        .any(|option| option.eq_ignore_ascii_case(&name))
+    if is_client_credential_header(&name)
+        || connection_options
+            .iter()
+            .any(|option| option.eq_ignore_ascii_case(&name))
         || name.starts_with("sec-websocket-")
     {
         return false;

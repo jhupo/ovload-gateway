@@ -166,7 +166,11 @@ impl ExecutionService for ContextCaptureExecution {
         })
     }
 
-    fn public_models(&self, _: &AuthenticatedClient) -> Vec<PublicModelId> {
+    fn public_models(
+        &self,
+        _: &AuthenticatedClient,
+        _: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
         ["model-a", "model-b"]
             .into_iter()
             .map(|model| PublicModelId::new(model).expect("catalog model"))
@@ -2966,7 +2970,11 @@ impl ExecutionService for SessionExecution {
         })
     }
 
-    fn public_models(&self, _: &AuthenticatedClient) -> Vec<PublicModelId> {
+    fn public_models(
+        &self,
+        _: &AuthenticatedClient,
+        _: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
         Vec::new()
     }
 
@@ -3491,6 +3499,116 @@ async fn chat_json_uses_existing_commit_and_usage_once() {
             .count(),
         1
     );
+    assert!(!trace.is_cancelled());
+}
+
+#[tokio::test]
+async fn responses_sse_delivers_gemini_reasoning_summary_and_terminal_event() {
+    let trace = Arc::new(Trace::default());
+    let item = json!({"type":"reasoning","id":"rs_test","summary":[]});
+    let summary = json!({"type":"summary_text","text":"summary"});
+    let done_item = json!({"type":"reasoning","id":"rs_test","summary":[summary]});
+    let mut steps = vec![NextStep::Event(delivery_provider(
+        super::openai_wire_event(
+            vec![started()],
+            "response.created",
+            json!({"type":"response.created","response":{"id":"resp_test","status":"in_progress","output":[]}}),
+        ),
+        CommitRequirement::CommitBeforeDelivery,
+    ))];
+    for (event_type, mut data, facts) in [
+        (
+            "response.output_item.added",
+            json!({"output_index":0,"item":item}),
+            vec![],
+        ),
+        (
+            "response.reasoning_summary_part.added",
+            json!({"output_index":0,"item_id":"rs_test","summary_index":0,"part":{"type":"summary_text","text":""}}),
+            vec![],
+        ),
+        (
+            "response.reasoning_summary_text.delta",
+            json!({"output_index":0,"item_id":"rs_test","summary_index":0,"delta":"summary"}),
+            vec![],
+        ),
+        (
+            "response.reasoning_summary_text.done",
+            json!({"output_index":0,"item_id":"rs_test","summary_index":0,"text":"summary"}),
+            vec![],
+        ),
+        (
+            "response.reasoning_summary_part.done",
+            json!({"output_index":0,"item_id":"rs_test","summary_index":0,"part":summary}),
+            vec![],
+        ),
+        (
+            "response.output_item.done",
+            json!({"output_index":0,"item":done_item}),
+            vec![],
+        ),
+        (
+            "response.completed",
+            json!({"response":{"id":"resp_test","status":"completed","output":[done_item]}}),
+            vec![GatewayEvent::Completed(ResponseMeta::new(
+                "resp_test",
+                "model-a",
+            ))],
+        ),
+    ] {
+        data["type"] = json!(event_type);
+        steps.push(NextStep::Event(delivery_provider(
+            super::openai_wire_event(facts, event_type, data),
+            CommitRequirement::AlreadyCommitted,
+        )));
+    }
+    steps.push(NextStep::FinalizeSuccess);
+    let response = stream_execution_response(
+        Box::new(FakeSession::streaming(Arc::clone(&trace), steps)),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    let stream = std::str::from_utf8(&bytes).unwrap();
+    assert!(stream.contains("event: response.reasoning_summary_text.delta"));
+    assert!(stream.contains("event: response.completed"));
+    assert!(stream.ends_with("data: [DONE]\n\n"));
+    assert!(!trace.is_cancelled());
+}
+
+#[tokio::test]
+async fn chat_stream_keeps_internal_prelude_uncommitted_until_first_wire_frame() {
+    let trace = Arc::new(Trace::default());
+    let steps = vec![
+        NextStep::Event(delivery_provider(
+            ProviderEvent::canonical(GatewayEvent::ReasoningDelta(
+                ovload_core::event::ReasoningDelta {
+                    content_index: 0,
+                    text: "internal-only".into(),
+                },
+            )),
+            CommitRequirement::CommitBeforeDelivery,
+        )),
+        NextStep::Event(delivery_provider(
+            chat_fixture_event("response.created", json!([])),
+            CommitRequirement::CommitBeforeDelivery,
+        )),
+        NextStep::Event(delivery_provider(
+            chat_fixture_event("response.completed", json!([])),
+            CommitRequirement::AlreadyCommitted,
+        )),
+        NextStep::FinalizeSuccess,
+    ];
+    let response =
+        chat_fixture_response(FakeSession::streaming(Arc::clone(&trace), steps), true).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(!text.contains("internal-only"));
+    assert!(text.contains("\"prompt_tokens\":3"));
+    assert!(text.ends_with("data: [DONE]\n\n"));
+    assert_eq!(trace.client_statuses(), vec![200]);
     assert!(!trace.is_cancelled());
 }
 

@@ -26,5 +26,6 @@ pub use codex::{
     turn_metadata_thread_id, turn_metadata_turn_id,
 };
 pub use headers::{
-    is_transport_managed_request_header, parse_retry_after_seconds, response_header_is_forwardable,
+    is_client_credential_header, is_transport_managed_request_header, parse_retry_after_seconds,
+    response_header_is_forwardable,
 };

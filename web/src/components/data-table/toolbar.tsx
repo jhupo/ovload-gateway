@@ -55,7 +55,7 @@ export function DataTableToolbar<TData>({
           onChange={(event) =>
             table.getColumn(searchKey)?.setFilterValue(event.target.value)
           }
-          className='h-8 w-full sm:w-62.5'
+          className='h-8 w-44 sm:w-56'
         />
       ) : (
         <Input
@@ -63,28 +63,26 @@ export function DataTableToolbar<TData>({
           placeholder={placeholder}
           value={table.getState().globalFilter ?? ''}
           onChange={(event) => table.setGlobalFilter(event.target.value)}
-          className='h-8 w-full sm:w-62.5'
+          className='h-8 w-44 sm:w-56'
         />
       )}
-      <div className='flex flex-wrap items-center gap-2'>
-        {filters.map((filter) => {
-          const column = table.getColumn(filter.columnId)
-          if (!column) return null
-          return (
-            <fieldset
-              key={filter.columnId}
-              disabled={filter.disabled}
-              className='contents'
-            >
-              <DataTableFacetedFilter
-                column={column}
-                title={filter.title}
-                options={filter.options}
-              />
-            </fieldset>
-          )
-        })}
-      </div>
+      {filters.map((filter) => {
+        const column = table.getColumn(filter.columnId)
+        if (!column) return null
+        return (
+          <fieldset
+            key={filter.columnId}
+            disabled={filter.disabled}
+            className='contents'
+          >
+            <DataTableFacetedFilter
+              column={column}
+              title={filter.title}
+              options={filter.options}
+            />
+          </fieldset>
+        )
+      })}
       {isFiltered && (
         <Button
           type='button'

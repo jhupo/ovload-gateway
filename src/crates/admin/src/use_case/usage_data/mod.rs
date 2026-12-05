@@ -143,7 +143,10 @@ impl UsageDataService for DefaultUsageDataService {
             .load_pricing()
             .await
             .map_err(|_| UsageDataError::unavailable("读取价目失败"))?;
-        let prices = ovload_core::metering::merge_pricing(stored.synced, &stored.overrides);
+        let prices = ovload_core::metering::merge_pricing(
+            ovload_core::metering::standardize_pricing(stored.synced),
+            &ovload_core::metering::standardize_pricing(stored.overrides),
+        );
         let mut items = Vec::with_capacity(request.items.len());
         for input in request.items {
             validation::text(&input.id, 128)?;

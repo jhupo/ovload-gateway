@@ -1,11 +1,12 @@
 //! 将运行设置校验并编译为账号选择、并发排队与请求限制策略
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use super::{InvalidSettings, SettingsValues};
 use crate::{
     account::{AccountConcurrency, AccountSelectionPolicy, RotationStrategy},
     concurrency::ConcurrencyQueuePolicy,
+    metering::{canonical_pricing_provider, standardize_pricing},
     policy::CodexClientMinVersions,
 };
 
@@ -13,7 +14,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub(crate) struct CompiledSettings {
     pub(crate) values: SettingsValues,
-    pub(crate) privacy: Option<std::sync::Arc<dyn super::privacy::CompiledPrivacyPolicy>>,
+    pub(crate) privacy: Option<Arc<dyn super::privacy::CompiledPrivacyPolicy>>,
     pub(crate) account_selection_policy: AccountSelectionPolicy,
     pub(crate) client_queue_policy: ConcurrencyQueuePolicy,
     pub(crate) responses_max_decompressed_body_bytes: std::num::NonZeroUsize,
@@ -23,7 +24,7 @@ pub(crate) struct CompiledSettings {
 
 impl CompiledSettings {
     pub(crate) fn new(
-        settings: SettingsValues,
+        mut settings: SettingsValues,
         compiler: Option<&dyn super::privacy::PrivacyPolicyCompiler>,
         previous: Option<&Self>,
     ) -> Result<Self, InvalidSettings> {
@@ -94,6 +95,18 @@ impl CompiledSettings {
             .then(|| settings.request_location.clone().normalized())
             .transpose()
             .map_err(|_| InvalidSettings)?;
+        if settings
+            .pricing
+            .keys()
+            .any(|provider| canonical_pricing_provider(provider) != provider.as_str())
+            || settings
+                .pricing
+                .values()
+                .flat_map(|models| models.values())
+                .any(|price| price.bands.keys().any(|band| band != "standard"))
+        {
+            settings.pricing = Arc::new(standardize_pricing(Arc::unwrap_or_clone(settings.pricing)));
+        }
         for models in settings.pricing.values() {
             for price in models.values() {
                 price.validate().map_err(|_| InvalidSettings)?;

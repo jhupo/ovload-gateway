@@ -97,6 +97,7 @@ fn request_with_opaque_headers(use_websocket: bool) -> CodexResponsesRequest {
                 ],
                 ["x-openai-project", STANDARD.encode(b"unclassified-project")],
                 ["authorization", STANDARD.encode(b"Bearer client-secret")],
+                ["X-Goog-Api-Key", STANDARD.encode(b"synthetic-secret")],
                 [
                     "X-OpenAI-Actor-Authorization",
                     STANDARD.encode(b"proxy-managed")
@@ -287,6 +288,7 @@ async fn backend_http_should_preserve_business_headers_without_downstream_transp
         "openai-beta",
         "x-codex-installation-id",
         "x-openai-actor-authorization",
+        "x-goog-api-key",
         "x-oai-attestation",
         "x-oai-is",
         "x-oai-is-update",
@@ -418,6 +420,7 @@ async fn backend_websocket_should_preserve_business_headers_without_downstream_t
     for dropped in [
         "x-codex-installation-id",
         "x-openai-actor-authorization",
+        "x-goog-api-key",
         "x-oai-attestation",
         "x-oai-is",
         "x-oai-is-update",

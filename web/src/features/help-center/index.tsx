@@ -1,3 +1,4 @@
+import { CustomerCatalog } from './customer-catalog'
 import { useState } from 'react'
 import { Check, Copy, KeyRound, Layers, ShieldAlert, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -98,7 +99,7 @@ const STATUS_GUIDES = [
   { code: '502 / 503', key: 'upstreamUnavailable' },
 ] as const
 
-export function HelpCenter() {
+export function HelpCenter({ customer = false }: { customer?: boolean } = {}) {
   const { t } = useTranslation()
   const { data: site } = useSiteIdentity()
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -124,9 +125,9 @@ export function HelpCenter() {
 
   return (
     <>
-      <Header>
+      {!customer && <Header>
         <ProfileDropdown />
-      </Header>
+      </Header>}
 
       <Main className='flex flex-1 flex-col gap-6'>
         <div className='space-y-1'>
@@ -140,6 +141,7 @@ export function HelpCenter() {
           </p>
         </div>
 
+        {customer && <CustomerCatalog />}
         <div className='grid gap-4 md:grid-cols-2'>
           <Card>
             <CardHeader className='pb-3'>

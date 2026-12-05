@@ -17,6 +17,12 @@ export type CustomerUsageFilter = {
   to: string
   api_key_id?: string
   public_model_id?: string
+  group_id?: string
+  sort?: string
+  compact?: string
+  transport?: string
+  funding?: string
+  billing_unit?: string
   outcome?: UsageOutcome
 }
 type TokenFacts = {
@@ -37,6 +43,20 @@ export type CustomerUsageRecord = TokenFacts &
     request_id: string
     api_key_id: string
     public_model_id: string | null
+    context?: Partial<
+      Record<
+        | 'key_name'
+        | 'reasoning_effort'
+        | 'endpoint'
+        | 'ip'
+        | 'user_agent'
+        | 'group_name'
+        | 'billing_unit'
+        | 'transport'
+        | 'funding',
+        string | null
+      >
+    >
     operation: string
     outcome: UsageOutcome
     client_status_code: number | null
@@ -48,6 +68,8 @@ export type CustomerUsageRecord = TokenFacts &
   }
 export type CustomerUsageSummary = TokenFacts &
   RetailCharge & {
+    cache_hit_bps?: number | null
+    avg_latency_ms?: number | null
     requests: number
     succeeded: number
     failed: number
@@ -57,7 +79,32 @@ export type CustomerUsageSummary = TokenFacts &
     usage_reported_requests: number
     settled_requests: number
   }
-export type CustomerUsageDay = { date: string; summary: CustomerUsageSummary }
+export type CustomerUsageDay = {
+  date: string
+  bucket_start?: string
+  summary: CustomerUsageSummary
+}
+
+export type OverviewPeriod = {
+  requests: number
+  total: number | null
+  input: number | null
+  output: number | null
+  cached: number | null
+  settled: string
+  latency_ms: number | null
+}
+export type CustomerOverview = {
+  today: OverviewPeriod
+  lifetime: OverviewPeriod
+  minute: Pick<OverviewPeriod, 'requests' | 'total'>
+  keys: { total: number; enabled: number }
+}
+export function getCustomerOverview(signal?: AbortSignal) {
+  return apiRequest<CustomerOverview>('customer', '/usage/overview', {
+    signal,
+  }).then(({ data }) => data)
+}
 
 function query(filter: CustomerUsageFilter) {
   const params = new URLSearchParams({ from: filter.from, to: filter.to })
@@ -65,7 +112,32 @@ function query(filter: CustomerUsageFilter) {
   if (filter.public_model_id)
     params.set('public_model_id', filter.public_model_id)
   if (filter.outcome) params.set('outcome', filter.outcome)
+  for (const key of [
+    'group_id',
+    'transport',
+    'funding',
+    'billing_unit',
+    'compact',
+    'sort',
+  ] as const) {
+    if (filter[key]) params.set(key, filter[key])
+  }
   return params
+}
+
+type NamedOption = { id: string; name: string }
+export function getUsageOptions(
+  from: string,
+  to: string,
+  signal?: AbortSignal
+) {
+  return apiRequest<{
+    keys: NamedOption[]
+    models: string[]
+    groups: NamedOption[]
+  }>('customer', '/usage/options?' + new URLSearchParams({ from, to }), {
+    signal,
+  }).then(({ data }) => data)
 }
 
 export async function listCustomerUsage(
@@ -100,11 +172,12 @@ export async function getCustomerUsageSummary(
 }
 export async function getCustomerUsageTrend(
   filter: CustomerUsageFilter,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  bucket: 'hour' | 'day' = 'day'
 ) {
   return apiRequest<{ items: CustomerUsageDay[] }>(
     'customer',
-    `/usage/trend?${query(filter)}`,
+    `/usage/trend?${query(filter)}&bucket=${bucket}`,
     { signal }
   ).then(({ data }) => data.items)
 }

@@ -6,6 +6,7 @@ mod admission_recovery;
 mod backup;
 mod billing;
 mod billing_operations;
+mod channel_status;
 mod client_budget_buffer;
 mod client_budgets;
 mod client_keys;

@@ -59,7 +59,18 @@ impl ModelKeyStore for PgModelKeyStore {
         cursor: Option<ClientApiKeyId>,
         limit: u16,
     ) -> IdentityResult<ModelKeyPage> {
-        lifecycle::list(self, actor, owner, cursor, limit).await
+        lifecycle::list(self, actor, owner, cursor, limit, "", &[]).await
+    }
+    async fn list_filtered(
+        &self,
+        actor: &IdentitySession,
+        owner: ModelKeyOwner,
+        cursor: Option<ClientApiKeyId>,
+        limit: u16,
+        search: &str,
+        statuses: &[String],
+    ) -> IdentityResult<ModelKeyPage> {
+        lifecycle::list(self, actor, owner, cursor, limit, search, statuses).await
     }
     async fn get(
         &self,

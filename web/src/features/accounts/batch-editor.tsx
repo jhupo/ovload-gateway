@@ -16,6 +16,8 @@ import { AccountDialog } from './account-dialog'
 import { defaultSettings, invalidSettings } from './settings'
 import { AccountSettingsFields } from './settings-fields'
 
+const batchSettings = { ...defaultSettings, enabled: false }
+
 type Field =
   | 'enabled'
   | 'concurrencyLimit'
@@ -38,7 +40,7 @@ export function AccountBatchEditor({
   const tr = (key: string) => t(`upstreamAccounts.${key}`)
   const owner = useIdentitySession((state) => state.session?.id)
   const [field, setField] = useState<Field>('enabled')
-  const [settings, setSettings] = useState(defaultSettings)
+  const [settings, setSettings] = useState(batchSettings)
   const [proxy, setProxy] = useState('')
   const [dirty, setDirty] = useState(false)
   const [pending, setPending] = useState(false)
@@ -108,7 +110,7 @@ export function AccountBatchEditor({
             disabled={pending}
             onValueChange={(value: Field) => {
               setField(value)
-              setSettings(defaultSettings)
+              setSettings(batchSettings)
               setProxy('')
               setInvalid(null)
               setDirty(false)

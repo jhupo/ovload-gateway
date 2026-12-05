@@ -409,7 +409,7 @@ fn custom_pricing_scales_calculations_but_never_changes_reported_cost() {
             None,
             Some(pricing.clone())
         )),
-        Some(6_900_000)
+        Some(4_950_000)
     );
     response["usage"]["cost_in_usd_ticks"] = serde_json::json!(123);
     let events = pricing_events_with_override(response, None, Some(pricing));
@@ -420,10 +420,10 @@ fn custom_pricing_scales_calculations_but_never_changes_reported_cost() {
 #[test]
 fn billing_should_use_the_final_response_tier_and_preserve_provider_cost() {
     for (tier, ticks, calculated, provider) in [
-        ("priority", None, Some(400_000_000), None),
+        ("priority", None, Some(200_000_000), None),
         ("default", None, Some(200_000_000), None),
         ("future", None, None, None),
-        ("priority", Some(0), Some(400_000_000), None),
+        ("priority", Some(0), Some(200_000_000), None),
         ("priority", Some(123), None, Some(123)),
     ] {
         let mut response = serde_json::json!({"service_tier": tier, "output": [], "usage": {"input_tokens": 10_000, "output_tokens": 0}});
@@ -490,10 +490,10 @@ fn nonzero_provider_cost_should_take_priority_over_calculated_cost() {
 }
 
 #[test]
-fn decoder_should_apply_long_context_rates_at_threshold() {
+fn decoder_uses_the_standard_rate_in_long_context() {
     let events = terminal_cost_events("grok-4.5", 200_000, 50_000, 1_000, None);
 
-    assert_eq!(calculated_cost_ticks(&events), Some(6_420_000_000));
+    assert_eq!(calculated_cost_ticks(&events), Some(6_983_000_000));
 }
 
 #[test]

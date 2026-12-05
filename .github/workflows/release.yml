@@ -56,7 +56,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: '1.97.0'
+          toolchain: '1.99.1'
       - uses: Swatinem/rust-cache@v2
       - uses: pnpm/action-setup@v4
         with:
@@ -79,8 +79,8 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
           retention-days: 7
-  container:
-    needs: [version, ci, security, packages]
+  docker:
+    needs: [version, ci, security]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -94,25 +94,25 @@ jobs:
           persist-credentials: false
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - name: Resolve lowercase image name
+      - name: Set release image tags and build time
         id: image
         env:
-          REPOSITORY: ${{ github.repository }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         shell: bash
         run: |
-          image="ghcr.io/${REPOSITORY,,}"
+          image=ghcr.io/jhupo/ovload-gateway
+          echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           echo "name=$image" >> "$GITHUB_OUTPUT"
           echo "tags<<EOF" >> "$GITHUB_OUTPUT"
-          echo "$image:$VERSION" >> "$GITHUB_OUTPUT"
+          echo "$image:v$VERSION" >> "$GITHUB_OUTPUT"
           if [ "$PRERELEASE" = false ]; then echo "$image:latest" >> "$GITHUB_OUTPUT"; fi
           echo "EOF" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ github.token }}
       - uses: docker/build-push-action@v6
         id: push
         with:
@@ -122,6 +122,11 @@ jobs:
           push: true
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.image.outputs.tags }}
+          build-args: |
+            CPR_VERSION=${{ needs.version.outputs.version }}
+            CPR_GIT_SHA=${{ github.sha }}
+            CPR_BUILD_TIME=${{ steps.image.outputs.build_time }}
+            CPR_BUILD_TYPE=release
           provenance: mode=max
           sbom: true
           labels: |
@@ -169,7 +174,7 @@ jobs:
             --certificate-oidc-issuer "$issuer" \
             "$image_ref"
   publish:
-    needs: [version, packages, container]
+    needs: [version, packages, docker]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

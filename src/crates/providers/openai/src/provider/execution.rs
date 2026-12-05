@@ -79,6 +79,10 @@ impl CodexProvider {
         let affinity = match &operation {
             Operation::GenerateImage(image) => {
                 let model = endpoint_requested_model(image.payload());
+                if request.bound_model.as_ref().is_some_and(|bound| model.as_ref().is_none_or(|model| model.as_str() != bound.as_str())) {
+                    return Err(provider_error(ProviderErrorKind::RequestPolicyDenied, UpstreamSendState::NotSent)
+                        .with_retry_prohibited());
+                }
                 let selection =
                     CodexSelectionModel::Image(model.as_ref().map(|model| model.as_str()));
                 // 中间件可改写正文，最终图片模型必须仍被当前租约账号允许
@@ -141,13 +145,16 @@ impl CodexProvider {
                 image.payload()
             }
             Operation::Search(search) => {
-                if !matches!(&request.operation, Operation::Search(_))
-                    || search.payload().protocol() != PROVIDER_NAME
-                {
+                let Operation::Search(original) = &request.operation else {
                     return Err(provider_error(
                         ProviderErrorKind::InvalidRequest,
                         UpstreamSendState::NotSent,
                     ));
+                };
+                if search.payload().protocol() != PROVIDER_NAME
+                    || search.pricing_model() != original.pricing_model()
+                {
+                    return Err(provider_error(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent));
                 }
                 search.payload()
             }
@@ -211,7 +218,14 @@ impl CodexProvider {
                     true,
                 )
             });
+        let search_cost = match &operation {
+            Operation::Search(search) => search.pricing_model().and_then(|model| {
+                context.pricing().get(PROVIDER_NAME)?.get(&model)?.operation_cost("search")
+            }),
+            _ => None,
+        };
         let events = cold_json_response_stream(ColdJsonResponse {
+            search_cost,
             client: self
                 .client_for_request(&context)?
                 .for_account(lease.account())
@@ -248,6 +262,7 @@ pub(super) struct RawJsonEndpointRequest {
     pub(super) response_origin: Url,
     pub(super) endpoint_path: &'static str,
     pub(super) body: Bytes,
+    pub(super) bound_model: Option<UpstreamModelId>,
     pub(super) image_turn_id: Option<String>,
     pub(super) session_affinity: Option<CodexSessionAffinity>,
 }
@@ -272,6 +287,7 @@ pub(super) struct ColdResponse {
 }
 
 pub(super) struct ColdJsonResponse {
+    pub(super) search_cost: Option<CalculatedCost>,
     pub(super) client: CodexBackendClient,
     pub(super) response_origin: Url,
     pub(super) endpoint_path: &'static str,
@@ -584,6 +600,9 @@ pub(super) fn cold_json_response_stream(request: ColdJsonResponse) -> EventStrea
         let response_meta =
             ResponseMeta::for_provider_endpoint(request.context.request_id().as_str());
         yield ProviderEvent::canonical(GatewayEvent::Started(response_meta.clone()));
+        if let Some(cost) = request.search_cost {
+            yield ProviderEvent::canonical(GatewayEvent::CalculatedCost(cost));
+        }
         if matches!(request.endpoint_path, CODEX_IMAGE_GENERATIONS_PATH | CODEX_IMAGE_EDITS_PATH)
             && let Some((usage, cost)) = image_response_metering(&request.body, &response.body, request.context.pricing())
         {

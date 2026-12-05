@@ -103,8 +103,8 @@ async fn client_profile_preview_rejects_unknown_provider_before_loading_settings
 }
 
 #[tokio::test]
-async fn pricing_accepts_ultrafast_for_openai_but_rejects_it_for_xai() {
-    for provider in ["openai", "xai"] {
+async fn pricing_rejects_obsolete_bands_for_every_provider() {
+    for provider in ["openai", "claude", "gemini", "xai"] {
         let store = Arc::new(PricingSettingsStore::default());
         let services = super::AdminHarness::new()
             .settings(store.clone())
@@ -115,7 +115,7 @@ async fn pricing_accepts_ultrafast_for_openai_but_rejects_it_for_xai() {
             actor: ovload_admin::model::MutationActor::System,
             request_id: "request-ultrafast-pricing".to_owned(),
         };
-        for band in ["ultrafast", "long_ultrafast"] {
+        for band in ["fast", "ultrafast", "flex", "long_standard", "long_ultrafast", "image"] {
             let pricing = serde_json::from_value(serde_json::json!({
                 "multiplierBps": 10000,
                 "bands": {
@@ -123,7 +123,7 @@ async fn pricing_accepts_ultrafast_for_openai_but_rejects_it_for_xai() {
                     (band): {"input":"12", "output":"60", "cacheRead":"0.6", "cacheWrite":"15"}
                 }
             }))
-            .expect("Ultrafast override");
+            .expect("legacy price payload");
             let update = UpdatePricing {
                 provider: provider.to_owned(),
                 models: vec!["example-model".to_owned()],
@@ -131,30 +131,34 @@ async fn pricing_accepts_ultrafast_for_openai_but_rejects_it_for_xai() {
             };
             let result = services
                 .settings()
-                .update_pricing(&context, update.clone())
+                .update_pricing(&context, update)
                 .await;
-            if provider == "openai" {
-                result.expect("OpenAI accepts Ultrafast overrides");
-                assert_eq!(store.updated.lock().unwrap().as_ref(), Some(&update));
-            } else {
-                assert_eq!(
-                    result.expect_err("xAI rejects Ultrafast").kind(),
-                    AdminErrorKind::Invalid
-                );
-                assert!(store.updated.lock().unwrap().is_none());
-            }
+            assert_eq!(
+                result.expect_err("only standard rates are accepted").kind(),
+                AdminErrorKind::Invalid
+            );
+            assert!(store.updated.lock().unwrap().is_none());
         }
     }
 }
 
 #[tokio::test]
-async fn pricing_accepts_native_provider_and_rejects_unknown_sync_provider() {
+async fn pricing_uses_canonical_providers_and_rejects_unknown_sync_provider() {
     let store = Arc::new(PricingSettingsStore::default());
     let services = super::AdminHarness::new()
         .settings(store.clone())
         .provider(super::test_provider("xai"))
+        .provider(super::test_provider("xai_api"))
+        .provider(super::test_provider("openai_api"))
+        .provider(super::test_provider("claude"))
+        .provider(super::test_provider("gemini"))
         .build()
         .await;
+    let catalog = services.settings().pricing().await.unwrap();
+    assert_eq!(
+        catalog.defaults.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["claude", "gemini", "openai", "xai"]
+    );
     let context = MutationContext {
         actor: ovload_admin::model::MutationActor::System,
         request_id: "request-native-pricing".to_owned(),
@@ -174,9 +178,15 @@ async fn pricing_accepts_native_provider_and_rejects_unknown_sync_provider() {
 
     services
         .settings()
-        .update_pricing(&context, update.clone())
+        .update_pricing(
+            &context,
+            UpdatePricing {
+                provider: "xai_api".to_owned(),
+                ..update.clone()
+            },
+        )
         .await
-        .expect("native provider pricing");
+        .expect("legacy provider resolves to the family price");
     assert_eq!(
         store.updated.lock().expect("updated pricing").as_ref(),
         Some(&update)

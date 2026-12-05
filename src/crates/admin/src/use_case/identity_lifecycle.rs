@@ -138,6 +138,48 @@ impl IdentityLifecycleService {
         self.store.register(registration, challenge).await
     }
 
+    pub async fn resend_verification(&self, email: String, source: IpAddr) -> IdentityResult<()> {
+        let email = normalize_email(&email)?;
+        self.budget("registration_resend", &email, source).await?;
+        if !self.mail_available().await {
+            return Err(IdentityError::Unavailable);
+        }
+        let Some(digest) = self
+            .store
+            .registration_for_resend(Sha256::digest(email.as_bytes()).into())
+            .await?
+        else {
+            return Ok(());
+        };
+        let previous = match self
+            .store
+            .challenge(ChallengePurpose::Registration, digest)
+            .await
+        {
+            Ok(record) => record,
+            Err(IdentityError::Unauthorized) => return Ok(()),
+            Err(err) => return Err(err),
+        };
+        let payload = self.open(&previous)?;
+        if payload.get("email").and_then(Value::as_str) != Some(email.as_str()) {
+            return Err(IdentityError::Unavailable);
+        }
+        let policy = self.store.registration_policy().await?;
+        if !policy.permits_email(&email)
+            || (!policy.registration_enabled
+                && payload
+                    .get("invitation_code")
+                    .and_then(Value::as_str)
+                    .is_none())
+        {
+            return Ok(());
+        }
+        let next = self
+            .issue(ChallengePurpose::Registration, &email, payload)
+            .await?;
+        self.store.replace_registration(previous, next).await
+    }
+
     pub async fn request_password_reset(
         &self,
         email: String,

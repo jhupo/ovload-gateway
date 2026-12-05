@@ -6,4 +6,5 @@ pub mod onboarding;
 pub mod quota;
 pub mod refresh;
 pub mod repository;
+pub mod rpc;
 pub mod scheduler;

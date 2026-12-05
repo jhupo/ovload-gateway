@@ -534,9 +534,7 @@ async fn initialize_inner(
     }
 
     let accounts = initialize_accounts(
-        store.accounts(),
-        store.account_runtime(),
-        store.settings(),
+        &store,
         timezone,
         registry.clone(),
         snapshot.clone(),
@@ -839,18 +837,14 @@ fn freeze_recovery_worker_contribution(
 /// 服务端与 CLI 复用账号用例，不随命令启动后台调度
 #[must_use]
 pub fn initialize_accounts(
-    accounts: Arc<dyn ports::store::AccountStore>,
-    account_runtime: Arc<dyn ports::store::AccountRuntimeStore>,
-    settings: Arc<dyn ports::store::SettingsStore>,
+    store: &AdminStorePorts,
     timezone: ovload_core::time::DeploymentTimeZone,
     providers: ProviderAdminRegistry,
     snapshot: Arc<dyn SnapshotControl>,
     probe: Arc<dyn AccountProbe>,
 ) -> Arc<dyn AccountsService> {
     Arc::new(DefaultAccountsService::new(
-        accounts,
-        account_runtime,
-        settings,
+        store,
         timezone,
         providers,
         snapshot,

@@ -8,6 +8,7 @@ use futures::future::BoxFuture;
 
 use crate::account::{FastMode, ProviderAccountId};
 use crate::concurrency::ConcurrencyQueuePolicy;
+use crate::metering::canonical_pricing_provider;
 use crate::operation::{Operation, OperationKind};
 use crate::policy::{ClientApiKeyId, ClientPolicy, CodexClientMinVersions, RateLimits};
 use crate::settings::{SettingsValues, compiled::CompiledSettings};
@@ -23,6 +24,35 @@ use super::{
 const MAXIMUM_CATALOG_STABILITY_ATTEMPTS: usize = 4;
 
 type ModelCatalogAccounts = BTreeMap<ProviderKind, BTreeMap<String, BTreeSet<ProviderAccountId>>>;
+
+/// Current stages of generation admission for one account and group.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupCatalogDiagnostics {
+    pub group_enabled: bool,
+    pub account_in_scope: bool,
+    pub config_revision: u64,
+    pub rows: Vec<GroupCatalogRow>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupCatalogRow {
+    pub model_id: String,
+    pub public_model_id: String,
+    pub group_authorized: bool,
+    pub priced: bool,
+    pub published: bool,
+    pub reason: &'static str,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CatalogAdmission {
+    AliasOnly,
+    Excluded,
+    Unpriced,
+    Published,
+}
 
 /// Store 读取到的一个启用 Client API Key 策略事实
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -417,6 +447,7 @@ async fn compile_runtime_snapshot(
     // 目录读取失败不能抹掉已知归属；成功返回空目录则仍是权威的模型撤回
     let mut provider_models = Vec::new();
     let mut catalog_accounts = BTreeMap::new();
+    let mut pricing_parents = super::pricing::PricingParents::new();
     let mut exhaustive_provider_catalogs = BTreeSet::new();
     for provider in &provider_kinds {
         let models = if refresh_catalog || previous.is_none() {
@@ -427,6 +458,9 @@ async fn compile_runtime_snapshot(
         if let Some(previous) = previous.filter(|_| models.is_none()) {
             if let Some(accounts) = previous.model_catalog_accounts.get(provider) {
                 catalog_accounts.insert(provider.clone(), accounts.clone());
+            }
+            if let Some(parents) = previous.pricing_parents.get(provider.as_str()) {
+                pricing_parents.insert(provider.as_str().to_owned(), parents.clone());
             }
             if previous.exhaustive_provider_catalogs.contains(provider) {
                 exhaustive_provider_catalogs.insert(provider.clone());
@@ -454,6 +488,15 @@ async fn compile_runtime_snapshot(
             exhaustive_provider_catalogs.insert(provider.clone());
         }
         provider_models.extend(models.into_iter().map(|model| {
+            if let Some(parent) = model.pricing_parent().filter(|id| *id != model.upstream_model()) {
+                pricing_parents
+                    .entry(provider.as_str().to_owned())
+                    .or_default()
+                    .insert(
+                        model.upstream_model().as_str().to_owned(),
+                        parent.as_str().to_owned(),
+                    );
+            }
             if let Some(accounts) = model.catalog_accounts() {
                 catalog_accounts
                     .entry(provider.clone())
@@ -634,7 +677,9 @@ async fn compile_runtime_snapshot(
         privacy_compiler,
     )
     .map_err(|_| RuntimeSnapshotCompileError::InvalidData)
-    .map(|snapshot| {
+    .map(|mut snapshot| {
+        snapshot.groups = Arc::new(groups);
+        snapshot.pricing_parents = Arc::new(pricing_parents);
         snapshot
             .with_account_directory(account_directory)
             .with_exhaustive_provider_catalogs(exhaustive_provider_catalogs)
@@ -645,6 +690,7 @@ async fn compile_runtime_snapshot(
 /// 数据面使用的不可变配置快照
 #[derive(Debug, Clone)]
 pub struct RuntimeSnapshot {
+    groups: Arc<BTreeMap<AccountGroupId, SnapshotAccountGroupFacts>>,
     settings: Arc<CompiledSettings>,
     privacy_compiler: Option<Arc<dyn crate::settings::privacy::PrivacyPolicyCompiler>>,
     extensions: Option<crate::routing::extensions::ExtensionSetReference>,
@@ -656,6 +702,7 @@ pub struct RuntimeSnapshot {
     provider_catalog_generations: Arc<BTreeMap<ProviderKind, ProviderCatalogGeneration>>,
     exhaustive_provider_catalogs: Arc<BTreeSet<ProviderKind>>,
     model_catalog_accounts: Arc<ModelCatalogAccounts>,
+    pricing_parents: Arc<super::pricing::PricingParents>,
     account_directory: Arc<RuntimeAccountDirectory>,
     client_policies: Arc<BTreeMap<ClientApiKeyId, ClientPolicy>>,
 }
@@ -855,6 +902,8 @@ impl RuntimeSnapshot {
             provider_catalog_generations: Arc::new(BTreeMap::new()),
             exhaustive_provider_catalogs: Arc::new(exhaustive_provider_catalogs),
             model_catalog_accounts: Arc::default(),
+            pricing_parents: Arc::default(),
+            groups: Arc::default(),
             account_directory: Arc::new(RuntimeAccountDirectory::default()),
             client_policies: Arc::new(client_policy_map),
         })
@@ -993,6 +1042,120 @@ impl RuntimeSnapshot {
             .collect()
     }
 
+    pub fn public_models_for_group(&self, id: &AccountGroupId) -> Option<Vec<PublicModelId>> {
+        let group = self.groups.get(id).filter(|group| group.enabled)?;
+        Some(self.public_models_for_scope(&self.scope_for_group(group)?))
+    }
+
+    fn scope_for_group(&self, group: &SnapshotAccountGroupFacts) -> Option<FrozenAccountScope> {
+        let ids = group
+            .enabled
+            .then(|| group.id.clone())
+            .into_iter()
+            .collect();
+        let kinds = self.account_directory.providers_for_groups(&ids);
+        let routing = ClientRoutingScope::restricted(
+            vec![RoutingGroupSnapshot::new(
+                group.id.clone(),
+                group.name.clone(),
+            )],
+            ids,
+            kinds,
+        )
+        .ok()?;
+        Some(
+            FrozenAccountScope::new(Arc::clone(&self.account_directory), routing)
+                .with_model_routes(group.model_routes.clone())
+                .with_pricing(Some(group.pricing.clone()))
+                .with_group_controls(group.controls.clone())
+                .with_fast_mode(group.fast_mode)
+                .with_image_generation(group.allow_image_generation),
+        )
+    }
+
+    pub fn group_catalog_diagnostics(
+        &self,
+        group_id: &AccountGroupId,
+        account_id: &ProviderAccountId,
+        defaults: &crate::metering::PricingOverrides,
+    ) -> Option<GroupCatalogDiagnostics> {
+        let group = self.groups.get(group_id)?;
+        let scope = self.scope_for_group(group)?;
+        let provider = ProviderKind::new("gemini").ok()?;
+        let account_in_scope =
+            scope.allows(account_id) && scope.account_provider(account_id) == Some(&provider);
+        if !account_in_scope {
+            return Some(GroupCatalogDiagnostics {
+                group_enabled: group.enabled,
+                account_in_scope,
+                config_revision: self.revision().get(),
+                rows: Vec::new(),
+            });
+        }
+        let scope = scope.restricted_to(
+            &BTreeSet::from([provider.clone()]),
+            &BTreeSet::from([account_id.clone()]),
+        );
+        let owned: BTreeSet<&str> = self
+            .model_catalog_accounts
+            .get(&provider)
+            .into_iter()
+            .flat_map(|models| models.iter())
+            .filter(|(_, owners)| owners.contains(account_id))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        let mut public: BTreeSet<_> = self
+            .public_models_for_provider(&provider)
+            .into_iter()
+            .collect();
+        public.extend(
+            scope
+                .model_routes()
+                .into_iter()
+                .flat_map(|routes| routes.keys())
+                .filter_map(|id| PublicModelId::new(id.clone()).ok()),
+        );
+        let rows = public
+            .into_iter()
+            .filter_map(|public_id| {
+                let target = self.mapped_model_for_scope(public_id.as_str(), &scope)?;
+                if !owned.contains(target.as_str()) {
+                    return None;
+                }
+                let outcome = self.catalog_admission(
+                    &provider,
+                    &public_id,
+                    &scope,
+                    Some(OperationKind::Generate),
+                    defaults,
+                );
+                let reason = match outcome {
+                    CatalogAdmission::AliasOnly => "alias_hidden",
+                    CatalogAdmission::Excluded => "account_excluded",
+                    CatalogAdmission::Unpriced => "missing_price",
+                    CatalogAdmission::Published => "published",
+                };
+                Some(GroupCatalogRow {
+                    model_id: target,
+                    public_model_id: public_id.to_string(),
+                    group_authorized: matches!(
+                        outcome,
+                        CatalogAdmission::Unpriced | CatalogAdmission::Published
+                    ),
+                    priced: outcome == CatalogAdmission::Published,
+                    published: outcome == CatalogAdmission::Published,
+                    reason,
+                })
+            })
+            .collect();
+        Some(GroupCatalogDiagnostics {
+            group_enabled: group.enabled,
+            account_in_scope,
+            config_revision: self.revision().get(),
+            rows,
+        })
+    }
+
     /// 合并冻结账号范围内实际存在 Provider 的公开模型
     #[must_use]
     pub fn public_models_for_scope(&self, scope: &FrozenAccountScope) -> Vec<PublicModelId> {
@@ -1012,6 +1175,136 @@ impl RuntimeSnapshot {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
+    }
+
+    /// The public discovery endpoints and model detail share the same scoped admission.
+    #[must_use]
+    pub fn available_public_models(
+        &self,
+        scope: &FrozenAccountScope,
+        protocol: super::PublicModelProtocol,
+        defaults: &crate::metering::PricingOverrides,
+    ) -> Vec<PublicModelId> {
+        let operation =
+            (protocol == super::PublicModelProtocol::Gemini).then_some(OperationKind::Generate);
+        scope
+            .provider_kinds()
+            .iter()
+            .filter(|provider| protocol.allows_provider(provider))
+            .flat_map(|provider| {
+                self.public_models_for_provider(provider)
+                    .into_iter()
+                    .chain(scope.model_routes().into_iter().flat_map(|routes| {
+                        routes
+                            .keys()
+                            .filter_map(|id| PublicModelId::new(id.clone()).ok())
+                    }))
+                    .filter(move |id| {
+                        self.public_catalog_allows(provider, id, scope, operation, defaults)
+                    })
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    pub(crate) fn public_catalog_allows(
+        &self,
+        provider: &ProviderKind,
+        id: &PublicModelId,
+        scope: &FrozenAccountScope,
+        operation: Option<OperationKind>,
+        defaults: &crate::metering::PricingOverrides,
+    ) -> bool {
+        self.catalog_admission(provider, id, scope, operation, defaults)
+            == CatalogAdmission::Published
+    }
+
+    fn catalog_admission(
+        &self,
+        provider: &ProviderKind,
+        id: &PublicModelId,
+        scope: &FrozenAccountScope,
+        operation: Option<OperationKind>,
+        defaults: &crate::metering::PricingOverrides,
+    ) -> CatalogAdmission {
+        if scope.model_routes().is_some_and(|routes| {
+            !routes.contains_key(id.as_str()) && routes.values().any(|target| target == id.as_str())
+        }) {
+            return CatalogAdmission::AliasOnly;
+        }
+        if !self.contains_public_model_for_provider_scope(id, provider, scope) {
+            return CatalogAdmission::Excluded;
+        }
+        let Some(target) = self.mapped_model_for_scope(id.as_str(), scope) else {
+            return CatalogAdmission::Excluded;
+        };
+        let Ok(upstream) = UpstreamModelId::new(target.clone()) else {
+            return CatalogAdmission::Excluded;
+        };
+        let native = self
+            .provider_models
+            .get(provider)
+            .and_then(|models| models.get(&upstream));
+        let owners = self
+            .model_catalog_accounts
+            .get(provider)
+            .and_then(|models| models.get(&target));
+        let contributed: Vec<_> = self
+            .contributed_models()
+            .iter()
+            .filter(|model| &model.provider == provider && &model.id == id)
+            .collect();
+        let tariffs = super::pricing::ProviderTariffs::new(
+            provider,
+            defaults,
+            &self.settings.values.pricing,
+            &self.pricing_parents,
+        );
+        let mut outcome = CatalogAdmission::Excluded;
+        for kind in [
+            OperationKind::Generate,
+            OperationKind::GenerateImage,
+            OperationKind::Search,
+            OperationKind::CountTokens,
+            OperationKind::ProviderHttp,
+        ] {
+            if operation.is_some_and(|required| required != kind)
+                || (kind == OperationKind::GenerateImage && !scope.allows_image_generation())
+                || (kind == OperationKind::ProviderHttp && provider.as_str() != "openai")
+            {
+                continue;
+            }
+            let supported = scope
+                .account_ids_for_model(provider, &target)
+                .any(|account| {
+                    let mut adapted = contributed
+                        .iter()
+                        .filter(|model| model.accounts.contains(account))
+                        .peekable();
+                    if adapted.peek().is_some() {
+                        return adapted.any(|model| model.capabilities.operations.contains(&kind));
+                    }
+                    owners.is_none_or(|ids| ids.contains(account))
+                        && native.is_some_and(|caps| caps.operations.contains(&kind))
+                });
+            if !supported {
+                continue;
+            }
+            let fee = match kind {
+                OperationKind::Search => Some("search"),
+                OperationKind::ProviderHttp => Some("realtime"),
+                _ => None,
+            };
+            outcome = CatalogAdmission::Unpriced;
+            if tariffs
+                .resolve(scope, Some(id.as_str()), &target, fee)
+                .is_some()
+            {
+                return CatalogAdmission::Published;
+            }
+        }
+        outcome
     }
 
     /// 合并冻结账号范围内实际存在 Provider 的公开模型画像
@@ -1034,7 +1327,7 @@ impl RuntimeSnapshot {
             .collect()
     }
 
-    pub(crate) fn profiles_for_provider_scope(
+    pub fn profiles_for_provider_scope(
         &self,
         provider: &ProviderKind,
         scope: &FrozenAccountScope,
@@ -1148,6 +1441,34 @@ impl RuntimeSnapshot {
             })
     }
 
+    // Keep scheduling on the same accounts that supplied the native catalog. Adapted
+    // accounts have already been filtered against the operation's required features.
+    fn catalog_candidate_scope<'a>(
+        &'a self,
+        scope: &Arc<FrozenAccountScope>,
+        provider: &ProviderKind,
+        model: &UpstreamModelId,
+        adapted: impl Iterator<Item = &'a ProviderAccountId>,
+    ) -> Option<Arc<FrozenAccountScope>> {
+        let Some(owners) = self
+            .model_catalog_accounts
+            .get(provider)
+            .and_then(|models| models.get(model.as_str()))
+        else {
+            return Some(Arc::clone(scope));
+        };
+        let eligible: BTreeSet<_> = owners
+            .iter()
+            .chain(adapted)
+            .filter(|id| {
+                scope.account_provider(id) == Some(provider)
+                    && scope.allows_model(id, model.as_str())
+            })
+            .cloned()
+            .collect();
+        (!eligible.is_empty()).then(|| Arc::new(scope.restricted_to(&BTreeSet::new(), &eligible)))
+    }
+
     fn native_catalog_model_allowed_for_scope(
         &self,
         provider: &ProviderKind,
@@ -1222,6 +1543,29 @@ impl RuntimeSnapshot {
                         && !self.is_known_upstream_model(&upstream)));
         }
         self.contains_public_model_for_provider(public_model, provider)
+    }
+
+    #[must_use]
+    pub fn routes_image_model(&self, requested: &PublicModelId, scope: &FrozenAccountScope) -> bool {
+        let id = requested.as_str();
+        if self.settings.values.model_mappings.contains_key(id)
+            || self.model_alias(id).is_some()
+            || scope.model_target(id).is_some()
+        {
+            return true;
+        }
+        let Ok(upstream) = UpstreamModelId::from_client_wire(id) else {
+            return false;
+        };
+        let requirements =
+            crate::operation::CapabilityRequirements::new(OperationKind::GenerateImage);
+        self.provider_models.values().any(|models| {
+            models.get(&upstream).is_some_and(|capabilities| {
+                capabilities.match_requirements(&requirements).is_some()
+            })
+        }) || self.contributed_models().iter().any(|model| {
+            &model.id == requested && model.capabilities.match_requirements(&requirements).is_some()
+        })
     }
 
     #[must_use]
@@ -1358,22 +1702,13 @@ impl RuntimeSnapshot {
             || account_scope.provider_kinds().clone(),
             |provider| BTreeSet::from([provider.clone()]),
         );
+        let mut missing_price = false;
         for provider in &providers {
-            if self
-                .settings
-                .values
-                .pricing
-                .get(provider.as_str())
-                .and_then(|models| models.get(upstream_model.as_str()))
-                .is_some_and(|price| price.deleted)
-                && !account_scope.group_pricing().is_some_and(|(_, p)| {
-                    p.model_prices.contains_key(public_model.as_str())
-                        || p.model_prices.contains_key(upstream_model.as_str())
-                })
+            if !self.providers.contains(provider)
+                || (matches!(operation, Operation::Generate(request)
+                    if request.protocol_payload().protocol() == "gemini")
+                    && !super::PublicModelProtocol::Gemini.allows_provider(provider))
             {
-                continue;
-            }
-            if !self.providers.contains(provider) {
                 continue;
             }
             if self
@@ -1462,6 +1797,29 @@ impl RuntimeSnapshot {
                 }
                 native.unwrap_or_default()
             };
+            if enforce_account_model_policy {
+                let Some(restricted) = self.catalog_candidate_scope(
+                    &candidate_scope,
+                    provider,
+                    &upstream_model,
+                    contributions.iter().flat_map(|model| model.accounts.iter()),
+                ) else {
+                    continue;
+                };
+                candidate_scope = restricted;
+            }
+            if enforce_account_model_policy
+                && self
+                    .settings
+                    .values
+                    .pricing
+                    .get(canonical_pricing_provider(provider.as_str()))
+                    .and_then(|models| models.get(upstream_model.as_str()))
+                    .is_some_and(|price| price.deleted)
+            {
+                missing_price = true;
+                continue;
+            }
             candidates.push(ProviderCandidate {
                 provider: provider.clone(),
                 model_presentation: self
@@ -1488,6 +1846,9 @@ impl RuntimeSnapshot {
         }
 
         if candidates.is_empty() {
+            if missing_price {
+                return Err(RoutingError::ModelPricingUnavailable);
+            }
             // 模型存在性必须包含被请求路由限制排除的 Provider；目录未知时不能断言模型不存在
             let mut scoped_providers = providers.intersection(&self.providers).peekable();
             if scoped_providers.peek().is_some()
@@ -1511,6 +1872,9 @@ impl RuntimeSnapshot {
         }
 
         Ok(RoutingPlan {
+            pricing_parents: Arc::clone(&self.pricing_parents),
+            configured_prices: Arc::clone(&self.settings.values.pricing),
+            pricing_model: Some(public_model.as_str().to_owned()),
             request_body_limit: self.responses_max_decompressed_body_bytes(),
             config_revision: self.revision,
             pricing: self.group_request_pricing(
@@ -1548,18 +1912,20 @@ impl RuntimeSnapshot {
                 .and_then(|id| group.model_prices.get(id))
                 .or_else(|| group.model_prices.get(model.as_str()));
             let price = prices
-                .entry(candidate.provider.as_str().to_owned())
+                .entry(canonical_pricing_provider(candidate.provider.as_str()).to_owned())
                 .or_default()
                 .entry(model.as_str().to_owned())
                 .or_insert_with(|| crate::metering::ModelPriceOverride {
+                    search_call_usd: None,
+                    realtime_session_usd: None,
                     deleted: false,
                     multiplier_bps: 10_000,
                     bands: BTreeMap::new(),
                 });
             price.multiplier_bps = multiplier;
-            if let Some(custom) = custom {
+            if let Some(custom) = custom.and_then(|patch| patch.resolve(price.bands.get("standard"))) {
                 price.deleted = false;
-                price.bands.insert("standard".to_owned(), custom.clone());
+                price.bands.insert("standard".to_owned(), custom);
             }
         }
         Arc::new(prices)
@@ -1587,17 +1953,6 @@ impl RuntimeSnapshot {
                 .is_none_or(|required| required == provider)
             && !context.blocked_providers.contains(provider);
         if !available
-            || upstream_model.is_some_and(|model| {
-                self.settings
-                    .values
-                    .pricing
-                    .get(provider.as_str())
-                    .and_then(|models| models.get(model.as_str()))
-                    .is_some_and(|price| price.deleted)
-                    && !account_scope
-                        .group_pricing()
-                        .is_some_and(|(_, p)| p.model_prices.contains_key(model.as_str()))
-            })
             || upstream_model.is_some_and(|model| {
                 !account_scope.allows_provider_model(provider, model.as_str())
                     || !account_scope.allows_public_model(model.as_str())
@@ -1635,6 +1990,24 @@ impl RuntimeSnapshot {
                 operation: operation.kind().as_str(),
             });
         }
+        if upstream_model.is_some_and(|model| {
+            self.settings
+                .values
+                .pricing
+                .get(canonical_pricing_provider(provider.as_str()))
+                .and_then(|models| models.get(model.as_str()))
+                .is_some_and(|price| price.deleted)
+        }) {
+            return Err(RoutingError::ModelPricingUnavailable);
+        }
+        let candidate_scope = match upstream_model {
+            Some(model) => self
+                .catalog_candidate_scope(&account_scope, provider, model, std::iter::empty())
+                .ok_or_else(|| RoutingError::NoCapableProviderEndpoint {
+                    provider: provider.as_str().to_owned(),
+                })?,
+            None => Arc::clone(&account_scope),
+        };
         let candidate = ProviderCandidate {
             provider: provider.clone(),
             model_presentation: upstream_model
@@ -1646,9 +2019,12 @@ impl RuntimeSnapshot {
                 .cloned(),
             upstream_model: upstream_model.cloned(),
             emulated_features: BTreeSet::new(),
-            account_scope: Arc::clone(&account_scope),
+            account_scope: candidate_scope,
         };
         Ok(RoutingPlan {
+            pricing_parents: Arc::clone(&self.pricing_parents),
+            configured_prices: Arc::clone(&self.settings.values.pricing),
+            pricing_model: upstream_model.map(|model| model.as_str().to_owned()),
             request_body_limit: self.responses_max_decompressed_body_bytes(),
             config_revision: self.revision,
             pricing: self.group_request_pricing(

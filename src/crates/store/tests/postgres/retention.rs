@@ -23,6 +23,41 @@ use super::{
 };
 
 #[tokio::test]
+async fn request_retention_constraint_extends_to_365_days() {
+    let Some(database) = TestDatabase::create("request_retention_limit").await else {
+        return;
+    };
+    let repository = PgRetentionRepository::new(database.pool.clone());
+    let policy = repository.load_policy().await.unwrap();
+    assert_eq!(policy.days(RetentionTarget::ModelRequests), 31);
+
+    sqlx::query("update runtime_settings set usage_retention_days = 365 where id = 1")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let policy = repository.load_policy().await.unwrap();
+    assert_eq!(policy.days(RetentionTarget::ModelRequests), 365);
+
+    for statement in [
+        "update runtime_settings set usage_retention_days = 366 where id = 1",
+        "update runtime_settings set usage_retention_days = 0 where id = 1",
+        "update runtime_settings set ops_event_retention_days = 0 where id = 1",
+        "update runtime_settings set audit_retention_days = 0 where id = 1",
+    ] {
+        let error = sqlx::query(statement)
+            .execute(&database.pool)
+            .await
+            .expect_err("constraint must reject invalid retention");
+        assert_eq!(
+            error.as_database_error().unwrap().constraint(),
+            Some("runtime_settings_retention_ck"),
+            "{statement}"
+        );
+    }
+    database.close().await;
+}
+
+#[tokio::test]
 async fn short_retention_keeps_statistics_readable_until_each_deletion_batch_is_projected() {
     use ovload_admin::model::observability::{AnalyticsState, DashboardQuery, TimeRange};
 

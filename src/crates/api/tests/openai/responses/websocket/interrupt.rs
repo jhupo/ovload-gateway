@@ -72,6 +72,7 @@ async fn client_retry_budget_should_flow_through_http_and_live_websocket() {
         let marker = Arc::new(RetryMarker::default());
         let execution = Arc::new(
             DefaultExecutionService::new(
+                crate::execution_prices::catalog(),
                 RuntimeSnapshotHandle::new(snapshot("sk_retry_probe", "openai")),
                 (
                     crate::openai::model_key_authority("key_api_test", "sk_retry_probe"),
@@ -327,6 +328,7 @@ async fn connect(
     admissions: Arc<InterruptAdmissions>,
 ) -> (TestSocket, Server) {
     let execution = Arc::new(DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(if provider.fail_first {
             crate::openai::snapshot_with_accounts(
                 "sk_ws_interrupt",

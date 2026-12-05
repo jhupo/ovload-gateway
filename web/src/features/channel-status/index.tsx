@@ -2,11 +2,7 @@ import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Layers } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import {
-  workspaceSettingsApi,
-  type PageSettingsValues,
-} from '@/api/workspace-settings'
-import { allows, useIdentitySession } from '@/stores/identity-session'
+import { useIdentitySession } from '@/stores/identity-session'
 import { accountProviderLabel } from '@/lib/upstream-platforms'
 import { useUserWorkspace } from '@/hooks/use-user-workspace'
 import { Badge } from '@/components/ui/badge'
@@ -19,19 +15,19 @@ import { ProfileDropdown } from '@/components/profile-dropdown'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import {
   groupStatusSections,
-  loadStatusGroups,
+  loadChannelStatus,
   statusWindows,
   type StatusWindow,
 } from './data'
 import { StatusCard } from './status-card'
 
 export function ChannelStatus() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const user = useUserWorkspace()
   const session = useIdentitySession((state) => state.session)
-  const grants = useIdentitySession((state) => state.grants)
   const [window, setWindow] = useState<StatusWindow>('24h')
   const windowButtonsRef = useRef<(HTMLButtonElement | null)[]>([])
+
   const handleWindowKeyDown = (
     event: React.KeyboardEvent<HTMLButtonElement>,
     currentIndex: number
@@ -53,28 +49,23 @@ export function ChannelStatus() {
       windowButtonsRef.current[nextIndex]?.focus()
     }
   }
-  const readable =
-    session?.audience === 'customer' ||
-    (session?.audience === 'management' && allows('provider_accounts.read'))
-  const groups = useQuery({
-    queryKey: ['channel-status-groups', session?.id, session?.audience, grants],
-    queryFn: ({ signal }) => loadStatusGroups(session!.audience, signal),
+
+  const readable = !!session
+  const statusQuery = useQuery({
+    queryKey: ['channel-status', session?.id, session?.audience, window],
+    queryFn: ({ signal }) =>
+      loadChannelStatus(session!.audience, window, signal),
     enabled: readable,
+    staleTime: 30_000,
     retry: false,
   })
-  const configuration = useQuery({
-    queryKey: ['workspace-settings', session?.id, 'pages'],
-    queryFn: ({ signal }) =>
-      workspaceSettingsApi.load<PageSettingsValues>('pages', signal),
-    enabled:
-      session?.audience === 'management' && allows('security.settings.manage'),
-  })
-  const selected = configuration.data?.values.monitoring.groupIds ?? []
-  const sections = groupStatusSections(
-    (groups.data ?? []).filter(
-      (group) => !selected.length || selected.includes(group.id)
-    )
-  )
+
+  const sections = groupStatusSections(statusQuery.data?.groups ?? [])
+  const fmtPct = (v: number | null | undefined) =>
+    v === null || v === undefined
+      ? '—'
+      : `${new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(v)}%`
+
   return (
     <>
       {!user && (
@@ -123,10 +114,20 @@ export function ChannelStatus() {
                 )
               })}
             </ButtonGroup>
-            <div className='flex flex-wrap items-center gap-3 text-xs text-muted-foreground'>
-              <span>{t('channelStatus.availability')} -</span>
+            <div className='flex flex-wrap items-center gap-3 text-xs text-muted-foreground tabular-nums'>
+              <span>
+                {t('channelStatus.availability')}{' '}
+                <strong className='font-medium text-foreground'>
+                  {fmtPct(statusQuery.data?.summary.availability)}
+                </strong>
+              </span>
               <span aria-hidden>·</span>
-              <span>{t('channelStatus.cacheRate')} -</span>
+              <span>
+                {t('channelStatus.cacheRate')}{' '}
+                <strong className='font-medium text-foreground'>
+                  {fmtPct(statusQuery.data?.summary.cacheRate)}
+                </strong>
+              </span>
             </div>
           </div>
         </Card>
@@ -137,13 +138,13 @@ export function ChannelStatus() {
           {!readable && (
             <div role='alert'>{t('identity.errors.forbidden')}</div>
           )}
-          {readable && groups.isError && (
+          {readable && statusQuery.isError && (
             <RequestErrorToast
-              message={groups.error.message}
-              retry={() => void groups.refetch()}
+              message={statusQuery.error.message}
+              retry={() => void statusQuery.refetch()}
             />
           )}
-          {groups.isPending && readable && (
+          {statusQuery.isPending && readable && (
             <div
               role='status'
               aria-label={t('common.loading')}
@@ -154,7 +155,7 @@ export function ChannelStatus() {
               ))}
             </div>
           )}
-          {groups.isSuccess && !sections.length && (
+          {statusQuery.isSuccess && !sections.length && (
             <p className='py-12 text-center text-sm text-muted-foreground'>
               {t('channelStatus.noMonitoredGroups')}
             </p>
@@ -171,11 +172,9 @@ export function ChannelStatus() {
                     id={'platform-' + provider}
                     className='text-sm font-semibold'
                   >
-                    {user
-                      ? t('channelStatus.groupStatus')
-                      : provider === 'unassigned' || provider === 'mixed'
-                        ? t('channelStatus.' + provider)
-                        : accountProviderLabel(provider)}
+                    {provider === 'unassigned' || provider === 'mixed'
+                      ? t('channelStatus.' + provider)
+                      : accountProviderLabel(provider)}
                   </h2>
                   <Badge
                     variant='outline'

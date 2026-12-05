@@ -14,7 +14,8 @@ use ovload_core::event::{
 };
 use ovload_core::metering::{
     CalculatedCost, CalculatedCostAmounts, CalculatedCostBreakdown, CalculatedCostRates,
-    CurrencyCode, Decimal, Money, ProviderReportedCost, Usage,
+    CurrencyCode, Decimal, ModelPriceOverride, Money, ProviderReportedCost, TokenPrice, TokenPriceOverride, Usage,
+    evaluate_token_price_override, merge_model_price_override,
 };
 use ovload_core::upstream::UpstreamSendState;
 use ovload_protocol::openai::events::{TokenUsage, billable_usage_is_complete, extract_usage};
@@ -137,15 +138,38 @@ pub fn grok_billing_breakdown_with_tier(
     cached_input_tokens: u64,
     service_tier: Option<&str>,
 ) -> Option<CalculatedCostBreakdown> {
-    grok_billing_breakdown_with_override(
-        model,
-        input_tokens,
-        output_tokens,
-        cached_input_tokens,
-        0,
-        service_tier,
-        None,
+    let (tier, multiplier) = match service_tier.map(str::trim) {
+        None | Some("default" | "standard") => ("default", 1_u128),
+        Some("priority") => ("priority", 2),
+        Some(_) => return None,
+    };
+    let pricing = model_pricing(model)?;
+    let long = input_tokens >= LONG_CONTEXT_THRESHOLD;
+    let rates = if long { pricing.long } else { pricing.short };
+    let input = u128::from(input_tokens.checked_sub(cached_input_tokens)?)
+        .checked_mul(rates.input_ticks)?;
+    let output = u128::from(output_tokens).checked_mul(rates.output_ticks)?;
+    let cache_read = u128::from(cached_input_tokens).checked_mul(rates.cached_input_ticks)?;
+    let base = input.checked_add(output)?.checked_add(cache_read)?;
+    Some(CalculatedCostBreakdown::new(
+        CalculatedCostAmounts::new(
+            usd_money(input.checked_mul(multiplier)?)?,
+            usd_money(output.checked_mul(multiplier)?)?,
+            usd_money(cache_read.checked_mul(multiplier)?)?,
+            usd_money(0)?,
+            usd_money(base)?,
+            usd_money(base.checked_mul(multiplier)?)?,
+        ),
+        CalculatedCostRates::new(
+            usd_price_per_million(rates.input_ticks.checked_mul(multiplier)?)?,
+            usd_price_per_million(rates.output_ticks.checked_mul(multiplier)?)?,
+            usd_price_per_million(rates.cached_input_ticks.checked_mul(multiplier)?)?,
+            usd_money(0)?,
+        ),
+        Some(tier.to_owned()),
+        if base == 0 { 100 } else { u32::try_from(multiplier * 100).ok()? },
     )
+    .with_long_context_billing(long))
 }
 
 #[must_use]
@@ -156,120 +180,26 @@ pub fn grok_billing_breakdown_with_override(
     cached_input_tokens: u64,
     cache_write_input_tokens: u64,
     service_tier: Option<&str>,
-    custom: Option<&ovload_core::metering::ModelPriceOverride>,
+    custom: Option<&ModelPriceOverride>,
 ) -> Option<CalculatedCostBreakdown> {
-    if custom.is_some_and(|price| price.deleted) {
-        return None;
-    }
-    let (tier, multiplier) = match service_tier.map(str::trim) {
-        None | Some("default" | "standard") => ("default", 1_u128),
-        Some("priority") => ("priority", 2),
+    let tier = match service_tier.map(str::trim) {
+        None | Some("default" | "standard") => "default",
+        Some("priority") => "priority",
         Some(_) => return None,
     };
-    let long = input_tokens >= LONG_CONTEXT_THRESHOLD;
-    let standard_band = if long { "long_standard" } else { "standard" };
-    let fast_band = if long { "long_fast" } else { "fast" };
-    let convert = |rates: &ovload_core::metering::TokenPriceOverride| TokenRates {
-        input_ticks: rates.input.ticks_per_token(),
-        cached_input_ticks: rates.cache_read.ticks_per_token(),
-        output_ticks: rates.output.ticks_per_token(),
-    };
-    let standard = custom
-        .and_then(|p| p.bands.get(standard_band))
-        .map(convert)
-        .or_else(|| model_pricing(model).map(|p| if long { p.long } else { p.short }))?;
-    let rates = if multiplier == 2 {
-        custom
-            .and_then(|p| p.bands.get(fast_band))
-            .map(convert)
-            .or_else(|| {
-                // 未覆盖档位继承内置价，不把人工标准价再次解释成 Priority 价
-                let builtin = model_pricing(model).map(|p| if long { p.long } else { p.short })?;
-                Some(TokenRates {
-                    input_ticks: builtin.input_ticks.checked_mul(2)?,
-                    cached_input_ticks: builtin.cached_input_ticks.checked_mul(2)?,
-                    output_ticks: builtin.output_ticks.checked_mul(2)?,
-                })
-            })?
-    } else {
-        standard
-    };
-    if cached_input_tokens.checked_add(cache_write_input_tokens)? > input_tokens {
-        return None;
-    }
-    let standard_write = custom
-        .and_then(|p| p.bands.get(standard_band))
-        .map(|p| p.cache_write.ticks_per_token());
-    let selected_band = if multiplier == 2 {
-        fast_band
-    } else {
-        standard_band
-    };
-    let selected_write = custom
-        .and_then(|p| p.bands.get(selected_band))
-        .map(|p| p.cache_write.ticks_per_token());
-    let uncached_tokens = input_tokens.checked_sub(cached_input_tokens)?.checked_sub(
-        if selected_write.is_some() {
-            cache_write_input_tokens
-        } else {
-            0
+    let base = model_pricing(model).map(|pricing| standard_price(pricing.short));
+    let pricing = merge_model_price_override(base, custom)?;
+    evaluate_token_price_override(
+        &Usage {
+            input_tokens: Some(input_tokens),
+            output_tokens: Some(output_tokens),
+            cached_input_tokens: Some(cached_input_tokens),
+            cache_write_input_tokens: Some(cache_write_input_tokens),
+            ..Usage::default()
         },
-    )?;
-    let standard_input_tokens = input_tokens.checked_sub(cached_input_tokens)?.checked_sub(
-        if standard_write.is_some() {
-            cache_write_input_tokens
-        } else {
-            0
-        },
-    )?;
-    let cache_write_amount_ticks =
-        u128::from(cache_write_input_tokens).checked_mul(selected_write.unwrap_or_default())?;
-    let input_amount_ticks = u128::from(uncached_tokens).checked_mul(rates.input_ticks)?;
-    let cache_read_amount_ticks =
-        u128::from(cached_input_tokens).checked_mul(rates.cached_input_ticks)?;
-    let output_amount_ticks = u128::from(output_tokens).checked_mul(rates.output_ticks)?;
-    let selected_amount_ticks = input_amount_ticks
-        .checked_add(cache_read_amount_ticks)?
-        .checked_add(cache_write_amount_ticks)?
-        .checked_add(output_amount_ticks)?;
-    let standard_amount_ticks = u128::from(standard_input_tokens)
-        .checked_mul(standard.input_ticks)?
-        .checked_add(u128::from(cached_input_tokens).checked_mul(standard.cached_input_ticks)?)?
-        .checked_add(
-            u128::from(cache_write_input_tokens).checked_mul(standard_write.unwrap_or_default())?,
-        )?
-        .checked_add(u128::from(output_tokens).checked_mul(standard.output_ticks)?)?;
-    let multiplier_percent = if standard_amount_ticks == 0 {
-        100
-    } else {
-        u32::try_from(
-            selected_amount_ticks
-                .checked_mul(100)?
-                .checked_add(standard_amount_ticks / 2)?
-                .checked_div(standard_amount_ticks)?,
-        )
-        .ok()?
-    };
-    CalculatedCostBreakdown::new(
-        CalculatedCostAmounts::new(
-            usd_money(input_amount_ticks)?,
-            usd_money(output_amount_ticks)?,
-            usd_money(cache_read_amount_ticks)?,
-            usd_money(cache_write_amount_ticks)?,
-            usd_money(standard_amount_ticks)?,
-            usd_money(selected_amount_ticks)?,
-        ),
-        CalculatedCostRates::new(
-            usd_price_per_million(rates.input_ticks)?,
-            usd_price_per_million(rates.output_ticks)?,
-            usd_price_per_million(rates.cached_input_ticks)?,
-            usd_price_per_million(selected_write.unwrap_or_default())?,
-        ),
-        Some(tier.to_owned()),
-        multiplier_percent,
+        tier,
+        &pricing,
     )
-    .with_long_context_billing(long)
-    .with_custom_multiplier(custom.map_or(10_000, |p| p.multiplier_bps))
 }
 
 fn usd_money(ticks: u128) -> Option<Money> {
@@ -1147,47 +1077,37 @@ fn model_pricing(model: &str) -> Option<ModelPricing> {
         .map(|(_, price)| *price)
 }
 
-pub(crate) fn pricing_catalog() -> ovload_admin::model::pricing::ProviderPricingCatalog {
-    use ovload_core::metering::{ModelPriceOverride, TokenPrice, TokenPriceOverride};
-    let price = |ticks: u128| -> TokenPrice {
-        Decimal::from_scaled(ticks * 1_000_000)
-            .expect("内置价格在范围内")
+fn standard_price(rates: TokenRates) -> ModelPriceOverride {
+    let price = |ticks| -> TokenPrice {
+        usd_price_per_million(ticks)
+            .expect("built-in Grok USD price is representable")
+            .amount()
             .canonical()
             .try_into()
-            .expect("内置价格精度合法")
+            .expect("built-in Grok token price is representable")
     };
+    ModelPriceOverride {
+        search_call_usd: None,
+        realtime_session_usd: None,
+        deleted: false,
+        multiplier_bps: 10_000,
+        bands: BTreeMap::from([(
+            "standard".into(),
+            TokenPriceOverride {
+                input: price(rates.input_ticks),
+                output: price(rates.output_ticks),
+                cache_read: price(rates.cached_input_ticks),
+                cache_write: price(rates.input_ticks),
+            },
+        )]),
+    }
+}
+
+pub(crate) fn pricing_catalog() -> ovload_admin::model::pricing::ProviderPricingCatalog {
     PRICING_RULES
         .iter()
         .flat_map(|(models, pricing)| {
-            models.iter().map(|model| {
-                let bands = [
-                    ("standard", pricing.short, 1),
-                    ("fast", pricing.short, 2),
-                    ("long_standard", pricing.long, 1),
-                    ("long_fast", pricing.long, 2),
-                ]
-                .into_iter()
-                .map(|(band, rates, multiplier)| {
-                    (
-                        band.to_owned(),
-                        TokenPriceOverride {
-                            input: price(rates.input_ticks * multiplier),
-                            output: price(rates.output_ticks * multiplier),
-                            cache_read: price(rates.cached_input_ticks * multiplier),
-                            cache_write: price(rates.input_ticks * multiplier),
-                        },
-                    )
-                })
-                .collect();
-                (
-                    (*model).to_owned(),
-                    ModelPriceOverride {
-                        deleted: false,
-                        multiplier_bps: 10_000,
-                        bands,
-                    },
-                )
-            })
+            models.iter().map(|model| ((*model).to_owned(), standard_price(pricing.short)))
         })
         .collect()
 }

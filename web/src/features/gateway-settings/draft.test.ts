@@ -8,10 +8,10 @@ import { PlatformPreflightError } from '@/api/platform-client'
 import { useIdentitySession } from '@/stores/identity-session'
 import { ensureStepUp } from '@/api/step-up'
 import {
-  fieldTab,
   gatewayDraft,
   gatewayErrors,
   gatewayReplacement,
+  profileForField,
 } from './draft'
 
 vi.mock('@/api/step-up', () => ({
@@ -39,6 +39,8 @@ const snapshot: GatewaySettingsSnapshot = {
   maxAccountRotations: 3,
   openaiSessionAffinityTtlHours: 24,
   responsesMaxDecompressedBodyBytes: 67_108_864,
+  minCodexDesktopVersion: '26.825.6671',
+  minCodexCliVersion: '0.40.0',
   smartScheduling: {
     loadWeight: 1,
     quotaWeight: 0.8,
@@ -63,6 +65,7 @@ const snapshot: GatewaySettingsSnapshot = {
   resetCreditLeadMinutes: 60,
   resetCreditMaxWeeklyRemainingPercent: null,
   modelMappings: { 'fixture-model': 'fixture-upstream' },
+  providerRequestProfiles: {},
   rotationStrategy: 'smart',
 }
 
@@ -80,8 +83,9 @@ test('replacement retains loaded revision and unedited policy fields without GET
   })
   const draft = gatewayDraft(loaded)
   draft.maxConcurrentPerAccount = '0'
-  const replacement = gatewayReplacement(draft)
-  expect(replacement).toEqual({ ...snapshot, maxConcurrentPerAccount: 0 })
+  const replacement = gatewayReplacement(draft, gatewayDraft(loaded))
+  const { providerRequestProfiles: _profiles, ...runtime } = snapshot
+  expect(replacement).toEqual({ ...runtime, maxConcurrentPerAccount: 0 })
   expect(replacement).not.toHaveProperty('providerRequestProfiles')
   expect(replacement).not.toHaveProperty('openaiClientProfile')
 })
@@ -90,14 +94,23 @@ test('real bounds reject unsafe integers and preserve zero queue and unlimited c
   const draft = gatewayDraft(snapshot)
   draft.maxConcurrentPerAccount = '0'
   expect(gatewayErrors(draft)).toEqual({})
-  draft.usageRetentionDays = '32'
+  draft.usageRetentionDays = '365'
+  expect(gatewayErrors(draft)).toEqual({})
+  expect(gatewayReplacement(draft).usageRetentionDays).toBe(365)
+  expect(
+    gatewaySettingsSchema.safeParse({ ...snapshot, usageRetentionDays: 365 })
+      .success
+  ).toBe(true)
+  draft.usageRetentionDays = '366'
   draft.maxWaitingPerKey = '1001'
-  draft.responsesMaxDecompressedBodyBytes = '9007199254740992'
   expect(gatewayErrors(draft)).toEqual({
     usageRetentionDays: 'numberError',
     maxWaitingPerKey: 'numberError',
-    responsesMaxDecompressedBodyBytes: 'numberError',
   })
+  expect(
+    gatewaySettingsSchema.safeParse({ ...snapshot, usageRetentionDays: 366 })
+      .success
+  ).toBe(false)
   expect(
     gatewaySettingsSchema.safeParse({
       ...snapshot,
@@ -113,9 +126,8 @@ test('probe models validate against the real fields', () => {
   expect(gatewayErrors(draft)).toEqual({
     accountAutoFreezeProbeModel: 'modelError',
   })
-  expect(fieldTab('accountAutoFreezeThreshold')).toBe('codex')
-  expect(fieldTab('maxAccountRotations')).toBe('basic')
-  expect(fieldTab('modelMappings')).toBe('models')
+  expect(profileForField('accountAutoFreezeThreshold')).toBeUndefined()
+  expect(profileForField('profile.gemini')).toBe('gemini')
 })
 
 test('runtime API sends an exact replacement with CSRF and retains conflict as an error', async () => {
@@ -259,15 +271,9 @@ test('provider updates are scoped to changed providers and preserve unknown conf
   })
   const draft = structuredClone(saved)
   draft.maxConcurrentPerAccount = '9'
-  const preset = gatewayReplacement(draft, saved).providerRequestProfiles
-    ?.openai
-  expect(preset).toMatchObject({
-    client: 'desktop',
-    versionMode: 'latest',
-    codexVersion: null,
-  })
-  expect(preset).not.toHaveProperty('mode')
-  expect(preset).not.toHaveProperty('userAgent')
+  expect(gatewayReplacement(draft, saved)).not.toHaveProperty(
+    'providerRequestProfiles'
+  )
   expect(gatewayReplacement(draft, saved)).not.toHaveProperty(
     'smartSchedulingDefaults'
   )
@@ -277,7 +283,6 @@ test('provider updates are scoped to changed providers and preserve unknown conf
   }
   expect(gatewayReplacement(draft, saved).providerRequestProfiles).toEqual({
     xai: draft.providerRequestProfiles.xai,
-    openai: preset,
   })
   delete draft.providerRequestProfiles.openai
   expect(gatewayReplacement(draft, saved).providerRequestProfiles).toEqual({
@@ -287,21 +292,22 @@ test('provider updates are scoped to changed providers and preserve unknown conf
   expect(draft.providerRequestProfiles.fixture).toEqual({ future: true })
 })
 
-test('automation, weights and nullable reset thresholds respect backend constraints', () => {
-  const draft = gatewayDraft(snapshot)
-  draft.accountWarmupEnabled = true
-  draft.accountWarmupScheduleTime = '08:00,23:59'
-  draft.accountWarmupModel = 'fixture-model'
-  draft.resetCreditMaxWeeklyRemainingPercent = '0'
-  expect(gatewayErrors(draft)).toEqual({})
-  expect(gatewayReplacement(draft).resetCreditMaxWeeklyRemainingPercent).toBe(0)
-  draft.resetCreditMaxWeeklyRemainingPercent = ''
-  expect(
-    gatewayReplacement(draft).resetCreditMaxWeeklyRemainingPercent
-  ).toBeNull()
-  draft.accountWarmupScheduleTime = '24:00'
-  draft.accountWarmupModel = ''
-  draft.resetCreditMaxWeeklyRemainingPercent = '101'
+test('saving editable fields preserves enabled warmup and other runtime settings', () => {
+  const loaded = gatewaySettingsSchema.parse({
+    ...snapshot,
+    accountWarmupEnabled: true,
+    accountWarmupScheduleTime: '08:00,23:59',
+    accountWarmupModel: 'fixture-model',
+    resetCreditMaxWeeklyRemainingPercent: 0,
+  })
+  const saved = gatewayDraft(loaded)
+  const draft = { ...saved, maxWaitingPerKey: '4' }
+  expect(gatewayErrors(draft, saved)).toEqual({})
+  const { providerRequestProfiles: _profiles, ...runtime } = loaded
+  expect(gatewayReplacement(draft, saved)).toEqual({
+    ...runtime,
+    maxWaitingPerKey: 4,
+  })
   draft.smartScheduling = {
     loadWeight: 0,
     quotaWeight: 0,
@@ -310,10 +316,7 @@ test('automation, weights and nullable reset thresholds respect backend constrai
     resetWeight: 0,
     queueWeight: 0,
   }
-  expect(gatewayErrors(draft)).toMatchObject({
-    accountWarmupScheduleTime: 'scheduleError',
-    accountWarmupModel: 'warmupModelError',
-    resetCreditMaxWeeklyRemainingPercent: 'percentError',
+  expect(gatewayErrors(draft, saved)).toEqual({
     smartScheduling: 'weightsError',
   })
 })

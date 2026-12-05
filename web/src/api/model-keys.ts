@@ -26,11 +26,24 @@ export type IssuedModelKey = {
   replayed: boolean
 }
 
+export function effectiveKeyGroups(tenant: string, user: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ tenant_id: tenant, user_id: user })
+  return apiRequest<{ items: ModelKeyGroup[] }>('management', `/api-key-groups?${query}`, { signal })
+    .then(({ data }) => data.items)
+}
+
+export function grantKeyGroup(tenant: string, user: string, group: string, reason: string) {
+  const query = new URLSearchParams({ tenant_id: tenant })
+  return apiRequest<void>('management', `/users/${encodeURIComponent(user)}/group-grants?${query}`, {
+    method: 'POST', body: { group_id: group, reason },
+  })
+}
+
 export const modelKeys = {
-  list: (cursor?: string, signal?: AbortSignal) =>
+  list: (cursor?: string, signal?: AbortSignal, search = '', statuses = '') =>
     apiRequest<Page<ModelKey>>(
       'customer',
-      `/api-keys?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      `/api-keys?limit=50${search ? '&q=' + encodeURIComponent(search) : ''}${statuses ? '&status=' + encodeURIComponent(statuses) : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
       { signal }
     ).then(({ data }) => data),
   groups: (signal?: AbortSignal) =>

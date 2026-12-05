@@ -39,6 +39,13 @@ impl PgSiteSettingsStore {
 
 #[async_trait::async_trait]
 impl SiteSettingsStore for PgSiteSettingsStore {
+    async fn channel_status(
+        &self,
+        session: &ovload_admin::model::identity_access::IdentitySession,
+        window: ovload_admin::model::workspace_settings::ChannelStatusWindow,
+    ) -> IdentityResult<ovload_admin::model::workspace_settings::ChannelStatusSnapshot> {
+        super::channel_status::read(&self.pool, session, window).await
+    }
     async fn engagement_view(
         &self,
         session: &ovload_admin::model::identity_access::IdentitySession,

@@ -62,7 +62,7 @@ pub(super) fn verify(key: &str, bytes: &[u8], sign: &str) -> IdentityResult<()> 
         .verify(bytes, &sign)
         .map_err(|_| IdentityError::Forbidden)
 }
-fn sign(key: &str, bytes: &[u8]) -> IdentityResult<String> {
+pub(super) fn sign(key: &str, bytes: &[u8]) -> IdentityResult<String> {
     let key = private_key(key)?;
     let mut out = vec![0; key.public().modulus_len()];
     key.sign(

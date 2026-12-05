@@ -19,13 +19,10 @@ use super::protocol::responses::CodexResponsesRequest;
 /// 不透传下游携带的认证、账号及相关身份字段，避免影响网关选定的上游身份
 /// 上游需要的官方身份头由网关构造；这里也包含通用认证和 Cookie 字段
 pub(super) fn is_managed_identity_header(name: &str) -> bool {
-    matches!(
-        name,
-        "authorization"
-            | "x-api-key"
-            | "x-openai-actor-authorization"
-            | "cookie"
-            | "cookie2"
+    ovload_protocol::openai::is_client_credential_header(name)
+        || matches!(
+            name,
+            "x-openai-actor-authorization"
             | "chatgpt-account-id"
             | "chatgpt-project-id"
             | "openai-organization"
@@ -43,7 +40,7 @@ pub(super) fn is_managed_identity_header(name: &str) -> bool {
             | "x-oai-attestation"
             | "x-oai-is"
             | "x-oai-is-update"
-    )
+        )
 }
 
 /// 构造 Codex Core 为模型请求设置的稳定身份请求头

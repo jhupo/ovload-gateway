@@ -755,11 +755,21 @@ impl GrokCredentialRefreshService {
 
         // 凭据提交后重新读取账号事实；刷新期间切换出口不会改变 credential CAS，
         // 但后续目录请求必须使用已提交的当前出口，不能复用旧的 token-only 请求
-        let _ = self.catalog.refresh_account_catalog(&account_id).await;
-        let _ = self
+        if self.catalog.refresh_account_catalog(&account_id).await.is_err() {
+            tracing::warn!(provider = "xai", account_id = %account_id,
+                credential_revision = record.credential_revision.get(),
+                operation = "refresh_catalog_after_oauth", "xAI catalog refresh after OAuth failed");
+        }
+        if let Err(error) = self
             .credential_state
             .clear_refresh_backoff(&account_id)
-            .await;
+            .await
+        {
+            tracing::warn!(provider = "xai", account_id = %account_id,
+                credential_revision = record.credential_revision.get(),
+                operation = "clear_oauth_backoff", error_kind = ?error.kind(),
+                "xAI OAuth refresh backoff clear failed");
+        }
         tracing::info!(
             account_id = %account_id,
             credential_revision = record.credential_revision.get(),

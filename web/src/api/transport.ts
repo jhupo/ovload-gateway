@@ -40,7 +40,13 @@ export async function transportRequest({
   idempotencyKey,
 }: TransportRequest): Promise<Response> {
   const session = sessionPort().getSession()
-  if (!isPublic && audience !== 'customer' && session?.audience !== 'management')
+  // Restoring the management session after a reload starts with the HttpOnly cookie.
+  const restoringManagement =
+    audience === 'management' &&
+    !session &&
+    method === 'GET' &&
+    ['/session', '/profile', '/session/permissions'].includes(path)
+  if (!isPublic && !restoringManagement && audience !== 'customer' && session?.audience !== 'management')
     throw new ApiError(401, 'identity.unauthorized', 'Management session required')
   if (!isPublic && audience === 'customer' && method !== 'GET' && session?.audience !== 'customer')
     throw new ApiError(401, 'identity.unauthorized', 'Customer session required')
@@ -63,7 +69,12 @@ export async function transportRequest({
       (!Number.isSafeInteger(revision) || revision < 1)
     )
       throw new ApiError(400, 'identity.invalid_input', 'Invalid revision')
-    headers.set('If-Match', typeof revision === 'number' ? `"${revision}"` : revision)
+    headers.set(
+      'If-Match',
+      typeof revision === 'number'
+        ? `"${revision}"`
+        : revision.trim().replace(/^W\//i, '')
+    )
   }
   if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey)
   const human = isPublic && method !== 'GET' ? consumeHumanToken() : ''

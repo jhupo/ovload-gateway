@@ -292,7 +292,66 @@ export function SystemStatus({
           </div>
           {jobItems.length > 0 && (
             <CollapsibleContent className='CollapsibleContent border-t'>
-              <div className='max-h-64 overflow-auto'>
+              <div className='max-h-72 overflow-y-auto sm:hidden'>
+                <ul className='divide-y'>
+                  {jobItems.map((job) => {
+                    const m = job.id.match(
+                      /kind:\s*([A-Za-z0-9_]+),\s*owner:\s*"([^"]+)"/
+                    )
+                    const label = m ? `${m[1]} · ${m[2]}` : job.id
+                    return (
+                      <li
+                        key={job.id}
+                        className='space-y-1.5 px-3.5 py-2.5 text-xs'
+                      >
+                        <div className='flex items-center justify-between gap-2'>
+                          <span
+                            className='min-w-0 truncate font-mono font-medium text-foreground'
+                            title={job.id}
+                          >
+                            {label}
+                          </span>
+                          <Badge
+                            variant={
+                              job.state === 'failed'
+                                ? 'destructive'
+                                : job.state === 'running'
+                                  ? 'success'
+                                  : 'secondary'
+                            }
+                            className='shrink-0 text-[10px]'
+                          >
+                            {job.state}
+                          </Badge>
+                        </div>
+                        <div className='flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular-nums'>
+                          <span>
+                            {t('monitoring.systemLogs.cycles', {
+                              defaultValue: '周期数',
+                            })}{' '}
+                            {n(job.cycles)}
+                          </span>
+                          <span
+                            className={
+                              job.failures > 0
+                                ? 'font-medium text-destructive'
+                                : ''
+                            }
+                          >
+                            {tr('jobsFailed')} {n(job.failures)}
+                          </span>
+                          {job.lastSuccess && (
+                            <span className='ms-auto'>
+                              {format.date(job.lastSuccess)}
+                            </span>
+                          )}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+              <div className='hidden max-h-64 overflow-auto sm:block'>
                 <Table>
                   <TableHeader className='sticky top-0 z-10 bg-muted/40'>
                     <TableRow>
@@ -321,45 +380,60 @@ export function SystemStatus({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {jobItems.map((job) => (
-                      <TableRow key={job.id}>
-                        <TableCell className='py-2 font-mono text-xs font-medium'>
-                          {job.id}
-                        </TableCell>
-                        <TableCell className='py-2'>
-                          <Badge
-                            variant={
-                              job.state === 'failed'
-                                ? 'destructive'
-                                : job.state === 'running'
-                                  ? 'success'
-                                  : 'secondary'
-                            }
-                            className='text-[11px]'
+                    {jobItems.map((job) => {
+                      const m = job.id.match(
+                        /kind:\s*([A-Za-z0-9_]+),\s*owner:\s*"([^"]+)"/
+                      )
+                      const label = m ? `${m[1]} · ${m[2]}` : job.id
+                      return (
+                        <TableRow key={job.id}>
+                          <TableCell
+                            className='py-2 font-mono text-xs font-medium'
+                            title={job.id}
                           >
-                            {job.state}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className='py-2 text-xs tabular-nums'>
-                          {n(job.cycles)}
-                        </TableCell>
-                        <TableCell className='py-2 text-xs tabular-nums'>
-                          <span
-                            className={
-                              job.failures > 0 ? 'font-medium text-destructive' : ''
-                            }
-                          >
-                            {n(job.failures)}
-                          </span>
-                        </TableCell>
-                        <TableCell className='py-2 text-xs text-muted-foreground tabular-nums'>
-                          {job.lastSuccess ? format.date(job.lastSuccess) : '—'}
-                        </TableCell>
-                        <TableCell className='py-2 text-xs text-muted-foreground tabular-nums'>
-                          {job.lastFailure ? format.date(job.lastFailure) : '—'}
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                            {label}
+                          </TableCell>
+                          <TableCell className='py-2'>
+                            <Badge
+                              variant={
+                                job.state === 'failed'
+                                  ? 'destructive'
+                                  : job.state === 'running'
+                                    ? 'success'
+                                    : 'secondary'
+                              }
+                              className='text-[11px]'
+                            >
+                              {job.state}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className='py-2 text-xs tabular-nums'>
+                            {n(job.cycles)}
+                          </TableCell>
+                          <TableCell className='py-2 text-xs tabular-nums'>
+                            <span
+                              className={
+                                job.failures > 0
+                                  ? 'font-medium text-destructive'
+                                  : ''
+                              }
+                            >
+                              {n(job.failures)}
+                            </span>
+                          </TableCell>
+                          <TableCell className='py-2 text-xs text-muted-foreground tabular-nums'>
+                            {job.lastSuccess
+                              ? format.date(job.lastSuccess)
+                              : '—'}
+                          </TableCell>
+                          <TableCell className='py-2 text-xs text-muted-foreground tabular-nums'>
+                            {job.lastFailure
+                              ? format.date(job.lastFailure)
+                              : '—'}
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
                   </TableBody>
                 </Table>
               </div>

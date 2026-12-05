@@ -2223,7 +2223,7 @@ async fn transport_error_observation_should_retain_available_metrics() {
 
 #[tokio::test]
 async fn billing_observation_should_persist_the_final_response_tier_before_completion() {
-    for (actual, expected_cost) in [("priority", 400_000_000), ("default", 200_000_000)] {
+    for (actual, expected_cost) in [("priority", 200_000_000), ("default", 200_000_000)] {
         let body = format!(
             concat!(
                 "event: response.created\ndata: {{\"type\":\"response.created\",\"response\":{{\"id\":\"resp_tier\",\"model\":\"grok-4.6\",\"service_tier\":\"priority\"}}}}\n\n",

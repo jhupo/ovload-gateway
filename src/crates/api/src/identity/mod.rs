@@ -81,6 +81,12 @@ where
         .route("/api-key-groups", get(keys::groups::<S>));
     router = match audience {
         IdentityAudience::Customer => router
+            .route("/models", get(keys::catalog::<S>))
+            .route("/sessions", get(handlers::customer_sessions::<S>))
+            .route(
+                "/sessions/{id}",
+                delete(handlers::revoke_other_session::<S>),
+            )
             .route("/pricing/effective", get(retail_pricing::effective::<S>))
             .route(
                 "/billing/operations",

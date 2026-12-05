@@ -33,7 +33,8 @@ export function PaymentSettings() {
   const tr = (key: string) => t('paymentSettings.' + key)
   const settings = useIntegrationSettings<PaymentDraft>(
     'payment',
-    createPaymentDraft()
+    createPaymentDraft(),
+    (values) => ({ ...createPaymentDraft(), ...values })
   )
   const { saved, draft, setDraft } = settings
   const [secrets, setSecrets] = useState<Record<string, string | null>>({})
@@ -59,6 +60,16 @@ export function PaymentSettings() {
   }
   async function save() {
     const next = paymentErrors(draft)
+    if (draft.wechatEnabled) {
+      for (const name of ['wechatPrivateKey', 'wechatPublicKey', 'wechatApiV3Key']) {
+        if (!secrets[name] && (!settings.hasSecrets[name] || secrets[name] === null)) {
+          next[name] = 'wechatMissingSecret'
+        }
+      }
+      if (secrets.wechatApiV3Key && !/^[\x21-\x7e]{32}$/.test(secrets.wechatApiV3Key)) {
+        next.wechatApiV3Key = 'wechatKeyLength'
+      }
+    }
     setErrors(next)
     const first = Object.keys(next)[0]
     if (first) {
@@ -82,6 +93,48 @@ export function PaymentSettings() {
       })
     }
   }
+  const secretFields = (names: string[]) => names.map((name) => (
+    <div key={name} className='min-w-0 space-y-2'>
+      <Label htmlFor={'payment-' + name}>{tr(name)}</Label>
+      <Textarea
+        id={'payment-' + name}
+        className='font-mono text-xs'
+        aria-invalid={!!errors[name]}
+        aria-describedby={errors[name] ? 'error-' + name : undefined}
+        autoComplete='off'
+        spellCheck={false}
+        maxLength={16384}
+        value={secrets[name] ?? ''}
+        onChange={(event) =>
+          setSecrets((current) => ({
+            ...current,
+            [name]: event.target.value,
+          }))
+        }
+        placeholder={
+          settings.hasSecrets[name]
+            ? t('integrationSettings.secretSaved')
+            : name === 'wechatApiV3Key' ? tr('wechatKeyLength') : '-----BEGIN ... KEY-----'
+        }
+      />
+      {errors[name] && <p id={'error-' + name} className='text-xs text-destructive'>{tr(errors[name]!)}</p>}
+      {settings.hasSecrets[name] && (
+        <Button
+          type='button'
+          size='sm'
+          variant='ghost'
+          onClick={() =>
+            setSecrets((current) => ({
+              ...current,
+              [name]: null,
+            }))
+          }
+        >
+          {t('integrationSettings.clearSecret')}
+        </Button>
+      )}
+    </div>
+  ))
   const actions = (
     <>
       <Button
@@ -144,6 +197,7 @@ export function PaymentSettings() {
           items={[
             { id: 'basic', label: tr('basic'), icon: Settings2 },
             { id: 'alipay', label: tr('alipay'), icon: CreditCard },
+            { id: 'wechat', label: tr('wechat'), icon: CreditCard },
             { id: 'offers', label: tr('offers'), icon: Gift },
           ]}
         >
@@ -272,48 +326,24 @@ export function PaymentSettings() {
                           )
                         }
                       />
-                      {['privateKey', 'publicKey'].map((name) => (
-                        <div key={name} className='min-w-0 space-y-2'>
-                          <Label htmlFor={'payment-' + name}>{tr(name)}</Label>
-                          <Textarea
-                            id={'payment-' + name}
-                            className='font-mono text-xs'
-                            autoComplete='off'
-                            spellCheck={false}
-                            maxLength={16384}
-                            value={secrets[name] ?? ''}
-                            onChange={(event) =>
-                              setSecrets((current) => ({
-                                ...current,
-                                [name]: event.target.value,
-                              }))
-                            }
-                            placeholder={
-                              settings.hasSecrets[name]
-                                ? t('integrationSettings.secretSaved')
-                                : '-----BEGIN ... KEY-----'
-                            }
-                          />
-                          {settings.hasSecrets[name] && (
-                            <Button
-                              type='button'
-                              size='sm'
-                              variant='ghost'
-                              onClick={() =>
-                                setSecrets((current) => ({
-                                  ...current,
-                                  [name]: null,
-                                }))
-                              }
-                            >
-                              {t('integrationSettings.clearSecret')}
-                            </Button>
-                          )}
-                        </div>
-                      ))}
+                      {secretFields(['privateKey', 'publicKey'])}
                     </div>
                   </ConfigurationSection>
                 </>
+              )}
+              {tab === 'wechat' && (
+                <ConfigurationSection title={tr('wechatNative')} action={
+                  <SwitchLabeled size='sm' containedMotion checked={draft.wechatEnabled}
+                    onCheckedChange={(value) => update('wechatEnabled', value)} aria-label={tr('wechatEnabled')} />
+                }>
+                  <div className='grid min-w-0 grid-cols-1 gap-4 @xl/payment:grid-cols-2'>
+                    {(['wechatAppId', 'wechatMchId', 'wechatMerchantSerial', 'wechatPublicKeyId'] as const).map(name => (
+                      <PaymentField key={name} name={name} value={draft[name]} maxLength={80} error={errors[name]}
+                        onChange={value => update(name, value)} />
+                    ))}
+                    {secretFields(['wechatPrivateKey', 'wechatPublicKey', 'wechatApiV3Key'])}
+                  </div>
+                </ConfigurationSection>
               )}
               {tab === 'offers' && (
                 <RechargeOffers

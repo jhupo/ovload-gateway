@@ -1,17 +1,10 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import {
-  Activity,
-  ArrowUpRight,
-  Database,
-  DollarSign,
-  RefreshCw,
-  Wallet,
-} from 'lucide-react'
+import { ArrowUpRight, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
-  getCustomerUsageSummary,
+  getCustomerOverview,
   getCustomerUsageTrend,
   listCustomerUsage,
 } from '@/api/customer-usage'
@@ -20,7 +13,6 @@ import { formatUsd } from '@/lib/usd'
 import { useWallet } from '@/hooks/use-wallet'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import {
   Select,
   SelectContent,
@@ -40,6 +32,8 @@ import { Main } from '@/components/layout/main'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { TelemetryChart } from '@/components/telemetry-chart'
 
+import { OverviewCards } from './overview-cards'
+
 type Period = 'today' | '7d' | '30d'
 
 function windowFor(period: Period) {
@@ -58,8 +52,10 @@ export function UserDashboard() {
   const [filter, setFilter] = useState(() => windowFor('today'))
   const wallet = useWallet()
   const summary = useQuery({
-    queryKey: ['customer-usage-summary', session?.id, filter],
-    queryFn: ({ signal }) => getCustomerUsageSummary(filter, signal),
+    queryKey: ['customer-overview', session?.id],
+    queryFn: ({ signal }) => getCustomerOverview(signal),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
     enabled: session?.audience === 'customer',
     retry: false,
   })
@@ -85,38 +81,6 @@ export function UserDashboard() {
       dateStyle: 'short',
       timeStyle: 'short',
     }).format(new Date(value))
-  const metrics = [
-    {
-      id: 'balance',
-      icon: Wallet,
-      label: tr('available'),
-      value: formatUsd(wallet.data?.available_usd, i18n.language),
-      detail:
-        tr('held') + ' ' + formatUsd(wallet.data?.held_usd, i18n.language),
-    },
-    {
-      id: 'consumption',
-      icon: DollarSign,
-      label: tr('charged'),
-      value: formatUsd(summary.data?.retail_charge_usd, i18n.language),
-      detail: tr('settled') + ' ' + number(summary.data?.settled_requests),
-    },
-    {
-      id: 'requests',
-      icon: Activity,
-      label: tr('requests'),
-      value: number(summary.data?.requests),
-      detail: tr('succeeded') + ' ' + number(summary.data?.succeeded),
-    },
-    {
-      id: 'tokens',
-      icon: Database,
-      label: tr('tokens'),
-      value: number(summary.data?.total_tokens),
-      detail:
-        tr('reported') + ' ' + number(summary.data?.usage_reported_requests),
-    },
-  ]
   const errors = [
     wallet.error,
     summary.error,
@@ -131,6 +95,40 @@ export function UserDashboard() {
       >
         <h1 className='text-2xl font-semibold'>{t('sidebar.dashboard')}</h1>
         <div className='flex items-center gap-2'>
+
+          <Button
+            variant='outline'
+            size='icon'
+            className='size-8'
+            aria-label={tr('refresh')}
+            title={tr('refresh')}
+            disabled={
+              summary.isFetching ||
+              recent.isFetching ||
+              trend.isFetching ||
+              wallet.isFetching
+            }
+            onClick={() => {
+              setFilter(windowFor(period))
+              void wallet.refetch()
+              void summary.refetch()
+            }}
+          >
+            <RefreshCw className='size-4' />
+          </Button>
+        </div>
+      </div>
+      {errors.length > 0 && <RequestErrorToast message={errors[0]?.message} />}
+      <OverviewCards data={summary.data} balance={wallet.data?.available_usd} busy={summary.isFetching || wallet.isFetching} />
+      <section
+        className='min-w-0 space-y-4'
+        aria-labelledby='customer-trend-title'
+      >
+        <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-3'>
+          <h2 id='customer-trend-title' className='text-base font-semibold'>
+            {tr('trend')}
+          </h2>
+          <div className='flex items-center gap-2'><span className='text-xs text-muted-foreground'>UTC</span>
           <Select
             value={period}
             onValueChange={(value) => {
@@ -150,53 +148,7 @@ export function UserDashboard() {
               ))}
             </SelectContent>
           </Select>
-          <Button
-            variant='outline'
-            size='icon'
-            className='size-8'
-            aria-label={tr('refresh')}
-            title={tr('refresh')}
-            disabled={
-              summary.isFetching ||
-              recent.isFetching ||
-              trend.isFetching ||
-              wallet.isFetching
-            }
-            onClick={() => {
-              setFilter(windowFor(period))
-              void wallet.refetch()
-            }}
-          >
-            <RefreshCw className='size-4' />
-          </Button>
-        </div>
-      </div>
-      {errors.length > 0 && <RequestErrorToast message={errors[0]?.message} />}
-      <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 @3xl/user-dashboard:grid-cols-4'>
-        {metrics.map((metric) => (
-          <Card key={metric.id} className='min-w-0 gap-0 p-4 shadow-none'>
-            <div className='flex items-center justify-between gap-2 text-sm text-muted-foreground'>
-              <span>{metric.label}</span>
-              <metric.icon className='size-4 shrink-0' aria-hidden='true' />
-            </div>
-            <div className='mt-3 text-xl font-semibold break-words tabular-nums'>
-              {metric.value}
-            </div>
-            <div className='mt-2 text-xs break-words text-muted-foreground'>
-              {metric.detail}
-            </div>
-          </Card>
-        ))}
-      </div>
-      <section
-        className='min-w-0 space-y-4'
-        aria-labelledby='customer-trend-title'
-      >
-        <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-3'>
-          <h2 id='customer-trend-title' className='text-base font-semibold'>
-            {tr('trend')}
-          </h2>
-          <span className='text-xs text-muted-foreground'>UTC</span>
+          </div>
         </div>
         {trend.isPending ? (
           <div

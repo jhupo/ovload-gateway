@@ -40,6 +40,8 @@ export function UserAuthForm() {
       password.length > 256 ? t('validation.password_too_long') : '',
     ].filter(Boolean)
     if (errors.length > 0) {
+      const invalid = form.elements.namedItem(!login ? 'login' : 'password')
+      if (invalid instanceof HTMLInputElement) invalid.focus()
       toast.error(errors.join(' '), { id: 'sign-in-error' })
       return
     }

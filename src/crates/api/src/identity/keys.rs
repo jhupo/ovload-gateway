@@ -36,6 +36,8 @@ use super::{extract::IdentityRequest, wire::IdentityHttpError};
 pub(super) struct OwnerQuery {
     tenant_id: Option<String>,
     user_id: Option<String>,
+    q: Option<String>,
+    status: Option<String>,
     cursor: Option<String>,
     limit: Option<u16>,
 }
@@ -70,7 +72,11 @@ impl OwnerQuery {
     }
 
     fn require_item(&self, request: &IdentityRequest) -> Result<(), IdentityHttpError> {
-        if self.cursor.is_some() || self.limit.is_some() {
+        if self.cursor.is_some()
+            || self.limit.is_some()
+            || self.q.is_some()
+            || self.status.is_some()
+        {
             return Err(request.error(IdentityError::Invalid));
         }
         Ok(())
@@ -232,14 +238,23 @@ pub(super) async fn list<S: SessionState>(
         .authenticate(state.admin_services().identity())
         .await?;
     let owner = query.owner(&request, &actor)?;
+    let statuses: Vec<String> = query
+        .status
+        .as_deref()
+        .into_iter()
+        .flat_map(|s| s.split(','))
+        .map(str::to_owned)
+        .collect();
     let page = state
         .admin_services()
         .model_keys()
-        .list(
+        .list_filtered(
             &actor,
             owner,
             query.cursor(&request)?,
             query.limit.unwrap_or(50),
+            query.q.as_deref().unwrap_or_default(),
+            &statuses,
         )
         .await
         .map_err(|error| request.error(error))?;
@@ -397,6 +412,38 @@ pub(super) async fn revoke<S: SessionState>(
         .await
         .map_err(|error| request.error(error))?;
     Ok(key_response(StatusCode::OK, record))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CatalogQuery {
+    group_id: String,
+}
+
+pub(super) async fn catalog<S: SessionState>(
+    State(state): State<S>,
+    request: IdentityRequest,
+    Query(params): Query<CatalogQuery>,
+) -> Result<Response, IdentityHttpError> {
+    let group =
+        AccountGroupId::new(params.group_id).map_err(|_| request.error(IdentityError::Invalid))?;
+    let actor = request
+        .authenticate(state.admin_services().identity())
+        .await?;
+    let owner = ModelKeyService::owner(&actor, None).map_err(|error| request.error(error))?;
+    let allowed = state
+        .admin_services()
+        .model_keys()
+        .group_grants(&actor, owner)
+        .await
+        .map_err(|error| request.error(error))?;
+    if !allowed.iter().any(|entry| entry.id == group) {
+        return Err(request.error(IdentityError::NotFound));
+    }
+    let models = state
+        .customer_catalog(&group)
+        .ok_or_else(|| request.error(IdentityError::Unavailable))?;
+    Ok(Json(serde_json::json!({"items":models.into_iter().map(|model| model.as_str().to_owned()).collect::<Vec<_>>()})).into_response())
 }
 
 pub(super) async fn groups<S: SessionState>(

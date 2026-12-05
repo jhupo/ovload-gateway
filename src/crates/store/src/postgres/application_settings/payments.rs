@@ -1,4 +1,4 @@
-use super::{PgApplicationSettings, alipay};
+use super::{PgApplicationSettings, alipay, wechat};
 use crate::postgres::identity::{access, db_error};
 use ovload_admin::model::{
     application_settings::{PaymentSettings, minor, money},
@@ -18,7 +18,7 @@ fn customer(s: &IdentitySession) -> IdentityResult<(Uuid, Uuid)> {
     }
 }
 async fn order(tx: &mut Transaction<'_, Postgres>, user: Uuid, id: Uuid) -> IdentityResult<Value> {
-    sqlx::query_scalar("select jsonb_build_object('id',id,'amountCny',amount_cny::text,'feeCny',fee_cny::text,'totalCny',(amount_cny+fee_cny)::text,'creditUsd',credit_usd::text,'status',case when status='pending' and expires_at<=clock_timestamp() then 'expired' else status end,'checkout',checkout,'createdAt',created_at,'expiresAt',expires_at,'paidAt',paid_at) from payment_orders where id=$1 and user_id=$2")
+    sqlx::query_scalar("select jsonb_build_object('id',id,'method',coalesce(provider_config->>'method','alipay'),'amountCny',amount_cny::text,'feeCny',fee_cny::text,'totalCny',(amount_cny+fee_cny)::text,'creditUsd',credit_usd::text,'status',case when status='pending' and expires_at<=clock_timestamp() then 'expired' else status end,'checkout',checkout,'createdAt',created_at,'expiresAt',expires_at,'paidAt',paid_at) from payment_orders where id=$1 and user_id=$2")
     .bind(id).bind(user).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or(IdentityError::NotFound)
 }
 pub(super) async fn command(
@@ -34,15 +34,31 @@ pub(super) async fn command(
     let doc = store.read(&mut tx, "payment", false).await?;
     let settings: PaymentSettings =
         serde_json::from_value(doc.values.clone()).map_err(|_| IdentityError::Unavailable)?;
+    let method = match input.get("method") {
+        None => "alipay",
+        Some(v) => v
+            .as_str()
+            .filter(|v| matches!(*v, "alipay" | "wechat"))
+            .ok_or(IdentityError::Invalid)?,
+    };
+    let mut methods = Vec::new();
+    if settings.balance_enabled {
+        if settings.enabled {
+            methods.push("alipay");
+        }
+        if settings.wechat_enabled {
+            methods.push("wechat");
+        }
+    }
     match action {
         "config" => {
             tx.commit().await.map_err(db_error)?;
             return Ok(
-                json!({"enabled":settings.enabled&&settings.balance_enabled,"minAmount":settings.min_amount,"maxAmount":settings.max_amount,"dailyLimit":settings.daily_limit,"rechargeMultiplier":settings.recharge_multiplier,"subscriptionRate":settings.subscription_rate,"feeRate":settings.fee_rate,"tiers":settings.tiers,"userOffers":settings.user_offers.iter().filter(|o|o.user_id==Some(user)).collect::<Vec<_>>() }),
+                json!({"methods":methods,"enabled":!methods.is_empty(),"minAmount":settings.min_amount,"maxAmount":settings.max_amount,"dailyLimit":settings.daily_limit,"rechargeMultiplier":settings.recharge_multiplier,"subscriptionRate":settings.subscription_rate,"feeRate":settings.fee_rate,"tiers":settings.tiers,"userOffers":settings.user_offers.iter().filter(|o|o.user_id==Some(user)).collect::<Vec<_>>() }),
             );
         }
         "orders" => {
-            let rows:Value=sqlx::query_scalar("select coalesce(jsonb_agg(v order by created_at desc),'[]') from (select jsonb_build_object('id',id,'amountCny',amount_cny::text,'feeCny',fee_cny::text,'totalCny',(amount_cny+fee_cny)::text,'creditUsd',credit_usd::text,'status',case when status='pending' and expires_at<=clock_timestamp() then 'expired' else status end,'createdAt',created_at,'expiresAt',expires_at,'paidAt',paid_at) v,created_at from payment_orders where user_id=$1 order by created_at desc limit 200) s").bind(user).fetch_one(&mut *tx).await.map_err(db_error)?;
+            let rows:Value=sqlx::query_scalar("select coalesce(jsonb_agg(v order by created_at desc),'[]') from (select jsonb_build_object('id',id,'method',coalesce(provider_config->>'method','alipay'),'amountCny',amount_cny::text,'feeCny',fee_cny::text,'totalCny',(amount_cny+fee_cny)::text,'creditUsd',credit_usd::text,'status',case when status='pending' and expires_at<=clock_timestamp() then 'expired' else status end,'createdAt',created_at,'expiresAt',expires_at,'paidAt',paid_at) v,created_at from payment_orders where user_id=$1 order by created_at desc limit 200) s").bind(user).fetch_one(&mut *tx).await.map_err(db_error)?;
             tx.commit().await.map_err(db_error)?;
             return Ok(rows);
         }
@@ -53,7 +69,7 @@ pub(super) async fn command(
             return Ok(v);
         }
         "quote" => {
-            if !settings.enabled || !settings.balance_enabled {
+            if !methods.contains(&method) {
                 return Err(IdentityError::Unavailable);
             }
             let amount = minor(input["amount"].as_str().ok_or(IdentityError::Invalid)?, 2)?;
@@ -62,6 +78,24 @@ pub(super) async fn command(
             return Ok(v);
         }
         "create" => {}
+        "refresh" => {
+            let id = parse_id(&input, "id")?;
+            let row = sqlx::query("select status,provider_config,credentials from payment_orders where id=$1 and user_id=$2").bind(id).bind(user).fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(IdentityError::NotFound)?;
+            let config: Value = row.get("provider_config");
+            if config["method"] == "wechat" && row.get::<String, _>("status") == "pending" {
+                let secrets = store.open("payment", Some(row.get("credentials")))?;
+                tx.commit().await.map_err(db_error)?;
+                let trade = wechat::query(&config, &secrets, id).await?;
+                if trade["trade_status"] == "TRADE_SUCCESS" {
+                    settle(store, id, &trade, true).await?;
+                }
+                tx = store.pool.begin().await.map_err(db_error)?;
+                access::lock_session(&mut tx, s).await?;
+            }
+            let v = order(&mut tx, user, id).await?;
+            tx.commit().await.map_err(db_error)?;
+            return Ok(v);
+        }
         "cancel" => {
             let id = parse_id(&input, "id")?;
             let row=sqlx::query("select status,provider_config,credentials,cancellation_requested_at>clock_timestamp()-interval '30 seconds' cancelling from payment_orders where id=$1 and user_id=$2 for update").bind(id).bind(user).fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(IdentityError::NotFound)?;
@@ -95,14 +129,24 @@ pub(super) async fn command(
             .await
             .map_err(db_error)?;
             tx.commit().await.map_err(db_error)?;
-            let closed = alipay::close(&config, &secrets, id).await;
+            let wx = config["method"] == "wechat";
+            let closed = if wx {
+                wechat::close(&config, &secrets, id).await
+            } else {
+                alipay::close(&config, &secrets, id).await
+            };
             if !matches!(closed, Ok(true)) {
-                if let Ok(v) = alipay::query(&config, &secrets, id).await {
+                let trade = if wx {
+                    wechat::query(&config, &secrets, id).await
+                } else {
+                    alipay::query(&config, &secrets, id).await
+                };
+                if let Ok(v) = trade {
                     if matches!(
                         v["trade_status"].as_str(),
                         Some("TRADE_SUCCESS" | "TRADE_FINISHED")
                     ) {
-                        settle(store, id, &v, false).await?;
+                        settle(store, id, &v, wx).await?;
                     } else if v["trade_status"] != "TRADE_CLOSED" {
                         clear_cancellation(store, id).await?;
                         return Err(IdentityError::Unavailable);
@@ -126,7 +170,12 @@ pub(super) async fn command(
     let existing=sqlx::query("select id,amount_cny::text,checkout,provider_config,credentials,(extract(epoch from (expires_at-clock_timestamp()))/60)::bigint remaining,status from payment_orders where user_id=$1 and idempotency_key=$2 for update").bind(user).bind(key).fetch_optional(&mut *tx).await.map_err(db_error)?;
     let (id, config, secrets, total, timeout) = if let Some(row) = existing {
         let id: Uuid = row.get("id");
-        if minor(&row.get::<String, _>("amount_cny"), 2)? != amount {
+        if minor(&row.get::<String, _>("amount_cny"), 2)? != amount
+            || row.get::<Value, _>("provider_config")["method"]
+                .as_str()
+                .unwrap_or("alipay")
+                != method
+        {
             return Err(IdentityError::Conflict);
         }
         if row.get::<Option<Value>, _>("checkout").is_some()
@@ -154,7 +203,7 @@ pub(super) async fn command(
             row.get::<i64, _>("remaining").max(1),
         )
     } else {
-        if !settings.enabled || !settings.balance_enabled {
+        if !methods.contains(&method) {
             return Err(IdentityError::Unavailable);
         }
         let quote = settings.quote(amount, user)?;
@@ -169,27 +218,57 @@ pub(super) async fn command(
         }
         let id = Uuid::now_v7();
         let timeout = minor(&settings.order_timeout, 0)?;
+        let mut config = doc.values;
+        config["method"] = json!(method);
+        let (app_id, merchant_id, names) = if method == "wechat" {
+            (
+                &settings.wechat_app_id,
+                &settings.wechat_mch_id,
+                wechat::SECRET_NAMES,
+            )
+        } else {
+            (
+                &settings.alipay_app_id,
+                &settings.alipay_seller_id,
+                &["privateKey", "publicKey"][..],
+            )
+        };
+        let mut secrets = json!({});
+        for name in names {
+            secrets[*name] = doc.secrets[*name].clone();
+        }
         sqlx::query("insert into payment_orders(id,tenant_id,user_id,idempotency_key,amount_cny,fee_cny,credit_usd,app_id,seller_id,settings_revision,provider_config,credentials,expires_at) values($1,$2,$3,$4,$5::text::numeric,$6::text::numeric,$7::text::numeric,$8,$9,$10,$11,$12,clock_timestamp()+make_interval(mins=>$13))")
-        .bind(id).bind(tenant).bind(user).bind(key).bind(money(amount)).bind(quote["feeCny"].as_str()).bind(quote["creditUsd"].as_str()).bind(&settings.alipay_app_id).bind(&settings.alipay_seller_id).bind(doc.revision as i64).bind(&doc.values).bind(store.seal("payment",&doc.secrets)?).bind(timeout as i32).execute(&mut *tx).await.map_err(db_error)?;
+        .bind(id).bind(tenant).bind(user).bind(key).bind(money(amount)).bind(quote["feeCny"].as_str()).bind(quote["creditUsd"].as_str()).bind(app_id).bind(merchant_id).bind(doc.revision as i64).bind(&config).bind(store.seal("payment",&secrets)?).bind(timeout as i32).execute(&mut *tx).await.map_err(db_error)?;
         (
             id,
-            doc.values,
-            doc.secrets,
+            config,
+            secrets,
             minor(quote["totalCny"].as_str().ok_or(IdentityError::Invalid)?, 2)?,
             timeout,
         )
     };
-    tx.commit().await.map_err(db_error)?;
-    let checkout = alipay::checkout(
-        &config,
-        &secrets,
-        id,
-        total,
-        origin,
-        timeout,
-        input["mobile"] == true,
+    let expires: i64 = sqlx::query_scalar(
+        "select extract(epoch from expires_at)::bigint from payment_orders where id=$1",
     )
-    .await?;
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
+    let checkout = if method == "wechat" {
+        wechat::checkout(&config, &secrets, id, total, origin, expires).await?
+    } else {
+        alipay::checkout(
+            &config,
+            &secrets,
+            id,
+            total,
+            origin,
+            timeout,
+            input["mobile"] == true,
+        )
+        .await?
+    };
     let mut tx = store.pool.begin().await.map_err(db_error)?;
     access::lock_session(&mut tx, s).await?;
     sqlx::query("update payment_orders set checkout=coalesce(checkout,$2) where id=$1 and user_id=$3 and status='pending' and expires_at>clock_timestamp()").bind(id).bind(checkout).bind(user).execute(&mut *tx).await.map_err(db_error)?;
@@ -231,7 +310,7 @@ pub(super) async fn notify(
         .ok_or(IdentityError::Invalid)?
         .parse::<Uuid>()
         .map_err(|_| IdentityError::Invalid)?;
-    let secrets: Value = sqlx::query_scalar("select credentials from payment_orders where id=$1")
+    let secrets: Value = sqlx::query_scalar("select credentials from payment_orders where id=$1 and coalesce(provider_config->>'method','alipay')='alipay'")
         .bind(id)
         .fetch_optional(&store.pool)
         .await
@@ -247,6 +326,17 @@ pub(super) async fn notify(
     )?;
     let value = serde_json::to_value(fields).map_err(|_| IdentityError::Invalid)?;
     settle(store, id, &value, true).await
+}
+pub(super) async fn wechat_notify(
+    store: &PgApplicationSettings,
+    id: Uuid,
+    message: ovload_admin::model::application_settings::WechatMessage,
+) -> IdentityResult<()> {
+    let row=sqlx::query("select provider_config,credentials from payment_orders where id=$1 and provider_config->>'method'='wechat'").bind(id).fetch_optional(&store.pool).await.map_err(db_error)?.ok_or(IdentityError::NotFound)?;
+    let config: Value = row.get("provider_config");
+    let secrets = store.open("payment", Some(row.get("credentials")))?;
+    let fields = wechat::notification(&config, &secrets, id, &message)?;
+    settle(store, id, &fields, true).await
 }
 async fn settle(
     store: &PgApplicationSettings,

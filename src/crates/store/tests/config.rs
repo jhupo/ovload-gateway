@@ -27,10 +27,9 @@ fn store_pool_config_defaults_reserve_capacity_for_observability() {
         serde_json::from_value(serde_json::json!({})).expect("default pool configuration");
 
     assert_eq!(pool, StorePoolConfig::default());
-    assert_eq!(pool.max_connections, 20);
+    assert_eq!(pool.max_connections, 0);
     assert_eq!(pool.acquire_timeout_seconds, 5);
     assert_eq!(pool.observability_timeout_seconds, 120);
-    assert_eq!(pool.observability_max_connections(), 16);
     assert_eq!(
         StorePoolConfig {
             max_connections: 50,

@@ -12,7 +12,7 @@ use crate::config::ConfigError;
 
 const APP_BINARY_NAME: &str = "codex-proxy-rs";
 const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com/repos";
-const DEFAULT_UPDATE_REPOSITORY: &str = "zyycn/codex-proxy-rs";
+const DEFAULT_UPDATE_REPOSITORY: &str = "jhupo/ovload-gateway";
 
 /// 系统更新与重启配置；所有字段只由 Host 解释
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub struct SystemUpdateConfig {
     pub update_lock_file: PathBuf,
     pub update_temp_dir: PathBuf,
     pub self_restart_enabled: bool,
+    pub docker_updater_enabled: bool,
+    pub docker_updater_dir: PathBuf,
 }
 
 impl Default for SystemUpdateConfig {
@@ -74,6 +76,10 @@ impl Default for SystemUpdateConfig {
             update_state_file,
             update_lock_file,
             update_temp_dir,
+            docker_updater_enabled: environment_value("CPR_DOCKER_UPDATER_ENABLED").as_deref()
+                == Some("true"),
+            docker_updater_dir: environment_value("CPR_DOCKER_UPDATER_DIR")
+                .map_or_else(|| PathBuf::from("updater"), PathBuf::from),
             self_restart_enabled: environment_value("CPR_ENABLE_SELF_RESTART").as_deref()
                 == Some("true"),
         }
@@ -101,7 +107,13 @@ impl SystemUpdateConfig {
                 *path = source_dir.join(&*path);
             }
         }
+        if self.docker_updater_dir.as_os_str().is_empty() {
+            return Err(ConfigError::InvalidField(
+                "host.system_update.docker_updater_dir",
+            ));
+        }
         for path in [
+            &mut self.docker_updater_dir,
             &mut self.update_state_file,
             &mut self.update_lock_file,
             &mut self.update_temp_dir,
@@ -122,6 +134,10 @@ impl SystemUpdateConfig {
             ));
         }
         Ok(())
+    }
+
+    pub(super) fn uses_docker_updater(&self) -> bool {
+        self.deployment_mode == "docker" && self.docker_updater_enabled
     }
 
     pub(crate) fn executable_path(&self) -> Result<PathBuf, OperationError> {

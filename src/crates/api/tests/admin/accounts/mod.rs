@@ -46,6 +46,7 @@ mod personal_info {
         let response = AccountPersonalInfoData::from((
             AccountPersonalInfo {
                 profile: Err(AdminError::bad_gateway("上游服务请求失败")),
+                subscription_error: None,
                 subscription: Some(ProviderSubscription {
                     starts_at: None,
                     expires_at: observed,
@@ -64,15 +65,16 @@ mod personal_info {
             value["subscription"]["expiresAt"],
             "2026-09-14T00:00:00+00:00"
         );
-        assert_eq!(value.as_object().unwrap().len(), 3);
+        assert!(value["subscriptionError"].is_null());
     }
 
     #[test]
-    fn personal_info_response_preserves_unknown_subscription_and_profile_error() {
+    fn personal_info_response_preserves_separate_subscription_and_profile_errors() {
         let response = AccountPersonalInfoData::from((
             AccountPersonalInfo {
                 profile: Err(AdminError::unavailable("Provider 服务暂不可用")),
                 subscription: None,
+                subscription_error: Some(AdminError::bad_gateway("订阅查询失败")),
             },
             ovload_api::TimePresenter::new(Default::default()),
         ));
@@ -82,6 +84,7 @@ mod personal_info {
                 "profile": null,
                 "profileError": "Provider 服务暂不可用",
                 "subscription": null,
+                "subscriptionError": "订阅查询失败",
             })
         );
     }
@@ -206,6 +209,7 @@ mod profile_statistics {
     fn profile_statistics_response_preserves_nullable_official_fields() {
         let response = AccountProfileStatisticsData::from((
             ProviderProfileStatistics {
+                plan_type: None,
                 display_name: Some("Ada".to_owned()),
                 username: Some("ada".to_owned()),
                 image_url: Some("https://example.test/avatar.png".to_owned()),
@@ -928,6 +932,7 @@ mod actions {
     fn connection_test_events_should_preserve_the_existing_frontend_contract() {
         let mut events = [
             DomainConnectionTestEvent::Started {
+                probe_id: "req_probe_test".to_owned(),
                 model: "grok-4.5".to_owned(),
             },
             DomainConnectionTestEvent::Request {
@@ -941,6 +946,7 @@ mod actions {
             },
             DomainConnectionTestEvent::Completed {},
             DomainConnectionTestEvent::Failed {
+                probe_id: "req_probe_test".to_owned(),
                 source: AccountProbeErrorSource::Upstream,
                 gateway_error_code: GatewayErrorKind::RateLimited,
                 send_state: Some(UpstreamSendState::Sent),
@@ -982,7 +988,7 @@ mod actions {
         assert_eq!(
             events,
             [
-                json!({ "type": "test_start", "model": "grok-4.5", "text": "正在连接上游" }),
+                json!({ "type": "test_start", "model": "grok-4.5", "probeId": "req_probe_test", "text": "正在连接上游" }),
                 json!({
                     "type": "request",
                     "payload": {
@@ -1002,6 +1008,7 @@ mod actions {
                 json!({ "type": "test_complete", "success": true }),
                 json!({
                     "type": "error",
+                    "probeId": "req_probe_test",
                     "source": "upstream",
                     "gatewayErrorCode": "rate_limited",
                     "sendState": "sent",

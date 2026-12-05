@@ -216,17 +216,8 @@ impl RuntimeSettingsValues {
             self.min_codex_desktop_version.as_deref(),
             self.min_codex_cli_version.as_deref(),
         )?;
-        for (valid, field) in [
-            (
-                self.refresh_margin_seconds > 0
-                    && i64::try_from(self.refresh_margin_seconds).is_ok(),
-                "refresh_margin_seconds",
-            ),
-            (self.refresh_concurrency > 0, "refresh_concurrency"),
-        ] {
-            if !valid {
-                return Err(field);
-            }
+        if self.refresh_margin_seconds == 0 || i64::try_from(self.refresh_margin_seconds).is_err() {
+            return Err("refresh_margin_seconds");
         }
         super::retention::RetentionPolicy::validate_values(
             self.usage_retention_days,

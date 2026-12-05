@@ -9,7 +9,10 @@ use crate::{
         },
         identity_lifecycle::version,
         site_settings::{MAX_SITE_LOGO_UPLOAD_BYTES, SiteSettings, UpdateSiteSettings},
-        workspace_settings::{WorkspaceSettings, WorkspaceSettingsKind, WorkspaceVisibility},
+        workspace_settings::{
+            ChannelStatusSnapshot, ChannelStatusWindow, WorkspaceSettings, WorkspaceSettingsKind,
+            WorkspaceVisibility,
+        },
     },
     ports::site_settings::SiteSettingsStore,
 };
@@ -22,6 +25,13 @@ pub struct SiteSettingsService {
 }
 
 impl SiteSettingsService {
+    pub async fn channel_status(
+        &self,
+        session: &IdentitySession,
+        window: ChannelStatusWindow,
+    ) -> IdentityResult<ChannelStatusSnapshot> {
+        self.store.channel_status(session, window).await
+    }
     pub async fn engagement_view(
         &self,
         session: &IdentitySession,

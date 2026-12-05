@@ -91,12 +91,6 @@ pub(super) fn enable_grok_prompt_cache_route(
         }
         // 无客户端工具时以 none 选中缓存路由，同时不授予搜索能力
         body.insert("tool_choice".to_owned(), Value::String("none".to_owned()));
-    } else if !has_tool_type(tools, "x_search") {
-        tools.push(json_object([(
-            "type",
-            Value::String("x_search".to_owned()),
-        )]));
-        response.mark_injected_cache_tool("x_search");
     }
 }
 

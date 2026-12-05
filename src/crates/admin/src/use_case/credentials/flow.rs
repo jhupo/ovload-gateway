@@ -157,6 +157,16 @@ impl ProviderCredentials {
         )
         .await?;
         let account = details.credential;
+        if command
+            .provider_material
+            .expose_to_provider()
+            .expose_to_provider()
+            .contains_key("quota_project_id")
+            && (account.provider_kind.as_str() != "gemini"
+                || account.authentication_kind != "oauth")
+        {
+            return Err(AdminError::invalid("配额项目仅适用于 Gemini OAuth 账号"));
+        }
         let prepared = self
             .provider
             .prepare_rotation(PrepareCredentialRotation {

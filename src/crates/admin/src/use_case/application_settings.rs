@@ -94,6 +94,13 @@ impl ApplicationSettingsService {
     ) -> IdentityResult<Value> {
         self.store.payment_command(s, input, origin).await
     }
+    pub async fn wechat_notify(
+        &self,
+        id: uuid::Uuid,
+        message: crate::model::application_settings::WechatMessage,
+    ) -> IdentityResult<()> {
+        self.store.wechat_notification(id, message).await
+    }
     pub async fn notify(&self, input: Vec<(String, String)>) -> IdentityResult<()> {
         self.store.payment_notification(input).await
     }

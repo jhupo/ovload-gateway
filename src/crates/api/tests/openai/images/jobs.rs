@@ -109,7 +109,7 @@ async fn asynchronous_image_execution_commits_once_and_requires_owner_authentica
                 .header(AUTHORIZATION, "Bearer sk_images_test")
                 .header("prefer", "respond-async")
                 .header("content-type", "application/json")
-                .body(Body::from(r#"{"model":"test-image","prompt":"test"}"#))
+                .body(Body::from(r#"{"model":"gpt-image-2","prompt":"test"}"#))
                 .unwrap(),
         )
         .await
@@ -177,7 +177,7 @@ async fn asynchronous_upstream_failure_finishes_job_without_successful_billing_c
                 .header(AUTHORIZATION, "Bearer sk_images_test")
                 .header("prefer", "respond-async")
                 .header("content-type", "application/json")
-                .body(Body::from(r#"{"model":"test-image","prompt":"test"}"#))
+                .body(Body::from(r#"{"model":"gpt-image-2","prompt":"test"}"#))
                 .unwrap(),
         )
         .await

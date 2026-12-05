@@ -80,6 +80,19 @@ impl CustomerUsageService {
         self.store.get(current, request_id).await
     }
 
+    pub async fn options(
+        &self,
+        current: &IdentitySession,
+        filter: &CustomerUsageFilter,
+    ) -> IdentityResult<serde_json::Value> {
+        require_customer(current)?;
+        self.store.options(current, filter).await
+    }
+    pub async fn overview(&self, current: &IdentitySession) -> IdentityResult<serde_json::Value> {
+        require_customer(current)?;
+        self.store.overview(current).await
+    }
+
     pub async fn summary(
         &self,
         current: &IdentitySession,

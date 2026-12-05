@@ -1,7 +1,7 @@
 //! 有界内存 Gemini SSE 解码器与 `thoughtSignature` 捕获测试
 
 use ovload_protocol::gemini::{
-    BoundedGenerateContentStreamDecoder, ProtocolGeminiError, StreamTerminalUsage,
+    BoundedGenerateContentStreamDecoder, GeminiStreamPart, ProtocolGeminiError, StreamTerminalUsage,
 };
 
 #[test]
@@ -20,8 +20,116 @@ fn enforces_max_frame_bytes_and_captures_thought_signatures() {
     );
     let chunks = dec.push(line.as_bytes()).expect("valid sse");
     assert_eq!(chunks.len(), 1);
-    assert_eq!(chunks[0].thinking_deltas, vec!["step 1"]);
+    assert_eq!(
+        chunks[0].parts,
+        vec![GeminiStreamPart::Reasoning("step 1".into())]
+    );
     assert_eq!(chunks[0].captured_signatures[0].signature, "sig_abc");
     let (_, usage) = dec.finish().expect("finish");
     assert!(matches!(usage, StreamTerminalUsage::Observed(_)));
+}
+
+#[test]
+fn limits_individual_sse_lines_across_transport_chunks() {
+    let mut decoder = BoundedGenerateContentStreamDecoder::new(10);
+    assert!(decoder.push(b"dat").unwrap().is_empty());
+    let chunks = decoder.push(b"a: {}\r\ndata: {}\r\n").unwrap();
+    assert_eq!(chunks.len(), 2);
+    assert!(decoder.push(b"data: {").unwrap().is_empty());
+    assert!(matches!(
+        decoder.push(b"\"a\":1}\n"),
+        Err(ProtocolGeminiError::FrameTooLarge { max_bytes: 10 })
+    ));
+}
+
+#[test]
+fn unspecified_finish_does_not_override_a_blocked_prompt() {
+    let mut decoder = BoundedGenerateContentStreamDecoder::default();
+    let chunks = decoder.push(concat!(
+        "data: {\"candidates\":[{\"finishReason\":\"FINISH_REASON_UNSPECIFIED\"}]}\n",
+        "data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"},\"candidates\":[{\"finishReason\":\"\"}]}\n"
+    ).as_bytes()).unwrap();
+    assert_eq!(chunks[0].finish_reason, None);
+    assert_eq!(chunks[1].finish_reason.as_deref(), Some("SAFETY"));
+}
+
+#[test]
+fn rejects_error_frames_before_forwarding_to_the_client() {
+    for frame in [
+        &b"data: {\"error\":{\"code\":403}}\n"[..],
+        &b"data: {\"response\":{\"error\":{\"code\":403}}}\n"[..],
+        &b"data: null\n"[..],
+    ] {
+        let mut decoder = BoundedGenerateContentStreamDecoder::default();
+        assert_eq!(
+            decoder.push(frame),
+            Err(ProtocolGeminiError::MalformedStreamEvent)
+        );
+    }
+}
+
+#[test]
+fn merges_partial_usage_without_summing_and_decodes_an_argumentless_tool() {
+    let mut decoder = BoundedGenerateContentStreamDecoder::default();
+    let chunks = decoder.push(concat!(
+        "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"cachedContentTokenCount\":3}}\n",
+        "data: {\"response\":{\"usageMetadata\":{\"thoughtsTokenCount\":2},\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"call_1\",\"name\":\"lookup\"}}]}}]}}\n",
+        "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":4,\"totalTokenCount\":16}}\n",
+    ).as_bytes()).unwrap();
+    let GeminiStreamPart::FunctionCall(call) = &chunks[1].parts[0] else {
+        panic!("expected an argumentless call");
+    };
+    assert_eq!(call.id.as_deref(), Some("call_1"));
+    assert_eq!(call.args, serde_json::json!({}));
+
+    let (_, StreamTerminalUsage::Observed(usage)) = decoder.finish().unwrap() else {
+        panic!("expected observed usage");
+    };
+    assert_eq!(usage.prompt_token_count, Some(10));
+    assert_eq!(usage.cached_content_token_count, Some(3));
+    assert_eq!(usage.thoughts_token_count, Some(2));
+    assert_eq!(usage.candidates_token_count, Some(4));
+    assert_eq!(usage.total_token_count, Some(16));
+    let malformed = b"data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"args\":[]}}]}}]}\n";
+    assert_eq!(
+        decoder.push(malformed),
+        Err(ProtocolGeminiError::MalformedStreamEvent)
+    );
+}
+
+#[test]
+fn native_tool_call_id_matches_the_captured_signature() {
+    let mut decoder =
+        BoundedGenerateContentStreamDecoder::default().with_native_tool_call_ids(true);
+    let frames = decoder
+        .push(
+            br#"data: {"response":{"candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup"},"thoughtSignature":"sig"},{"functionCall":{"id":"upstream-id","name":"read"}}]}},{"content":{"parts":[{"functionCall":{"name":"read"},"thoughtSignature":"second"}]}}]}}
+"#,
+        )
+        .unwrap();
+    let frame = &frames[0];
+    let parts = &frame.raw_payload.as_ref().unwrap()["candidates"][0]["content"]["parts"];
+    let id = parts[0]["functionCall"]["id"].as_str().unwrap();
+    let GeminiStreamPart::FunctionCall(first_call) = &frame.parts[0] else {
+        panic!("expected a decoded call");
+    };
+    assert_eq!(first_call.id.as_deref(), Some(id));
+    assert_eq!(
+        frame.captured_signatures[0].tool_call_id.as_deref(),
+        Some(id)
+    );
+    assert_eq!(parts[0]["thoughtSignature"], "sig");
+    assert_eq!(parts[1]["functionCall"]["id"], "upstream-id");
+    let second_id = frame
+        .raw_payload
+        .as_ref()
+        .unwrap()
+        .pointer("/candidates/1/content/parts/0/functionCall/id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap();
+    assert_ne!(id, second_id);
+    assert_eq!(
+        frame.captured_signatures[1].tool_call_id.as_deref(),
+        Some(second_id)
+    );
 }

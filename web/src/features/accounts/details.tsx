@@ -49,6 +49,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { QueryState } from '@/components/query-state'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { TokenCount } from '@/components/token-count'
+import { GeminiGroupCatalog } from './gemini-group-catalog'
 import { type AccountPanel } from './panels'
 import {
   AccountIdentity,
@@ -186,14 +187,12 @@ export function AccountDetails({
     setRefreshing(true)
     try {
       if (panel === 'profile') await personal.refetch({ throwOnError: true })
-      else if (panel === 'models') {
+      else if (
+        panel === 'models' &&
+        !(current.provider === 'gemini' && current.capabilities.quotaRefresh)
+      ) {
         await upstreamAccounts.syncModels(account.id)
-        await client.invalidateQueries({
-          queryKey: ['upstream-account-models', owner, account.id],
-        })
-        await client.invalidateQueries({
-          queryKey: ['account-test-models', owner, account.id],
-        })
+        await invalidateAccountQueries(client, owner)
       } else {
         if (!allows('provider_accounts.manage'))
           throw new Error(t('identity.errors.forbidden'))
@@ -201,8 +200,12 @@ export function AccountDetails({
         if (ownsSession()) await invalidateAccountQueries(client, owner)
       }
     } catch (error) {
-      if (ownsSession() && !(error instanceof ApiError && error.status === 401))
+      if (ownsSession() && !(error instanceof ApiError && error.status === 401)) {
         toast.error(error instanceof Error ? error.message : t('auth.error'))
+        if (current.provider === 'gemini' && (panel === 'models' || panel === 'usage')) {
+          await invalidateAccountQueries(client, owner)
+        }
+      }
     } finally {
       if (ownsSession() && mounted.current) setRefreshing(false)
     }
@@ -381,6 +384,9 @@ export function AccountDetails({
                 }}
                 canManage={canManage}
               />
+            )}
+            {panel === 'models' && current.provider === 'gemini' && canRead && owner && (
+              <GeminiGroupCatalog account={current} owner={owner} />
             )}
             {panel === 'models' && (
               <Models accountId={account.id} owner={owner} enabled={canRead} />
@@ -773,6 +779,7 @@ function Profile({
   const f = useAccountFormat()
   const [mode, setMode] = useState('daily')
   const profile = data?.profile
+  const profileEmail = account.provider === 'gemini' ? profile?.username : null
   const summary = profile?.summary
   const insights = profile?.activityInsights
   const subscription = data?.subscription
@@ -811,6 +818,9 @@ function Profile({
           message={data?.profileError ?? t('accounts.incompleteEvidence')}
         />
       )}
+      {data?.subscriptionError && (
+        <RequestErrorToast message={data.subscriptionError} />
+      )}
       {!account.capabilities.profile && !account.capabilities.subscription && (
         <Badge variant='secondary'>
           {t('featureAvailability.unavailable')}
@@ -825,7 +835,12 @@ function Profile({
             {(profile?.displayName || account.name).slice(0, 1)}
           </span>
           <div className='min-w-0'>
-            <AccountIdentity account={account} />
+            <AccountIdentity
+              account={profileEmail ? { ...account, email: profileEmail } : account}
+            />
+            {profile?.displayName && profile.displayName !== account.name && (
+              <p className='break-words text-sm text-muted-foreground'>{profile.displayName}</p>
+            )}
             <AccountPlan account={account} />
           </div>
         </div>

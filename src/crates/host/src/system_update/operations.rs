@@ -18,6 +18,7 @@ use serde::Deserialize;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, broadcast};
 
 use super::archive::extract_release;
+use super::docker::{self, Action};
 use super::download::{
     MAX_CHECKSUM_SIZE, MAX_DOWNLOAD_SIZE, download_file, format_bytes, verify_checksum,
 };
@@ -154,31 +155,12 @@ impl ProcessSystemOperations {
         operation_id: &str,
         preflight: &dyn SystemUpdatePreflight,
     ) -> Result<ReleaseFiles, OperationError> {
-        let repository = self
-            .config
-            .update_repository
-            .as_deref()
-            .ok_or_else(|| conflict("update repository is not configured"))?;
         self.events.info(
             Some(operation_id),
             Some("release"),
             "正在获取最新 Release 信息",
         );
-        let release = fetch_latest(
-            &self.config.github_api_base,
-            repository,
-            &self.config.version,
-            channel,
-        )
-        .await?
-        .ok_or_else(|| conflict("当前发行通道没有可用更新"))?;
-        let detail = detail_from_release(&self.config, &release, channel);
-        if detail.latest_version != target {
-            return Err(conflict("远端最新版本已变化，请重新确认"));
-        }
-        if !detail.has_update {
-            return Err(conflict("当前没有可用更新"));
-        }
+        let release = self.confirm_release(target, channel).await?;
         self.events.info(
             Some(operation_id),
             Some("prepare"),
@@ -186,6 +168,77 @@ impl ProcessSystemOperations {
         );
         self.install_release(&release, target, operation_id, preflight)
             .await
+    }
+
+    async fn confirm_release(
+        &self,
+        target: &str,
+        channel: UpdateChannel,
+    ) -> Result<GitHubRelease, OperationError> {
+        let repository = self
+            .config
+            .update_repository
+            .as_deref()
+            .ok_or_else(|| conflict("update repository is not configured"))?;
+        let release = fetch_latest(&self.config, repository, channel)
+            .await?
+            .ok_or_else(|| conflict("当前发行通道没有可用更新"))?;
+        let detail = detail_from_release(&self.config, &release, channel);
+        if detail.latest_version != target {
+            return Err(conflict("远端最新版本已变化，请重新确认"));
+        }
+        if !detail.has_update {
+            return Err(conflict("当前没有可用更新"));
+        }
+        Ok(release)
+    }
+
+    async fn start_docker_update(
+        &self,
+        target_version: Option<String>,
+        channel: Option<UpdateChannel>,
+    ) -> Result<SystemOperationAccepted, OperationError> {
+        let _operation = self.lock_operation()?;
+        if let Some(reason) = self.config.update_support_error() {
+            return Err(conflict(reason));
+        }
+        let requested = target_version
+            .as_deref()
+            .ok_or_else(|| conflict("target version must be confirmed"))?;
+        let tag = if requested.starts_with('v') {
+            requested.to_owned()
+        } else {
+            format!("v{requested}")
+        };
+        let target =
+            docker::canonical_tag(&tag).ok_or_else(|| invalid("invalid Docker release tag"))?;
+        let channel = self.resolve_channel(channel)?;
+        validate_update_target(&self.config.version, target, channel)?;
+        let release = self.confirm_release(target, channel).await?;
+        let repository = self
+            .config
+            .update_repository
+            .as_deref()
+            .ok_or_else(|| conflict("update repository is not configured"))?;
+        let image = docker::image_reference(repository, &release.tag_name)?;
+        let operation_id = self.enqueue_docker(Action::Update, Some((target.to_owned(), image)))?;
+        Ok(SystemOperationAccepted::Update {
+            operation_id,
+            deployment_mode: self.config.deployment_mode.clone(),
+            message: "Docker image update queued".to_owned(),
+            target_version: target.to_owned(),
+        })
+    }
+
+    fn enqueue_docker(
+        &self,
+        action: Action,
+        release: Option<(String, String)>,
+    ) -> Result<String, OperationError> {
+        if self.cancellation.is_cancelled() {
+            return Err(conflict("\u{670d}\u{52a1}\u{6b63}\u{5728}\u{5173}\u{95ed}"));
+        }
+        docker::enqueue(&self.config.docker_updater_dir, action, release)
     }
 
     async fn install_release(
@@ -380,6 +433,9 @@ impl SystemOperations for ProcessSystemOperations {
     }
 
     fn update_events(&self) -> SystemUpdateEventStream {
+        if self.config.uses_docker_updater() {
+            return docker::events(Arc::clone(&self.config));
+        }
         let receiver = self.events.subscribe();
         Box::pin(futures::stream::unfold(
             (receiver, false),
@@ -404,10 +460,23 @@ impl SystemOperations for ProcessSystemOperations {
         channel: Option<UpdateChannel>,
         preflight: Arc<dyn SystemUpdatePreflight>,
     ) -> Result<SystemOperationAccepted, OperationError> {
+        if self.config.uses_docker_updater() {
+            return self.start_docker_update(target_version, channel).await;
+        }
         self.start_update(target_version, channel, preflight)
     }
 
     async fn update_status(&self) -> Result<SystemUpdateStatus, OperationError> {
+        if self.config.uses_docker_updater() {
+            return docker::status(&self.config);
+        }
+        if self.config.deployment_mode == "docker" {
+            let mut status = read_status(&self.config.update_state_file, false)?;
+            status.current_version = Some(self.config.version.clone());
+            status.previous_version = None;
+            status.need_restart = false;
+            return Ok(status);
+        }
         if let Ok(_operation) = self.lock_operation() {
             recover_interrupted(
                 &self.config.update_state_file,
@@ -431,6 +500,17 @@ impl SystemOperations for ProcessSystemOperations {
         let _operation = self.lock_operation()?;
         if let Some(reason) = self.config.update_support_error() {
             return Err(conflict(reason));
+        }
+        if self.config.uses_docker_updater() {
+            if docker::status(&self.config)?.previous_version.is_none() {
+                return Err(conflict("No previous Docker image is available"));
+            }
+            let operation_id = self.enqueue_docker(Action::Rollback, None)?;
+            return Ok(SystemOperationAccepted::Rollback {
+                operation_id,
+                message: "Docker rollback queued".to_owned(),
+                need_restart: false,
+            });
         }
         let operation_id = operation_id("rollback");
         let file_lock = OperationFileLock::acquire(&self.config.update_lock_file)?;
@@ -504,6 +584,9 @@ impl SystemOperations for ProcessSystemOperations {
 
     async fn restart_candidate(&self) -> Result<Option<SystemUpdateCandidate>, OperationError> {
         let _operation = self.lock_operation()?;
+        if self.config.uses_docker_updater() {
+            return Ok(None);
+        }
         self.installed_restart_candidate()
     }
 
@@ -514,6 +597,14 @@ impl SystemOperations for ProcessSystemOperations {
         // 与 update/rollback 互斥：更新替换文件期间触发自重启会让新进程
         // 载入半成品产物
         let mut operation = self.lock_operation()?;
+        if self.config.uses_docker_updater() {
+            preflight.prepare(None).await?;
+            let operation_id = self.enqueue_docker(Action::Restart, None)?;
+            return Ok(SystemOperationAccepted::Restart {
+                operation_id,
+                message: "Docker restart queued".to_owned(),
+            });
+        }
         if !self.config.self_restart_enabled {
             return Err(conflict("self restart is disabled"));
         }

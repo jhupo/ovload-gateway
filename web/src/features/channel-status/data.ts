@@ -1,56 +1,45 @@
-import { listAccountGroups } from '@/api/account-groups'
-import { modelKeys } from '@/api/model-keys'
+import {
+  workspaceSettingsApi,
+  type ChannelStatusBucketDto,
+  type ChannelStatusGroupDto,
+  type ChannelStatusSnapshot,
+  type ChannelStatusWindow,
+} from '@/api/workspace-settings'
 import type { Audience } from '@/api/types'
 import { aggregatePlatformCounts } from '@/lib/upstream-platforms'
 
 export const statusWindows = ['90m', '24h', '7d', '30d'] as const
-export type StatusWindow = (typeof statusWindows)[number]
-export const statusIntervals: Record<StatusWindow, number> = {
-  '90m': 18,
-  '24h': 24,
-  '7d': 28,
-  '30d': 60,
-}
+export type StatusWindow = ChannelStatusWindow
 
-export type StatusGroup = {
-  id: string
-  name: string
-  enabled: boolean
+export type StatusGroup = Omit<ChannelStatusGroupDto, 'providerCounts'> & {
   providers: string[]
 }
 
-export async function loadStatusGroups(
-  audience: Audience,
-  signal: AbortSignal
-): Promise<StatusGroup[]> {
-  if (audience === 'customer')
-    return (await modelKeys.groups(signal)).map((group) => ({
-      ...group,
-      enabled: true,
-      providers: [],
-    }))
+export type StatusBucket = ChannelStatusBucketDto
 
-  const groups = new Map<string, StatusGroup>()
-  let page = 1
-  let totalPages: number
-  do {
-    const result = await listAccountGroups(
-      { page, pageSize: 200, sort: 'name', descending: false },
-      signal
-    )
-    for (const group of result.items)
-      groups.set(group.id, {
-        id: group.id,
-        name: group.name,
-        enabled: group.enabled,
-        providers: Object.entries(aggregatePlatformCounts(group.providerCounts))
-          .filter(([, count]) => count > 0)
-          .map(([provider]) => provider),
-      })
-    totalPages = result.page.totalPages
-    page++
-  } while (page <= totalPages)
-  return [...groups.values()]
+export type StatusSnapshot = Omit<ChannelStatusSnapshot, 'groups'> & {
+  groups: StatusGroup[]
+}
+
+export async function loadChannelStatus(
+  audience: Audience,
+  window: StatusWindow,
+  signal: AbortSignal
+): Promise<StatusSnapshot> {
+  const snapshot = await workspaceSettingsApi.channelStatus(
+    audience,
+    window,
+    signal
+  )
+  return {
+    ...snapshot,
+    groups: snapshot.groups.map(({ providerCounts, ...group }) => ({
+      ...group,
+      providers: Object.entries(aggregatePlatformCounts(providerCounts))
+        .filter(([, count]) => count > 0)
+        .map(([provider]) => provider),
+    })),
+  }
 }
 
 export function groupStatusSections(groups: StatusGroup[]) {

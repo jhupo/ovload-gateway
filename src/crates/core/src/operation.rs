@@ -691,6 +691,21 @@ pub struct StandaloneSearchRequest {
 }
 
 impl StandaloneSearchRequest {
+    /// A model-less standalone search has its own explicit price in the catalog.
+    pub fn pricing_model(&self) -> Option<String> {
+        #[derive(Deserialize)]
+        struct SearchModel {
+            #[serde(default = "default_model")]
+            model: String,
+        }
+        fn default_model() -> String {
+            "alpha-search".to_owned()
+        }
+        let model = serde_json::from_slice::<SearchModel>(self.payload.body()).ok()?.model;
+        crate::routing::PublicModelId::new(model.clone()).ok()?;
+        Some(model)
+    }
+
     /// 创建携带原始协议 JSON 正文的 standalone search 请求
     #[must_use]
     pub const fn from_raw_json(payload: RawJsonPayload) -> Self {

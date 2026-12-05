@@ -301,7 +301,7 @@ function Records({
         }
       >
         <Input
-          className='h-8 w-full sm:w-64'
+          className='h-8 w-44 sm:w-56'
           aria-label={tr('search')}
           placeholder={tr('search')}
           value={query}

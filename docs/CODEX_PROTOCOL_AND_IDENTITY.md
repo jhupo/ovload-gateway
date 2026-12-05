@@ -33,16 +33,9 @@ target, not a claim that it is the newest release.
 | [Workspace dependency manifest](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/Cargo.toml) | Features and fork revisions are part of the source baseline. |
 | [Official streaming guide](https://developers.openai.com/api/docs/guides/streaming-responses), [WS guide](https://developers.openai.com/api/docs/guides/websocket-mode), [compaction guide](https://developers.openai.com/api/docs/guides/compaction) | Current public API contracts; distinct from a historical Codex OAuth build. |
 
-Local historical evidence is preserved under [the archive manifest](../reports/source-archive/manifest.json):
-
-- [Identity refactor plan](../reports/source-archive/CODEX_IDENTITY_REFACTOR_PLAN_2026-09-17.zh-CN.md)
-  supplies endpoint-specific identity and thread/turn/window relationships.
-- [Outbound identity review](../reports/source-archive/CODEX_OUTBOUND_IDENTITY.md)
-  supplies immutable attempt identity and actual credential ownership.
-- [WS reuse review](../reports/source-archive/WS_IDENTITY_REUSE_REVIEW.md)
-  supplies late-frame, response-boundary, and lease failure cases.
-- [Transport capture](../reports/source-archive/CODEX_TRANSPORT_CAPTURE_2026-09-17.zh-CN.md)
-  supplies platform-specific observations, not universal TLS fingerprints.
+The identity, WebSocket reuse, and transport observations below describe the
+historical Codex OAuth baseline. Current outbound network policy is defined in
+[ADR 0028](adr/0028-managed-http-outbound-policy.md).
 
 These reports include proposals for another implementation. Their Go-specific
 transport choices, migration mechanisms, and older blanket header rules do not

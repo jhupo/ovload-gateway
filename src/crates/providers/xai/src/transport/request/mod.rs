@@ -237,7 +237,10 @@ impl GrokResponsesRequest {
         body.remove("provider_options");
         body.remove("service_tier");
         let session_seed = explicit_session_seed(request, &body);
-        let enable_cache_route = allow_cache_route && session_seed.is_some();
+        let permits_cache_tools = body
+            .get("tool_choice")
+            .is_none_or(|v| v.is_null() || matches!(v.as_str(), Some("auto" | "none")));
+        let enable_cache_route = allow_cache_route && session_seed.is_some() && permits_cache_tools;
         let identity = resolve_session_identity(
             client_api_key_ref.as_str(),
             &upstream_model,

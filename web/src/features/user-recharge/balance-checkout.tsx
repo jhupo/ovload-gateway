@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import type { PaymentQuote } from '@/api/payments'
+import type { PaymentQuote, RechargeMethod } from '@/api/payments'
 import { formatUsd } from '@/lib/usd'
 import { useWorkspaceProfile } from '@/hooks/use-workspace-profile'
 import { Button } from '@/components/ui/button'
@@ -7,10 +7,12 @@ import { Card } from '@/components/ui/card'
 
 export function BalanceCheckout({
   balanceUsd,
+  method,
   quote,
   calculating = false,
   disabled,
 }: {
+  method?: RechargeMethod
   balanceUsd?: string
   quote?: PaymentQuote
   calculating?: boolean
@@ -61,7 +63,7 @@ export function BalanceCheckout({
         <dl className='text-sm'>
           <div className='flex flex-wrap justify-between gap-2'>
             <dt className='text-muted-foreground'>{tr('method')}</dt>
-            <dd data-testid='recharge-selected-method'>{tr('alipay')}</dd>
+            <dd data-testid='recharge-selected-method'>{method ? tr(method) : unknown}</dd>
           </div>
         </dl>
         <dl className='space-y-3 text-sm'>

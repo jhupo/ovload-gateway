@@ -55,9 +55,17 @@ pub fn decode_catalog(body: &[u8]) -> Result<PricingSyncPreview, AdminError> {
         prices: BTreeMap::new(),
         skipped: Vec::new(),
     };
-    for provider in ["openai", "xai"] {
+    for (source, provider) in [
+        ("openai", "openai"),
+        ("xai", "xai"),
+        ("anthropic", "claude"),
+        ("google", "gemini"),
+    ] {
+        if catalog.get(source).is_none() && matches!(provider, "claude" | "gemini") {
+            continue;
+        }
         let models = catalog
-            .get(provider)
+            .get(source)
             .and_then(|p| p.get("models"))
             .and_then(Value::as_object)
             .ok_or_else(source_error)?;
@@ -69,7 +77,7 @@ pub fn decode_catalog(body: &[u8]) -> Result<PricingSyncPreview, AdminError> {
             {
                 continue;
             }
-            match model_price(provider, value) {
+            match model_price(value) {
                 Some(price) => {
                     prices.insert(model.clone(), price);
                 }
@@ -86,7 +94,7 @@ pub fn decode_catalog(body: &[u8]) -> Result<PricingSyncPreview, AdminError> {
     Ok(result)
 }
 
-fn model_price(provider: &str, model: &Value) -> Option<ModelPriceOverride> {
+fn model_price(model: &Value) -> Option<ModelPriceOverride> {
     let output = model.pointer("/modalities/output")?.as_array()?;
     if output.len() != 1 || output[0].as_str()? != "text" {
         return None;
@@ -99,26 +107,10 @@ fn model_price(provider: &str, model: &Value) -> Option<ModelPriceOverride> {
     {
         return None;
     }
-    let mut bands = BTreeMap::from([("standard".to_owned(), rates(cost)?)]);
-    if let Some(tiers) = cost.get("tiers") {
-        let tiers = tiers.as_array()?;
-        if tiers.len() > 1 {
-            return None;
-        }
-        if let Some(tier) = tiers.first() {
-            let expected = if provider == "xai" { 200_000 } else { 272_000 };
-            if tier.pointer("/tier/size")?.as_u64()? != expected {
-                return None;
-            }
-            bands.insert("long_standard".to_owned(), rates(tier)?);
-        }
-    } else if let Some(long) = cost.get("context_over_200k") {
-        if provider != "xai" {
-            return None;
-        }
-        bands.insert("long_standard".to_owned(), rates(long)?);
-    }
+    let bands = BTreeMap::from([("standard".to_owned(), rates(cost)?)]);
     Some(ModelPriceOverride {
+        search_call_usd: None,
+        realtime_session_usd: None,
         deleted: false,
         multiplier_bps: 10_000,
         bands,

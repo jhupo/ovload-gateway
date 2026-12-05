@@ -5,6 +5,7 @@ import { SidebarTrigger } from '@/components/ui/sidebar'
 import { LanguageSwitch } from '@/components/language-switch'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { AnnouncementInbox } from '@/features/announcements/inbox'
+import { SystemUpdateDialog } from './system-update-dialog'
 
 type HeaderProps = React.HTMLAttributes<HTMLElement> & {
   fixed?: boolean
@@ -48,6 +49,7 @@ export function Header({
           className="relative me-auto size-9 rounded-full before:absolute before:-inset-1 before:content-[''] md:hidden"
           aria-label={t('admin.open_navigation')}
         />
+        <SystemUpdateDialog />
         <AnnouncementInbox />
         <ThemeSwitch />
         <LanguageSwitch />

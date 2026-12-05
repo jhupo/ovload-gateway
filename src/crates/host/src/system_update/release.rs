@@ -70,14 +70,7 @@ impl ReleaseCache {
             return Ok(detail);
         }
         let sequence = self.request_sequence.fetch_add(1, Ordering::Relaxed) + 1;
-        match fetch_latest(
-            &config.github_api_base,
-            repository,
-            &config.version,
-            channel,
-        )
-        .await
-        {
+        match fetch_latest(config, repository, channel).await {
             Ok(release) => {
                 let detail = release.as_ref().map_or_else(
                     || base_update_detail(config, channel, config.update_support_error(), None),
@@ -120,15 +113,15 @@ impl ReleaseCache {
 
 /// 优先返回可升级的最高版本，没有候选时保留当前版本的发布信息
 pub(crate) async fn fetch_latest(
-    api_base: &str,
+    config: &SystemUpdateConfig,
     repository: &str,
-    current_version: &str,
     channel: UpdateChannel,
 ) -> Result<Option<GitHubRelease>, OperationError> {
+    let api_base = &config.github_api_base;
     validate_api_base(api_base).map_err(conflict)?;
     validate_repository(repository)?;
     let base = api_base.trim_end_matches('/');
-    let current = semver::Version::parse(&normalize_version(current_version))
+    let current = semver::Version::parse(&normalize_version(&config.version))
         .map_err(|_| invalid("current version is invalid"))?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -147,6 +140,11 @@ pub(crate) async fn fetch_latest(
         .await?;
         let last_page = releases.len() < 100;
         for release in releases {
+            if config.uses_docker_updater()
+                && super::docker::canonical_tag(&release.tag_name).is_none()
+            {
+                continue;
+            }
             let Some(version) = eligible_release_version(&release, &current, channel) else {
                 continue;
             };
@@ -483,7 +481,14 @@ fn url_host_is_loopback(url: &reqwest::Url) -> bool {
 
 impl SystemUpdateConfig {
     pub(super) fn update_support_error(&self) -> Option<String> {
-        if !matches!(self.build_type.as_str(), "release" | "experimental") {
+        if self.deployment_mode == "docker" && !self.docker_updater_enabled {
+            return Some(
+                "Enable Docker updates (CPR_DOCKER_UPDATER_ENABLED=true) and start the updater service".to_owned(),
+            );
+        }
+        if !self.uses_docker_updater()
+            && !matches!(self.build_type.as_str(), "release" | "experimental")
+        {
             return Some("在线更新需要官方发布构建".to_owned());
         }
         let Some(channel) = version_channel(&self.version) else {
@@ -501,7 +506,12 @@ impl SystemUpdateConfig {
         if let Err(error) = validate_api_base(&self.github_api_base) {
             return Some(error);
         }
-        if let Err(error) = self.web_dist_dir() {
+        let support = if self.uses_docker_updater() {
+            super::docker::image_reference(repository, "v0.0.0").map(|_| ())
+        } else {
+            self.web_dist_dir().map(|_| ())
+        };
+        if let Err(error) = support {
             return Some(error.to_string());
         }
         None

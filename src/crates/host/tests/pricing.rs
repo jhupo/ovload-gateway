@@ -13,14 +13,18 @@ fn source_selects_supported_providers_and_preserves_free_prices() {
             "normal":{"modalities":{"output":["text"]},"cost":{"input":2.5,"output":10,"cache_read":0.25}},
             "image":{"modalities":{"output":["image"]},"cost":{"input":1,"output":2}},
             "invalid":{"modalities":{"output":["text"]},"cost":{"input":-1,"output":2}},
-            "wrong-tier":{"modalities":{"output":["text"]},"cost":{"input":1,"output":2,"tiers":[{"tier":{"size":200000},"input":2,"output":4}]}}
+            "tiered":{"modalities":{"output":["text"]},"cost":{"input":1,"output":2,"tiers":[{"tier":{"size":200000},"input":2,"output":4}]}}
         }},
-        "xai":{"models":{}},
+        "xai":{"models":{"grok-example":{"modalities":{"output":["text"]},"cost":{"input":1,"output":2}}}},
+        "google":{"models":{"gemini-example":{"modalities":{"output":["text"]},"cost":{"input":1,"output":2}}}},
+        "anthropic":{"models":{"claude-example":{"modalities":{"output":["text"]},"cost":{"input":2,"output":3}}}},
         "unrelated":{"models":{"secret":{}}}
     });
     let result = decode_catalog(&serde_json::to_vec(&catalog).unwrap()).unwrap();
     let models = &result.prices["openai"];
-    assert_eq!(models.len(), 2);
+    assert_eq!(models.len(), 3);
+    assert_eq!(models["tiered"].bands.len(), 1);
+    assert_eq!(models["tiered"].bands["standard"].input.ticks_per_token(), 10_000);
     assert_eq!(models["free"].bands["standard"].input.ticks_per_token(), 0);
     assert_eq!(
         models["normal"].bands["standard"]
@@ -28,7 +32,14 @@ fn source_selects_supported_providers_and_preserves_free_prices() {
             .ticks_per_token(),
         2500
     );
-    assert_eq!(result.skipped.len(), 3);
+    assert_eq!(result.skipped.len(), 2);
+    assert_eq!(
+        result.prices.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["claude", "gemini", "openai", "xai"]
+    );
+    assert!(result.prices["xai"].contains_key("grok-example"));
+    assert!(result.prices["gemini"].contains_key("gemini-example"));
+    assert!(result.prices["claude"].contains_key("claude-example"));
     assert!(!result.prices.contains_key("unrelated"));
 }
 

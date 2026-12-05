@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { getRouteApi } from '@tanstack/react-router'
 import {
   flexRender,
   getCoreRowModel,
@@ -12,13 +13,12 @@ import {
   ChevronRight,
   Download,
   RefreshCw,
-  Search,
-  X,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
   exportCustomerUsage,
+  getUsageOptions,
   getCustomerUsageSummary,
   getCustomerUsageTrend,
   listCustomerUsage,
@@ -29,7 +29,6 @@ import { useIdentitySession } from '@/stores/identity-session'
 import { calendarDate, calendarDayStart } from '@/lib/calendar'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -50,14 +49,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { DataTableFacetedFilter } from '@/components/data-table/faceted-filter'
-import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
 import { DataTableViewOptions } from '@/components/data-table/view-options'
 import { Main } from '@/components/layout/main'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { useUsageColumns } from './columns'
-import { useUsageFormat } from './format'
+import { UsageSummaryCards } from './summary-cards'
 import { UsageTrend } from './trend'
+import { UsageLookup } from './usage-lookup'
 
 type Range = 'today' | '24h' | '7d' | '30d'
 const ranges: Range[] = ['today', '24h', '7d', '30d']
@@ -114,18 +112,49 @@ export function UserUsage() {
 function UserUsageContent({ timeZone }: { timeZone: string }) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`liveUsage.${key}`)
-  const format = useUsageFormat()
   const sessionId = useIdentitySession((state) => state.session?.id)
   const [range, setRange] = useState<Range>('today')
   const [filter, setFilter] = useState<CustomerUsageFilter>(() =>
     windowFor('today', Date.now(), timeZone)
   )
-  const [model, setModel] = useState('')
-  const [key, setKey] = useState('')
+  const hourly = range === 'today' || range === '24h'
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined])
   const [limit, setLimit] = useState(50)
-  const [showTrend, setShowTrend] = useState(false)
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
+  const [showTrend, setShowTrend] = useState(true)
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(
+    () => {
+      const defaults = { user_agent: false, operation: false, funding: false }
+      try {
+        const saved = JSON.parse(
+          localStorage.getItem('customer-usage-columns') ?? '{}'
+        )
+        return {
+          ...defaults,
+          ...Object.fromEntries(
+            Object.entries(saved).filter(([, v]) => typeof v === 'boolean')
+          ),
+        }
+      } catch {
+        return defaults
+      }
+    }
+  )
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'customer-usage-columns',
+        JSON.stringify(columnVisibility)
+      )
+    } catch {
+      /* Storage may be disabled. */
+    }
+  }, [columnVisibility])
+  const choices = useQuery({
+    queryKey: ['customer-usage-options', sessionId, filter.from, filter.to],
+    queryFn: ({ signal }) => getUsageOptions(filter.from, filter.to, signal),
+    enabled: !!sessionId,
+    retry: false,
+  })
   const cursor = cursors.at(-1)
   const list = useQuery({
     queryKey: ['customer-usage', sessionId, filter, cursor, limit],
@@ -140,12 +169,18 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
     retry: false,
   })
   const trend = useQuery({
-    queryKey: ['customer-usage-trend', sessionId, filter],
-    queryFn: ({ signal }) => getCustomerUsageTrend(filter, signal),
+    queryKey: ['customer-usage-trend', sessionId, filter, hourly],
+    queryFn: ({ signal }) =>
+      getCustomerUsageTrend(filter, signal, hourly ? 'hour' : 'day'),
     enabled: !!sessionId && showTrend,
     retry: false,
   })
-  const columns = useUsageColumns()
+  const route = getRouteApi('/_authenticated/user/usage')
+  const { request } = route.useSearch()
+  const navigate = route.useNavigate()
+  const openRequest = (id?: string) =>
+    void navigate({ search: (prev) => ({ ...prev, request: id }) })
+  const columns = useUsageColumns(openRequest)
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data: list.data?.items ?? [],
@@ -184,17 +219,47 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
     const next = { ...filter, ...windowFor(range, Date.now(), timeZone) }
     updateFilter(next)
   }
-  const error = list.error ?? summary.error ?? (showTrend ? trend.error : null)
+  const error =
+    list.error ??
+    choices.error ??
+    summary.error ??
+    (showTrend ? trend.error : null)
   const busy =
     list.isFetching || summary.isFetching || (showTrend && trend.isFetching)
-  const metrics = [
-    ['requests', format.number(summary.data?.requests)],
-    ['totalTokens', format.number(summary.data?.total_tokens)],
-    ['charge', format.money(summary.data?.retail_charge_usd)],
-    ['settledRequests', format.number(summary.data?.settled_requests)],
-  ]
+  const options = choices.data
+  const labels = (values: string[]) =>
+    values.map((id) => ({ id, name: tr('values.' + id) }))
+  const fields = [
+    ['api_key_id', 'key', options?.keys ?? []],
+    [
+      'public_model_id',
+      'model',
+      (options?.models ?? []).map((id) => ({ id, name: id })),
+    ],
+    ['group_id', 'group_name', options?.groups ?? []],
+    ['transport', 'transport', labels(['http_json', 'http_sse', 'websocket'])],
+    ['compact', 'requestCategory', labels(['true', 'false'])],
+    [
+      'outcome',
+      'outcome',
+      outcomes.map((id) => ({ id, name: tr('outcomes.' + id) })),
+    ],
+    ['funding', 'funding', labels(['wallet', 'subscription'])],
+    [
+      'billing_unit',
+      'billing_unit',
+      labels([
+        'per_1m_tokens',
+        'per_request',
+        'per_call',
+        'per_image',
+        'per_audio_second',
+        'mixed',
+      ]),
+    ],
+  ] as const
   return (
-    <Main id='content'>
+    <Main fluid id='content' className='@container/usage min-w-0'>
       <div
         data-slot='page-heading'
         className='flex flex-wrap items-center justify-between gap-3'
@@ -230,36 +295,9 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
           >
             <ChartNoAxesCombined className='size-4' />
           </Action>
-          <Action label={tr('refresh')} disabled={busy} onClick={refresh}>
-            <RefreshCw className={busy ? 'size-4 animate-spin' : 'size-4'} />
-          </Action>
-          <Action
-            label={exportCsv.isPending ? tr('exporting') : tr('export')}
-            disabled={exportCsv.isPending || !sessionId}
-            onClick={() => {
-              if (sessionId) exportCsv.mutate({ filter, owner: sessionId })
-            }}
-          >
-            <Download className='size-4' />
-          </Action>
         </div>
       </div>
-      <dl
-        className='grid grid-cols-2 gap-x-6 gap-y-4 border-b pb-5'
-        data-testid='usage-summary'
-      >
-        {metrics.map(([name, value]) => (
-          <div key={name} className='min-w-0 space-y-1.5'>
-            <dt className='text-xs text-muted-foreground'>{tr(name)}</dt>
-            <dd
-              className='text-xl font-semibold break-words tabular-nums'
-              data-testid={`usage-total-${name}`}
-            >
-              {value}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <UsageSummaryCards summary={summary.data} />
       {error && <RequestErrorToast message={error.message} retry={refresh} />}
       {showTrend &&
         (trend.isPending ? (
@@ -270,104 +308,141 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
             {tr('loading')}
           </div>
         ) : trend.data ? (
-          <UsageTrend items={trend.data} filter={filter} />
+          <UsageTrend items={trend.data} filter={filter} hourly={hourly} />
         ) : null)}
       <div className='min-w-0 space-y-4'>
-        <DataTableToolbarLayout
-          actions={<DataTableViewOptions table={table} />}
+        <section
+          aria-label={tr('filters')}
+          className='flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4'
         >
-          <form
-            className='flex min-w-0 flex-wrap items-center gap-2'
-            onSubmit={(event) => {
-              event.preventDefault()
-              updateFilter({
-                ...filter,
-                public_model_id: model.trim() || undefined,
-                api_key_id: key.trim() || undefined,
-              })
-            }}
-          >
-            <Input
-              aria-label={tr('modelFilter')}
-              placeholder={tr('modelFilter')}
-              className='h-8 w-44'
-              value={model}
-              maxLength={256}
-              onChange={(event) => setModel(event.target.value)}
-            />
-            <Input
-              aria-label={tr('keyFilter')}
-              placeholder={tr('keyFilter')}
-              className='h-8 w-44'
-              value={key}
-              maxLength={256}
-              onChange={(event) => setKey(event.target.value)}
-            />
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type='submit'
-                  variant='outline'
-                  size='icon'
-                  className='size-8'
-                  aria-label={tr('apply')}
-                >
-                  <Search className='size-4' />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{tr('apply')}</TooltipContent>
-            </Tooltip>
-            <DataTableFacetedFilter
-              title={tr('outcome')}
-              selectionMode='single'
-              selected={filter.outcome ? [filter.outcome] : []}
-              onSelectedChange={(values) =>
-                updateFilter({
-                  ...filter,
-                  outcome: values[0] as UsageOutcome | undefined,
-                })
-              }
-              options={outcomes.map((value) => ({
-                value,
-                label: tr(`outcomes.${value}`),
-              }))}
-            />
-            {(filter.public_model_id ||
-              filter.api_key_id ||
-              filter.outcome ||
-              model ||
-              key) && (
-              <Action
-                label={tr('reset')}
-                onClick={() => {
-                  setModel('')
-                  setKey('')
-                  updateFilter(windowFor(range, Date.now(), timeZone))
-                }}
+          {fields.map(([key, label, items]) => (
+            <div key={key} className='grid min-w-36 flex-1 gap-1.5'>
+              <label
+                htmlFor={'usage-filter-' + key}
+                className='text-xs font-medium'
               >
-                <X className='size-4' />
-              </Action>
-            )}
-          </form>
-        </DataTableToolbarLayout>
+                {tr(label)}
+              </label>
+              <select
+                id={'usage-filter-' + key}
+                value={filter[key] ?? ''}
+                className='h-9 w-full rounded-md border bg-background px-2 text-sm'
+                onChange={(e) =>
+                  updateFilter({
+                    ...filter,
+                    [key]: e.target.value || undefined,
+                  })
+                }
+              >
+                <option value=''>{tr('all')}</option>
+                {items.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+          <div className='ms-auto flex flex-wrap items-center gap-2'>
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={busy}
+              onClick={refresh}
+            >
+              <RefreshCw />
+              {tr('refresh')}
+            </Button>
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() =>
+                updateFilter(windowFor(range, Date.now(), timeZone))
+              }
+            >
+              {tr('reset')}
+            </Button>
+            <DataTableViewOptions table={table} showOnMobile />
+            <Button
+              size='sm'
+              disabled={!sessionId || exportCsv.isPending}
+              onClick={() =>
+                sessionId && exportCsv.mutate({ filter, owner: sessionId })
+              }
+            >
+              <Download />
+              {tr(exportCsv.isPending ? 'exporting' : 'export')}
+            </Button>
+          </div>
+        </section>
+        <UsageLookup id={request} owner={sessionId} openRequest={openRequest} />
+
         <div
           className='@container max-h-[640px] overflow-auto rounded-lg border'
           aria-busy={list.isFetching}
           data-testid='usage-viewport'
         >
-          <Table
-            aria-label={t('userWorkspace.usage')}
-            className='w-full'
-          >
+          <Table aria-label={t('userWorkspace.usage')} className='w-full'>
             <TableHeader className='sticky top-0 z-10 bg-background'>
               {table.getHeaderGroups().map((group) => (
                 <TableRow key={group.id}>
                   {group.headers.map((header) => (
-                    <TableHead key={header.id}>
-                      {flexRender(
-                        header.column.columnDef.header,
-                        header.getContext()
-                      )}
+                    <TableHead
+                      key={header.id}
+                      aria-sort={
+                        header.column.id ===
+                        ((filter.sort ?? 'time_desc').startsWith('time')
+                          ? 'started_at'
+                          : 'public_model_id')
+                          ? (filter.sort ?? 'time_desc').endsWith('_asc')
+                            ? 'ascending'
+                            : 'descending'
+                          : undefined
+                      }
+                    >
+                      {['public_model_id', 'started_at'].includes(
+                        header.column.id
+                      )
+                        ? (() => {
+                            const key =
+                              header.column.id === 'started_at'
+                                ? 'time'
+                                : 'model'
+                            const sort = filter.sort ?? 'time_desc'
+                            const current = sort.startsWith(key + '_')
+                            return (
+                              <button
+                                type='button'
+                                className='inline-flex items-center gap-1'
+                                onClick={() =>
+                                  updateFilter({
+                                    ...filter,
+                                    sort:
+                                      key +
+                                      (current && sort.endsWith('_asc')
+                                        ? '_desc'
+                                        : '_asc'),
+                                  })
+                                }
+                              >
+                                {flexRender(
+                                  header.column.columnDef.header,
+                                  header.getContext()
+                                )}
+                                <span aria-hidden='true'>
+                                  {current
+                                    ? sort.endsWith('_asc')
+                                      ? '↑'
+                                      : '↓'
+                                    : '↕'}
+                                </span>
+                              </button>
+                            )
+                          })()
+                        : flexRender(
+                            header.column.columnDef.header,
+                            header.getContext()
+                          )}
                     </TableHead>
                   ))}
                 </TableRow>

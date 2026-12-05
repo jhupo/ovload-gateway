@@ -2,6 +2,8 @@
 
 mod archive;
 mod config;
+mod docker;
+mod docker_sidecar;
 mod download;
 mod error;
 mod events;
@@ -14,6 +16,7 @@ mod swap;
 mod swap_paths;
 
 pub use config::SystemUpdateConfig;
+pub use docker_sidecar::run_docker_updater;
 pub use operations::ProcessSystemOperations;
 pub use release::validate_download_url;
 

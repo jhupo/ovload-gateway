@@ -22,7 +22,6 @@ async fn manual_image_replacement_should_clear_pending_state_and_invalid_backup(
         .expect("remove image backup");
     let mut config = fixture.config(&format!("{}/repos", server.uri()));
     config.version = "1.1.0".into();
-    config.deployment_mode = "docker".into();
     let redeployed = ProcessSystemOperations::new(CancellationToken::new(), config);
     let status = redeployed.update_status().await.expect("reconciled");
     assert!(!status.need_restart);

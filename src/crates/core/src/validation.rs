@@ -72,6 +72,8 @@ pub enum RoutingError {
     /// Key 的账号范围中当前没有任何可参与路由的账号
     #[error("account routing scope is empty")]
     EmptyAccountScope,
+    #[error("pricing is unavailable for the requested model")]
+    ModelPricingUnavailable,
     /// 快照中存在重复实体
     #[error("duplicate {entity} `{id}`")]
     DuplicateEntity {

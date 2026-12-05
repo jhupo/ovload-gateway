@@ -1,10 +1,9 @@
 # Versioning and Releases
 
-Current baseline: [ADR 0015](adr/0015-imported-backend-baseline.md) retains the
-imported updater's release/checksum/staging/replacement/restart/rollback flow.
-Project release identity, archive layout, plugin assets, and Docker/CI packaging
-still require adaptation. The output and deployment sections below describe
-the previous scaffold and are not a verified release path for the imported code.
+[ADR 0015](adr/0015-imported-backend-baseline.md) defines the binary updater's
+release and rollback contract. For Docker deployments, the
+[Docker updater](DEPLOYMENT.md#docker-updates-from-the-admin-console) pulls the
+versioned GHCR image and handles gateway replacement, health checks, and rollback.
 
 ## Contract
 VERSION, workspace.package.version, web/package.json, and every local workspace
@@ -28,7 +27,7 @@ Security failures block releases. Do not add continue-on-error to release gates.
 - Linux x86_64 and aarch64, Windows x86_64, macOS aarch64 archives.
 - Each archive contains the binary, frontend static files, version, notices, and deployment instructions.
 - SHA256SUMS for all four archives.
-- Multi-architecture GHCR image with provenance and SBOM attestations.
+- Signed Linux amd64 and arm64 image at `ghcr.io/jhupo/ovload-gateway:vX.Y.Z` with provenance and SBOM attestations.
 - GitHub Release with generated notes, created as a draft until asset upload succeeds.
 Prereleases never update the latest container tag.
 Build artifacts are uploaded only during tag release jobs; CI logs and caches are not release packages.
@@ -38,7 +37,7 @@ There is no crates.io or npm publication.
 1. Prepare the version and changelog.
 2. Review all changes and merge through the repository's required checks.
 3. With explicit authorization, create and push the matching version tag.
-4. Observe version, CI, security, package, container, and publish jobs.
+4. Observe the `version`, `ci`, `security`, `packages`, `docker`, and `publish` jobs.
 5. Verify archive checksums and container digests before deployment.
 
 The accepted update contract in

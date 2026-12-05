@@ -1,153 +1,174 @@
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
   CustomerUsageDay,
   CustomerUsageFilter,
 } from '@/api/customer-usage'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { TelemetryChart, type ChartPalette } from '@/components/telemetry-chart'
+import { formatUsd } from '@/lib/usd'
+import { useSiteTimezone } from '@/hooks/use-site-timezone'
+import { TelemetryChart } from '@/components/telemetry-chart'
 
 export function UsageTrend({
   items,
   filter,
+  hourly,
 }: {
   items: CustomerUsageDay[]
   filter: CustomerUsageFilter
+  hourly: boolean
 }) {
   const { t, i18n } = useTranslation()
-  const [metric, setMetric] = useState('requests')
-  const formatter = new Intl.NumberFormat(i18n.language, {
-    notation: 'compact',
-  })
-  const date = new Intl.DateTimeFormat(i18n.language, {
-    timeZone: 'UTC',
+  const zone = useSiteTimezone()
+  const tr = (key: string) => t('liveUsage.' + key)
+  const step = hourly ? 3600000 : 86400000
+  const rows = new Map(
+    items.map((row) => [Date.parse(row.bucket_start ?? row.date), row.summary])
+  )
+  const stamps: number[] = []
+  for (
+    let stamp = Math.floor(Date.parse(filter.from) / step) * step;
+    stamp < Date.parse(filter.to);
+    stamp += step
+  )
+    stamps.push(stamp)
+  const time = new Intl.DateTimeFormat(i18n.language, {
+    timeZone: hourly ? zone : 'UTC',
     month: '2-digit',
     day: '2-digit',
+    ...(hourly
+      ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' as const }
+      : {}),
   })
-  const byDate = new Map(items.map((item) => [item.date, item.summary]))
-  const buckets: {
-    timestamp: number
-    summary: CustomerUsageDay['summary'] | undefined
-  }[] = []
-  const firstDay = new Date(filter.from)
-  firstDay.setUTCHours(0, 0, 0, 0)
-  for (
-    let timestamp = firstDay.getTime();
-    timestamp < Date.parse(filter.to);
-    timestamp += 86_400_000
-  ) {
-    const key = new Date(timestamp).toISOString().slice(0, 10)
-    buckets.push({ timestamp, summary: byDate.get(key) })
-  }
-  const names =
-    metric === 'requests'
-      ? [t('liveUsage.requests')]
-      : [t('liveUsage.input'), t('liveUsage.output')]
-  const values =
-    metric === 'requests'
-      ? [buckets.map((bucket) => bucket.summary?.requests ?? 0)]
-      : [
-          buckets.map((bucket) => bucket.summary?.input_tokens ?? null),
-          buckets.map((bucket) => bucket.summary?.output_tokens ?? null),
-        ]
-  const option = (palette: ChartPalette) => ({
-    color: palette.colors,
-    grid: { left: 4, right: 12, top: 20, bottom: 4, containLabel: true },
-    tooltip: {
-      trigger: 'axis',
-      confine: true,
-      renderMode: 'richText',
-      backgroundColor: palette.surface,
-      borderColor: palette.grid,
-      textStyle: { color: palette.text },
-    },
-    xAxis: {
-      type: 'category',
-      data: buckets.map((bucket) => date.format(bucket.timestamp)),
-      boundaryGap: false,
-      axisLine: { show: false },
-      axisTick: { show: false },
-      axisLabel: { color: palette.text, hideOverlap: true },
-    },
-    yAxis: {
-      type: 'value',
-      min: 0,
-      minInterval: 1,
-      splitNumber: 3,
-      axisLabel: {
-        color: palette.text,
-        formatter: (value: number) => formatter.format(value),
-      },
-      splitLine: { lineStyle: { color: palette.grid, type: 'dashed' } },
-    },
-    series: values.map((data, index) => ({
-      id: `${metric}-${index}`,
-      name: names[index],
-      type: 'line',
-      data,
-      connectNulls: false,
-      showSymbol: true,
-      symbolSize: 5,
-      lineStyle: { width: 2 },
-    })),
+  const series = [
+    ['input_tokens', 'input'],
+    ['output_tokens', 'output'],
+    ['cache_write_input_tokens', 'cacheWrite'],
+    ['cached_input_tokens', 'cacheRead'],
+    ['cache_hit_bps', 'hitRate'],
+  ] as const
+  const compact = new Intl.NumberFormat('en', {
+    notation: 'compact',
+    maximumFractionDigits: 2,
   })
+  const points = series.map(([key]) =>
+    stamps.map((stamp) => {
+      const row = rows.get(stamp)
+      if (!row) return key === 'cache_hit_bps' ? null : 0
+      const n = row[key]
+      return n == null ? null : key === 'cache_hit_bps' ? n / 100 : n
+    })
+  )
+  const labels = stamps.map((stamp) => time.format(stamp))
   return (
     <section
-      className='min-w-0 border-b pb-5'
+      className='relative min-w-0 overflow-hidden rounded-xl border bg-card p-4'
       aria-labelledby='usage-trend-title'
     >
-      <Tabs value={metric} onValueChange={setMetric}>
-        <div className='flex flex-wrap items-center justify-between gap-2'>
-          <h2 id='usage-trend-title' className='text-sm font-medium'>
-            {t('liveUsage.trend')} (UTC)
-          </h2>
-          <TabsList variant='line' className='h-8'>
-            <TabsTrigger value='requests'>
-              {t('liveUsage.requests')}
-            </TabsTrigger>
-            <TabsTrigger value='tokens'>{t('liveUsage.tokens')}</TabsTrigger>
-          </TabsList>
-        </div>
-        <TabsContent value={metric}>
-          <TelemetryChart
-            label={`${t('liveUsage.trend')} · ${t(`liveUsage.${metric}`)}`}
-            option={option}
-            className='h-48'
-          />
-          <table className='sr-only'>
-            <caption>
-              {t('liveUsage.trend')} (UTC) · {t(`liveUsage.${metric}`)}
-            </caption>
-            <thead>
-              <tr>
-                <th scope='col'>UTC</th>
-                {names.map((name) => (
-                  <th key={name} scope='col'>
-                    {name}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {buckets.map((bucket, rowIndex) => (
-                <tr key={bucket.timestamp}>
-                  <th scope='row'>{date.format(bucket.timestamp)}</th>
-                  {values.map((series, seriesIndex) => {
-                    const cellValue = series[rowIndex]
-                    return (
-                      <td key={`${bucket.timestamp}-${seriesIndex}`}>
-                        {cellValue === null || cellValue === undefined
-                          ? '-'
-                          : formatter.format(cellValue)}
-                      </td>
-                    )
-                  })}
-                </tr>
+      <h2 id='usage-trend-title' className='mb-2 text-sm font-semibold'>
+        {tr('tokenTrend')}
+      </h2>
+      <TelemetryChart
+        label={tr('tokenTrend')}
+        className='h-64'
+        option={(p) => ({
+          color: p.colors,
+          legend: { type: 'scroll', top: 0, textStyle: { color: p.text } },
+          grid: { left: 6, right: 6, top: 44, bottom: 6, containLabel: true },
+          tooltip: {
+            trigger: 'axis',
+            confine: true,
+            renderMode: 'richText',
+            formatter: (raw: unknown) => {
+              const entries = raw as {
+                seriesIndex: number
+                dataIndex: number
+                value: number | null
+                seriesName: string
+              }[]
+              if (!Array.isArray(entries) || !entries.length) return ''
+              const i = entries[0].dataIndex
+              return [
+                labels[i],
+                ...entries.map(
+                  (e) =>
+                    e.seriesName +
+                    '  ' +
+                    (e.value == null
+                      ? '—'
+                      : e.seriesIndex === 4
+                        ? e.value + '%'
+                        : compact.format(e.value))
+                ),
+                tr('charge') +
+                  '  ' +
+                  formatUsd(
+                    rows.get(stamps[i])?.retail_charge_usd ??
+                      (rows.has(stamps[i]) ? null : '0'),
+                    i18n.language
+                  ),
+              ].join('\n')
+            },
+          },
+          xAxis: {
+            type: 'category',
+            data: labels,
+            boundaryGap: false,
+            axisLabel: { hideOverlap: true, color: p.text },
+          },
+          yAxis: [
+            {
+              type: 'value',
+              min: 0,
+              axisLabel: {
+                formatter: (v: number) => compact.format(v),
+                color: p.text,
+              },
+              splitLine: { lineStyle: { color: p.grid } },
+            },
+            {
+              type: 'value',
+              min: 0,
+              max: 100,
+              axisLabel: { formatter: '{value}%', color: p.text },
+              splitLine: { show: false },
+            },
+          ],
+          series: series.map(([key, name], i) => ({
+            id: key,
+            name: tr(name),
+            type: 'line',
+            data: points[i],
+            yAxisIndex: i === 4 ? 1 : 0,
+            showSymbol: stamps.length <= 32,
+            symbolSize: 4,
+            lineStyle: { width: 2, type: i === 4 ? 'dashed' : 'solid' },
+            connectNulls: false,
+          })),
+        })}
+      />
+      <table className='sr-only'>
+        <caption>{tr('tokenTrend')}</caption>
+        <thead>
+          <tr>
+            <th>{tr('time')}</th>
+            {series.map(([k, n]) => (
+              <th key={k}>{tr(n)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {stamps.map((stamp, i) => (
+            <tr key={stamp}>
+              <th>{labels[i]}</th>
+              {points.map((s, j) => (
+                <td key={j}>
+                  {s[i] ?? '—'}
+                  {j === 4 && s[i] != null ? '%' : ''}
+                </td>
               ))}
-            </tbody>
-          </table>
-        </TabsContent>
-      </Tabs>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   )
 }

@@ -10,7 +10,10 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { testAccountConnection } from '@/api/account-connection-test'
+import {
+  AccountConnectionTestError,
+  testAccountConnection,
+} from '@/api/account-connection-test'
 import { upstreamAccounts, type UpstreamAccount } from '@/api/upstream-accounts'
 import { useIdentitySession } from '@/stores/identity-session'
 import { Badge } from '@/components/ui/badge'
@@ -34,6 +37,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { AccountIdentity, AccountProvider, AccountStatus } from './presentation'
+import { invalidateAccountQueries } from './query-cache'
 
 const REASONING_OPTIONS = [
   { value: 'default', labelKey: 'reasoningDefault' },
@@ -105,10 +109,7 @@ export function AccountConnectionTest({
     setSyncing(true)
     try {
       await upstreamAccounts.syncModels(account.id)
-      await catalog.refetch({ throwOnError: true })
-      await client.invalidateQueries({
-        queryKey: ['upstream-account-models', owner, account.id],
-      })
+      await invalidateAccountQueries(client, owner)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : tr('failed'))
     } finally {
@@ -149,14 +150,35 @@ export function AccountConnectionTest({
         }
       )
     } catch (error) {
+      const message = error instanceof Error ? error.message : tr('failed')
       if (!abort.signal.aborted) {
-        setFailureMessage(error instanceof Error ? error.message : tr('failed'))
+        if (error instanceof AccountConnectionTestError) {
+          const { diagnostic } = error
+          const fields = [
+            [tr('requestId'), diagnostic.probeId],
+            [tr('testFailureSource'), diagnostic.source],
+            [tr('status'), diagnostic.upstreamStatus && `HTTP ${diagnostic.upstreamStatus}`],
+            [tr('testSendState'), diagnostic.sendState],
+            [tr('testErrorCode'), diagnostic.providerErrorCode ?? diagnostic.gatewayErrorCode],
+            [tr('testErrorType'), diagnostic.providerErrorType],
+          ]
+          setFailureMessage(
+            [
+              message,
+              ...fields.flatMap(([label, value]) =>
+                value ? [`${label} · ${value}`] : []
+              ),
+            ].join('\n')
+          )
+        } else {
+          setFailureMessage(message)
+        }
       }
       if (
         !abort.signal.aborted &&
         useIdentitySession.getState().session?.id === owner
       )
-        toast.error(error instanceof Error ? error.message : tr('failed'))
+        toast.error(message)
     } finally {
       if (!abort.signal.aborted) {
         setPending(false)
@@ -451,6 +473,11 @@ export function AccountConnectionTest({
                       {output && (
                         <div className='rounded-md bg-muted/30 px-3 py-2 text-xs break-words whitespace-pre-wrap text-muted-foreground'>
                           {output}
+                        </div>
+                      )}
+                      {failureMessage && (
+                        <div className='break-words whitespace-pre-wrap text-xs text-destructive'>
+                          {failureMessage}
                         </div>
                       )}
                     </div>

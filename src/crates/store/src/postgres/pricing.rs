@@ -4,7 +4,10 @@
 
 use ovload_admin::model::pricing::{PricingChange, PricingSyncChanges, UpdatePricing};
 use ovload_core::{
-    metering::{ModelPriceOverride, PricingOverrides},
+    metering::{
+        ModelPriceOverride, PricingOverrides, canonical_pricing_provider, canonicalize_pricing,
+        standardize_pricing,
+    },
     routing::ProviderKind,
 };
 use sqlx::types::Json;
@@ -147,6 +150,8 @@ impl PgControlPlaneRepository {
         let (Json(overrides), Json(synced), synced_at) = sqlx::query_as::<_, (Json<PricingOverrides>, Json<PricingOverrides>, Option<chrono::DateTime<chrono::Utc>>)>(
             "select pricing_overrides_json, pricing_synced_json, pricing_synced_at from runtime_settings where id = 1")
             .fetch_one(&self.pool).await.map_err(|source| postgres_unavailable("load model pricing", source))?;
+        let overrides = standardize_pricing(overrides);
+        let synced = standardize_pricing(synced);
         validate_pricing(&overrides)?;
         validate_pricing(&synced)?;
         Ok(ovload_admin::model::pricing::StoredPricing {
@@ -166,13 +171,15 @@ impl PgControlPlaneRepository {
             .begin()
             .await
             .map_err(|source| postgres_unavailable("begin pricing sync", source))?;
-        let (Json(mut prices), Json(mut overrides)) = sqlx::query_as::<_, (Json<PricingOverrides>, Json<PricingOverrides>)>(
+        let (Json(prices), Json(overrides)) = sqlx::query_as::<_, (Json<PricingOverrides>, Json<PricingOverrides>)>(
             "select pricing_synced_json, pricing_overrides_json from runtime_settings where id = 1 for update",
         )
         .fetch_one(&mut *transaction)
         .await
         .map_err(|source| postgres_unavailable("lock synced model pricing", source))?;
-        for (provider, models) in changes {
+        let mut prices = standardize_pricing(prices);
+        let mut overrides = standardize_pricing(overrides);
+        for (provider, models) in canonicalize_pricing(changes) {
             let manual = overrides.entry(provider.clone()).or_default();
             let stored = prices.entry(provider).or_default();
             for (model, price) in models {
@@ -189,6 +196,7 @@ impl PgControlPlaneRepository {
         prices.retain(|_, models| !models.is_empty());
         overrides.retain(|_, models| !models.is_empty());
         validate_pricing(&prices)?;
+        validate_pricing(&overrides)?;
         sqlx::query("update runtime_settings set pricing_synced_json = $1, pricing_overrides_json = $2, pricing_synced_at = now() where id = 1")
             .bind(Json(prices)).bind(Json(overrides)).execute(&mut *transaction).await.map_err(|source| postgres_unavailable("sync model pricing", source))?;
         let revision = bump_config_revision_in_transaction(&mut transaction).await?;
@@ -211,14 +219,17 @@ impl PgControlPlaneRepository {
             .await
             .map_err(|source| postgres_unavailable("begin model pricing update", source))?;
         // 锁定当前配置再更新选中项，避免批量操作覆盖其他管理员已提交的模型
-        let (Json(mut pricing), Json(mut synced)) = sqlx::query_as::<_, (Json<PricingOverrides>, Json<PricingOverrides>)>(
+        let (Json(pricing), Json(synced)) = sqlx::query_as::<_, (Json<PricingOverrides>, Json<PricingOverrides>)>(
             "select pricing_overrides_json, pricing_synced_json from runtime_settings where id = 1 for update",
         )
         .fetch_one(&mut *transaction)
         .await
         .map_err(|source| postgres_unavailable("lock model pricing", source))?;
-        let models = pricing.entry(command.provider.clone()).or_default();
-        let source = synced.entry(command.provider).or_default();
+        let mut pricing = standardize_pricing(pricing);
+        let mut synced = standardize_pricing(synced);
+        let provider = canonical_pricing_provider(&command.provider);
+        let models = pricing.entry(provider.to_owned()).or_default();
+        let source = synced.entry(provider.to_owned()).or_default();
         for model in command.models {
             // Recheck under the row lock: a concurrent deletion must not be undone
             // by a reset/multiplier edit validated against an older catalog.
@@ -226,7 +237,7 @@ impl PgControlPlaneRepository {
                 && (matches!(
                     command.change,
                     PricingChange::Reset | PricingChange::Multiplier(_)
-                ) || matches!(&command.change, PricingChange::Replace(price) if !price.bands.contains_key("standard")))
+                ) || matches!(&command.change, PricingChange::Replace(price) if !price.has_base_price()))
             {
                 return Err(invalid_pricing());
             }
@@ -245,6 +256,8 @@ impl PgControlPlaneRepository {
                     models
                         .entry(model)
                         .or_insert_with(|| ModelPriceOverride {
+                            search_call_usd: None,
+                            realtime_session_usd: None,
                             deleted: false,
                             multiplier_bps: 10_000,
                             bands: Default::default(),
@@ -256,6 +269,7 @@ impl PgControlPlaneRepository {
         pricing.retain(|_, models| !models.is_empty());
         synced.retain(|_, models| !models.is_empty());
         validate_pricing(&pricing)?;
+        validate_pricing(&synced)?;
         sqlx::query("update runtime_settings set pricing_overrides_json = $1, pricing_synced_json = $2 where id = 1")
             .bind(Json(pricing))
             .bind(Json(synced))

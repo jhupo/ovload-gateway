@@ -150,7 +150,7 @@ export function RequestOverview({
                     type='button'
                     variant='ghost'
                     size='xs'
-                    className="relative h-7 shrink-0 touch-manipulation px-2 text-[11px] text-muted-foreground before:absolute before:-inset-1.5 before:content-[''] sm:text-xs"
+                    className="relative h-7 shrink-0 touch-manipulation px-2 text-[11px] text-muted-foreground before:absolute before:-inset-x-1.5 before:-inset-y-2 before:content-[''] sm:text-xs"
                     aria-label={`${t('monitoring.requests.details')}: ${label}`}
                   >
                     {t('monitoring.requests.details')}

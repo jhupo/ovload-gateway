@@ -735,6 +735,7 @@ mod model_routing {
         stream: bool,
     ) -> (StatusCode, Value) {
         let execution = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(snapshot),
             (
                 crate::openai::model_key_authority("key_api_test", "sk_model_routing"),

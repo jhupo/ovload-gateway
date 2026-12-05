@@ -27,7 +27,11 @@ export function GroupModelPrices({
       Object.fromEntries(
         next.map(({ model, input, output, cacheRead, cacheWrite }) => [
           model,
-          { input, output, cacheRead, cacheWrite },
+          Object.fromEntries(
+            Object.entries({ input, output, cacheRead, cacheWrite }).filter(
+              ([, rate]) => rate !== undefined && rate !== ''
+            )
+          ),
         ])
       )
     )
@@ -50,10 +54,6 @@ export function GroupModelPrices({
               {
                 id: crypto.randomUUID(),
                 model: '',
-                input: '0',
-                output: '0',
-                cacheRead: '0',
-                cacheWrite: '0',
               },
             ])
           }
@@ -124,7 +124,8 @@ export function GroupModelPrices({
                   min={0}
                   max={1000000}
                   step='0.0001'
-                  value={row[key]}
+                  placeholder={t('groups.gateway_prices')}
+                  value={row[key] ?? ''}
                   onChange={(e) =>
                     update(
                       rows.map((r) =>

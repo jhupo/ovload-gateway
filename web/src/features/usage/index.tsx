@@ -731,7 +731,7 @@ function UsageContent() {
                             setRankingUser(null)
                             resetPage()
                           }}
-                          className='h-8 w-full sm:w-60'
+                          className='h-8 w-44 sm:w-56'
                         />
                         <DataTableSingleFilter
                           title={tr('group')}
@@ -873,24 +873,21 @@ function UsageContent() {
                                         : t('adminObservability.outcomes.failed')}
                                     </Badge>
                                   </div>
-                                  <div className='grid grid-cols-3 divide-x divide-border/60 rounded-lg border border-border/50 bg-muted/20'>
-                                    <div className='min-w-0 space-y-1 px-2.5 py-2'>
-                                      <p className='text-[10px] font-medium text-muted-foreground'>
-                                        {tr('token')}
-                                      </p>
-                                      <UsageTokenCell record={record} />
+                                  <div className='grid grid-cols-[minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.35fr)] divide-x divide-border/60 rounded-lg border border-border/50 bg-muted/20'>
+                                    <div className='min-w-0 px-2.5 py-2'>
+                                      <UsageTokenCell record={record} compact />
                                     </div>
-                                    <div className='min-w-0 space-y-1 px-2.5 py-2'>
-                                      <p className='text-[10px] font-medium text-muted-foreground'>
-                                        {tr('billing')}
-                                      </p>
-                                      <UsageBillingCell record={record} />
+                                    <div className='min-w-0 px-2.5 py-2'>
+                                      <UsageBillingCell
+                                        record={record}
+                                        compact
+                                      />
                                     </div>
-                                    <div className='min-w-0 space-y-1 px-2.5 py-2'>
-                                      <p className='text-[10px] font-medium text-muted-foreground'>
-                                        {tr('latency')}
-                                      </p>
-                                      <UsageLatencyCell record={record} />
+                                    <div className='min-w-0 px-2.5 py-2'>
+                                      <UsageLatencyCell
+                                        record={record}
+                                        compact
+                                      />
                                     </div>
                                   </div>
                                   <div className='flex items-center justify-between text-muted-foreground tabular-nums'>

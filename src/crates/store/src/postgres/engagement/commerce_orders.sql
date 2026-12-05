@@ -1,7 +1,7 @@
 select coalesce(jsonb_agg(v order by created desc),'[]') from (
  select o.created_at created,jsonb_build_object('id',o.id,'number',o.id,'user',u.display_name,'email',u.email,
  'type','balance','plan','','credited',round(o.credit_usd*100)::bigint,'paid',round((o.amount_cny+o.fee_cny)*100)::bigint,
- 'fee',round(o.fee_cny*100)::bigint,'currency','CNY','method','alipay','status',case when o.status in('failed','expired') or (o.status='pending' and o.expires_at<=now()) then 'cancelled' else o.status end,
+ 'fee',round(o.fee_cny*100)::bigint,'currency','CNY','method',coalesce(o.provider_config->>'method','alipay'),'status',case when o.status in('failed','expired') or (o.status='pending' and o.expires_at<=now()) then 'cancelled' else o.status end,
  'created',o.created_at,'settled',o.paid_at) v
  from payment_orders o join identity_users u on u.id=o.user_id where ($1::uuid is null or o.user_id=$1) and ($2::uuid[] is null or o.id=any($2))
  union all

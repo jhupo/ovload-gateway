@@ -131,6 +131,7 @@ impl ProviderAdmin for ClaudeProvider {
         ProviderAccountCapabilities {
             quota: oauth,
             quota_refresh: oauth,
+            profile: oauth,
             ..Default::default()
         }
     }

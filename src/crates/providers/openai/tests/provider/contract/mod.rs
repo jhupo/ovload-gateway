@@ -1682,7 +1682,7 @@ fn context_with_fast_policy(
     context_with_pricing(request_id, cancellation, fast_mode, Default::default())
 }
 
-fn context_with_pricing(
+pub(super) fn context_with_pricing(
     request_id: &str,
     cancellation: CancellationToken,
     fast_mode: FastMode,
@@ -2855,11 +2855,20 @@ async fn image_endpoints_bypass_only_the_text_catalog_and_preserve_the_current_c
         .query_model_capabilities()
         .await
         .expect("text model catalog");
+    let image_entry = catalog
+        .iter()
+        .find(|model| model.upstream_model().as_str() == "gpt-image-2")
+        .expect("the image model should be published for image routing");
     assert!(
-        catalog
-            .iter()
-            .all(|model| model.upstream_model().as_str() != "gpt-image-2"),
-        "the image model must not be published as a text model"
+        image_entry
+            .capabilities()
+            .match_requirements(&CapabilityRequirements::new(OperationKind::GenerateImage))
+            .is_some()
+            && image_entry
+                .capabilities()
+                .match_requirements(&CapabilityRequirements::new(OperationKind::Generate))
+                .is_none(),
+        "the image model must be published only for image generation, not as a text model"
     );
 
     for (index, (kind, _, body, expected_response)) in cases.iter().enumerate() {
@@ -3028,14 +3037,15 @@ async fn image_usage_should_preserve_unknown_fields_and_explicit_zero_counts() {
 }
 
 #[tokio::test]
-async fn image_prices_should_use_modality_rates_and_precede_delivery() {
+async fn image_prices_use_standard_rates_and_precede_delivery() {
     // 首个用例使用 2026-09-08 核验的真实 gpt-image-2 响应
     let cases = [
         (18, 0, 229, None, 69_600_000_u128),
-        (17, 1457, 1372, None, 529_010_000),
+        (17, 1457, 1372, None, 485_300_000),
         (100, 0, 10, Some(40), 6_500_000),
-        (0, 100, 10, Some(40), 8_600_000),
-        (20, 80, 10, Some(100), 4_850_000),
+        (0, 100, 10, Some(40), 6_500_000),
+        (20, 80, 10, Some(100), 4_250_000),
+        (20, 80, 10, Some(40), 6_500_000),
         (0, 0, 0, Some(0), 0),
     ];
     for (text, image, output, cached, expected_ticks) in cases {
@@ -3131,7 +3141,7 @@ async fn image_prices_should_remain_unknown_when_modality_or_model_is_uncertain(
         *usage.pointer_mut(pointer).expect("existing field") = value;
         cases.push(("gpt-image-2", usage));
     }
-    for cached in [json!(40), json!(101), json!(null), json!("40")] {
+    for cached in [json!(101), json!(null), json!("40")] {
         let mut usage = valid.clone();
         usage["input_tokens_details"]["cached_tokens"] = cached;
         cases.push(("gpt-image-2", usage));
@@ -3228,11 +3238,10 @@ async fn image_metering_events_with_pricing(
 }
 
 #[tokio::test]
-async fn image_custom_prices_apply_text_and_image_rates_from_the_frozen_request() {
+async fn image_custom_prices_bill_all_modalities_at_the_frozen_standard_rate() {
     let pricing = serde_json::from_value(json!({"openai":{"gpt-image-2":{
         "multiplierBps":20000,"bands":{
-            "standard":{"input":"2","output":"0","cacheRead":"0","cacheWrite":"0"},
-            "image":{"input":"8","output":"30","cacheRead":"2","cacheWrite":"0"}
+            "standard":{"input":"2","output":"30","cacheRead":"0","cacheWrite":"0"}
         }
     }}}))
     .unwrap();
@@ -3256,12 +3265,12 @@ async fn image_custom_prices_apply_text_and_image_rates_from_the_frozen_request(
         })
         .unwrap()
         .into_estimate();
-    assert_eq!(cost.total().unwrap().amount().canonical(), "0.00196");
+    assert_eq!(cost.total().unwrap().amount().canonical(), "0.001");
     let breakdown = cost.breakdown().unwrap();
     assert_eq!(breakdown.input_amount().amount().canonical(), "0.00008");
     assert_eq!(
         breakdown.image().unwrap().input_amount.amount().canonical(),
-        "0.00128"
+        "0.00032"
     );
     assert_eq!(breakdown.custom_multiplier_bps(), 20000);
 }
@@ -3651,15 +3660,23 @@ async fn standalone_search_preserves_wire_and_scopes_turn_metadata_to_the_select
         .account_scheduler()
         .prepare_attempt(
             planned_provider_endpoint_request("openai", operation),
-            context("req_search_contract", CancellationToken::new()),
+            context_with_pricing("req_search_contract", CancellationToken::new(), FastMode::Default,
+                serde_json::from_value(json!({"openai":{"gpt-future":{
+                    "multiplierBps":12500,"searchCallUsd":"0.08"
+                }}})).unwrap()),
         )
         .await
         .expect("prepare search provider stream");
     let mut raw_response = None;
     let mut completed = false;
     let mut observed_http_json = false;
+    let mut charges = Vec::new();
     while let Some(event) = stream.next().await {
         let event = event.expect("search provider event");
+        charges.extend(event.canonical_facts().iter().filter_map(|fact| match fact {
+            GatewayEvent::CalculatedCost(cost) => Some(cost.total().amount().canonical()),
+            _ => None,
+        }));
         completed |= event
             .canonical_facts()
             .iter()
@@ -3679,6 +3696,7 @@ async fn standalone_search_preserves_wire_and_scopes_turn_metadata_to_the_select
 
     assert!(completed);
     assert!(observed_http_json);
+    assert_eq!(charges, ["0.1"]);
     assert_eq!(raw_response.as_deref(), Some(response_body.as_slice()));
     let requests = server.received_requests().await.expect("received requests");
     let request = requests.first().expect("single search request");
@@ -8044,7 +8062,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(json!("priority")),
                 Some("default"),
                 Some("priority"),
-                Some(6_875_000),
+                Some(3_437_500),
             ),
             (
                 FastMode::Default,
@@ -8052,7 +8070,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(json!("priority")),
                 None,
                 Some("priority"),
-                Some(6_875_000),
+                Some(3_437_500),
             ),
             (
                 FastMode::Default,
@@ -8101,7 +8119,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(json!("flex")),
                 None,
                 Some("flex"),
-                Some(1_720_000),
+                Some(3_437_500),
             ),
             (
                 FastMode::Disabled,
@@ -8109,7 +8127,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(json!("ultrafast")),
                 None,
                 Some("ultrafast"),
-                None,
+                Some(3_437_500),
             ),
             (
                 FastMode::Enabled,
@@ -8117,7 +8135,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 None,
                 Some("default"),
                 Some("priority"),
-                Some(6_875_000),
+                Some(3_437_500),
             ),
             (
                 FastMode::Enabled,
@@ -8125,7 +8143,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(Value::Null),
                 Some("default"),
                 Some("priority"),
-                Some(6_875_000),
+                Some(3_437_500),
             ),
             (
                 FastMode::Enabled,
@@ -8133,7 +8151,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(json!("default")),
                 Some("default"),
                 Some("priority"),
-                Some(6_875_000),
+                Some(3_437_500),
             ),
             (
                 FastMode::Enabled,
@@ -8141,7 +8159,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(json!("priority")),
                 None,
                 Some("priority"),
-                Some(6_875_000),
+                Some(3_437_500),
             ),
             (
                 FastMode::Enabled,
@@ -8149,7 +8167,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(json!("flex")),
                 None,
                 Some("flex"),
-                Some(1_720_000),
+                Some(3_437_500),
             ),
             (
                 FastMode::Enabled,
@@ -8157,7 +8175,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(json!("ultrafast")),
                 None,
                 Some("ultrafast"),
-                None,
+                Some(3_437_500),
             ),
             (
                 FastMode::Enabled,
@@ -8165,7 +8183,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(json!("auto")),
                 None,
                 Some("auto"),
-                None,
+                Some(3_437_500),
             ),
             (FastMode::Enabled, false, None, None, None, Some(3_437_500)),
             (
@@ -12327,14 +12345,7 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
                 "default"
             })
         );
-        assert_eq!(
-            costs,
-            vec![if fast_mode == FastMode::Enabled {
-                6_875_000
-            } else {
-                3_437_500
-            }]
-        );
+        assert_eq!(costs, vec![3_437_500]);
     }
     server.await.unwrap();
 }

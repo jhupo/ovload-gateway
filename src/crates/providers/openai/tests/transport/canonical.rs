@@ -460,7 +460,7 @@ fn decoder_should_emit_calculated_cost_for_complete_known_model_usage() {
 }
 
 #[test]
-fn decoder_should_bill_requested_service_tier_despite_default_response() {
+fn decoder_should_bill_standard_with_a_priority_request() {
     let body = concat!(
         "event: response.created\n",
         "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_fast_cost\",\"model\":\"gpt-5.4\",\"service_tier\":\"default\"}}\n\n",
@@ -477,7 +477,7 @@ fn decoder_should_bill_requested_service_tier_despite_default_response() {
     assert!(canonical_facts(&events).into_iter().any(|event| matches!(
         event,
         GatewayEvent::CalculatedCost(cost)
-            if cost.total().amount().scaled() == 6_875_000
+            if cost.total().amount().scaled() == 3_437_500
     )));
 }
 
@@ -605,7 +605,7 @@ fn decoder_should_fail_closed_for_fixed_block_web_search_content() {
 }
 
 #[test]
-fn websocket_decoder_should_bill_requested_service_tier_despite_default_response() {
+fn websocket_decoder_should_bill_standard_with_a_priority_request() {
     let created = websocket_event_to_sse_frame(
         r#"{"type":"response.created","response":{"id":"resp_ws_fast_cost","model":"gpt-5.4","service_tier":"default"}}"#,
     )
@@ -625,7 +625,7 @@ fn websocket_decoder_should_bill_requested_service_tier_despite_default_response
     assert!(canonical_facts(&events).into_iter().any(|event| matches!(
         event,
         GatewayEvent::CalculatedCost(cost)
-            if cost.total().amount().scaled() == 6_875_000
+            if cost.total().amount().scaled() == 3_437_500
     )));
 }
 
@@ -1397,17 +1397,17 @@ fn pricing_response_cost(
 }
 
 #[test]
-fn billing_should_follow_requested_tier_independently_of_response_tier() {
+fn billing_uses_standard_for_supported_request_tiers() {
     for (requested, actual, expected) in [
-        (Some("priority"), Some("default"), Some(2_000_000_000)),
-        (Some("fast"), Some("default"), Some(2_000_000_000)),
-        (Some("ultrafast"), Some("default"), Some(6_000_000_000)),
-        (Some("ultrafast"), None, Some(6_000_000_000)),
-        (Some("auto"), Some("fast"), None),
+        (Some("priority"), Some("default"), Some(1_000_000_000)),
+        (Some("fast"), Some("default"), Some(1_000_000_000)),
+        (Some("ultrafast"), Some("default"), Some(1_000_000_000)),
+        (Some("ultrafast"), None, Some(1_000_000_000)),
+        (Some("auto"), Some("fast"), Some(1_000_000_000)),
         (Some("default"), Some("flex"), Some(1_000_000_000)),
-        (Some("flex"), Some("priority"), Some(500_000_000)),
-        (Some("fast"), None, Some(2_000_000_000)),
-        (Some("auto"), None, None),
+        (Some("flex"), Some("priority"), Some(1_000_000_000)),
+        (Some("fast"), None, Some(1_000_000_000)),
+        (Some("auto"), None, Some(1_000_000_000)),
         (Some("default"), Some("future"), Some(1_000_000_000)),
         (Some("future"), Some("default"), None),
         (None, Some("priority"), Some(1_000_000_000)),
@@ -1431,8 +1431,8 @@ fn billing_should_add_file_and_web_search_fees_without_tier_markup() {
     ]);
     for (tier, expected) in [
         ("default", 1_150_000_000),
-        ("fast", 2_150_000_000),
-        ("ultrafast", 6_150_000_000),
+        ("fast", 1_150_000_000),
+        ("ultrafast", 1_150_000_000),
     ] {
         assert_eq!(
             pricing_response_cost(

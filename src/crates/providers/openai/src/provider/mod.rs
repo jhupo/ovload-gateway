@@ -537,9 +537,10 @@ impl Provider for CodexProvider {
             provider_error(ProviderErrorKind::Unavailable, UpstreamSendState::NotSent)
         })?;
         let mut accounts = snapshot.model_catalog_accounts();
-        Ok(snapshot
+        let mut models: Vec<_> = snapshot
             .models()
             .iter()
+            .filter(|model| !crate::credential::is_image_model(model.request_model().as_str()))
             .map(|model| {
                 compile_model_capabilities(model).with_catalog_accounts(
                     accounts
@@ -547,7 +548,13 @@ impl Provider for CodexProvider {
                         .unwrap_or_default(),
                 )
             })
-            .collect())
+            .collect();
+        models.extend(snapshot.image_catalog_accounts().into_iter().filter_map(|(model, accounts)| {
+            let id = UpstreamModelId::new(model.to_owned()).ok()?;
+            let capabilities = ModelCapabilities::new([OperationKind::GenerateImage].into(), None);
+            Some(ProviderModelCapabilities::new(id, capabilities).with_catalog_accounts(accounts))
+        }));
+        Ok(models)
     }
 
     async fn query_client_model_catalog(

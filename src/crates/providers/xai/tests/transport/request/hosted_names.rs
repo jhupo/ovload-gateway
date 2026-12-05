@@ -114,7 +114,7 @@ fn hosted_names_preserve_explicit_function_declarations_choices_history_and_outp
 }
 
 #[test]
-fn hosted_names_avoid_session_injected_x_search_and_keep_aliases_stable() {
+fn hosted_names_keep_aliases_stable_across_sessions() {
     for name in ["web_search", "x_search"] {
         let base = json!({"input": function_history(name), "tools": [function_tool(name)],
             "tool_choice": {"type": "function", "name": name}});
@@ -128,7 +128,7 @@ fn hosted_names_avoid_session_injected_x_search_and_keep_aliases_stable() {
             GrokResponsesRequest::encode(&raw_request(with_session), "grok-4.7", &client_key())
                 .expect("with session");
         assert_eq!(session.body()["tools"][0]["name"], alias);
-        assert_eq!(session.body()["tools"][1], json!({"type": "x_search"}));
+        assert_eq!(session.body()["tools"].as_array().unwrap().len(), 1);
         assert_ne!(alias, "x_search");
         assert_eq!(session.body()["tool_choice"]["name"], alias);
         assert_eq!(session.body()["input"][0]["name"], alias);

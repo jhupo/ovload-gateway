@@ -78,6 +78,19 @@ pub trait IdentityStore: Send + Sync {
         access_digest: [u8; 32],
     ) -> IdentityResult<Option<IdentitySession>>;
     /// Logout revokes only the authenticated current session.
+    async fn customer_sessions(
+        &self,
+        _current: &IdentitySession,
+    ) -> IdentityResult<Vec<crate::model::identity_access::CustomerSessionView>> {
+        Err(crate::model::identity_access::IdentityError::Unavailable)
+    }
+    async fn revoke_customer_session(
+        &self,
+        _current: &IdentitySession,
+        _target: ovload_core::access::AccessSessionId,
+    ) -> IdentityResult<()> {
+        Err(crate::model::identity_access::IdentityError::Unavailable)
+    }
     async fn revoke_session(&self, current: &IdentitySession) -> IdentityResult<()>;
     async fn customer_profile(
         &self,

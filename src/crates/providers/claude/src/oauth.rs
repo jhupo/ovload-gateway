@@ -635,7 +635,7 @@ impl ClaudeProvider {
             )),
             Err((err, OAuthRefreshFailureKind::PermanentRevocation)) => {
                 // Immediately quarantine revoked OAuth accounts instead of leaving them Ready.
-                let _ = self
+                if let Err(error) = self
                     .ports
                     .accounts()
                     .apply_state_change(AccountStateChange {
@@ -647,7 +647,12 @@ impl ClaudeProvider {
                         error_reason: Some(AccountErrorReason::CredentialExpired),
                         message: None,
                     })
-                    .await;
+                    .await
+                {
+                    tracing::warn!(provider = CLAUDE_PROVIDER_NAME, account_id = %account.id(),
+                        operation = "mark_oauth_expired", error_kind = ?error.kind(),
+                        "Claude credential state write failed");
+                }
                 Err(err)
             }
             Err((err, OAuthRefreshFailureKind::Transient)) => Err(err),

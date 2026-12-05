@@ -2790,7 +2790,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 
 [[package]]
 name = "ovload-admin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2828,7 +2828,7 @@ dependencies = [
 
 [[package]]
 name = "ovload-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -2864,7 +2864,7 @@ dependencies = [
 
 [[package]]
 name = "ovload-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "allocation-counter",
  "async-trait",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "ovload-gateway"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "config",
  "ovload-admin",
@@ -2917,7 +2917,7 @@ dependencies = [
 
 [[package]]
 name = "ovload-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -2965,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "ovload-plugin-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "flate2",
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "ovload-plugin-runtime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3020,7 +3020,7 @@ dependencies = [
 
 [[package]]
 name = "ovload-plugin-sdk"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "semver",
@@ -3032,7 +3032,7 @@ dependencies = [
 
 [[package]]
 name = "ovload-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "http",
  "httpdate",
@@ -3046,7 +3046,7 @@ dependencies = [
 
 [[package]]
 name = "ovload-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-compression",
  "async-stream",
@@ -3390,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "provider-claude"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -3418,7 +3418,7 @@ dependencies = [
 
 [[package]]
 name = "provider-gemini"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -3450,7 +3450,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-rustls",
- "tokio-util",
  "tracing",
  "url",
  "uuid",
@@ -3459,7 +3458,7 @@ dependencies = [
 
 [[package]]
 name = "provider-openai"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "allocation-counter",
  "async-stream",
@@ -3519,7 +3518,7 @@ dependencies = [
 
 [[package]]
 name = "provider-xai"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-stream",
  "async-trait",

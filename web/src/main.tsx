@@ -97,6 +97,21 @@ declare module '@tanstack/react-router' {
   }
 }
 
+// Recover open tabs cleanly when hashed lazy chunks change after an online upgrade.
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault()
+  const key = 'ovload:chunk-reload-at'
+  const now = Date.now()
+  try {
+    const previous = Number(window.sessionStorage.getItem(key) ?? 0)
+    if (Number.isFinite(previous) && now - previous < 30_000) return
+    window.sessionStorage.setItem(key, String(now))
+  } catch {
+    // Ignore storage access errors and still attempt a fresh load.
+  }
+  window.location.reload()
+})
+
 // Render the app
 const rootElement = document.getElementById('root')!
 if (!rootElement.innerHTML) {

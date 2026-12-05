@@ -15,6 +15,7 @@ does not establish a working product capability.
 | [Backend development](BACKEND_DEVELOPMENT.md) | Encapsulation, ports, transactions, execution, and review guidance |
 | [API](API.md) | Imported resource surface, implemented identity slice, and remaining customer API gaps |
 | [Upstream accounts](UPSTREAM_ACCOUNTS_API.md) | Live account directory, authorization, credentials and account-bound egress |
+| [Gemini account catalog](GEMINI_ACCOUNT_CATALOG.zh-CN.md) | Antigravity OAuth account observations, catalog publication and dated validation |
 | [Standard API provider](STANDARD_API_PROVIDER.md) | Distinct API-key Responses adapter, catalog, egress and product limits |
 | [Chat Completions](CHAT_COMPLETIONS_API.md) | Explicit text/function-tool Responses conversion, JSON/SSE and rejected semantics |
 | [Channel groups](CHANNEL_GROUPS_API.md) | Resource groups, model mappings, access and frozen execution policy |
@@ -23,7 +24,7 @@ does not establish a working product capability.
 | [Frontend design](FRONTEND_DESIGN.md) | React/shadcn-admin composition, shared layout, controls, feedback, and data presentation |
 | [Development](DEVELOPMENT.md) | Local setup, actual CLI/configuration, checks, and preview behavior |
 | [Database](DATABASE.md) | Migration ownership, frozen history, upgrades, backups, and recovery |
-| [Deployment](DEPLOYMENT.md) | Accepted deployment boundary and imported-backend packaging gaps |
+| [Deployment](DEPLOYMENT.md) | Single application process, configuration, startup migrations, and health checks |
 | [Releasing](RELEASING.md) | Version preparation, tag publication contract, and readiness limits |
 | [CI and security](CI_SECURITY.md) | Required checks, permissions, and release gates |
 
@@ -50,13 +51,13 @@ budgets do not own customer funds. The implemented tenant wallet balance and
 operator credit APIs and [retail price management](API.md#retail-price-management)
 are documented in [API](API.md#tenant-usd-wallets); request
 precharge and settlement are not connected to execution. Online upgrades retain
-replacement/restart/rollback semantics; zero downtime is not required. These
-accepted choices in ADR 0015 supersede older OVL and blue/green requirements.
+replacement, restart, and rollback semantics. See [Deployment](DEPLOYMENT.md)
+for the current Compose workflow.
 
 ## Decisions and evidence
 
-[ADRs](adr/) explain accepted boundary decisions. Later decisions explicitly
-supersede conflicting earlier ones; ADR 0015 is the current backend baseline.
+[ADRs](adr/) explain accepted boundary decisions. See [Backend structure](BACKEND_STRUCTURE.md)
+and [Backend runtime](BACKEND_RUNTIME.md) for current implementation contracts.
 [ADR 0016](adr/0016-identity-session-authority.md) defines durable identity session
 authority, explicit owner bootstrap and the CSRF/rotation boundary.
 [ADR 0017](adr/0017-model-key-authority.md) defines verifier-only model credentials,
@@ -81,12 +82,9 @@ identity, owner-scoped avatars and bounded managed images. Their
 [backend APIs](API.md#basic-site-and-personal-settings) are separate from
 identity lifecycle and authentication policy in
 [ADR 0031](adr/0031-registration-login-and-consent.md).
-[ADR 0032](adr/0032-native-gemini-antigravity-provider.md) introduces the
-dedicated first-class `provider-gemini` crate (dual-channel Antigravity /
-Gemini CLI, locked in-process Rust TLS/H2 fingerprinting, model-group cooldowns,
-three-tier `thoughtSignature` recovery, `/v1beta` ingress, and migration `0070`)
-while removing `ProviderAdapter::Gemini` from `provider-http`. Payment remains
-unimplemented.
+[ADR 0032](adr/0032-native-gemini-antigravity-provider.md) describes the
+dedicated `provider-gemini` crate for Antigravity, with standard TLS/HTTP/2
+transport, model-group cooldowns, and `/v1beta` ingress.
 [Test documentation](../tests/README.md) describes suite ownership; a
 documented check is not a claim that it has run.
 

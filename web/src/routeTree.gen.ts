@@ -47,6 +47,7 @@ import { Route as AuthenticatedGroupsIndexRouteImport } from './routes/_authenti
 import { Route as AuthenticatedAnnouncementsIndexRouteImport } from './routes/_authenticated/announcements/index'
 import { Route as AuthenticatedAccountsIndexRouteImport } from './routes/_authenticated/accounts/index'
 import { Route as AuthenticatedUserUsageRouteImport } from './routes/_authenticated/user/usage'
+import { Route as AuthenticatedUserDeveloperRouteImport } from './routes/_authenticated/user/developer'
 import { Route as AuthenticatedUserRechargeRouteImport } from './routes/_authenticated/user/recharge'
 import { Route as AuthenticatedUserLotteryRouteImport } from './routes/_authenticated/user/lottery'
 import { Route as AuthenticatedUserDashboardRouteImport } from './routes/_authenticated/user/dashboard'
@@ -275,6 +276,11 @@ const AuthenticatedUserUsageRoute = AuthenticatedUserUsageRouteImport.update({
   path: '/usage',
   getParentRoute: () => AuthenticatedUserRouteRoute,
 } as any)
+const AuthenticatedUserDeveloperRoute = AuthenticatedUserDeveloperRouteImport.update({
+  id: '/developer',
+  path: '/developer',
+  getParentRoute: () => AuthenticatedUserRouteRoute,
+} as any)
 const AuthenticatedUserRechargeRoute =
   AuthenticatedUserRechargeRouteImport.update({
     id: '/recharge',
@@ -436,6 +442,7 @@ export interface FileRoutesByFullPath {
   '/user/lottery': typeof AuthenticatedUserLotteryRoute
   '/user/recharge': typeof AuthenticatedUserRechargeRoute
   '/user/usage': typeof AuthenticatedUserUsageRoute
+  '/user/developer': typeof AuthenticatedUserDeveloperRoute
   '/accounts/': typeof AuthenticatedAccountsIndexRoute
   '/announcements/': typeof AuthenticatedAnnouncementsIndexRoute
   '/groups/': typeof AuthenticatedGroupsIndexRoute
@@ -493,6 +500,7 @@ export interface FileRoutesByTo {
   '/user/lottery': typeof AuthenticatedUserLotteryRoute
   '/user/recharge': typeof AuthenticatedUserRechargeRoute
   '/user/usage': typeof AuthenticatedUserUsageRoute
+  '/user/developer': typeof AuthenticatedUserDeveloperRoute
   '/accounts': typeof AuthenticatedAccountsIndexRoute
   '/announcements': typeof AuthenticatedAnnouncementsIndexRoute
   '/groups': typeof AuthenticatedGroupsIndexRoute
@@ -553,6 +561,7 @@ export interface FileRoutesById {
   '/_authenticated/user/lottery': typeof AuthenticatedUserLotteryRoute
   '/_authenticated/user/recharge': typeof AuthenticatedUserRechargeRoute
   '/_authenticated/user/usage': typeof AuthenticatedUserUsageRoute
+  '/_authenticated/user/developer': typeof AuthenticatedUserDeveloperRoute
   '/_authenticated/accounts/': typeof AuthenticatedAccountsIndexRoute
   '/_authenticated/announcements/': typeof AuthenticatedAnnouncementsIndexRoute
   '/_authenticated/groups/': typeof AuthenticatedGroupsIndexRoute
@@ -613,6 +622,7 @@ export interface FileRouteTypes {
     | '/user/lottery'
     | '/user/recharge'
     | '/user/usage'
+    | '/user/developer'
     | '/accounts/'
     | '/announcements/'
     | '/groups/'
@@ -670,6 +680,7 @@ export interface FileRouteTypes {
     | '/user/lottery'
     | '/user/recharge'
     | '/user/usage'
+    | '/user/developer'
     | '/accounts'
     | '/announcements'
     | '/groups'
@@ -729,6 +740,7 @@ export interface FileRouteTypes {
     | '/_authenticated/user/lottery'
     | '/_authenticated/user/recharge'
     | '/_authenticated/user/usage'
+    | '/_authenticated/user/developer'
     | '/_authenticated/accounts/'
     | '/_authenticated/announcements/'
     | '/_authenticated/groups/'
@@ -1029,6 +1041,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUserUsageRouteImport
       parentRoute: typeof AuthenticatedUserRouteRoute
     }
+    '/_authenticated/user/developer': {
+      id: '/_authenticated/user/developer'
+      path: '/developer'
+      fullPath: '/user/developer'
+      preLoaderRoute: typeof AuthenticatedUserDeveloperRouteImport
+      parentRoute: typeof AuthenticatedUserRouteRoute
+    }
     '/_authenticated/user/recharge': {
       id: '/_authenticated/user/recharge'
       path: '/recharge'
@@ -1219,6 +1238,7 @@ interface AuthenticatedUserRouteRouteChildren {
   AuthenticatedUserLotteryRoute: typeof AuthenticatedUserLotteryRoute
   AuthenticatedUserRechargeRoute: typeof AuthenticatedUserRechargeRoute
   AuthenticatedUserUsageRoute: typeof AuthenticatedUserUsageRoute
+  AuthenticatedUserDeveloperRoute: typeof AuthenticatedUserDeveloperRoute
   AuthenticatedUserIndexRoute: typeof AuthenticatedUserIndexRoute
 }
 
@@ -1232,6 +1252,7 @@ const AuthenticatedUserRouteRouteChildren: AuthenticatedUserRouteRouteChildren =
     AuthenticatedUserLotteryRoute: AuthenticatedUserLotteryRoute,
     AuthenticatedUserRechargeRoute: AuthenticatedUserRechargeRoute,
     AuthenticatedUserUsageRoute: AuthenticatedUserUsageRoute,
+    AuthenticatedUserDeveloperRoute: AuthenticatedUserDeveloperRoute,
     AuthenticatedUserIndexRoute: AuthenticatedUserIndexRoute,
   }
 

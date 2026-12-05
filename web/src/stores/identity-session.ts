@@ -117,23 +117,35 @@ export const useIdentitySession = create<IdentityState>((set, get) => ({
     const session = get().session
     const fence = identityEpoch
     if (!session) return
-    const { data } = await apiRequest<CustomerProfile | ManagementProfile>(
-      session.audience,
-      '/profile'
-    )
-    if (identityEpoch === fence && get().session?.id === session.id)
-      set({ profile: data })
+    try {
+      const { data } = await apiRequest<CustomerProfile | ManagementProfile>(
+        session.audience,
+        '/profile'
+      )
+      if (identityEpoch === fence && get().session?.id === session.id)
+        set({ profile: data })
+    } catch (error) {
+      // A completed sign-in supersedes requests for the previous owner.
+      if (identityEpoch !== fence && get().session && get().session?.id !== session.id) return
+      throw error
+    }
   },
   refreshPermissions: async () => {
     const session = get().session
     const fence = identityEpoch
     if (session?.audience !== 'management') return
-    const { data } = await apiRequest<{ items: PermissionGrant[] }>(
-      'management',
-      '/session/permissions'
-    )
-    if (identityEpoch === fence && get().session?.id === session.id)
-      set({ grants: data.items })
+    try {
+      const { data } = await apiRequest<{ items: PermissionGrant[] }>(
+        'management',
+        '/session/permissions'
+      )
+      if (identityEpoch === fence && get().session?.id === session.id)
+        set({ grants: data.items })
+    } catch (error) {
+      // A completed sign-in supersedes requests for the previous owner.
+      if (identityEpoch !== fence && get().session && get().session?.id !== session.id) return
+      throw error
+    }
   },
 }))
 

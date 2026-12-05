@@ -11,7 +11,7 @@ import {
 } from '@/api/upstream-accounts'
 import { useIdentitySession } from '@/stores/identity-session'
 import {
-  accessMethods,
+  accountAccessMethods,
   isAccountPlatform,
   accountPlatform,
   credentialProvider,
@@ -69,6 +69,12 @@ export function AccountOnboarding({
     form.current?.closest('[data-account-dialog-body]')?.scrollTo(0, 0)
   }, [step])
   const [flow, setFlow] = useState<AuthorizationFlow | null>(null)
+  const manualLoopbackCallback =
+    platform === 'gemini' &&
+    flow &&
+    new URL(flow.authorizationUrl).searchParams
+      .get('redirect_uri')
+      ?.startsWith('http://')
   const [pending, setPending] = useState(false)
   const [invalid, setInvalid] = useState<string | null>(null)
   const dirty =
@@ -146,8 +152,7 @@ export function AccountOnboarding({
           provider,
           flow!.flowId,
           callbackUrl.trim(),
-          // New accounts stay disabled until the model policy is saved.
-          { ...settings, enabled: account ? settings.enabled : false }
+          settings
         )
         if (!currentOwner()) return
         // Record completion before any model request, so retry cannot redeem the callback twice.
@@ -316,7 +321,7 @@ export function AccountOnboarding({
                   }}
                 >
                   <TabsList className='w-full' aria-label={tr('accessMethod')}>
-                    {accessMethods.map((item) => (
+                    {accountAccessMethods(platform).map((item) => (
                       <TabsTrigger
                         key={item.value}
                         className='flex-1'
@@ -432,15 +437,23 @@ export function AccountOnboarding({
             </div>
             <div className='space-y-2'>
               <Label htmlFor='account-callback'>{tr('callback')}</Label>
+              {manualLoopbackCallback && (
+                <p id='account-callback-help' className='text-sm text-muted-foreground'>
+                  {tr('geminiLoopbackCallbackHint')}
+                </p>
+              )}
               <Input
                 id='account-callback'
+                aria-describedby={manualLoopbackCallback ? 'account-callback-help' : undefined}
                 maxLength={65536}
                 autoComplete='off'
                 spellCheck={false}
                 disabled={pending}
                 value={callbackUrl}
                 placeholder={tr(
-                  platform === 'openai'
+                  platform === 'gemini'
+                    ? 'geminiCallbackPlaceholder'
+                    : platform === 'openai'
                     ? 'openaiCallbackPlaceholder'
                     : 'callbackPlaceholder'
                 )}

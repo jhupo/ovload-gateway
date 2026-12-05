@@ -83,6 +83,19 @@ pub trait IdentityLifecycleStore: Send + Sync {
         email: String,
         challenge: LifecycleChallenge,
     ) -> IdentityResult<()>;
+    async fn registration_for_resend(
+        &self,
+        _email_digest: [u8; 32],
+    ) -> IdentityResult<Option<[u8; 32]>> {
+        Err(IdentityError::Unavailable)
+    }
+    async fn replace_registration(
+        &self,
+        _previous: ChallengeRecord,
+        _next: LifecycleChallenge,
+    ) -> IdentityResult<()> {
+        Err(IdentityError::Unavailable)
+    }
     async fn challenge(
         &self,
         purpose: ChallengePurpose,

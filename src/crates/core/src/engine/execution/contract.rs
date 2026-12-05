@@ -366,6 +366,15 @@ pub trait ExecutionSession: Send {
 }
 
 pub trait ExecutionService: Send + Sync {
+    fn group_catalog_diagnostics(
+        &self,
+        _group: &crate::routing::AccountGroupId,
+        _account: &crate::account::ProviderAccountId,
+    ) -> Result<Option<crate::routing::snapshot::GroupCatalogDiagnostics>, ProviderCatalogUnavailable>
+    {
+        Err(ProviderCatalogUnavailable)
+    }
+
     /// 未就绪时管理与健康接口仍可运行，模型认证按既有路径报告不可用
     fn request_settings(&self) -> Option<RequestSettings> {
         None
@@ -382,7 +391,11 @@ pub trait ExecutionService: Send + Sync {
     ) -> BoxFuture<'_, Result<AuthenticatedClient, ClientAuthenticationError>> {
         Box::pin(async { Err(ClientAuthenticationError::InvalidKey) })
     }
-    fn public_models(&self, client: &AuthenticatedClient) -> Vec<PublicModelId>;
+    fn public_models(
+        &self,
+        client: &AuthenticatedClient,
+        protocol: crate::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId>;
     fn client_model_catalog<'a>(
         &'a self,
         _client: &'a AuthenticatedClient,

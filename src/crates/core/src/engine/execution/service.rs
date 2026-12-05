@@ -59,7 +59,7 @@ use crate::{
     event::GatewayEvent,
     identity::ProviderKind,
     lifecycle::{CancellationToken, Deadline, REQUEST_LEASE_TTL},
-    operation::Operation,
+    operation::{Operation, OperationKind},
     policy::ClientApiKeyId,
     provider_ports::{ProviderSessionAffinityPort, ProviderStoreErrorKind},
     routing::{
@@ -77,6 +77,7 @@ use std::{
 };
 
 pub struct DefaultExecutionService {
+    model_pricing_defaults: Arc<crate::metering::PricingOverrides>,
     content_audit: Option<Arc<dyn crate::content_audit::ContentAudit>>,
     snapshots: RuntimeSnapshotHandle,
     model_key_authority: Arc<dyn ModelKeyAuthority>,
@@ -106,6 +107,7 @@ impl DefaultExecutionService {
     }
     #[must_use]
     pub fn new(
+        model_pricing_defaults: Arc<crate::metering::PricingOverrides>,
         snapshots: RuntimeSnapshotHandle,
         (model_key_authority, client_api_key_usage): (
             Arc<dyn ModelKeyAuthority>,
@@ -118,6 +120,7 @@ impl DefaultExecutionService {
         diagnostics: Arc<dyn crate::diagnostics::OperationalDiagnostics>,
     ) -> Self {
         Self {
+            model_pricing_defaults,
             content_audit: None,
             snapshots,
             model_key_authority,
@@ -655,6 +658,8 @@ impl DefaultExecutionService {
                 }
             }
             .map_err(map_routing_error)?;
+            let plan = plan.require_model_pricing(&request.operation, &self.model_pricing_defaults)
+                .map_err(map_routing_error)?;
             let continuation = match request.metadata.previous_response_id.as_ref() {
                 Some(previous) => {
                     let resolve = self
@@ -1474,6 +1479,7 @@ impl DefaultExecutionService {
         frozen: Option<Arc<crate::routing::RuntimeSnapshot>>,
     ) -> Result<AccountProbeResult, AccountProbeError> {
         let AccountProbeRequest {
+            probe_id,
             account_id,
             provider_kind,
             upstream_model,
@@ -1483,6 +1489,7 @@ impl DefaultExecutionService {
             provider_kind: provider_kind.clone(),
             account_id: account_id.clone(),
             upstream_model: upstream_model.clone(),
+            probe_id: probe_id.map_or_else(new_request_id, Ok)?,
         };
         let snapshot = frozen
             .map_or_else(|| self.snapshots.acquire(), Ok)
@@ -1511,16 +1518,16 @@ impl DefaultExecutionService {
         } else {
             snapshot.plan_diagnostic(&public_model, &operation, &routing_context)
         }
+        .map(|plan| plan.resolve_optional_model_pricing(&operation, &self.model_pricing_defaults))
         .map_err(map_routing_error)?;
         let started_at = SystemTime::now();
         let deadline_at = started_at.checked_add(DIAGNOSTIC_TIMEOUT).ok_or_else(|| {
             GatewayError::new(GatewayErrorKind::Internal, "system clock is invalid")
         })?;
-        let request_id = new_request_id()?;
         let actor = ClientApiKeyId::new("admin_connection_test")
             .map_err(|_| GatewayError::new(GatewayErrorKind::Internal, "invalid admin actor"))?;
         let new_request = NewModelRequest {
-            id: request_id,
+            id: observed.probe_id.clone(),
             model_key_identity: None,
             client_api_key_name_snapshot: None,
             client_api_key_ref: actor,
@@ -1638,6 +1645,8 @@ impl DefaultExecutionService {
             let latency_ms = u64::try_from(latency.as_millis()).unwrap_or(u64::MAX);
             tracing::warn!(
                 target: "gateway_probe",
+                probe_id = observed.probe_id.as_str(),
+                request_id = observed.probe_id.as_str(),
                 provider_kind = observed.provider_kind.as_str(),
                 account_id = observed.account_id.as_str(),
                 upstream_model = observed.upstream_model.as_str(),
@@ -1678,6 +1687,19 @@ impl DefaultExecutionService {
 }
 
 impl ExecutionService for DefaultExecutionService {
+    fn group_catalog_diagnostics(
+        &self,
+        group: &crate::routing::AccountGroupId,
+        account: &crate::account::ProviderAccountId,
+    ) -> Result<Option<crate::routing::snapshot::GroupCatalogDiagnostics>, ProviderCatalogUnavailable>
+    {
+        let snapshot = self
+            .snapshots
+            .acquire()
+            .map_err(|_| ProviderCatalogUnavailable)?;
+        Ok(snapshot.group_catalog_diagnostics(group, account, &self.model_pricing_defaults))
+    }
+
     fn request_settings(&self) -> Option<RequestSettings> {
         self.snapshots.acquire().ok().map(RequestSettings::new)
     }
@@ -1701,10 +1723,16 @@ impl ExecutionService for DefaultExecutionService {
         Box::pin(self.authenticate_request_without_usage(request))
     }
 
-    fn public_models(&self, client: &AuthenticatedClient) -> Vec<PublicModelId> {
-        client
-            .snapshot
-            .public_models_for_scope(client.policy.account_scope())
+    fn public_models(
+        &self,
+        client: &AuthenticatedClient,
+        protocol: crate::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
+        client.snapshot.available_public_models(
+            client.policy.account_scope(),
+            protocol,
+            &self.model_pricing_defaults,
+        )
     }
 
     fn client_model_catalog<'a>(
@@ -1718,6 +1746,15 @@ impl ExecutionService for DefaultExecutionService {
             let providers = &self.providers;
             let mut result = Vec::new();
             let mut seen = BTreeSet::new();
+            let eligible = |kind: &ProviderKind, model: &PublicModelId| {
+                client.snapshot.public_catalog_allows(
+                    kind,
+                    model,
+                    scope,
+                    Some(OperationKind::Generate),
+                    &self.model_pricing_defaults,
+                )
+            };
             for kind in scope.provider_kinds() {
                 let provider = providers.get(kind).ok_or(ProviderCatalogUnavailable)?;
                 let Some(models) = provider
@@ -1725,7 +1762,7 @@ impl ExecutionService for DefaultExecutionService {
                     .await?
                 else {
                     for profile in client.snapshot.profiles_for_provider_scope(kind, scope) {
-                        if seen.insert(profile.model().clone()) {
+                        if eligible(kind, profile.model()) && seen.insert(profile.model().clone()) {
                             result.push(PublicModelDescriptor::Adapted(profile));
                         }
                     }
@@ -1752,9 +1789,7 @@ impl ExecutionService for DefaultExecutionService {
                     let model = PublicModelId::new(entry.model.as_str().to_owned())
                         .map_err(|_| ProviderCatalogUnavailable)?;
                     // 原生目录可能比路由快照更新，不能向客户端公布当前已知不可路由的模型
-                    if !client
-                        .snapshot
-                        .contains_public_model_for_provider_scope(&model, kind, scope)
+                    if !eligible(kind, &model)
                     {
                         continue;
                     }
@@ -1775,9 +1810,7 @@ impl ExecutionService for DefaultExecutionService {
                     if target == model.as_str() || seen.contains(&model) {
                         continue;
                     }
-                    if !client
-                        .snapshot
-                        .contains_public_model_for_provider_scope(&model, kind, scope)
+                    if !eligible(kind, &model)
                     {
                         continue;
                     }
@@ -1788,7 +1821,7 @@ impl ExecutionService for DefaultExecutionService {
                 }
                 // 原生完整对象优先；只补入当前授权账号实际提供的独立适配画像
                 for profile in client.snapshot.contributed_profiles_for_scope(kind, scope) {
-                    if seen.insert(profile.model().clone()) {
+                    if eligible(kind, profile.model()) && seen.insert(profile.model().clone()) {
                         result.push(PublicModelDescriptor::Adapted(profile));
                     }
                 }
@@ -1798,9 +1831,12 @@ impl ExecutionService for DefaultExecutionService {
     }
 
     fn contains_public_model(&self, client: &AuthenticatedClient, model: &PublicModelId) -> bool {
-        client
-            .snapshot
-            .contains_public_model_for_scope(model, client.policy.account_scope())
+        let scope = client.policy.account_scope();
+        scope.provider_kinds().iter().any(|provider| {
+            client.snapshot.public_catalog_allows(
+                provider, model, scope, None, &self.model_pricing_defaults,
+            )
+        })
     }
 
     fn prepare_execution(

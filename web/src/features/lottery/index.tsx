@@ -1,12 +1,5 @@
 import { useState } from 'react'
-import {
-  Gift,
-  History,
-  ShieldCheck,
-  Sparkles,
-  Trophy,
-  Users,
-} from 'lucide-react'
+import { Gift, History, Sparkles, Trophy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useEngagement, type LotteryState } from '@/hooks/use-engagement'
@@ -99,46 +92,58 @@ export function Lottery() {
                   {tr('currentRound')}
                 </h2>
               </div>
-              <Badge variant='outline'>
-                {current ? `#${current.id}` : t('lottery.noActiveRound')}
-              </Badge>
+              {current && <Badge variant='outline'>#{current.id}</Badge>}
             </div>
-            <div className='flex flex-1 flex-col gap-6 p-4 sm:p-5'>
-              <dl className='grid grid-cols-2 gap-4 sm:grid-cols-3'>
-                {['reward', 'winners', 'target'].map((key, index) => (
+            {!current ? (
+              <div role='status' className='space-y-3 p-5 text-sm text-muted-foreground'>
+                {state.error ? <>
+                  <p>{state.error.message}</p>
+                  <Button variant='outline' onClick={() => void state.refresh()}>{t('identity.retry')}</Button>
+                </> : state.isPending ? t('common.loading') : tr('noActiveRound')}
+              </div>
+            ) : <div className='flex flex-1 flex-col gap-5 p-4 sm:p-5'>
+              <dl className='flex items-start justify-between gap-3'>
+                {(
+                  [
+                    [
+                      'reward',
+                      current ? reward(current.rewardCents) : '—',
+                    ],
+                    ['winners', current ? current.winnerCount : '—'],
+                    ['target', current ? current.participantTarget : '—'],
+                    [
+                      'eligibility',
+                      current
+                        ? new Intl.NumberFormat(i18n.language, {
+                            style: 'currency',
+                            currency: 'CNY',
+                            maximumFractionDigits: 2,
+                          }).format(current.minimumRechargeCents / 100)
+                        : '—',
+                    ],
+                  ] as const
+                ).map(([key, val], idx) => (
                   <div
                     key={key}
                     className={
-                      index === 0
-                        ? 'col-span-2 min-w-0 space-y-2 sm:col-span-1'
-                        : 'min-w-0 space-y-2'
+                      idx === 0
+                        ? 'min-w-0 space-y-1.5 text-left'
+                        : idx === 3
+                          ? 'min-w-0 space-y-1.5 text-right'
+                          : 'min-w-0 space-y-1.5 text-center'
                     }
                   >
-                    <dt className='text-xs text-muted-foreground'>{tr(key)}</dt>
-                    <dd className='text-xl font-semibold tabular-nums sm:text-2xl'>
-                      {current
-                        ? [
-                            reward(current.rewardCents),
-                            current.winnerCount,
-                            current.participantTarget,
-                          ][index]
-                        : '—'}
+                    <dt className='truncate text-xs text-muted-foreground'>
+                      {tr(key)}
+                    </dt>
+                    <dd className='text-base font-semibold tabular-nums sm:text-xl'>
+                      {val}
                     </dd>
                   </div>
                 ))}
               </dl>
               <Separator />
-              <div className='space-y-3'>
-                <div className='flex items-center justify-between gap-3 text-xs'>
-                  <span className='flex items-center gap-1.5 text-muted-foreground'>
-                    <Users aria-hidden='true' className='size-3.5' />
-                    {tr('progress')}
-                  </span>
-                  <span className='tabular-nums'>
-                    {current?.participants ?? 0} /{' '}
-                    {current?.participantTarget ?? '—'}
-                  </span>
-                </div>
+              <div className='flex items-center gap-3'>
                 <Progress
                   value={
                     current
@@ -146,43 +151,15 @@ export function Lottery() {
                       : 0
                   }
                   aria-label={tr('progress')}
-                  className='h-2 rounded-sm'
+                  className='h-2 flex-1 rounded-full'
                 />
-                <div className='flex items-center justify-between gap-3 text-xs text-muted-foreground'>
-                  <span>{tr('remaining')}</span>
-                  <span>
-                    {current
-                      ? Math.max(
-                          0,
-                          current.participantTarget - current.participants
-                        )
-                      : '—'}
-                  </span>
-                </div>
+                <span className='shrink-0 text-xs text-muted-foreground tabular-nums'>
+                  {current
+                    ? `${current.participants} / ${current.participantTarget}`
+                    : '0 / —'}
+                </span>
               </div>
-              <dl className='mt-auto space-y-3 text-xs'>
-                <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <dt className='text-muted-foreground'>{tr('eligibility')}</dt>
-                  <dd>
-                    {current
-                      ? new Intl.NumberFormat(i18n.language, {
-                          style: 'currency',
-                          currency: 'CNY',
-                        }).format(current.minimumRechargeCents / 100)
-                      : '—'}
-                  </dd>
-                </div>
-                <div className='flex items-center justify-between gap-2'>
-                  <dt className='text-muted-foreground'>{tr('protection')}</dt>
-                  <dd className='flex items-center gap-1.5'>
-                    <ShieldCheck aria-hidden='true' className='size-3.5' />
-                    {current?.humanVerification
-                      ? t('lottery.verificationEnabled')
-                      : t('lottery.verificationOff')}
-                  </dd>
-                </div>
-              </dl>
-              <div className='flex flex-wrap items-center justify-between gap-3 border-t pt-4'>
+              <div className='mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-4'>
                 <span className='text-xs text-muted-foreground'>
                   {current?.joined ? tr('joined') : ''}
                 </span>
@@ -195,7 +172,7 @@ export function Lottery() {
                   {tr('join')}
                 </Button>
               </div>
-            </div>
+            </div>}
           </Card>
           <section aria-labelledby='recent-winners' className='min-w-0'>
             <div className='flex h-16 items-center justify-between gap-3 border-b'>

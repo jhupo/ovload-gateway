@@ -30,6 +30,14 @@ pub struct CustomerUsageFilter {
     api_key_id: Option<ClientApiKeyId>,
     public_model_id: Option<PublicModelId>,
     outcome: Option<ExecutionOutcome>,
+    pub group_id: Option<String>,
+    pub transport: Option<String>,
+    pub funding: Option<String>,
+    pub billing_unit: Option<String>,
+    pub hourly: bool,
+    pub compact: Option<bool>,
+    pub sort_model: bool,
+    pub ascending: bool,
 }
 
 impl CustomerUsageFilter {
@@ -49,6 +57,14 @@ impl CustomerUsageFilter {
             api_key_id,
             public_model_id,
             outcome,
+            group_id: None,
+            transport: None,
+            funding: None,
+            billing_unit: None,
+            hourly: false,
+            compact: None,
+            sort_model: false,
+            ascending: false,
         })
     }
 
@@ -79,6 +95,7 @@ pub struct CustomerUsageRecord {
     pub request_id: ModelRequestId,
     pub api_key_id: ClientApiKeyId,
     pub public_model_id: Option<PublicModelId>,
+    pub context: serde_json::Value,
     pub operation: String,
     pub outcome: ExecutionOutcome,
     pub client_status_code: Option<u16>,
@@ -104,6 +121,8 @@ pub struct CustomerUsagePage {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CustomerUsageSummary {
+    pub cache_hit_bps: Option<i64>,
+    pub avg_latency_ms: Option<i64>,
     pub requests: u64,
     pub succeeded: u64,
     pub failed: u64,
@@ -124,5 +143,6 @@ pub struct CustomerUsageSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomerUsageDay {
     pub date: NaiveDate,
+    pub bucket_start: DateTime<Utc>,
     pub summary: CustomerUsageSummary,
 }

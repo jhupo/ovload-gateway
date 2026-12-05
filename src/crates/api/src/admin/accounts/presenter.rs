@@ -53,7 +53,11 @@ pub(super) fn account_models_data(result: ProviderModels) -> AccountModelsData {
             .map(|model| {
                 let id = model.id.to_string();
                 AccountModelView {
-                    label: id.clone(),
+                    label: if model.name.trim().is_empty() {
+                        id.clone()
+                    } else {
+                        model.name
+                    },
                     id,
                 }
             })
@@ -89,7 +93,8 @@ pub(super) fn account_view(
     if account.authentication_kind == "api_key" {
         usage.window_kind = AccountUsageWindowKind::General;
     }
-    let (quota, refresh_token_expires_at) = account_quota_view(quota, cooldown, now, time);
+    let (quota, refresh_token_expires_at) =
+        account_quota_view(quota, &account.provider_kind, cooldown, now, time);
     AccountView {
         config_revision: config_revision.get(),
         capabilities: capabilities.into(),
@@ -148,11 +153,34 @@ pub(super) fn account_view(
 
 pub(super) fn account_quota_view(
     mut quota: ProviderQuota,
+    provider: &ProviderKind,
     cooldown: Option<ovload_core::account::AccountCooldown>,
     now: DateTime<Utc>,
     time: crate::time::TimePresenter,
 ) -> (AccountQuotaView, Option<String>) {
     quota.apply_limit_reached_display();
+    let gemini = quota
+        .provider_data
+        .as_ref()
+        .filter(|_| provider.as_str() == "gemini")
+        .map(|document| {
+            let data = document.expose_to_provider().expose_to_provider();
+            GeminiQuotaObservationView {
+                plan_observation: data
+                    .get("plan_observation")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok()),
+                plan_refresh_failed: data
+                    .get("plan_refresh_failed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                catalog_observation: data
+                    .get("model_catalog_observation")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok()),
+                catalog_failure: data
+                    .get("model_catalog_failure")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok()),
+            }
+        });
     let refresh_token_expires_at = quota
         .refresh_token_expires_at
         .map(|value| time.rfc3339(&value));
@@ -185,6 +213,7 @@ pub(super) fn account_quota_view(
     let recovery_probe_required = cooldown.is_some_and(|value| value.kind.requires_probe());
     (
         AccountQuotaView {
+            gemini,
             refreshed_at: quota.observed_at.map(|value| time.rfc3339(&value)),
             refreshed_at_relative: quota
                 .observed_at

@@ -3,6 +3,14 @@ use super::identity_access::{IdentityError, IdentityResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub struct WechatMessage {
+    pub serial: String,
+    pub timestamp: String,
+    pub nonce: String,
+    pub signature: String,
+    pub body: Vec<u8>,
+}
+
 pub struct IntegrationDocument {
     pub revision: u64,
     pub values: Value,
@@ -26,7 +34,7 @@ pub fn defaults(kind: &str) -> IdentityResult<Value> {
             json!({"smtpHost":"","smtpPort":"587","smtpUsername":"","smtpUseTls":true,"senderEmail":"","senderName":"","templates":{}}),
         ),
         "payment" => Ok(
-            json!({"version":1,"enabled":false,"balanceEnabled":true,"minAmount":"1","maxAmount":"10000","dailyLimit":"50000","orderTimeout":"30","maxPending":"3","rechargeMultiplier":"1","subscriptionRate":"0","feeRate":"0","cancelLimitEnabled":false,"cancelMax":"10","cancelWindow":"1","cancelUnit":"day","cancelMode":"rolling","forceQr":false,"mobileDeepLink":false,"alipayAppId":"","alipaySellerId":"","alipayMode":"qrcode","userOffers":[],"tiers":[]}),
+            json!({"version":1,"enabled":false,"wechatEnabled":false,"wechatAppId":"","wechatMchId":"","wechatMerchantSerial":"","wechatPublicKeyId":"","balanceEnabled":true,"minAmount":"1","maxAmount":"10000","dailyLimit":"50000","orderTimeout":"30","maxPending":"3","rechargeMultiplier":"1","subscriptionRate":"0","feeRate":"0","cancelLimitEnabled":false,"cancelMax":"10","cancelWindow":"1","cancelUnit":"day","cancelMode":"rolling","forceQr":false,"mobileDeepLink":false,"alipayAppId":"","alipaySellerId":"","alipayMode":"qrcode","userOffers":[],"tiers":[]}),
         ),
         "audit" => Ok(json!({})),
         _ => Err(IdentityError::Invalid),
@@ -153,6 +161,16 @@ pub struct MailSettings {
 pub struct PaymentSettings {
     pub version: u8,
     pub enabled: bool,
+    #[serde(default)]
+    pub wechat_enabled: bool,
+    #[serde(default)]
+    pub wechat_app_id: String,
+    #[serde(default)]
+    pub wechat_mch_id: String,
+    #[serde(default)]
+    pub wechat_merchant_serial: String,
+    #[serde(default)]
+    pub wechat_public_key_id: String,
     pub balance_enabled: bool,
     pub min_amount: String,
     pub max_amount: String,
@@ -247,6 +265,29 @@ impl PaymentSettings {
                 return Err(IdentityError::Invalid);
             }
         }
+        if self.wechat_enabled
+            && (!self.wechat_app_id.starts_with("wx")
+                || self.wechat_app_id.len() != 18
+                || !self
+                    .wechat_app_id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric())
+                || self.wechat_mch_id.len() != 10
+                || !self.wechat_mch_id.bytes().all(|c| c.is_ascii_digit())
+                || !(1..=64).contains(&self.wechat_merchant_serial.len())
+                || !self
+                    .wechat_merchant_serial
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit())
+                || !self
+                    .wechat_public_key_id
+                    .strip_prefix("PUB_KEY_ID_")
+                    .is_some_and(|id| {
+                        !id.is_empty() && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_digit())
+                    }))
+        {
+            return Err(IdentityError::Invalid);
+        }
         if self.alipay_app_id.len() > 32
             || !self.alipay_app_id.bytes().all(|c| c.is_ascii_digit())
             || self.alipay_seller_id.len() > 32
@@ -335,6 +376,27 @@ mod tests {
         assert_eq!(q["totalCny"], "100.52");
         assert_eq!(p.quote(10001, other).unwrap()["creditUsd"], "15.401540");
         assert_eq!(p.quote(1000, user).unwrap()["bonusPercent"], "0.00");
+    }
+    #[test]
+    fn wechat_is_independent_and_legacy_settings_default_off() {
+        let mut settings = defaults("payment").unwrap();
+        settings.as_object_mut().unwrap().remove("wechatEnabled");
+        assert!(
+            !serde_json::from_value::<PaymentSettings>(settings.clone())
+                .unwrap()
+                .wechat_enabled
+        );
+        settings["wechatEnabled"] = json!(true);
+        assert!(validate("payment", &settings).is_err());
+        for (name, value) in [
+            ("wechatMchId", "1234567890"),
+            ("wechatAppId", "wx0123456789abcdef"),
+            ("wechatMerchantSerial", "AB12"),
+            ("wechatPublicKeyId", "PUB_KEY_ID_123456"),
+        ] {
+            settings[name] = json!(value);
+        }
+        assert!(validate("payment", &settings).is_ok());
     }
     #[test]
     fn financial_and_template_inputs_reject_ambiguous_values() {

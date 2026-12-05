@@ -1,4 +1,4 @@
-//! 基于工作区锁定 `rustls` (`aws-lc-rs` `X25519MLKEM768`) 的 Electron/Chromium TLS 配置
+//! Native trust roots and rustls defaults for the gateway HTTP/2 client.
 
 use std::sync::Arc;
 
@@ -8,8 +8,7 @@ pub enum GeminiTlsError {
     Config,
 }
 
-/// 构造优先宣告后量子混合密钥交换 `X25519MLKEM768` 与 ALPN `h2` 的 TLS 配置
-pub fn build_antigravity_rustls_config() -> Result<Arc<rustls::ClientConfig>, GeminiTlsError> {
+pub fn gateway_tls_config() -> Result<Arc<rustls::ClientConfig>, GeminiTlsError> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut root_store = rustls::RootCertStore::empty();
     let certs = rustls_native_certs::load_native_certs();

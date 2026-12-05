@@ -28,11 +28,12 @@ import { useUsersActions } from '../context'
 import { type User } from '../data/schema'
 import { UserBalanceDialog } from './user-balance'
 import { UserEditor } from './user-editor'
+import { UserGroupGrant } from './user-group-grant'
 import { UserIdentity } from './user-identity'
 
 export function UserActions({ user }: { user: User }) {
   const { t } = useTranslation()
-  const [panel, setPanel] = useState<'edit' | 'status' | 'history' | null>(null)
+  const [panel, setPanel] = useState<'edit' | 'status' | 'history' | 'group' | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const dialogPending = useRef(false)
   const actions = useUsersActions()
@@ -119,6 +120,14 @@ export function UserActions({ user }: { user: User }) {
             <History className='size-4' />
             {t('users.credit_history')}
           </DropdownMenuItem>
+          {allows('identity.keys.manage', tenantId) && (
+            <DropdownMenuItem disabled={status !== 'active'} onSelect={() => {
+              dialogPending.current = true
+              setPanel('group')
+            }}>
+              {t('liveKeys.grantGroup')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem
             disabled={
@@ -143,6 +152,9 @@ export function UserActions({ user }: { user: User }) {
           onClose={() => setPanel(null)}
           restoreFocus={restoreFocus}
         />
+      )}
+      {panel === 'group' && (
+        <UserGroupGrant user={user} onClose={() => setPanel(null)} restoreFocus={restoreFocus} />
       )}
       {panel === 'history' && (
         <UserBalanceDialog

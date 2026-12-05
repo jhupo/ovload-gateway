@@ -15,6 +15,7 @@ fn durable_revocation_rejects_cached_clients_and_pinned_settings() {
         let authority = Arc::new(crate::model_keys::FixtureAuthority::default());
         let store = Arc::new(TrackingExecutionStore::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(start_snapshot()),
             (
                 authority.clone(),
@@ -42,7 +43,7 @@ fn durable_revocation_rejects_cached_clients_and_pinned_settings() {
             .await;
         assert!(matches!(
             authenticated,
-            Err(ovload_core::engine::execution::ClientAuthenticationError::SnapshotUnavailable)
+            Err(ovload_core::engine::execution::ClientAuthenticationError::InvalidKey)
         ));
         let resolved = ClientIdentityPort::resolve_client(&service, identity, Some(pinned)).await;
         assert!(matches!(resolved, Err(error) if error.kind() == GatewayErrorKind::Unauthorized));
@@ -58,6 +59,7 @@ fn revocation_between_prepare_and_start_rejects_before_admission() {
         let authority = Arc::new(crate::model_keys::FixtureAuthority::default());
         let store = Arc::new(TrackingExecutionStore::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(start_snapshot()),
             (
                 authority.clone(),
@@ -155,6 +157,7 @@ fn revocation_during_admission_releases_the_granted_slot() {
         });
         let store = Arc::new(TrackingExecutionStore::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(start_snapshot()),
             (authority, Arc::new(RecordingClientApiKeyUsage::default())),
             store.clone(),
@@ -190,6 +193,7 @@ fn identity_queries_keep_frozen_permissions_without_using_execution_resources() 
         let store = Arc::new(TrackingExecutionStore::default());
         let usage = Arc::new(RecordingClientApiKeyUsage::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             snapshots.clone(),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -268,6 +272,7 @@ fn execution_scope_limits_apply_only_when_starting_a_model() {
         let store = Arc::new(TrackingExecutionStore::default());
         let usage = Arc::new(RecordingClientApiKeyUsage::default());
         let service = DefaultExecutionService::new(
+            crate::execution_prices::catalog(),
             RuntimeSnapshotHandle::new(start_snapshot()),
             (
                 std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
@@ -392,6 +397,7 @@ fn verification_keeps_parent_origin_and_requires_the_frontend_principal_mapping(
             let store = Arc::new(TrackingExecutionStore::default());
             let usage = Arc::new(RecordingClientApiKeyUsage::default());
             let service = DefaultExecutionService::new(
+                crate::execution_prices::catalog(),
                 RuntimeSnapshotHandle::new(snapshot),
                 (
                     std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),

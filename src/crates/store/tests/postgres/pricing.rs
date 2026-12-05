@@ -30,6 +30,7 @@ async fn pricing_store(name: &str) -> Option<(TestDatabase, ovload_store::StoreB
     .unwrap();
     let runtime = tempfile::tempdir().unwrap();
     crate::support::write_provider_key(runtime.path());
+    config.resolve_credential_key_path(runtime.path());
     config.resolve_and_validate(runtime.path()).unwrap();
     let bundle = ovload_store::initialize(config).await.unwrap();
     Some((database, bundle))
@@ -46,7 +47,7 @@ async fn concurrent_price_edits_preserve_other_models_and_sync_preserves_manual_
         request_id: "pricing-test".to_owned(),
     };
     let pricing: ModelPriceOverride = serde_json::from_value(json!({
-        "multiplierBps":12500,
+        "multiplierBps":12500, "searchCallUsd":"0.0123456789", "realtimeSessionUsd":"0",
         "bands":{"standard":{"input":"2","output":"10","cacheRead":"0","cacheWrite":"1"}}
     }))
     .unwrap();
@@ -115,6 +116,9 @@ async fn concurrent_price_edits_preserve_other_models_and_sync_preserves_manual_
         serde_json::from_value(serde_json::to_value(&frozen.settings).unwrap()["pricing"].clone())
             .unwrap();
     assert_eq!(frozen_pricing["openai"]["model-a"].multiplier_bps, 20000);
+    let frozen_model = &frozen_pricing["openai"]["model-a"];
+    assert_eq!(frozen_model.operation_cost("search").unwrap().total().amount().canonical(), "0.0246913578");
+    assert_eq!(frozen_model.operation_cost("realtime").unwrap().total().amount().canonical(), "0");
     assert_eq!(frozen_pricing["openai"]["model-a"].bands, pricing.bands);
 
     settings
@@ -132,6 +136,9 @@ async fn concurrent_price_edits_preserve_other_models_and_sync_preserves_manual_
     );
     assert_eq!(restored_pricing["openai"]["model-b"], pricing);
     assert_eq!(frozen_pricing["openai"]["model-a"].multiplier_bps, 20000);
+    let frozen_model = &frozen_pricing["openai"]["model-a"];
+    assert_eq!(frozen_model.operation_cost("search").unwrap().total().amount().canonical(), "0.0246913578");
+    assert_eq!(frozen_model.operation_cost("realtime").unwrap().total().amount().canonical(), "0");
     let audits: i64 = sqlx::query_scalar("select count(*) from admin_audit_events where action in ('pricing.update', 'pricing.sync')")
         .fetch_one(&database.pool).await.unwrap();
     assert_eq!(audits, 6);
@@ -238,6 +245,87 @@ async fn deleting_pricing_removes_both_layers_and_preserves_other_models_and_fro
 }
 
 #[tokio::test]
+async fn legacy_price_keys_read_as_one_family_and_are_rewritten_on_mutation() {
+    let Some((database, bundle)) = pricing_store("pricing_provider_families").await else {
+        return;
+    };
+    let settings = bundle.admin_ports().settings();
+    let context = MutationContext {
+        actor: MutationActor::System,
+        request_id: "pricing-provider-families".to_owned(),
+    };
+    let price = |input: &str| {
+        json!({
+            "multiplierBps": 10000,
+            "bands": {"standard": {"input": input, "output": "2", "cacheRead": "0", "cacheWrite": "0"}}
+        })
+    };
+    let mut legacy = price("2");
+    legacy["bands"]["fast"] = price("8")["bands"]["standard"].clone();
+    legacy["bands"]["image"] = price("9")["bands"]["standard"].clone();
+    let synced = json!({
+        "openai": {"shared": price("1"), "masked": price("1")},
+        "openai_api": {"shared": price("9"), "legacy-only": legacy},
+        "xai_api": {"grok": price("3")}
+    });
+    let overrides = json!({
+        "openai": {"masked": ModelPriceOverride::deleted()},
+        "openai_api": {
+            "masked": price("9"),
+            "shared": {"multiplierBps": 12000, "bands": {}}
+        }
+    });
+    sqlx::query("update runtime_settings set pricing_synced_json = $1, pricing_overrides_json = $2 where id = 1")
+        .bind(sqlx::types::Json(synced))
+        .bind(sqlx::types::Json(overrides))
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+    let stored = settings.load_pricing().await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&stored.synced).unwrap(),
+        json!({
+            "openai": {"shared": price("1"), "masked": price("1"), "legacy-only": price("2")},
+            "xai": {"grok": price("3")}
+        })
+    );
+    assert!(stored.overrides["openai"]["masked"].deleted);
+    let snapshot = PgRuntimeSnapshotRepository::new(database.pool.clone())
+        .load_runtime_snapshot()
+        .await
+        .unwrap();
+    let pricing = serde_json::to_value(&snapshot.settings).unwrap()["pricing"].clone();
+    assert_eq!(pricing["openai"]["shared"]["multiplierBps"], 12000);
+    assert_eq!(pricing["openai"]["shared"]["bands"]["standard"]["input"], "1");
+    assert_eq!(pricing["openai"]["masked"]["deleted"], true);
+
+    settings
+        .update_pricing(
+            UpdatePricing {
+                provider: "openai_api".to_owned(),
+                models: vec!["shared".to_owned()],
+                change: PricingChange::Reset,
+            },
+            &context,
+        )
+        .await
+        .unwrap();
+    let (sqlx::types::Json(synced), sqlx::types::Json(overrides)) = sqlx::query_as::<
+        _,
+        (sqlx::types::Json<serde_json::Value>, sqlx::types::Json<serde_json::Value>),
+    >("select pricing_synced_json, pricing_overrides_json from runtime_settings where id = 1")
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(synced, serde_json::to_value(&stored.synced).unwrap());
+    assert_eq!(overrides, json!({"openai": {"masked": ModelPriceOverride::deleted()}}));
+    drop(settings);
+    drop(bundle);
+    database.close().await;
+}
+
+#[tokio::test]
 async fn concurrent_pricing_syncs_merge_selected_changes_and_remove_only_selected_models() {
     let Some((database, bundle)) = pricing_store("pricing_selection").await else {
         return;
@@ -258,8 +346,8 @@ async fn concurrent_pricing_syncs_merge_selected_changes_and_remove_only_selecte
         settings.sync_pricing(patch(json!({"openai": {"model-a": price}})), &context),
         settings.sync_pricing(
             patch(json!({
-                "openai": {"model-b": price},
-                "xai": {"model-a": price},
+                "openai_api": {"model-b": price},
+                "xai_api": {"model-a": price},
             })),
             &context
         ),

@@ -111,7 +111,7 @@ pub(super) struct AdminHarness {
 
 impl AdminHarness {
     pub(super) fn new() -> Self {
-        let unavailable = Arc::new(UnavailableStore);
+        let unavailable = Arc::new(UnavailableStore::default());
         Self {
             default_password: "strong-test-password".to_owned(),
             session_ttl_minutes: 60,
@@ -414,7 +414,11 @@ impl AuthStore for BootstrapAuthStore {
     }
 }
 
-struct UnavailableStore;
+#[derive(Default)]
+struct UnavailableStore {
+    usage_trend_points: Option<Vec<RequestMetricPoint>>,
+    usage_trend_queries: std::sync::Mutex<Vec<(TimeRange, UsageFilter, Granularity)>>,
+}
 
 struct UnavailableAccountGroupStore;
 
@@ -749,11 +753,12 @@ impl ObservabilityStore for UnavailableStore {
 
     async fn usage_trend(
         &self,
-        _: TimeRange,
-        _: UsageFilter,
-        _: Granularity,
+        range: TimeRange,
+        filter: UsageFilter,
+        granularity: Granularity,
     ) -> AdminStoreResult<Vec<RequestMetricPoint>> {
-        Err(unavailable("usage trend"))
+        self.usage_trend_queries.lock().unwrap().push((range, filter, granularity));
+        self.usage_trend_points.clone().ok_or_else(|| unavailable("usage trend"))
     }
 
     async fn analytics_cache_generation(&self) -> AdminStoreResult<u64> {

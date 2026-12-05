@@ -213,7 +213,7 @@ describe('UserAuthForm', () => {
     await userEvent.click(view.getByRole('button', { name: /^Sign in$/i }))
     await vi.waitFor(() =>
       expect(errorToast).toHaveBeenCalledWith(
-        i18n.t('auth.invalid_credentials'),
+        i18n.t('auth.invalid_credentials') + ' (401)',
         { id: 'sign-in-error' }
       )
     )

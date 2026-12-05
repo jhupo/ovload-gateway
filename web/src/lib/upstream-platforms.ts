@@ -41,6 +41,11 @@ export const accessMethods: { value: AccessMethod; label: string }[] = [
   { value: 'oauth', label: 'OAuth' },
   { value: 'api_key', label: 'API Key' },
 ]
+export function accountAccessMethods(platform: AccountPlatform) {
+  return platform === 'gemini'
+    ? accessMethods.filter(({ value }) => value === 'oauth')
+    : accessMethods
+}
 export function accountPlatform(provider: string): string {
   return (
     accountProviders.find(
@@ -71,41 +76,14 @@ export function accountProviderLabel(
     ? platforms[platform].label
     : provider || fallback
 }
-export function accessMethodLabel(method: string): string {
-  return accessMethods.find((item) => item.value === method)?.label ?? method
-}
-// Price records retain their adapter identity. Native Claude/Gemini prices apply to both access methods.
-export function providerConnectionLabel(provider: string): string {
-  const platform = accountPlatform(provider)
-  const split =
-    isAccountPlatform(platform) && platforms[platform].apiProvider !== platform
-  return (
-    accountProviderLabel(provider) +
-    (split
-      ? ' · ' + accessMethodLabel(provider === platform ? 'oauth' : 'api_key')
-      : '')
-  )
+export function pricingProviderLabel(provider: string): string {
+  return provider === 'xai' ? 'xAI' : accountProviderLabel(provider)
 }
 
-/** Providers whose catalog always requires a standard procurement band. */
-export function requiresStandardPricingBand(provider: string): boolean {
-  return (
-    provider === 'openai_api' ||
-    provider === 'xai_api' ||
-    provider === 'claude' ||
-    provider === 'gemini'
-  )
-}
-
-export function platformOptions(providers: string[]) {
-  const present = new Set(providers.map(accountPlatform))
-  return [
-    ...platformIds.filter((id) => present.has(id)),
-    ...[...present].filter((id) => !isAccountPlatform(id)),
-  ].map((value) => ({
-    value,
-    label: accountProviderLabel(value),
-  }))
+export function pricingProviderOptions(providers: readonly string[]) {
+  return platformIds
+    .filter((id) => providers.includes(id))
+    .map((value) => ({ value, label: pricingProviderLabel(value) }))
 }
 export function aggregatePlatformCounts(counts: Record<string, number>) {
   const result: Record<string, number> = {}

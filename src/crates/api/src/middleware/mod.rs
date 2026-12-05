@@ -148,6 +148,9 @@ async fn handle(
     plan: Option<FrozenMiddlewarePlan>,
     request_id_header: HeaderName,
 ) -> Response {
+    if let Err(response) = crate::gemini::take_query_key(&mut request) {
+        return response;
+    }
     let started = Instant::now();
     let inherited = request.extensions_mut().remove::<contract::Context>();
     if let Some(plan) = plan.as_ref().filter(|plan| plan.has_websocket()) {

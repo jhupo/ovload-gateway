@@ -91,6 +91,7 @@ pub(super) fn api_router_with_admin_and_client(
     client_key_id: &str,
 ) -> axum::Router {
     let execution = Arc::new(DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(snapshot_with_client_key(plaintext, "openai", client_key_id)),
         (
             model_key_authority(client_key_id, plaintext),
@@ -129,6 +130,7 @@ pub(crate) fn api_bundle_with_diagnostics(
     diagnostics: Arc<dyn ovload_core::diagnostics::OperationalDiagnostics>,
 ) -> ovload_api::ApiBundle {
     let execution = Arc::new(DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(snapshot("unused-client-route-key", "openai")),
         (
             model_key_authority("key_api_test", "unused-client-route-key"),
@@ -237,6 +239,7 @@ pub(super) fn authenticated_client_for_provider_with_limit(
         .with_responses_max_decompressed_body_bytes(bytes as u64);
     let snapshot = snapshot.with_settings(&settings).unwrap();
     let source = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(snapshot),
         (
             model_key_authority("key_api_test", plaintext),
@@ -271,6 +274,7 @@ pub(super) fn authenticated_client_with_min_versions(
             ));
     let snapshot = snapshot.with_settings(&settings).unwrap();
     let source = DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         RuntimeSnapshotHandle::new(snapshot),
         (
             model_key_authority("key_api_test", plaintext),

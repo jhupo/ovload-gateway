@@ -1,7 +1,7 @@
 # Docker Deployment
 
 The Compose application consists of one Rust gateway serving the API and frontend,
-PostgreSQL, and Redis. The gateway publishes its HTTP port directly on the host;
+its Docker updater, PostgreSQL, and Redis. The gateway publishes its HTTP port directly on the host;
 Caddy, when used for a custom domain and TLS, runs as a host service rather than a
 Compose container. The gateway uses `serve`, applies SQLx migrations during store
 startup, and exposes `/healthz`.
@@ -38,7 +38,7 @@ in image build arguments, database URLs, source control, or deployment logs.
 Copy `deploy/.env.example` to `/opt/ovload-gateway/deploy.env` and configure:
 
 ```dotenv
-OVLOAD_IMAGE=ovload-gateway:local
+OVLOAD_IMAGE=ghcr.io/jhupo/ovload-gateway:latest
 OVLOAD_BIND=0.0.0.0
 OVLOAD_PORT=51771
 OVLOAD_PUBLIC_HOST=47.96.235.250
@@ -68,6 +68,32 @@ handled by editing `deploy.env` and recreating only the gateway container.
 
 ## Build And Bootstrap
 
+### Gemini Authorization
+
+The deployment supplies the existing OAuth client's credentials through
+`CPR_GEMINI_OAUTH_CLIENT_ID` and `CPR_GEMINI_OAUTH_CLIENT_SECRET` in the private
+Compose environment. When upgrading an installation that uses
+`CPR_ANTIGRAVITY_CLIENT_ID` and `CPR_ANTIGRAVITY_CLIENT_SECRET`, move those values
+to the new variable names before recreating the gateway.
+
+Set `gemini.oauth_redirect_uri` in private configuration to the callback
+registered for that client. If omitted, the application derives
+`<api.identity_public_origin>/auth/callback`. The same callback is used
+for generating the authorization link, validating the pasted URL, and exchanging
+the authorization code. Each account addition creates fresh state and PKCE
+values. Administrators open or copy the generated link, authorize with Google,
+and paste the complete callback URL into the account form.
+
+For a local deployment published at port 51771, a client registered with
+`http://localhost:51771/auth/callback` can use that URL. For a hosted Web client,
+register the public HTTPS callback in Google Cloud and configure the same URL
+in the gateway. A loopback address always resolves on the administrator's
+browser machine. The form explains how to
+copy the callback URL after authorization even when the browser cannot connect
+to a local listener. Verify the generated link reaches Google's sign-in screen
+and check for `redirect_uri_mismatch` before considering the setup ready.
+
+For a source build, set `OVLOAD_IMAGE` to `ovload-gateway:local` in `deploy.env`.
 Validate and build from `/opt/ovload-gateway/source`:
 
 ```sh
@@ -127,6 +153,41 @@ management requests succeed. Check service health and affected workflows after
 each update; successful compilation alone does not verify deployment or provider
 connectivity.
 
+## Docker updates from the admin console
+
+The release workflow publishes exact version tags to
+\`ghcr.io/jhupo/ovload-gateway\` and updates \`latest\` for stable releases. Use
+\`OVLOAD_IMAGE=ghcr.io/jhupo/ovload-gateway:vX.Y.Z\` to pin the initial image. The
+online updater pulls public GHCR images and uses Docker Engine 25 or later.
+
+With the initial gateway and database configuration in place, one Compose
+command starts the application and its updater:
+
+\`\`\`sh
+docker compose --env-file /opt/ovload-gateway/deploy.env -f deploy/compose.yml up -d
+\`\`\`
+
+Both services use the same image from \`OVLOAD_IMAGE\`. The updater initializes
+the shared runtime directory and has no published ports or database credentials.
+Only the updater mounts the Docker Engine socket. The gateway runs as UID
+10001 with a read-only filesystem and dropped capabilities. Set
+\`OVLOAD_DOCKER_UPDATER_ENABLED=false\` to disable operations from the admin
+console.
+
+Administrators with \`security.settings.manage\` can open **System update** in
+the top bar. The updater saves a local reference to the running image and
+replaces the gateway while preserving its configuration and both networks. If
+the replacement does not return \`204\` from \`/healthz\` within 30 seconds, the
+updater restores the previous container and checks its health. Use
+\`docker compose logs updater\` to inspect operations.
+
+An online update changes the running gateway through Docker Engine. When
+reconciling the deployment with Compose later, set \`OVLOAD_IMAGE\` to the exact
+release you want Compose to manage. For a source build, set
+\`OVLOAD_IMAGE=ovload-gateway:local\` before using the build override. Application
+rollback leaves PostgreSQL, Redis, and their data in place. Verify migration
+compatibility before an update.
+
 ## State And Updates
 
 PostgreSQL, Redis, and gateway runtime data use separate persistent volumes. Keep
@@ -140,10 +201,5 @@ backups before an update; replacing the application image does not roll back
 database migrations. See [Database](DATABASE.md).
 
 Do not use `docker compose down -v` for an update, flush Redis, or prune unrelated
-services and volumes. The gateway never receives the Docker socket. Image-based
-updates use the host's Compose workflow; the container disables application
-self-restart.
-
-This source-build deployment does not establish signed release publication or
-acceptance of the separate online update and rollback flow. See
-[Releasing](RELEASING.md) for those requirements.
+services and volumes. Only the updater receives the Docker socket. See [Releasing](RELEASING.md) for
+the image publication and verification workflow.

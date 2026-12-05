@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import {
   ChevronLeft,
@@ -51,6 +52,8 @@ export function ApiKeys() {
   return <ApiKeysContent key={sessionId ?? 'signed-out'} />
 }
 
+import type { ServerFilters } from '@/components/data-table/server-state'
+
 function ApiKeysContent() {
   const { t, i18n } = useTranslation()
   const tr = (key: string) => t(`liveKeys.${key}`)
@@ -68,10 +71,13 @@ function ApiKeysContent() {
     value: IssuedModelKey
   } | null>(null)
   const pendingCommand = useRef<{ signature: string; key: string } | null>(null)
+  const [filters, setFilters] = useState<ServerFilters>({ search: '', columns: [] })
+  const statuses = (filters.columns.find(column => column.id === 'status')?.value as string[] | undefined)?.join(',') ?? ''
   const page = cursors.length - 1
   const keys = useQuery({
-    queryKey: ['model-keys', owner, cursors[page]],
-    queryFn: ({ signal }) => modelKeys.list(cursors[page], signal),
+    queryKey: ['model-keys', owner, cursors[page], filters.search, statuses],
+    queryFn: ({ signal }) => modelKeys.list(cursors[page], signal, filters.search, statuses),
+    placeholderData: keepPreviousData,
     enabled: session?.audience === 'customer',
     retry: false,
   })
@@ -128,7 +134,10 @@ function ApiKeysContent() {
     },
     onError: (error, command) => {
       if (useIdentitySession.getState().session?.id === command.owner)
-        toast.error(error.message, { id: 'model-key-request' })
+        {
+          toast.error(error.message, { id: 'model-key-request' })
+          if (command.type === 'create') void groups.refetch()
+        }
     },
   })
   const sendCommand = (command: Command) => {
@@ -339,6 +348,11 @@ function ApiKeysContent() {
       ) : (
         <DataTableFrame
           pagination={pagination}
+          filterState={filters}
+          onFilterChange={next => {
+            setFilters(next)
+            setCursors([undefined])
+          }}
           data={keys.data.items}
           columns={columns}
           label={tr('title')}
@@ -357,7 +371,16 @@ function ApiKeysContent() {
           ]}
         />
       )}
-      {groups.isError && <RequestErrorToast message={groups.error.message} />}
+      {(groups.isPending || groups.isError || !groups.data?.length) && (
+        <div role='status' className='flex flex-wrap items-center gap-3 rounded-md border p-4 text-sm'>
+          <span>{groups.isPending ? tr('loadingGroups') : groups.isError ? tr('groupsFailed') : tr('noGroups')}</span>
+          {!groups.isPending && (
+            <Button variant='outline' size='sm' disabled={groups.isFetching} onClick={() => void groups.refetch()}>
+              {tr('refresh')}
+            </Button>
+          )}
+        </div>
+      )}
       {editor && (
         <KeyEditor
           record={editor.record}
@@ -424,6 +447,7 @@ function ApiKeysContent() {
               <Copy className='size-4' />
             </Button>
           </div>
+          <Button asChild variant='outline'><Link to='/user/developer'>{t('helpCenter.title')}</Link></Button>
         </DialogContent>
       </Dialog>
     </Main>

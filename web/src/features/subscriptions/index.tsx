@@ -480,7 +480,7 @@ function SubscriptionWorkspace({
   )
   const tableFilters = (
     <div className='contents'>
-      <div className='relative w-full sm:w-62.5'>
+      <div className='relative w-44 sm:w-56'>
         <Search
           aria-hidden
           className='absolute top-2 left-3 size-4 text-muted-foreground'

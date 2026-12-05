@@ -90,8 +90,12 @@ impl IdentityRequest {
     }
 
     pub fn revision(&self) -> Result<u64, IdentityHttpError> {
-        self.if_match()?
-            .strip_prefix('"')
+        let header = self.if_match()?.trim();
+        let raw = header
+            .strip_prefix("W/")
+            .or_else(|| header.strip_prefix("w/"))
+            .unwrap_or(header);
+        raw.strip_prefix('"')
             .and_then(|raw| raw.strip_suffix('"'))
             .and_then(|raw| raw.parse::<u64>().ok())
             .filter(|revision| *revision > 0)

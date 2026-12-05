@@ -1,77 +1,48 @@
 import {
+  requestProfileSchema,
   smartSchedulingSchema,
+  usageRetentionDaysLimits,
   type GatewaySettingsSnapshot,
   type GatewaySettingsUpdate,
   type RequestProfile,
 } from '@/api/gateway-settings'
-import {
-  validatePrivacyPolicy,
-  validateRequestLocation,
-  validateWarmupSchedule,
-} from './codex-api'
-import { modelMappingsError } from './model-mappings-draft'
+import { platformIds, type AccountPlatform } from '@/lib/upstream-platforms'
 import { openaiPreset, requestProfileErrors } from './profile-draft'
-import { platformIds } from '@/lib/upstream-platforms'
 
 const u32Max = 4_294_967_295
 export const numericFields = {
-  responsesMaxDecompressedBodyBytes: {
-    min: 1,
-    max: Number.MAX_SAFE_INTEGER,
-    tab: 'codex',
-  },
-  refreshMarginSeconds: { min: 1, max: Number.MAX_SAFE_INTEGER, tab: 'basic' },
-  refreshConcurrency: { min: 1, max: u32Max, tab: 'basic' },
-  maxConcurrentPerAccount: { min: 0, max: u32Max, tab: 'basic' },
-  maxWaitingPerKey: { min: 0, max: 1000, tab: 'basic' },
-  maxWaitingPerAccount: { min: 0, max: 1000, tab: 'basic' },
-  concurrencyWaitTimeoutSeconds: { min: 1, max: 120, tab: 'basic' },
-  maxAccountRotations: { min: 0, max: 31, tab: 'basic' },
-  usageRetentionDays: { min: 1, max: 31, tab: 'basic' },
-  opsEventRetentionDays: { min: 1, max: u32Max, tab: 'basic' },
-  auditRetentionDays: { min: 1, max: u32Max, tab: 'basic' },
-  accountAutoFreezeThreshold: { min: 2, max: 1000, tab: 'basic' },
-  accountAutoFreezeWindowSeconds: { min: 60, max: 3600, tab: 'basic' },
-  accountAutoFreezeDurationSeconds: { min: 300, max: 604800, tab: 'basic' },
-  openaiGuardianReservedConcurrency: { min: 0, max: u32Max, tab: 'codex' },
-  openaiSessionAffinityTtlHours: { min: 1, max: 720, tab: 'codex' },
-  resetCreditLeadMinutes: { min: 1, max: 1440, tab: 'codex' },
+  refreshMarginSeconds: { min: 1, max: Number.MAX_SAFE_INTEGER },
+  refreshConcurrency: { min: 0, max: u32Max },
+  maxConcurrentPerAccount: { min: 0, max: u32Max },
+  maxWaitingPerKey: { min: 0, max: 1000 },
+  maxWaitingPerAccount: { min: 0, max: 1000 },
+  concurrencyWaitTimeoutSeconds: { min: 1, max: 120 },
+  maxAccountRotations: { min: 0, max: 31 },
+  usageRetentionDays: usageRetentionDaysLimits,
+  opsEventRetentionDays: { min: 1, max: u32Max },
+  auditRetentionDays: { min: 1, max: u32Max },
+  accountAutoFreezeThreshold: { min: 2, max: 1000 },
+  accountAutoFreezeWindowSeconds: { min: 60, max: 3600 },
+  accountAutoFreezeDurationSeconds: { min: 300, max: 604800 },
 } as const
 export type NumericField = keyof typeof numericFields
-export const textFields = [
-  'accountAutoFreezeProbeModel',
-  'accountWarmupModel',
-  'accountWarmupScheduleTime',
-  'resetCreditMaxWeeklyRemainingPercent',
-] as const
-export type TextField = (typeof textFields)[number]
+type TextField = 'accountAutoFreezeProbeModel'
+type ProfileField = `profile.${AccountPlatform}`
 export type GatewayFieldName =
   | NumericField
   | TextField
   | 'smartScheduling'
-  | 'codexPrivacyPolicy'
-  | 'requestLocation'
-  | 'modelMappings'
-  | 'openaiClientProfile'
-  | 'xaiClientProfile'
-  | 'geminiClientProfile'
-  | 'claudeClientProfile'
+  | ProfileField
 export type GatewayErrors = Partial<Record<GatewayFieldName, string>>
 export type GatewayDraft = Omit<
   GatewaySettingsSnapshot,
-  NumericField | TextField | 'providerRequestProfiles'
+  NumericField | TextField
 > &
-  Record<NumericField | TextField, string> & {
-    providerRequestProfiles: Record<string, RequestProfile>
-  }
+  Record<NumericField | TextField, string>
 
 export function gatewayDraft(snapshot: GatewaySettingsSnapshot): GatewayDraft {
   return {
     ...snapshot,
-    providerRequestProfiles: snapshot.providerRequestProfiles ?? {},
-    responsesMaxDecompressedBodyBytes: String(
-      snapshot.responsesMaxDecompressedBodyBytes
-    ),
     refreshMarginSeconds: String(snapshot.refreshMarginSeconds),
     refreshConcurrency: String(snapshot.refreshConcurrency),
     maxConcurrentPerAccount: String(snapshot.maxConcurrentPerAccount),
@@ -91,19 +62,7 @@ export function gatewayDraft(snapshot: GatewaySettingsSnapshot): GatewayDraft {
     accountAutoFreezeDurationSeconds: String(
       snapshot.accountAutoFreezeDurationSeconds
     ),
-    openaiGuardianReservedConcurrency: String(
-      snapshot.openaiGuardianReservedConcurrency
-    ),
-    openaiSessionAffinityTtlHours: String(
-      snapshot.openaiSessionAffinityTtlHours
-    ),
     accountAutoFreezeProbeModel: snapshot.accountAutoFreezeProbeModel ?? '',
-    accountWarmupModel: snapshot.accountWarmupModel ?? '',
-    resetCreditLeadMinutes: String(snapshot.resetCreditLeadMinutes),
-    resetCreditMaxWeeklyRemainingPercent:
-      snapshot.resetCreditMaxWeeklyRemainingPercent === null
-        ? ''
-        : String(snapshot.resetCreditMaxWeeklyRemainingPercent),
   }
 }
 
@@ -131,34 +90,16 @@ export function gatewayErrors(
     )
       errors[key] = 'numberError'
   }
-  for (const key of [
-    'accountAutoFreezeProbeModel',
-    'accountWarmupModel',
-  ] as const) {
-    const model = draft[key]
-    if (
-      model &&
-      (new TextEncoder().encode(model).length > 128 ||
-        model !== model.trim() ||
-        hasControlCharacters(model))
-    )
-      errors[key] = 'modelError'
-  }
-  if (draft.accountWarmupEnabled && !draft.accountWarmupModel)
-    errors.accountWarmupModel = 'warmupModelError'
-  const schedule = validateWarmupSchedule(draft.accountWarmupScheduleTime)
-  if (schedule) errors.accountWarmupScheduleTime = schedule
-  const percent = draft.resetCreditMaxWeeklyRemainingPercent
-  if (percent !== '' && (!/^\d+$/.test(percent) || Number(percent) > 100))
-    errors.resetCreditMaxWeeklyRemainingPercent = 'percentError'
+  const model = draft.accountAutoFreezeProbeModel
+  if (
+    model &&
+    (new TextEncoder().encode(model).length > 128 ||
+      model !== model.trim() ||
+      hasControlCharacters(model))
+  )
+    errors.accountAutoFreezeProbeModel = 'modelError'
   if (!smartSchedulingSchema.safeParse(draft.smartScheduling).success)
     errors.smartScheduling = 'weightsError'
-  const privacy = validatePrivacyPolicy(draft.codexPrivacyPolicy)
-  if (privacy) errors.codexPrivacyPolicy = privacy
-  const location = validateRequestLocation(draft.requestLocation)
-  if (location) errors.requestLocation = location
-  const mappings = modelMappingsError(draft.modelMappings)
-  if (mappings) errors.modelMappings = mappings
   for (const provider of platformIds) {
     const profile = draft.providerRequestProfiles[provider]
     if (
@@ -168,23 +109,17 @@ export function gatewayErrors(
     )
       continue
     if (Object.keys(requestProfileErrors(provider, profile ?? null)).length)
-      errors[`${provider}ClientProfile`] = 'profileError'
+      errors[profileField(provider)] = 'profileError'
   }
   return errors
 }
 
-export function fieldTab(field: GatewayFieldName): string {
-  if (field === 'geminiClientProfile') return 'gemini'
-  if (field === 'claudeClientProfile') return 'claude'
-  return field in numericFields
-    ? numericFields[field as NumericField].tab
-    : field === 'smartScheduling'
-      ? 'basic'
-      : field === 'modelMappings'
-        ? 'models'
-        : field === 'xaiClientProfile'
-          ? 'xai'
-          : 'codex'
+function profileField(provider: AccountPlatform): ProfileField {
+  return `profile.${provider}`
+}
+
+export function profileForField(field: GatewayFieldName) {
+  return platformIds.find((provider) => profileField(provider) === field)
 }
 
 export function gatewayReplacement(
@@ -197,37 +132,24 @@ export function gatewayReplacement(
     ...values
   } = draft
   const profileUpdates: Record<string, RequestProfile | null> = {}
-  const normalizedProfiles: Record<string, RequestProfile> = {
-    ...providerRequestProfiles,
-    ...(providerRequestProfiles.openai
-      ? {
-          openai: openaiPreset(
-            providerRequestProfiles.openai
-          ) as RequestProfile,
-        }
-      : {}),
-  }
   if (saved) {
-    for (const provider of new Set([
-      ...Object.keys(normalizedProfiles),
-      ...Object.keys(saved.providerRequestProfiles),
-    ])) {
-      if (
-        JSON.stringify(normalizedProfiles[provider]) !==
-        JSON.stringify(saved.providerRequestProfiles[provider])
-      )
-        profileUpdates[provider] = normalizedProfiles[provider] ?? null
+    for (const provider of platformIds) {
+      const profile = providerRequestProfiles[provider]
+      const previous = saved.providerRequestProfiles[provider]
+      if (JSON.stringify(profile) === JSON.stringify(previous)) continue
+      const next =
+        profile && provider === 'openai'
+          ? requestProfileSchema.parse(openaiPreset(profile))
+          : (profile ?? null)
+      if (JSON.stringify(next) !== JSON.stringify(previous))
+        profileUpdates[provider] = next
     }
   }
   return {
     ...values,
-    accountWarmupEnabled: false,
     ...(Object.keys(profileUpdates).length
       ? { providerRequestProfiles: profileUpdates }
       : {}),
-    responsesMaxDecompressedBodyBytes: Number(
-      draft.responsesMaxDecompressedBodyBytes
-    ),
     refreshMarginSeconds: Number(draft.refreshMarginSeconds),
     refreshConcurrency: Number(draft.refreshConcurrency),
     maxConcurrentPerAccount: Number(draft.maxConcurrentPerAccount),
@@ -245,16 +167,6 @@ export function gatewayReplacement(
     accountAutoFreezeDurationSeconds: Number(
       draft.accountAutoFreezeDurationSeconds
     ),
-    openaiGuardianReservedConcurrency: Number(
-      draft.openaiGuardianReservedConcurrency
-    ),
-    openaiSessionAffinityTtlHours: Number(draft.openaiSessionAffinityTtlHours),
     accountAutoFreezeProbeModel: draft.accountAutoFreezeProbeModel || null,
-    accountWarmupModel: draft.accountWarmupModel || null,
-    resetCreditLeadMinutes: Number(draft.resetCreditLeadMinutes),
-    resetCreditMaxWeeklyRemainingPercent:
-      draft.resetCreditMaxWeeklyRemainingPercent === ''
-        ? null
-        : Number(draft.resetCreditMaxWeeklyRemainingPercent),
   }
 }

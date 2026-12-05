@@ -7,6 +7,7 @@ import { platformRequest } from './platform-client'
 
 const uint = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const u32 = uint.max(4_294_967_295)
+export const usageRetentionDaysLimits = { min: 1, max: 365 } as const
 function safeJsonNumbers(value: unknown): boolean {
   if (typeof value === 'number')
     return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER
@@ -50,7 +51,7 @@ export const gatewaySettingsSchema = z.object({
   requestLocationEnabled: z.boolean(),
   requestLocation: requestLocationSchema,
   refreshMarginSeconds: uint.positive(),
-  refreshConcurrency: u32.positive(),
+  refreshConcurrency: u32,
   maxConcurrentPerAccount: u32,
   maxWaitingPerKey: u32.max(1000),
   maxWaitingPerAccount: u32.max(1000),
@@ -60,12 +61,14 @@ export const gatewaySettingsSchema = z.object({
   maxAccountRotations: u32.max(31),
   openaiSessionAffinityTtlHours: u32.min(1).max(720),
   responsesMaxDecompressedBodyBytes: uint.positive(),
+  minCodexDesktopVersion: z.string().nullable(),
+  minCodexCliVersion: z.string().nullable(),
   smartScheduling: smartSchedulingSchema,
   smartSchedulingDefaults: smartSchedulingSchema.optional(),
-  providerRequestProfiles: z
-    .record(z.string(), requestProfileSchema)
-    .optional(),
-  usageRetentionDays: u32.min(1).max(31),
+  providerRequestProfiles: z.record(z.string(), requestProfileSchema),
+  usageRetentionDays: u32
+    .min(usageRetentionDaysLimits.min)
+    .max(usageRetentionDaysLimits.max),
   opsEventRetentionDays: u32.positive(),
   auditRetentionDays: u32.positive(),
   accountAutoFreezeEnabled: z.boolean(),

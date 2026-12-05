@@ -33,6 +33,7 @@ pub(super) fn router<S: SessionState + Clone + Send + Sync + 'static>(
 }
 pub(super) fn callback_router<S: SessionState + Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
+        .route("/api/payments/wechat/notify/{id}", post(wechat_notify::<S>))
         .route("/api/payments/alipay/notify", post(notify::<S>))
         .layer(DefaultBodyLimit::max(32 * 1024))
 }
@@ -181,6 +182,42 @@ async fn payment_command<S: SessionState>(
         .await
         .map(Json)
         .map_err(|e| r.error(e))
+}
+async fn wechat_notify<S: SessionState>(
+    State(state): State<S>,
+    Path(id): Path<uuid::Uuid>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<StatusCode, StatusCode> {
+    let header = |name: &'static str| {
+        let mut entries = headers.get_all(name).iter();
+        let value = entries
+            .next()
+            .and_then(|h| h.to_str().ok())
+            .filter(|v| !v.is_empty())
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        if entries.next().is_some() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        Ok(value.to_owned())
+    };
+    let message = ovload_admin::model::application_settings::WechatMessage {
+        serial: header("wechatpay-serial")?,
+        timestamp: header("wechatpay-timestamp")?,
+        nonce: header("wechatpay-nonce")?,
+        signature: header("wechatpay-signature")?,
+        body: body.to_vec(),
+    };
+    state
+        .admin_services()
+        .application_settings()
+        .wechat_notify(id, message)
+        .await
+        .map_err(|e| match e {
+            IdentityError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            _ => StatusCode::BAD_REQUEST,
+        })?;
+    Ok(StatusCode::NO_CONTENT)
 }
 async fn notify<S: SessionState>(
     State(state): State<S>,

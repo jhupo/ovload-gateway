@@ -8,7 +8,7 @@ use crate::{
     ports::provider::{ProviderAdminErrorKind, ProviderUsagePricingInput},
 };
 use ovload_core::{
-    metering::{PricingOverrides, Usage},
+    metering::{PricingOverrides, Usage, canonical_pricing_provider},
     routing::ProviderKind,
 };
 
@@ -33,7 +33,7 @@ impl DefaultUsageDataService {
         let tokens = &input.tokens;
         let price = match &input.price {
             UsagePriceSelection::Current => prices
-                .get(&input.provider)
+                .get(canonical_pricing_provider(&input.provider))
                 .and_then(|models| models.get(&input.model)),
             UsagePriceSelection::Override { price } => {
                 price.validate().map_err(UsageDataError::invalid)?;

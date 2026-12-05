@@ -3,6 +3,24 @@ import { sessionPort } from './session-port'
 import { ApiError } from './errors'
 import { transportRequest } from './transport'
 
+export class AccountConnectionTestError extends Error {
+  constructor(
+    message: string,
+    readonly diagnostic: {
+      probeId?: string
+      source?: string
+      upstreamStatus?: number
+      sendState?: string
+      gatewayErrorCode?: string
+      providerErrorCode?: string
+      providerErrorType?: string
+    }
+  ) {
+    super(message)
+    this.name = 'AccountConnectionTestError'
+  }
+}
+
 export async function testAccountConnection(
   accountId: string,
   model: string,
@@ -65,6 +83,7 @@ export async function testAccountConnection(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  let probeId: string | undefined
   try {
     while (true) {
       const { value, done } = await reader.read()
@@ -89,10 +108,30 @@ export async function testAccountConnection(
           image_url?: string
           success?: boolean
           error?: string
+          probeId?: string
+          source?: string
+          upstreamStatus?: number | null
+          sendState?: string | null
+          gatewayErrorCode?: string
+          providerErrorCode?: string | null
+          providerErrorType?: string | null
         }
+        if (typeof event.probeId === 'string') probeId = event.probeId
         if (event.type !== 'content') options?.onEvent?.(event.type)
-        if (event.type === 'error')
-          throw new Error(event.error || i18n.t('upstreamAccounts.testFailed'))
+        if (event.type === 'error') {
+          throw new AccountConnectionTestError(
+            event.error || i18n.t('upstreamAccounts.testFailed'),
+            {
+              probeId,
+              source: event.source,
+              upstreamStatus: event.upstreamStatus ?? undefined,
+              sendState: event.sendState ?? undefined,
+              gatewayErrorCode: event.gatewayErrorCode,
+              providerErrorCode: event.providerErrorCode ?? undefined,
+              providerErrorType: event.providerErrorType ?? undefined,
+            }
+          )
+        }
         if (event.type === 'content' && event.text) onContent(event.text)
         if (event.type === 'image' && event.image_url) {
           const url = event.image_url
@@ -116,7 +155,12 @@ export async function testAccountConnection(
         }
         if (event.type === 'test_complete' && event.success) return
       }
-      if (done) throw new Error(i18n.t('upstreamAccounts.testIncomplete'))
+      if (done) {
+        throw new AccountConnectionTestError(
+          i18n.t('upstreamAccounts.testIncomplete'),
+          { probeId }
+        )
+      }
     }
   } finally {
     await reader.cancel().catch(() => {})

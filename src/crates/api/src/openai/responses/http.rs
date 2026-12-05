@@ -27,7 +27,7 @@ use ovload_core::engine::{
     },
 };
 use ovload_core::error::{GatewayError, GatewayErrorKind};
-use ovload_core::event::{ProviderEvent, ProviderResponseHeader};
+use ovload_core::event::{ContentKind, GatewayEvent, ProviderEvent, ProviderResponseHeader};
 use ovload_core::lifecycle::ConnectionGuard;
 use ovload_core::operation::OperationKind;
 use ovload_protocol::openai::sse::{DONE_SSE_FRAME, response_failed_sse_event_with_id};
@@ -809,7 +809,15 @@ impl StreamingExecutionBody {
                 return Err(invalid_execution_stream());
             }
             let mut encoded = VecDeque::new();
+            let mut only_internal_facts = true;
             for event in coordinated.into_provider_events() {
+                only_internal_facts &= event.wire_event().is_none()
+                    && !event.canonical_facts().is_empty()
+                    && event.canonical_facts().iter().all(|fact| match fact {
+                        GatewayEvent::Usage(_) | GatewayEvent::ReasoningDelta(_) => true,
+                        GatewayEvent::ContentAdded(item) => item.kind() == ContentKind::Reasoning,
+                        _ => false,
+                    });
                 self.validation.observe_event(&event);
                 let transformed = self.transformed_pending || event.middleware_transformed();
                 let frames = self.encoder.push_sse(&event);
@@ -827,7 +835,9 @@ impl StreamingExecutionBody {
                 self.encoder.is_completed() || self.encoder.has_wire_failure();
             self.batch_pending = !self.committed;
             if encoded.is_empty() {
-                if !self.committed || self.awaiting_terminal_eof {
+                // Hidden reasoning and metering may arrive before the first public SSE frame.
+                // Release that batch on the next iteration without committing an empty response.
+                if (!self.committed && !only_internal_facts) || self.awaiting_terminal_eof {
                     return Err(invalid_execution_stream());
                 }
                 continue;

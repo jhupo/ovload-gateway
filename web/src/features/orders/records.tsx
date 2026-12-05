@@ -189,7 +189,7 @@ export function OrderRecords() {
   const tableFilters = (
     <div className='contents'>
       <Input
-        className='h-8 w-full sm:w-60'
+        className='h-8 w-44 sm:w-56'
         aria-label={tr('search')}
         placeholder={tr('search')}
         value={query}

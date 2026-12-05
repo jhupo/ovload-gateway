@@ -106,9 +106,18 @@ export function UserReferrals() {
           aria-label={tr('overview')}
           aria-busy={state.isPending && !data}
         >
-          <dl className='grid grid-cols-2 gap-x-5 gap-y-6 @3xl/profile:grid-cols-4'>
-            {stats.map(([key, value]) => (
-              <div key={key} className='min-w-0 space-y-2'>
+          <dl className='grid grid-cols-2 gap-x-5 gap-y-6 @3xl/profile:flex @3xl/profile:items-start @3xl/profile:justify-between'>
+            {stats.map(([key, value], idx) => (
+              <div
+                key={key}
+                className={
+                  idx === 0
+                    ? 'min-w-0 space-y-2'
+                    : idx === stats.length - 1
+                      ? 'min-w-0 space-y-2 @3xl/profile:text-right'
+                      : 'min-w-0 space-y-2 @3xl/profile:text-center'
+                }
+              >
                 <dt className='text-xs text-muted-foreground'>{tr(key)}</dt>
                 <dd
                   className='text-xl font-semibold break-words tabular-nums'

@@ -4,7 +4,7 @@ use super::execution::RawJsonEndpointRequest;
 use super::live::LIVE_CALLS_ENDPOINT;
 use super::*;
 use crate::credential::CodexSelectionModel;
-use ovload_core::operation::{ProviderHttpMethod, ProviderHttpRequest};
+use ovload_core::operation::{ProviderHttpMethod, ProviderHttpRequest, RawJsonPayload};
 
 pub(super) struct CodexAccountScheduler {
     provider: Arc<CodexProvider>,
@@ -264,12 +264,28 @@ impl CodexAccountScheduler {
         candidate: &ProviderCandidate,
         context: AttemptContext,
     ) -> Result<ScheduledProviderAttempt, ProviderError> {
-        if image.payload().protocol() != PROVIDER_NAME || candidate.upstream_model().is_some() {
+        if image.payload().protocol() != PROVIDER_NAME {
             return Err(provider_error(
                 ProviderErrorKind::InvalidRequest,
                 UpstreamSendState::NotSent,
             ));
         }
+        let bound_model = candidate.upstream_model().cloned();
+        let routed;
+        let image = if let Some(model) = bound_model.as_ref().filter(|model| {
+            endpoint_requested_model(image.payload()).is_none_or(|requested| requested.as_str() != model.as_str())
+        }) {
+            let invalid = || provider_error(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent);
+            let mut body: serde_json::Map<String, Value> = serde_json::from_slice(image.payload().body()).map_err(|_| invalid())?;
+            body.insert("model".to_owned(), Value::String(model.as_str().to_owned()));
+            let body = serde_json::to_vec(&body).map_err(|_| invalid())?;
+            let payload = RawJsonPayload::new(PROVIDER_NAME, body.into()).map_err(|_| invalid())?
+                .with_context(image.payload().context().clone());
+            routed = ImageRequest::from_raw_json(image.kind(), payload);
+            &routed
+        } else {
+            image
+        };
         let (endpoint_path, response_origin) = match image.kind() {
             ImageRequestKind::Generation => (
                 CODEX_IMAGE_GENERATIONS_PATH,
@@ -297,6 +313,7 @@ impl CodexAccountScheduler {
                 response_origin,
                 endpoint_path,
                 body: image.payload().body().clone(),
+                bound_model,
                 image_turn_id,
                 session_affinity,
             },
@@ -330,6 +347,7 @@ impl CodexAccountScheduler {
                 endpoint_path: CODEX_ALPHA_SEARCH_PATH,
                 body: search.payload().body().clone(),
                 image_turn_id: None,
+                bound_model: None,
                 session_affinity,
             },
         )

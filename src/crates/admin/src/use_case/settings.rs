@@ -2,10 +2,17 @@
 
 //! Runtime settings 与管理员 API Key 用例
 
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
-use ovload_core::runtime::SnapshotControl;
+use ovload_core::{
+    identity::is_builtin_account_platform,
+    metering::{PricingOverrides, canonical_pricing_provider, standardize_pricing},
+    runtime::SnapshotControl,
+};
 use rand_core::{OsRng, RngCore as _};
 
 use crate::{
@@ -144,7 +151,9 @@ impl SettingsService for DefaultSettingsService {
     async fn preview_pricing_sync(
         &self,
     ) -> Result<crate::model::pricing::PricingSyncPreview, AdminError> {
-        self.pricing_source.fetch().await
+        let mut preview = self.pricing_source.fetch().await?;
+        preview.prices = procurement_prices(preview.prices);
+        Ok(preview)
     }
 
     async fn sync_pricing(
@@ -152,30 +161,28 @@ impl SettingsService for DefaultSettingsService {
         context: &MutationContext,
         command: crate::model::pricing::SyncPricing,
     ) -> Result<(), AdminError> {
-        let count = command
-            .models
-            .values()
-            .map(std::collections::BTreeSet::len)
-            .sum::<usize>();
-        if count == 0
-            || count > 10_000
-            || command
-                .models
-                .values()
-                .any(std::collections::BTreeSet::is_empty)
-        {
+        let mut selected = BTreeMap::<String, BTreeSet<String>>::new();
+        for (provider, models) in command.models {
+            selected
+                .entry(canonical_pricing_provider(&provider).to_owned())
+                .or_default()
+                .extend(models);
+        }
+        let count = selected.values().map(BTreeSet::len).sum::<usize>();
+        if count == 0 || count > 10_000 || selected.values().any(BTreeSet::is_empty) {
             return Err(AdminError::invalid("请选择 1 至 10000 个模型"));
         }
         let providers = self.providers.pricing_catalog();
-        if command
-            .models
+        if selected
             .keys()
             .any(|provider| !providers.contains_key(provider))
         {
             return Err(AdminError::invalid("Provider 不支持价目管理"));
         }
-        let mut current = self.pricing_source.fetch().await?;
-        if current != command.preview {
+        let mut submitted = command.preview;
+        submitted.prices = procurement_prices(submitted.prices);
+        let mut current = self.preview_pricing_sync().await?;
+        if current != submitted {
             return Err(AdminError::invalid(
                 "models.dev 价目已变化，请重新预览后确认",
             ));
@@ -185,8 +192,9 @@ impl SettingsService for DefaultSettingsService {
             .load_pricing()
             .await
             .map_err(|error| map_store_error(error, "model pricing"))?;
+        let synced = procurement_prices(stored.synced);
         let mut changes = crate::model::pricing::PricingSyncChanges::new();
-        for (provider, models) in command.models {
+        for (provider, models) in selected {
             let selected = changes.entry(provider.clone()).or_default();
             for model in models {
                 let price = current
@@ -194,8 +202,7 @@ impl SettingsService for DefaultSettingsService {
                     .get_mut(&provider)
                     .and_then(|prices| prices.remove(&model));
                 if price.is_none()
-                    && !stored
-                        .synced
+                    && !synced
                         .get(&provider)
                         .is_some_and(|prices| prices.contains_key(&model))
                 {
@@ -220,8 +227,8 @@ impl SettingsService for DefaultSettingsService {
             .map_err(|error| map_store_error(error, "model pricing"))?;
         Ok(crate::model::pricing::PricingCatalog {
             defaults: self.providers.pricing_catalog(),
-            overrides: stored.overrides,
-            synced: stored.synced,
+            overrides: procurement_prices(stored.overrides),
+            synced: procurement_prices(stored.synced),
             synced_at: stored.synced_at,
         })
     }
@@ -229,9 +236,10 @@ impl SettingsService for DefaultSettingsService {
     async fn update_pricing(
         &self,
         context: &MutationContext,
-        command: crate::model::pricing::UpdatePricing,
+        mut command: crate::model::pricing::UpdatePricing,
     ) -> Result<(), AdminError> {
         use crate::model::pricing::PricingChange;
+        command.provider = canonical_pricing_provider(&command.provider).to_owned();
         let catalog = self.pricing().await?;
         if !catalog.defaults.contains_key(&command.provider)
             || command.models.is_empty()
@@ -254,29 +262,29 @@ impl SettingsService for DefaultSettingsService {
         }
         let defaults = ovload_core::metering::merge_pricing(catalog.defaults, &catalog.synced);
         let defaults = defaults.get(&command.provider);
+        let has_default_price = |model: &String| {
+            defaults
+                .and_then(|prices| prices.get(model))
+                .is_some_and(|price| price.has_base_price())
+        };
         match &command.change {
             PricingChange::Replace(pricing) => {
                 pricing.validate().map_err(AdminError::invalid)?;
+                if command.provider != "openai"
+                    && (pricing.search_call_usd.is_some() || pricing.realtime_session_usd.is_some())
+                {
+                    return Err(AdminError::invalid("OpenAI 才支持搜索与实时会话单次费用"));
+                }
                 if pricing.deleted {
                     return Err(AdminError::invalid("请使用删除操作移除模型价格"));
                 }
-                if command.provider == "xai"
-                    && pricing.bands.keys().any(|band| {
-                        matches!(
-                            band.as_str(),
-                            "image" | "flex" | "long_flex" | "ultrafast" | "long_ultrafast"
-                        )
-                    })
-                {
-                    return Err(AdminError::invalid("xAI 不支持此价格档位"));
-                }
-                if !pricing.bands.contains_key("standard")
+                if !pricing.has_base_price()
                     && command
                         .models
                         .iter()
-                        .any(|model| deleted(model) || !defaults.is_some_and(|p| p.contains_key(model)))
+                        .any(|model| deleted(model) || !has_default_price(model))
                 {
-                    return Err(AdminError::invalid("未知模型必须提供标准档价格"));
+                    return Err(AdminError::invalid("未知模型必须提供标准档价格或单次操作费用"));
                 }
             }
             PricingChange::Multiplier(bps) if *bps > 1_000_000 => {
@@ -284,15 +292,15 @@ impl SettingsService for DefaultSettingsService {
             }
             PricingChange::Multiplier(_)
                 if command.models.iter().any(|model| {
-                    !defaults.is_some_and(|p| p.contains_key(model))
+                    !has_default_price(model)
                         && !catalog
                             .overrides
                             .get(&command.provider)
                             .and_then(|p| p.get(model))
-                            .is_some_and(|p| p.bands.contains_key("standard"))
+                            .is_some_and(|p| p.has_base_price())
                 }) =>
             {
-                return Err(AdminError::invalid("请先为未知模型配置标准档价格"));
+                return Err(AdminError::invalid("请先为未知模型配置标准档价格或单次操作费用"));
             }
             _ => {}
         }
@@ -464,4 +472,10 @@ impl SettingsService for DefaultSettingsService {
         publish_committed(self.snapshot.as_ref(), mutation.config_revision).await?;
         Ok(mutation)
     }
+}
+
+fn procurement_prices(prices: PricingOverrides) -> PricingOverrides {
+    let mut prices = standardize_pricing(prices);
+    prices.retain(|provider, _| is_builtin_account_platform(provider));
+    prices
 }

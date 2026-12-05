@@ -4,31 +4,59 @@ use super::{extract::IdentityRequest, wire::IdentityHttpError};
 use crate::auth::SessionState;
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
+    extract::{
+        DefaultBodyLimit, Path, Query, State,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::header,
     response::{IntoResponse, Response},
     routing::get,
 };
 use ovload_admin::model::{
     identity_access::{IdentityAudience, IdentityError},
-    workspace_settings::{WorkspaceSettings, WorkspaceSettingsKind},
+    workspace_settings::{ChannelStatusWindow, WorkspaceSettings, WorkspaceSettingsKind},
 };
 use serde::Deserialize;
 
 pub(super) fn router<S: SessionState + Clone + Send + Sync + 'static>(
     audience: IdentityAudience,
 ) -> Router<S> {
+    let base = Router::new().route("/channel-status", get(channel_status::<S>));
     match audience {
-        IdentityAudience::Customer => {
-            Router::new().route("/workspace/visibility", get(public_get::<S>))
-        }
-        IdentityAudience::Management => Router::new().route(
+        IdentityAudience::Customer => base.route("/workspace/visibility", get(public_get::<S>)),
+        IdentityAudience::Management => base.route(
             "/workspace/settings/{kind}",
             get(management_get::<S>)
                 .patch(update::<S>)
                 .layer(DefaultBodyLimit::max(256 * 1024 + 1024)),
         ),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChannelStatusQuery {
+    window: Option<String>,
+}
+
+async fn channel_status<S: SessionState>(
+    State(state): State<S>,
+    request: IdentityRequest,
+    query: Result<Query<ChannelStatusQuery>, QueryRejection>,
+) -> Result<Response, IdentityHttpError> {
+    let Query(query) = query.map_err(|_| request.error(IdentityError::Invalid))?;
+    let window =
+        ChannelStatusWindow::parse(query.window.as_deref()).map_err(|e| request.error(e))?;
+    let session = request
+        .authenticate(state.admin_services().identity())
+        .await?;
+    let snapshot = state
+        .admin_services()
+        .site_settings()
+        .channel_status(&session, window)
+        .await
+        .map_err(|e| request.error(e))?;
+    Ok(Json(snapshot).into_response())
 }
 
 fn metadata(settings: WorkspaceSettings) -> Response {

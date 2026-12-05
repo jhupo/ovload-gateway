@@ -71,6 +71,326 @@ pub struct WorkspaceVisibility {
     pub lottery: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelStatusWindow {
+    Minutes90,
+    Hours24,
+    Days7,
+    Days30,
+}
+
+impl ChannelStatusWindow {
+    pub fn parse(raw: Option<&str>) -> IdentityResult<Self> {
+        match raw.unwrap_or("24h") {
+            "90m" => Ok(Self::Minutes90),
+            "24h" => Ok(Self::Hours24),
+            "7d" => Ok(Self::Days7),
+            "30d" => Ok(Self::Days30),
+            _ => Err(IdentityError::Invalid),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Minutes90 => "90m",
+            Self::Hours24 => "24h",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+        }
+    }
+
+    pub const fn window_seconds(self) -> i64 {
+        match self {
+            Self::Minutes90 => 90 * 60,
+            Self::Hours24 => 24 * 3600,
+            Self::Days7 => 7 * 86400,
+            Self::Days30 => 30 * 86400,
+        }
+    }
+
+    pub const fn bucket_count(self) -> usize {
+        match self {
+            Self::Minutes90 => 18,
+            Self::Hours24 => 24,
+            Self::Days7 => 28,
+            Self::Days30 => 60,
+        }
+    }
+
+    pub const fn bucket_seconds(self) -> i64 {
+        self.window_seconds() / (self.bucket_count() as i64)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelMonitoringThresholds {
+    pub samples: u64,
+    pub error_warning: f64,
+    pub error_critical: f64,
+    pub ttft_target: f64,
+    pub ttft_warning: f64,
+    pub ttft_critical: f64,
+    pub cache_warning: f64,
+    pub cache_critical: f64,
+}
+
+impl Default for ChannelMonitoringThresholds {
+    fn default() -> Self {
+        Self {
+            samples: 20,
+            error_warning: 5.0,
+            error_critical: 10.0,
+            ttft_target: 1000.0,
+            ttft_warning: 3000.0,
+            ttft_critical: 5000.0,
+            cache_warning: 50.0,
+            cache_critical: 20.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ChannelMonitoringConfig {
+    pub channel_status_enabled: bool,
+    pub group_ids: Vec<String>,
+    pub ignored_errors: Vec<String>,
+    pub thresholds: ChannelMonitoringThresholds,
+}
+
+impl ChannelMonitoringConfig {
+    pub fn from_pages(pages: &Value) -> Self {
+        let defaults = ChannelMonitoringThresholds::default();
+        let monitor = &pages["monitoring"];
+        let t = &monitor["thresholds"];
+        let parse_u64 = |v: &Value, fallback: u64| -> u64 {
+            v.as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .or_else(|| v.as_u64())
+                .unwrap_or(fallback)
+        };
+        let parse_f64 = |v: &Value, fallback: f64| -> f64 {
+            v.as_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .or_else(|| v.as_f64())
+                .filter(|n| n.is_finite())
+                .unwrap_or(fallback)
+        };
+        let group_ids = monitor["groupIds"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(ToOwned::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let ignored_errors = monitor["ignoredErrors"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(ToOwned::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            channel_status_enabled: pages["channelStatusEnabled"] == true,
+            group_ids,
+            ignored_errors,
+            thresholds: ChannelMonitoringThresholds {
+                samples: parse_u64(&t["samples"], defaults.samples),
+                error_warning: parse_f64(&t["errorWarning"], defaults.error_warning),
+                error_critical: parse_f64(&t["errorCritical"], defaults.error_critical),
+                ttft_target: parse_f64(&t["ttftTarget"], defaults.ttft_target),
+                ttft_warning: parse_f64(&t["ttftWarning"], defaults.ttft_warning),
+                ttft_critical: parse_f64(&t["ttftCritical"], defaults.ttft_critical),
+                cache_warning: parse_f64(&t["cacheWarning"], defaults.cache_warning),
+                cache_critical: parse_f64(&t["cacheCritical"], defaults.cache_critical),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelStatusSummary {
+    pub availability: Option<f64>,
+    pub cache_rate: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelStatusBucket {
+    pub bucket: DateTime<Utc>,
+    pub status: String,
+    pub availability: Option<f64>,
+    pub cache_rate: Option<f64>,
+    pub first_token_ms: Option<f64>,
+    pub requests: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelStatusGroup {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub provider_counts: std::collections::BTreeMap<String, u64>,
+    pub health: String,
+    pub availability: Option<f64>,
+    pub cache_rate: Option<f64>,
+    pub first_token_ms: Option<f64>,
+    pub total_requests: i64,
+    pub history: Vec<ChannelStatusBucket>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelStatusSnapshot {
+    pub window: String,
+    pub fetched_at: DateTime<Utc>,
+    pub summary: ChannelStatusSummary,
+    pub thresholds: ChannelMonitoringThresholds,
+    pub groups: Vec<ChannelStatusGroup>,
+}
+
+/// Checks whether a non-succeeded request matches any configured ignored error category.
+pub fn is_ignored_monitoring_error(
+    ignored: &[String],
+    outcome: &str,
+    error_kind: Option<&str>,
+    client_status: Option<i32>,
+    upstream_status: Option<i32>,
+    content_policy_hint: bool,
+    context_limit_hint: bool,
+) -> bool {
+    if ignored.is_empty() {
+        return false;
+    }
+    let status = upstream_status.or(client_status);
+    let kind = error_kind.unwrap_or("");
+    ignored.iter().any(|cat| match cat.as_str() {
+        "client_cancelled" => outcome == "cancelled" || kind == "cancelled",
+        "content_policy" => {
+            content_policy_hint || matches!(kind, "policy_denied" | "request_policy_denied")
+        }
+        "context_limit" => context_limit_hint || kind == "message_too_big",
+        "model_unsupported" => matches!(kind, "unsupported" | "model_not_found"),
+        "quota_or_balance" => kind == "quota_exhausted" || client_status == Some(402),
+        "rate_or_capacity" => {
+            matches!(
+                kind,
+                "rate_limited"
+                    | "account_capacity_unavailable"
+                    | "middleware_capacity_unavailable"
+                    | "concurrency_queue_full"
+                    | "concurrency_queue_timeout"
+                    | "upstream_capacity_unavailable"
+            ) || status == Some(429)
+        }
+        "transport_or_stream" => matches!(
+            kind,
+            "transport"
+                | "protocol"
+                | "upstream_unavailable"
+                | "unavailable"
+                | "process_interrupted"
+                | "process_terminated"
+        ),
+        "not_found" => kind == "model_not_found" || status == Some(404),
+        "authentication" => {
+            matches!(
+                kind,
+                "unauthorized" | "authentication" | "invalid_credential"
+            ) || status == Some(401)
+        }
+        "invalid_request" => {
+            matches!(kind, "invalid_request" | "continuation_recovery_required")
+                || matches!(status, Some(400 | 422))
+        }
+        "group_access" => matches!(
+            kind,
+            "policy_denied" | "session_policy_restricted" | "request_policy_denied"
+        ),
+        "account_pool_unavailable" => matches!(
+            kind,
+            "no_available_provider" | "no_eligible_account" | "provider_infrastructure_unavailable"
+        ),
+        "timeout" => {
+            matches!(kind, "timeout" | "concurrency_queue_timeout")
+                || matches!(status, Some(408 | 504))
+        }
+        "upstream_forbidden" => {
+            matches!(kind, "permission_denied" | "authorization") || upstream_status == Some(403)
+        }
+        _ => false,
+    })
+}
+
+/// Evaluates group health strictly against configured channel monitoring thresholds.
+pub fn evaluate_channel_health(
+    enabled: bool,
+    effective_requests: i64,
+    availability: Option<f64>,
+    cache_rate: Option<f64>,
+    first_token_ms: Option<f64>,
+    thresholds: &ChannelMonitoringThresholds,
+) -> &'static str {
+    if !enabled {
+        return "paused";
+    }
+    if effective_requests <= 0 {
+        return "empty";
+    }
+    if (effective_requests as u64) < thresholds.samples {
+        return "insufficient";
+    }
+    let error_rate = availability.map(|a| (100.0 - a).max(0.0)).unwrap_or(0.0);
+    let is_critical = error_rate >= thresholds.error_critical
+        || first_token_ms.is_some_and(|ms| ms >= thresholds.ttft_critical)
+        || cache_rate
+            .is_some_and(|cr| thresholds.cache_critical > 0.0 && cr <= thresholds.cache_critical);
+    if is_critical {
+        return "critical";
+    }
+    let is_warning = error_rate >= thresholds.error_warning
+        || first_token_ms.is_some_and(|ms| ms >= thresholds.ttft_warning)
+        || cache_rate
+            .is_some_and(|cr| thresholds.cache_warning > 0.0 && cr <= thresholds.cache_warning);
+    if is_warning {
+        return "warning";
+    }
+    "healthy"
+}
+
+/// Evaluates a single history bucket's visual status against configured thresholds.
+pub fn evaluate_bucket_status(
+    enabled: bool,
+    requests: i64,
+    succeeded: i64,
+    first_token_ms: Option<f64>,
+    thresholds: &ChannelMonitoringThresholds,
+) -> &'static str {
+    if !enabled {
+        return "paused";
+    }
+    if requests <= 0 {
+        return "empty";
+    }
+    let failed = (requests - succeeded).max(0);
+    let error_rate = (failed as f64 / requests as f64) * 100.0;
+    if succeeded == 0 || error_rate >= thresholds.error_critical {
+        return "down";
+    }
+    if error_rate >= thresholds.error_warning
+        || first_token_ms.is_some_and(|ms| ms >= thresholds.ttft_warning)
+    {
+        return "degraded";
+    }
+    "healthy"
+}
+
 pub fn visibility(features: &Value, pages: &Value) -> WorkspaceVisibility {
     WorkspaceVisibility {
         security_audit: features["audit"]["prompt"]["enabled"] == true
@@ -425,5 +745,126 @@ mod tests {
         features = WorkspaceSettingsKind::Features.defaults();
         features["audit"]["prompt"]["enabled"] = json!(true);
         assert!(WorkspaceSettingsKind::Features.validate(&features).is_err());
+    }
+
+    #[test]
+    fn channel_monitoring_thresholds_and_ignored_errors() {
+        let mut pages = WorkspaceSettingsKind::Pages.defaults();
+        pages["monitoring"]["groupIds"] = json!(["grp_0123456789abcdef0123456789abcdef"]);
+        pages["monitoring"]["ignoredErrors"] = json!(["client_cancelled", "rate_or_capacity"]);
+        let cfg = ChannelMonitoringConfig::from_pages(&pages);
+        assert!(cfg.channel_status_enabled);
+        assert_eq!(cfg.group_ids.len(), 1);
+        assert_eq!(cfg.thresholds.samples, 20);
+        assert_eq!(cfg.thresholds.error_warning, 5.0);
+
+        assert!(is_ignored_monitoring_error(
+            &cfg.ignored_errors,
+            "cancelled",
+            Some("cancelled"),
+            None,
+            None,
+            false,
+            false
+        ));
+        assert!(is_ignored_monitoring_error(
+            &cfg.ignored_errors,
+            "failed",
+            Some("rate_limited"),
+            Some(429),
+            Some(429),
+            false,
+            false
+        ));
+        assert!(!is_ignored_monitoring_error(
+            &cfg.ignored_errors,
+            "failed",
+            Some("timeout"),
+            Some(504),
+            Some(504),
+            false,
+            false
+        ));
+
+        // Small samples have no reliable health classification.
+        assert_eq!(
+            evaluate_channel_health(
+                true,
+                10,
+                Some(80.0),
+                Some(10.0),
+                Some(6000.0),
+                &cfg.thresholds
+            ),
+            "insufficient"
+        );
+        // Above minimum samples evaluates error / TTFT / cache thresholds.
+        assert_eq!(
+            evaluate_channel_health(
+                true,
+                25,
+                Some(94.0),
+                Some(80.0),
+                Some(500.0),
+                &cfg.thresholds
+            ),
+            "warning"
+        );
+        assert_eq!(
+            evaluate_channel_health(
+                true,
+                25,
+                Some(88.0),
+                Some(80.0),
+                Some(500.0),
+                &cfg.thresholds
+            ),
+            "critical"
+        );
+        assert_eq!(
+            evaluate_channel_health(
+                true,
+                25,
+                Some(100.0),
+                Some(80.0),
+                Some(3500.0),
+                &cfg.thresholds
+            ),
+            "warning"
+        );
+        assert_eq!(
+            evaluate_channel_health(
+                true,
+                25,
+                Some(100.0),
+                Some(15.0),
+                Some(500.0),
+                &cfg.thresholds
+            ),
+            "critical"
+        );
+        assert_eq!(
+            evaluate_channel_health(
+                false,
+                25,
+                Some(100.0),
+                Some(80.0),
+                Some(500.0),
+                &cfg.thresholds
+            ),
+            "paused"
+        );
+        assert_eq!(
+            evaluate_bucket_status(true, 10, 9, Some(500.0), &cfg.thresholds),
+            "down"
+        );
+        assert_eq!(
+            evaluate_bucket_status(true, 20, 19, Some(500.0), &cfg.thresholds),
+            "degraded"
+        );
+        assert_eq!(
+            evaluate_bucket_status(true, 0, 0, None, &cfg.thresholds),
+            "empty"
+        );
     }
 }

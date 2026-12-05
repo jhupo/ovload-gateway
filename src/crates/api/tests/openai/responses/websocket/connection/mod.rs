@@ -137,7 +137,11 @@ impl ExecutionService for CrossingLimitExecution {
         })
     }
 
-    fn public_models(&self, _: &AuthenticatedClient) -> Vec<PublicModelId> {
+    fn public_models(
+        &self,
+        _: &AuthenticatedClient,
+        _: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
         vec![PublicModelId::new("model-a").expect("public model")]
     }
 

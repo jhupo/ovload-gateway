@@ -36,6 +36,8 @@ pub(super) fn router<S: SessionState + Clone + Send + Sync + 'static>(
     }
     Router::new()
         .route("/usage", get(list::<S>))
+        .route("/usage/options", get(options::<S>))
+        .route("/usage/overview", get(overview::<S>))
         .route("/usage/summary", get(summary::<S>))
         .route("/usage/trend", get(trend::<S>))
         .route("/usage/export", get(export::<S>))
@@ -61,6 +63,43 @@ struct MonitoringQuery {
     group_id: Option<String>,
     active_page: Option<usize>,
     active_page_size: Option<usize>,
+}
+
+async fn options<S: SessionState>(
+    State(state): State<S>,
+    request: IdentityRequest,
+    query: Result<Query<UsageQuery>, QueryRejection>,
+) -> Result<Response, IdentityHttpError> {
+    let Query(query) = query.map_err(|_| request.error(IdentityError::Invalid))?;
+    let filter = query.filter(false).map_err(|e| request.error(e))?;
+    let session = request
+        .authenticate(state.admin_services().identity())
+        .await?;
+    Ok(Json(
+        state
+            .admin_services()
+            .customer_usage()
+            .options(&session, &filter)
+            .await
+            .map_err(|e| request.error(e))?,
+    )
+    .into_response())
+}
+
+async fn overview<S: SessionState>(
+    State(state): State<S>,
+    request: IdentityRequest,
+) -> Result<Response, IdentityHttpError> {
+    let session = request
+        .authenticate(state.admin_services().identity())
+        .await?;
+    let overview = state
+        .admin_services()
+        .customer_usage()
+        .overview(&session)
+        .await
+        .map_err(|e| request.error(e))?;
+    Ok(Json(overview).into_response())
 }
 
 async fn monitoring<S: SessionState>(
@@ -169,6 +208,13 @@ struct UsageQuery {
     api_key_id: Option<String>,
     public_model_id: Option<String>,
     outcome: Option<String>,
+    group_id: Option<String>,
+    transport: Option<String>,
+    funding: Option<String>,
+    billing_unit: Option<String>,
+    bucket: Option<String>,
+    compact: Option<bool>,
+    sort: Option<String>,
     cursor: Option<String>,
     limit: Option<u16>,
 }
@@ -200,7 +246,46 @@ impl UsageQuery {
                 _ => Err(IdentityError::Invalid),
             })
             .transpose()?;
-        CustomerUsageFilter::new(self.from, self.to, key, model, outcome)
+        let mut f = CustomerUsageFilter::new(self.from, self.to, key, model, outcome)?;
+        let valid = |field: &Option<String>, choices: &[&str]| {
+            field.as_deref().is_none_or(|s| choices.contains(&s))
+        };
+        if !valid(&self.transport, &["http_sse", "http_json", "websocket"])
+            || !valid(&self.funding, &["wallet", "subscription"])
+            || !valid(
+                &self.billing_unit,
+                &[
+                    "per_1m_tokens",
+                    "per_request",
+                    "per_image",
+                    "per_call",
+                    "per_audio_second",
+                    "mixed",
+                ],
+            )
+            || !valid(&self.bucket, &["day", "hour"])
+            || self
+                .group_id
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.len() > 128)
+        {
+            return Err(IdentityError::Invalid);
+        }
+        if !valid(
+            &self.sort,
+            &["time_desc", "time_asc", "model_asc", "model_desc"],
+        ) {
+            return Err(IdentityError::Invalid);
+        }
+        f.compact = self.compact;
+        f.sort_model = matches!(self.sort.as_deref(), Some("model_asc" | "model_desc"));
+        f.ascending = matches!(self.sort.as_deref(), Some("time_asc" | "model_asc"));
+        f.group_id = self.group_id.clone();
+        f.transport = self.transport.clone();
+        f.funding = self.funding.clone();
+        f.billing_unit = self.billing_unit.clone();
+        f.hourly = self.bucket.as_deref() == Some("hour");
+        Ok(f)
     }
 }
 
@@ -208,7 +293,7 @@ fn record_view(record: CustomerUsageRecord) -> Value {
     json!({
         "request_id":record.request_id.as_str(),"api_key_id":record.api_key_id.as_str(),
         "public_model_id":record.public_model_id.as_ref().map(PublicModelId::as_str),
-        "operation":record.operation,"outcome":record.outcome.as_str(),"client_status_code":record.client_status_code,
+        "context":record.context,"operation":record.operation,"outcome":record.outcome.as_str(),"client_status_code":record.client_status_code,
         "started_at":record.started_at,"completed_at":record.completed_at,
         "input_tokens":record.input_tokens,"output_tokens":record.output_tokens,"cached_input_tokens":record.cached_input_tokens,
         "cache_write_input_tokens":record.cache_write_input_tokens,"reasoning_output_tokens":record.reasoning_output_tokens,"total_tokens":record.total_tokens,
@@ -220,7 +305,7 @@ fn record_view(record: CustomerUsageRecord) -> Value {
 
 fn summary_view(summary: CustomerUsageSummary) -> Value {
     json!({
-        "requests":summary.requests,"succeeded":summary.succeeded,"failed":summary.failed,"cancelled":summary.cancelled,"incomplete":summary.incomplete,"running":summary.running,
+        "cache_hit_bps":summary.cache_hit_bps,"avg_latency_ms":summary.avg_latency_ms,"requests":summary.requests,"succeeded":summary.succeeded,"failed":summary.failed,"cancelled":summary.cancelled,"incomplete":summary.incomplete,"running":summary.running,
         "usage_reported_requests":summary.usage_reported_requests,"input_tokens":summary.input_tokens,"output_tokens":summary.output_tokens,"cached_input_tokens":summary.cached_input_tokens,
         "cache_write_input_tokens":summary.cache_write_input_tokens,"reasoning_output_tokens":summary.reasoning_output_tokens,"total_tokens":summary.total_tokens,
         "settled_requests":summary.settled_requests,"retail_charge_usd":summary.retail_charge_usd.map(|amount|amount.canonical()),"currency":"USD","scale":10,
@@ -306,7 +391,7 @@ async fn trend<S: SessionState>(
         .trend(&session, &filter)
         .await
         .map_err(|error| request.error(error))?;
-    Ok(Json(json!({"items":items.into_iter().map(|item|json!({"date":item.date,"summary":summary_view(item.summary)})).collect::<Vec<_>>()})).into_response())
+    Ok(Json(json!({"items":items.into_iter().map(|item|json!({"date":item.date,"bucket_start":item.bucket_start,"summary":summary_view(item.summary)})).collect::<Vec<_>>()})).into_response())
 }
 
 async fn export<S: SessionState>(
@@ -365,6 +450,15 @@ fn csv_export(records: Vec<CustomerUsageRecord>) -> Result<Vec<u8>, IdentityErro
             "retail_state",
             "currency",
             "scale",
+            "key_name",
+            "reasoning_effort",
+            "endpoint",
+            "ip",
+            "group_name",
+            "transport",
+            "billing_unit",
+            "funding",
+            "user_agent",
         ])
         .map_err(|_| IdentityError::Unavailable)?;
     for record in records {
@@ -404,6 +498,39 @@ fn csv_export(records: Vec<CustomerUsageRecord>) -> Result<Vec<u8>, IdentityErro
                 .unwrap_or_default(),
             "USD".to_owned(),
             "10".to_owned(),
+            record.context["key_name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            record.context["reasoning_effort"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            record.context["endpoint"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            record.context["ip"].as_str().unwrap_or_default().to_owned(),
+            record.context["group_name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            record.context["transport"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            record.context["billing_unit"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            record.context["funding"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            record.context["user_agent"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
         ];
         writer
             .write_record(cells.into_iter().map(formula_safe))

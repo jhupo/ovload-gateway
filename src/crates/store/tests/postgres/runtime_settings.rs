@@ -221,6 +221,7 @@ async fn unlimited_default_account_concurrency_round_trips_without_relaxing_othe
     let repository = PgRuntimeSettingsRepository::new(database.pool.clone());
     let mut update = settings_with_margin(3_600);
     update.values.max_concurrent_per_account = 0;
+    update.values.refresh_concurrency = 0;
     repository
         .update_runtime_settings(update)
         .await
@@ -230,9 +231,18 @@ async fn unlimited_default_account_concurrency_round_trips_without_relaxing_othe
         .await
         .expect("read unlimited default");
     assert_eq!(settings.values.max_concurrent_per_account, 0);
+    assert_eq!(settings.values.refresh_concurrency, 0);
+    let refresh =
+        ovload_core::provider_ports::ProviderRuntimePolicyPort::load_refresh_policy(&repository)
+            .await
+            .expect("automatic refresh policy");
+    assert_eq!(
+        refresh.concurrency(),
+        ovload_core::concurrency::sizing::refresh_concurrency(0)
+    );
     for statement in [
         "update runtime_settings set max_concurrent_per_account = -1 where id = 1",
-        "update runtime_settings set refresh_concurrency = 0 where id = 1",
+        "update runtime_settings set refresh_concurrency = -1 where id = 1",
         "update runtime_settings set refresh_margin_seconds = 0 where id = 1",
     ] {
         let error = sqlx::query(statement)

@@ -253,6 +253,18 @@ struct PricingRule {
 // 已按 https://developers.openai.com/api/docs/deprecations 核验至 2026-09-13，
 // 移除已关闭的型号；仅宣布弃用但尚未到关闭日期的型号继续保留
 const PRICING_RULES: &[PricingRule] = &[
+    PricingRule {
+        model: "gpt-6.2-astra",
+        pricing: ModelPricing::new(80_000, 400_000, 4_000)
+            .with_cache_write(125)
+            .with_long(160_000, 600_000, 8_000),
+    },
+    PricingRule {
+        model: "gpt-6.2-sol",
+        pricing: ModelPricing::new(20_000, 100_000, 1_000)
+            .with_cache_write(125)
+            .with_long(40_000, 150_000, 2_000),
+    },
     // Astra：https://developers.openai.com/api/docs/models/gpt-6-astra
     // 已于 2026-09-09 对照官方价目表核验
     PricingRule {
@@ -541,7 +553,7 @@ pub fn openai_billing_breakdown(
         model,
         usage,
         service_tier,
-        usage.input_tokens > LONG_CONTEXT_THRESHOLD,
+        true,
         None,
     )
 }
@@ -558,7 +570,7 @@ pub fn openai_billing_breakdown_with_override(
         model,
         usage,
         service_tier,
-        usage.input_tokens > LONG_CONTEXT_THRESHOLD,
+        false,
         pricing,
     )
 }
@@ -567,7 +579,7 @@ fn openai_billing_breakdown_with_context(
     model: &str,
     usage: OpenAiBillingUsage,
     service_tier: Option<&str>,
-    long_context: bool,
+    historical_tariff: bool,
     custom: Option<&ovload_core::metering::ModelPriceOverride>,
 ) -> Option<CalculatedCostBreakdown> {
     if custom.is_some_and(|price| price.deleted) {
@@ -586,7 +598,13 @@ fn openai_billing_breakdown_with_context(
         .checked_add(u128::from(usage.file_search_calls).checked_mul(FILE_SEARCH_CALL_TICKS)?)?;
     let pricing = model_pricing(model);
     let normalized_tier = normalize_service_tier(service_tier);
-    let tier = pricing_tier(normalized_tier.as_deref())?;
+    let observed_tier = pricing_tier(normalized_tier.as_deref())?;
+    let long_context = historical_tariff && usage.input_tokens > LONG_CONTEXT_THRESHOLD;
+    let tier = if historical_tariff {
+        observed_tier
+    } else {
+        PricingTier::Standard
+    };
     let (standard_rates, _) =
         effective_rates(pricing, custom, PricingTier::Standard, long_context)?;
     let (selected_rates, long_context_billing_applied) =
@@ -642,26 +660,7 @@ fn effective_rates(
     tier: PricingTier,
     long_context: bool,
 ) -> Option<(TokenRates, bool)> {
-    let long_band = match tier {
-        PricingTier::Standard => "long_standard",
-        PricingTier::Fast => "long_fast",
-        PricingTier::Flex => "long_flex",
-        PricingTier::Ultrafast => "long_ultrafast",
-    };
-    let uses_long = long_context
-        && (default.is_some_and(|p| p.long_standard.is_configured() || p.unpriced_long_context)
-            || custom.is_some_and(|p| p.bands.contains_key(long_band)));
-    let band = match (tier, uses_long) {
-        (PricingTier::Standard, false) => "standard",
-        (PricingTier::Fast, false) => "fast",
-        (PricingTier::Flex, false) => "flex",
-        (PricingTier::Ultrafast, false) => "ultrafast",
-        (PricingTier::Standard, true) => "long_standard",
-        (PricingTier::Fast, true) => "long_fast",
-        (PricingTier::Flex, true) => "long_flex",
-        (PricingTier::Ultrafast, true) => "long_ultrafast",
-    };
-    if let Some(rates) = custom.and_then(|p| p.bands.get(band)) {
+    if let Some(rates) = custom.and_then(|p| p.bands.get("standard")) {
         return Some((
             TokenRates {
                 input_ticks: rates.input.ticks_per_token(),
@@ -670,7 +669,7 @@ fn effective_rates(
                 cache_write_ticks: Some(rates.cache_write.ticks_per_token()),
                 explicit_cache: true,
             },
-            uses_long,
+            false,
         ));
     }
     let default = default?;
@@ -690,77 +689,45 @@ pub(crate) fn pricing_catalog()
             .try_into()
             .ok()
     };
+    let entry = |rates: TokenRates, write_percent| -> Option<ModelPriceOverride> {
+        let standard = TokenPriceOverride {
+            input: price(rates.input_ticks)?,
+            output: price(rates.output_ticks)?,
+            cache_read: price(if rates.cache_read_ticks == 0 && !rates.explicit_cache {
+                rates.input_ticks
+            } else {
+                rates.cache_read_ticks
+            })?,
+            cache_write: price(if write_percent == 0 {
+                rates.cache_write_ticks.unwrap_or(rates.input_ticks)
+            } else {
+                cache_write_rate(rates, write_percent)?
+            })?,
+        };
+        Some(ModelPriceOverride {
+            search_call_usd: None,
+            realtime_session_usd: None,
+            deleted: false,
+            multiplier_bps: 10_000,
+            bands: std::collections::BTreeMap::from([("standard".into(), standard)]),
+        })
+    };
     let mut catalog: std::collections::BTreeMap<_, _> = PRICING_RULES
         .iter()
-        .map(|rule| {
+        .filter_map(|rule| {
             let pricing = rule.pricing;
-            let bands = [
-                ("standard", pricing.standard),
-                ("fast", pricing.fast),
-                ("ultrafast", pricing.ultrafast),
-                ("flex", pricing.flex),
-                ("long_standard", pricing.long_standard),
-                ("long_fast", pricing.long_fast),
-                ("long_ultrafast", pricing.long_ultrafast),
-                ("long_flex", pricing.long_flex),
-            ]
-            .into_iter()
-            .filter(|(_, rates)| rates.is_configured())
-            .filter_map(|(name, rates)| {
-                Some((
-                    name.to_owned(),
-                    TokenPriceOverride {
-                        input: price(rates.input_ticks)?,
-                        output: price(rates.output_ticks)?,
-                        cache_read: price(if rates.cache_read_ticks == 0 {
-                            rates.input_ticks
-                        } else {
-                            rates.cache_read_ticks
-                        })?,
-                        // 内置表没有独立缓存写入费时，这部分 Token 原本按输入计费
-                        // 管理页复制来源档位不能把它改成显式免费
-                        cache_write: price(if pricing.cache_write_percent == 0 {
-                            rates.input_ticks
-                        } else {
-                            cache_write_rate(rates, pricing.cache_write_percent)?
-                        })?,
-                    },
-                ))
-            })
-            .collect();
-            (
-                rule.model.to_owned(),
-                ModelPriceOverride {
-                    deleted: false,
-                    multiplier_bps: 10_000,
-                    bands,
-                },
-            )
+            Some((rule.model.to_owned(), entry(pricing.standard, pricing.cache_write_percent)?))
         })
         .collect();
+    for &(alias, canonical) in PRICING_ALIASES {
+        if let Some(price) = catalog.get(canonical).cloned() {
+            catalog.insert(alias.to_owned(), price);
+        }
+    }
     for model in IMAGE_MODELS {
-        let bands = [("standard", IMAGE_TEXT_RATES), ("image", IMAGE_TOKEN_RATES)]
-            .into_iter()
-            .map(|(band, rates)| {
-                (
-                    band.to_owned(),
-                    TokenPriceOverride {
-                        input: price(rates.input_ticks).expect("内置图像价格合法"),
-                        output: price(rates.output_ticks).expect("内置图像价格合法"),
-                        cache_read: price(rates.cache_read_ticks).expect("内置图像价格合法"),
-                        cache_write: price(0).expect("零价格合法"),
-                    },
-                )
-            })
-            .collect();
-        catalog.insert(
-            (*model).to_owned(),
-            ModelPriceOverride {
-                deleted: false,
-                multiplier_bps: 10_000,
-                bands,
-            },
-        );
+        if let Some(price) = entry(IMAGE_RATES, 0) {
+            catalog.insert((*model).to_owned(), price);
+        }
     }
     catalog
 }
@@ -773,8 +740,10 @@ pub(crate) const IMAGE_MODELS: &[&str] = &[
     "gpt-image-2.5-flare",
     "gpt-image-2.5-flare-2026-09-08",
 ];
-const IMAGE_TEXT_RATES: TokenRates = TokenRates::new(50_000, 0, 12_500);
-const IMAGE_TOKEN_RATES: TokenRates = TokenRates::new(80_000, 300_000, 20_000);
+const IMAGE_RATES: TokenRates = TokenRates {
+    cache_write_ticks: Some(0),
+    ..TokenRates::new(50_000, 300_000, 12_500)
+};
 
 /// 独立 Images 端点按公开标准 API 单价估算；不是 ChatGPT 账号实际扣费
 pub(crate) fn image_calculated_cost(
@@ -795,20 +764,16 @@ pub(crate) fn image_calculated_cost(
         return None;
     }
     let known = IMAGE_MODELS.contains(&request.model.as_str());
-    let rates = |band, builtin| {
-        custom
-            .and_then(|p| p.bands.get(band))
-            .map(|p| TokenRates {
-                input_ticks: p.input.ticks_per_token(),
-                output_ticks: p.output.ticks_per_token(),
-                cache_read_ticks: p.cache_read.ticks_per_token(),
-                cache_write_ticks: Some(p.cache_write.ticks_per_token()),
-                explicit_cache: true,
-            })
-            .or_else(|| known.then_some(builtin))
-    };
-    let text_rates = rates("standard", IMAGE_TEXT_RATES)?;
-    let image_rates = rates("image", IMAGE_TOKEN_RATES)?;
+    let rates = custom
+        .and_then(|p| p.bands.get("standard"))
+        .map(|p| TokenRates {
+            input_ticks: p.input.ticks_per_token(),
+            output_ticks: p.output.ticks_per_token(),
+            cache_read_ticks: p.cache_read.ticks_per_token(),
+            cache_write_ticks: Some(p.cache_write.ticks_per_token()),
+            explicit_cache: true,
+        })
+        .or_else(|| known.then_some(IMAGE_RATES))?;
     let input = usage.get("input_tokens")?.as_u64()?;
     let output = usage.get("output_tokens")?.as_u64()?;
     let details = usage.get("input_tokens_details")?;
@@ -836,48 +801,54 @@ pub(crate) fn image_calculated_cost(
     if cached > input {
         return None;
     }
-    // 缓存只给总量时，混合输入无法判定应套用哪种缓存单价
-    let (cached_text, cached_image) = match (text_input, image_input, cached) {
-        (_, _, 0) => (0, 0),
-        (_, 0, cached) => (cached, 0),
-        (0, _, cached) => (0, cached),
-        (_, _, cached) if cached == input => (text_input, image_input),
-        _ => return None,
+    let cached_image = match (text_input, image_input, cached) {
+        (_, _, 0) | (_, 0, _) => Some(0),
+        (0, _, cached) => Some(cached),
+        (_, _, cached) if cached == input => Some(image_input),
+        _ => None,
     };
-    // 价格来源：https://developers.openai.com/api/docs/pricing，核验日期 2026-09-09
-    // GPT Image 2 和两个 2.5 型号按相同的 token 单价计费，不使用按张估价
-    // 每百万 token 的美元单价：文本 5 / 缓存 1.25；图片 8 / 缓存 2 / 输出 30
-    let text = token_amounts(text_rates, 0, text_input, 0, cached_text, 0)?;
-    let image = token_amounts(image_rates, 0, image_input, output, cached_image, 0)?;
-    let total = usd_money(text.total_ticks.checked_add(image.total_ticks)?)?;
-    let breakdown = CalculatedCostBreakdown::new(
+    // A missing modality split still allows an exact aggregate charge.
+    let image = token_amounts(
+        rates,
+        0,
+        cached_image.map_or(0, |_| image_input),
+        0,
+        cached_image.unwrap_or(0),
+        0,
+    )?;
+    let amounts = token_amounts(rates, 0, input, output, cached, 0)?;
+    let total = usd_money(amounts.total_ticks)?;
+    let mut breakdown = CalculatedCostBreakdown::new(
         CalculatedCostAmounts::new(
-            usd_money(text.input_ticks)?,
-            usd_money(image.output_ticks)?,
-            usd_money(text.cache_read_ticks)?,
+            usd_money(amounts.input_ticks.checked_sub(image.input_ticks)?)?,
+            usd_money(amounts.output_ticks)?,
+            usd_money(amounts.cache_read_ticks.checked_sub(image.cache_read_ticks)?)?,
             usd_money(0)?,
             total,
             total,
         ),
         CalculatedCostRates::new(
-            usd_price_per_million(text_rates.input_ticks)?,
-            usd_price_per_million(image_rates.output_ticks)?,
-            usd_price_per_million(text_rates.cache_read_ticks)?,
-            usd_money(0)?,
+            usd_price_per_million(rates.input_ticks)?,
+            usd_price_per_million(rates.output_ticks)?,
+            usd_price_per_million(rates.cache_read_ticks)?,
+            usd_price_per_million(cache_write_rate(rates, 0)?)?,
         ),
         Some("default".to_owned()),
         100,
-    )
-    .with_image(ovload_core::metering::ImageCostBreakdown {
-        input_tokens: image_input,
-        cached_input_tokens: cached_image,
-        input_amount: usd_money(image.input_ticks)?,
-        cache_read_amount: usd_money(image.cache_read_ticks)?,
-        input_price_per_million: usd_price_per_million(image_rates.input_ticks)?,
-        cache_read_price_per_million: usd_price_per_million(image_rates.cache_read_ticks)?,
-    })
-    .with_custom_multiplier(custom.map_or(10_000, |p| p.multiplier_bps))?;
-    Some(breakdown.calculated_cost())
+    );
+    if let Some(cached_image) = cached_image {
+        breakdown = breakdown.with_image(ovload_core::metering::ImageCostBreakdown {
+            input_tokens: image_input,
+            cached_input_tokens: cached_image,
+            input_amount: usd_money(image.input_ticks)?,
+            cache_read_amount: usd_money(image.cache_read_ticks)?,
+            input_price_per_million: usd_price_per_million(rates.input_ticks)?,
+            cache_read_price_per_million: usd_price_per_million(rates.cache_read_ticks)?,
+        });
+    }
+    Some(breakdown
+        .with_custom_multiplier(custom.map_or(10_000, |p| p.multiplier_bps))?
+        .calculated_cost())
 }
 
 fn model_pricing(model: &str) -> Option<ModelPricing> {
@@ -927,7 +898,13 @@ fn reasoning_model(model: &str) -> bool {
     model.starts_with("gpt-5")
         || matches!(
             model,
-            "gpt-6-astra" | "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-sol" | "gpt-6-luna"
+            "gpt-6.2-astra"
+                | "gpt-6.2-sol"
+                | "gpt-6-astra"
+                | "gpt-6.1-sol"
+                | "gpt-6.1-terra"
+                | "gpt-6-sol"
+                | "gpt-6-luna"
         )
         || model.starts_with("o1")
         || model.starts_with("o3")
@@ -936,7 +913,7 @@ fn reasoning_model(model: &str) -> bool {
 
 fn pricing_tier(service_tier: Option<&str>) -> Option<PricingTier> {
     match service_tier {
-        None | Some("default" | "standard") => Some(PricingTier::Standard),
+        None | Some("auto" | "default" | "standard") => Some(PricingTier::Standard),
         Some("flex") => Some(PricingTier::Flex),
         Some("fast" | "priority") => Some(PricingTier::Fast),
         Some("ultrafast") => Some(PricingTier::Ultrafast),
@@ -1026,40 +1003,41 @@ fn normalize_model_name(model: &str) -> String {
 
 // 仅已核验的别名和快照可以共用价格；未知后缀、未来日期和微调模型
 // 不得直接继承父型号的价格
+const PRICING_ALIASES: &[(&str, &str)] = &[
+    ("gpt-3.5-turbo-0125", "gpt-3.5-turbo"),
+    ("gpt-4-0613", "gpt-4"),
+    ("gpt-4-turbo-2024-04-09", "gpt-4-turbo"),
+    ("gpt-4.1-2025-04-14", "gpt-4.1"),
+    ("gpt-4.1-mini-2025-04-14", "gpt-4.1-mini"),
+    ("gpt-4.1-nano-2025-04-14", "gpt-4.1-nano"),
+    ("gpt-4o-2024-08-06", "gpt-4o"),
+    ("gpt-4o-2024-11-20", "gpt-4o"),
+    ("gpt-4o-mini-2024-07-18", "gpt-4o-mini"),
+    ("gpt-5-2025-08-07", "gpt-5"),
+    ("gpt-5-mini-2025-08-07", "gpt-5-mini"),
+    ("gpt-5-nano-2025-08-07", "gpt-5-nano"),
+    ("gpt-5-pro-2025-10-06", "gpt-5-pro"),
+    ("gpt-5.1-2025-11-13", "gpt-5.1"),
+    ("gpt-5.2-2025-12-11", "gpt-5.2"),
+    ("gpt-5.2-pro-2025-12-11", "gpt-5.2-pro"),
+    ("gpt-5.4-2026-03-05", "gpt-5.4"),
+    ("gpt-5.4-mini-2026-03-17", "gpt-5.4-mini"),
+    ("gpt-5.4-nano-2026-03-17", "gpt-5.4-nano"),
+    ("gpt-5.4-pro-2026-03-05", "gpt-5.4-pro"),
+    ("gpt-5.5-2026-04-23", "gpt-5.5"),
+    ("gpt-5.5-pro-2026-04-23", "gpt-5.5-pro"),
+    ("gpt-daybreak-blue-latest", "gpt-5.6-sol"),
+    ("gpt-daybreak-red-latest", "gpt-5.6-cyber"),
+    ("o1-2024-12-17", "o1"),
+    ("o1-pro-2025-03-19", "o1-pro"),
+    ("o3-2025-04-16", "o3"),
+    ("o3-mini-2025-01-31", "o3-mini"),
+    ("o3-pro-2025-06-10", "o3-pro"),
+    ("o4-mini-2025-04-16", "o4-mini"),
+];
+
 fn pricing_model_name(model: &str) -> &str {
-    match model {
-        "gpt-3.5-turbo-0125" => "gpt-3.5-turbo",
-        "gpt-4-0613" => "gpt-4",
-        "gpt-4-turbo-2024-04-09" => "gpt-4-turbo",
-        "gpt-4.1-2025-04-14" => "gpt-4.1",
-        "gpt-4.1-mini-2025-04-14" => "gpt-4.1-mini",
-        "gpt-4.1-nano-2025-04-14" => "gpt-4.1-nano",
-        "gpt-4o-2024-08-06" => "gpt-4o",
-        "gpt-4o-2024-11-20" => "gpt-4o",
-        "gpt-4o-mini-2024-07-18" => "gpt-4o-mini",
-        "gpt-5-2025-08-07" => "gpt-5",
-        "gpt-5-mini-2025-08-07" => "gpt-5-mini",
-        "gpt-5-nano-2025-08-07" => "gpt-5-nano",
-        "gpt-5-pro-2025-10-06" => "gpt-5-pro",
-        "gpt-5.1-2025-11-13" => "gpt-5.1",
-        "gpt-5.2-2025-12-11" => "gpt-5.2",
-        "gpt-5.2-pro-2025-12-11" => "gpt-5.2-pro",
-        "gpt-5.4-2026-03-05" => "gpt-5.4",
-        "gpt-5.4-mini-2026-03-17" => "gpt-5.4-mini",
-        "gpt-5.4-nano-2026-03-17" => "gpt-5.4-nano",
-        "gpt-5.4-pro-2026-03-05" => "gpt-5.4-pro",
-        "gpt-5.5-2026-04-23" => "gpt-5.5",
-        "gpt-5.5-pro-2026-04-23" => "gpt-5.5-pro",
-        "gpt-daybreak-blue-latest" => "gpt-5.6-sol",
-        "gpt-daybreak-red-latest" => "gpt-5.6-cyber",
-        "o1-2024-12-17" => "o1",
-        "o1-pro-2025-03-19" => "o1-pro",
-        "o3-2025-04-16" => "o3",
-        "o3-mini-2025-01-31" => "o3-mini",
-        "o3-pro-2025-06-10" => "o3-pro",
-        "o4-mini-2025-04-16" => "o4-mini",
-        _ => model,
-    }
+    PRICING_ALIASES.iter().find(|(alias, _)| *alias == model).map_or(model, |(_, canonical)| *canonical)
 }
 
 fn model_matches_rule(model: &str, rule: &str) -> bool {

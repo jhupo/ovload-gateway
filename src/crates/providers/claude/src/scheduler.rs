@@ -397,7 +397,19 @@ impl ClaudeProvider {
                 _ => Ok(()),
             }
         };
-        let _ = tokio::time::timeout(Duration::from_secs(2), update).await;
+        let reason = match tokio::time::timeout(Duration::from_secs(2), update).await {
+            Ok(Ok(())) => return,
+            Ok(Err(())) => "write_failed",
+            Err(_) => "timeout",
+        };
+        tracing::warn!(
+            provider = "claude",
+            account_id = %account.id(),
+            credential_revision = account.revision().get(),
+            operation = "record_provider_failure_state",
+            reason,
+            "Provider credential state update failed"
+        );
     }
 
     pub(crate) async fn record_success(&self, account: &ProviderAccount, diagnostic: bool) {
@@ -415,7 +427,19 @@ impl ClaudeProvider {
                 .map_err(|_| ())?;
             Ok::<(), ()>(())
         };
-        let _ = tokio::time::timeout(Duration::from_secs(2), update).await;
+        let reason = match tokio::time::timeout(Duration::from_secs(2), update).await {
+            Ok(Ok(())) => return,
+            Ok(Err(())) => "write_failed",
+            Err(_) => "timeout",
+        };
+        tracing::warn!(
+            provider = "claude",
+            account_id = %account.id(),
+            credential_revision = account.revision().get(),
+            operation = "record_provider_success_state",
+            reason,
+            "Provider credential state update failed"
+        );
     }
 
     async fn write_state(

@@ -53,7 +53,7 @@ fn override_validation_rejects_unsupported_bands_and_excessive_multiplier() {
 }
 
 #[test]
-fn override_validation_accepts_ultrafast_bands() {
+fn stored_legacy_bands_are_read_without_becoming_standard_rates() {
     let pricing: ModelPriceOverride = serde_json::from_value(json!({
         "multiplierBps": 10000,
         "bands": {
@@ -62,16 +62,20 @@ fn override_validation_accepts_ultrafast_bands() {
         }
     }))
     .unwrap();
-    assert!(pricing.validate().is_ok());
+    assert!(pricing.validate().is_err());
+    let legacy = PricingOverrides::from([("openai_api".into(), [("model".into(), pricing)].into())]);
+    let normalized = ovload_core::metering::standardize_pricing(legacy);
+    assert!(normalized["openai"]["model"].validate().is_ok());
+    assert!(!normalized["openai"]["model"].has_base_price());
 }
 
 #[test]
-fn sync_layer_cannot_erase_manual_bands_or_multiplier() {
+fn synced_standard_and_manual_fees_merge_with_the_manual_multiplier() {
     let synced: PricingOverrides = serde_json::from_value(json!({"openai":{"model":{
         "multiplierBps":10000, "bands":{"standard":{"input":"2", "output":"10", "cacheRead":"0.2", "cacheWrite":"0"}}
     }}})).unwrap();
     let manual: PricingOverrides = serde_json::from_value(json!({"openai":{"model":{
-        "multiplierBps":12345, "bands":{"fast":{"input":"6", "output":"30", "cacheRead":"0.6", "cacheWrite":"0"}}
+        "multiplierBps":12345, "searchCallUsd":"0.1", "bands":{}
     }}})).unwrap();
     let effective = merge_pricing(synced.clone(), &manual);
     let model = &effective["openai"]["model"];
@@ -80,8 +84,8 @@ fn sync_layer_cannot_erase_manual_bands_or_multiplier() {
         model.bands["standard"],
         synced["openai"]["model"].bands["standard"]
     );
-    assert_eq!(model.bands["fast"], manual["openai"]["model"].bands["fast"]);
-    assert_eq!(manual["openai"]["model"].bands.len(), 1);
+    assert_eq!(model.search_call_usd, manual["openai"]["model"].search_call_usd);
+    assert_eq!(model.bands.len(), 1);
 }
 
 #[test]

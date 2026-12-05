@@ -11,11 +11,11 @@ export function DataTableToolbarLayout({
   return (
     <div
       data-slot='table-toolbar'
-      className='flex min-w-0 shrink-0 flex-wrap items-start gap-2'
+      className='flex min-w-0 shrink-0 flex-wrap items-center gap-2'
     >
       <div
         data-slot='table-filters'
-        className='flex min-w-0 flex-1 basis-48 flex-wrap items-center gap-2'
+        className='flex min-w-0 flex-1 flex-wrap items-center gap-2'
       >
         {children}
       </div>

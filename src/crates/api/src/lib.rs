@@ -206,6 +206,7 @@ pub fn initialize(
         health: HealthStatus::new(probes, worker_health, diagnostics.clone()),
     };
     let index = config.asset_directory.join("index.html");
+    let hashed_assets = config.asset_directory.join("assets");
     let mut router = Router::new()
         .route("/healthz", get(health::healthz))
         .merge(openai::router::router())
@@ -217,6 +218,12 @@ pub fn initialize(
             config.identity_public_origin.clone(),
         ))
         .merge(identity::router::<ApiState>(config.identity_public_origin))
+        .nest_service(
+            "/assets",
+            Router::new()
+                .fallback_service(ServeDir::new(hashed_assets))
+                .layer(axum::middleware::map_response(asset_cache_control)),
+        )
         .fallback_service(
             Router::new()
                 .fallback_service(
@@ -237,11 +244,12 @@ pub fn initialize(
         router = router.layer(
             CorsLayer::new()
                 .allow_origin(origins)
-                .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::PATCH])
+                .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::PATCH])
                 .allow_headers([
                     axum::http::header::AUTHORIZATION,
                     axum::http::header::CONTENT_TYPE,
                     HeaderName::from_static("x-api-key"),
+                    HeaderName::from_static("x-goog-api-key"),
                     HeaderName::from_static("anthropic-version"),
                     HeaderName::from_static("anthropic-beta"),
                     HeaderName::from_static("x-csrf-token"),
@@ -308,10 +316,35 @@ pub fn initialize(
     })
 }
 
+async fn asset_cache_control(mut response: axum::response::Response) -> axum::response::Response {
+    let value = if response.status().is_success() {
+        HeaderValue::from_static("public, max-age=31536000, immutable")
+    } else {
+        HeaderValue::from_static("no-store")
+    };
+    response
+        .headers_mut()
+        .insert(axum::http::header::CACHE_CONTROL, value);
+    response
+}
+
 async fn static_cache_control(mut response: axum::response::Response) -> axum::response::Response {
-    response.headers_mut().insert(
+    let headers = response.headers_mut();
+    headers.insert(
         axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-store, must-revalidate"),
+    );
+    headers.insert(
+        axum::http::header::PRAGMA,
         HeaderValue::from_static("no-cache"),
+    );
+    headers.insert(
+        HeaderName::from_static("cdn-cache-control"),
+        HeaderValue::from_static("no-store"),
+    );
+    headers.insert(
+        HeaderName::from_static("cloudflare-cdn-cache-control"),
+        HeaderValue::from_static("no-store"),
     );
     response
 }
@@ -343,6 +376,29 @@ impl ApiState {
 }
 
 impl auth::SessionState for ApiState {
+    fn group_catalog_diagnostics(
+        &self,
+        group: &ovload_core::routing::AccountGroupId,
+        account: &ovload_core::account::ProviderAccountId,
+    ) -> Result<
+        Option<ovload_core::routing::snapshot::GroupCatalogDiagnostics>,
+        ovload_core::routing::ProviderCatalogUnavailable,
+    > {
+        self.openai()
+            .execution()
+            .group_catalog_diagnostics(group, account)
+    }
+
+    fn customer_catalog(
+        &self,
+        group: &ovload_core::routing::AccountGroupId,
+    ) -> Option<Vec<ovload_core::routing::PublicModelId>> {
+        self.openai()
+            .execution()
+            .request_settings()?
+            .snapshot()
+            .public_models_for_group(group)
+    }
     fn admin_services(&self) -> &AdminServices {
         &self.admin
     }

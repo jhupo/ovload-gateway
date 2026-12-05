@@ -246,10 +246,12 @@ async fn turns_refresh_host_settings_and_key_identity_while_preserving_handshake
     }
     let initial = crate::openai::snapshot("sk_ws_settings", "openai");
     let snapshots = RuntimeSnapshotHandle::new(initial.clone());
+    let authority = Arc::new(crate::model_keys::FixtureAuthority::new([("key_api_test", "sk_ws_settings")]));
     let execution = Arc::new(DefaultExecutionService::new(
+        crate::execution_prices::catalog(),
         snapshots.clone(),
         (
-            crate::openai::model_key_authority("key_api_test", "sk_ws_settings"),
+            authority.clone(),
             Arc::new(crate::openai::IgnoredClientApiKeyUsage),
         ),
         Arc::new(crate::openai::UnusedExecutionStore),
@@ -307,6 +309,7 @@ async fn turns_refresh_host_settings_and_key_identity_while_preserving_handshake
                     .unwrap(),
             );
         } else if round == 2 {
+            authority.revoke("key_api_test");
             snapshots.publish(crate::openai::snapshot("sk_replaced", "openai"));
         }
         socket

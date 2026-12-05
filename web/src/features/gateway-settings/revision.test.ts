@@ -24,6 +24,8 @@ const snapshot: GatewaySettingsSnapshot = {
   maxAccountRotations: 3,
   openaiSessionAffinityTtlHours: 24,
   responsesMaxDecompressedBodyBytes: 67_108_864,
+  minCodexDesktopVersion: '26.825.6671',
+  minCodexCliVersion: '0.40.0',
   smartScheduling: {
     loadWeight: 1,
     quotaWeight: 0.8,

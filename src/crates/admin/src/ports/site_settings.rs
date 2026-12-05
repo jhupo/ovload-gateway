@@ -3,14 +3,24 @@
 use async_trait::async_trait;
 
 use crate::model::{
-    identity_access::{IdentityManagementActor, IdentityResult},
+    identity_access::{IdentityManagementActor, IdentityResult, IdentitySession},
     image_asset::ImageAsset,
     site_settings::{SiteSettings, UpdateSiteSettings},
-    workspace_settings::{WorkspaceSettings, WorkspaceSettingsKind, WorkspaceVisibility},
+    workspace_settings::{
+        ChannelStatusSnapshot, ChannelStatusWindow, WorkspaceSettings, WorkspaceSettingsKind,
+        WorkspaceVisibility,
+    },
 };
 
 #[async_trait]
 pub trait SiteSettingsStore: Send + Sync {
+    async fn channel_status(
+        &self,
+        _session: &IdentitySession,
+        _window: ChannelStatusWindow,
+    ) -> IdentityResult<ChannelStatusSnapshot> {
+        Err(crate::model::identity_access::IdentityError::Unavailable)
+    }
     async fn engagement_view(
         &self,
         _session: &crate::model::identity_access::IdentitySession,

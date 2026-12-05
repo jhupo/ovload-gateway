@@ -91,7 +91,7 @@ async fn execute(
             .ok_or_else(|| ovload_admin::model::AdminError::invalid("插件命令名缺失"))
     );
     let core = ovload_core::prepare_command_plane(
-        store.core_ports(),
+        store.core_ports().with_model_pricing_defaults(providers.admin.pricing_catalog()),
         providers.core,
         Some(plugin_runtime.clone()),
         Some(plugin_runtime.observer_registry()),
@@ -127,9 +127,7 @@ async fn execute(
     ));
     or_shutdown!(plugin_runtime, services.register_settings(&settings));
     let accounts = ovload_admin::initialize_accounts(
-        store.admin_ports().accounts(),
-        store.admin_ports().account_runtime(),
-        store.admin_ports().settings(),
+        &store.admin_ports(),
         timezone,
         providers.admin.clone(),
         core.snapshot_control(),

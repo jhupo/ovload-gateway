@@ -16,6 +16,8 @@ use crate::{
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccountProbeRequest {
+    /// Reuses the management probe ID as the execution request ID when supplied.
+    pub probe_id: Option<super::ModelRequestId>,
     pub account_id: ProviderAccountId,
     pub provider_kind: ProviderKind,
     pub upstream_model: UpstreamModelId,

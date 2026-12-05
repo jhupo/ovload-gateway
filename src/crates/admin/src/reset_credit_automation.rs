@@ -115,7 +115,12 @@ impl ScheduledTask for ResetCreditAutomationTask {
                     }
                     Ok::<_, WorkerTaskError>(())
                 })
-                .buffer_unordered(settings.values.refresh_concurrency.max(1) as usize)
+                .buffer_unordered(
+                    ovload_core::concurrency::sizing::refresh_concurrency(
+                        settings.values.refresh_concurrency,
+                    )
+                    .get() as usize,
+                )
                 .collect::<Vec<_>>();
             tokio::select! {
                 () = context.cancellation().cancelled() => {},

@@ -136,6 +136,36 @@ pub(super) async fn session<S: SessionState>(
     wire::session_response(&request, &session)
 }
 
+pub(super) async fn customer_sessions<S: SessionState>(
+    State(state): State<S>,
+    request: IdentityRequest,
+) -> Result<Response, IdentityHttpError> {
+    let service = state.admin_services().identity();
+    let session = request.authenticate(service).await?;
+    Ok(Json(
+        service
+            .customer_sessions(&session)
+            .await
+            .map_err(|e| request.error(e))?,
+    )
+    .into_response())
+}
+
+pub(super) async fn revoke_other_session<S: SessionState>(
+    State(state): State<S>,
+    request: IdentityRequest,
+    Path(id): Path<uuid::Uuid>,
+) -> Result<Response, IdentityHttpError> {
+    request.require_csrf()?;
+    let service = state.admin_services().identity();
+    let session = request.authenticate(service).await?;
+    service
+        .revoke_customer_session(&session, ovload_core::access::AccessSessionId::new(id))
+        .await
+        .map_err(|e| request.error(e))?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 pub(super) async fn logout<S: SessionState>(
     State(state): State<S>,
     request: IdentityRequest,

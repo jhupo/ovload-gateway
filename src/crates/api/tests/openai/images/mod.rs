@@ -51,6 +51,7 @@ struct CapturedImageRequest {
 struct ImageExecution {
     client: AuthenticatedClient,
     captured: Arc<Mutex<Vec<CapturedImageRequest>>>,
+    routed_models: Mutex<Vec<PublicModelId>>,
     committed_statuses: Arc<Mutex<Vec<u16>>>,
     error_statuses: Arc<Mutex<Vec<u16>>>,
     fail_with_upstream_response: bool,
@@ -62,6 +63,7 @@ impl ImageExecution {
         Arc::new(Self {
             client: authenticated_client("sk_images_test"),
             captured: Arc::new(Mutex::new(Vec::new())),
+            routed_models: Mutex::new(Vec::new()),
             committed_statuses: Arc::new(Mutex::new(Vec::new())),
             error_statuses: Arc::new(Mutex::new(Vec::new())),
             fail_with_upstream_response: false,
@@ -73,6 +75,7 @@ impl ImageExecution {
         Arc::new(Self {
             client: authenticated_client("sk_images_test"),
             captured: Arc::new(Mutex::new(Vec::new())),
+            routed_models: Mutex::new(Vec::new()),
             committed_statuses: Arc::new(Mutex::new(Vec::new())),
             error_statuses: Arc::new(Mutex::new(Vec::new())),
             fail_with_upstream_response: true,
@@ -123,7 +126,11 @@ impl ExecutionService for ImageExecution {
         self.authenticate_request(request)
     }
 
-    fn public_models(&self, _: &AuthenticatedClient) -> Vec<PublicModelId> {
+    fn public_models(
+        &self,
+        _: &AuthenticatedClient,
+        _: ovload_core::routing::PublicModelProtocol,
+    ) -> Vec<PublicModelId> {
         Vec::new()
     }
 
@@ -131,11 +138,13 @@ impl ExecutionService for ImageExecution {
         false
     }
 
-    fn start(&self, _: StartExecution) -> BoxFuture<'_, Result<StartedExecution, GatewayError>> {
-        Box::pin(async {
+    fn start(&self, request: StartExecution) -> BoxFuture<'_, Result<StartedExecution, GatewayError>> {
+        Box::pin(async move {
+            assert_eq!(request.operation.kind(), OperationKind::GenerateImage);
+            self.routed_models.lock().unwrap().push(request.public_model);
             Err(GatewayError::new(
-                GatewayErrorKind::Internal,
-                "images test must use provider endpoint execution",
+                GatewayErrorKind::ModelNotFound,
+                "model is not published in this fixture",
             ))
         })
     }
@@ -276,6 +285,22 @@ impl ExecutionSession for ImageSession {
             self.finalized.store(true, Ordering::Release);
         })
     }
+}
+
+#[tokio::test]
+async fn image_generation_passes_an_explicit_non_openai_model_to_core_routing() {
+    let execution = ImageExecution::new();
+    let router = api_router(execution.clone()).await;
+    let response = router.oneshot(
+        Request::post("/v1/images/generations")
+            .header(AUTHORIZATION, "Bearer sk_images_test")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"model":"gemini-image-example","prompt":"a lighthouse"}"#))
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(execution.routed_models.lock().unwrap().as_slice(), &[PublicModelId::new("gemini-image-example").unwrap()]);
+    assert!(execution.captured().is_empty());
 }
 
 #[tokio::test]

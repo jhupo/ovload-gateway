@@ -8,6 +8,11 @@ export type UserOffer = z.infer<typeof userOfferSchema>
 export const paymentSchema = z.object({
   version: z.literal(1),
   enabled: z.boolean(),
+  wechatEnabled: z.boolean().default(false),
+  wechatAppId: z.string().trim().max(80).default(''),
+  wechatMchId: z.string().trim().max(80).default(''),
+  wechatMerchantSerial: z.string().trim().max(80).default(''),
+  wechatPublicKeyId: z.string().trim().max(80).default(''),
   balanceEnabled: z.boolean(),
   minAmount: numeric,
   maxAmount: numeric,
@@ -49,6 +54,11 @@ export function createPaymentDraft(): PaymentDraft {
   return {
     version: 1,
     enabled: false,
+    wechatEnabled: false,
+    wechatAppId: '',
+    wechatMchId: '',
+    wechatMerchantSerial: '',
+    wechatPublicKeyId: '',
     balanceEnabled: true,
     minAmount: '1',
     maxAmount: '10000',
@@ -141,6 +151,12 @@ export function paymentErrors(draft: PaymentDraft): PaymentErrors {
   for (const [name, [min, max, precision]] of Object.entries(numericFields))
     if (!validNumber(draft[name as NumericField], min, max, precision))
       errors[name] = 'invalidNumber'
+  if (draft.wechatEnabled) {
+    const patterns = { wechatAppId: /^wx[a-zA-Z0-9]{16}$/, wechatMchId: /^\d{10}$/, wechatMerchantSerial: /^[a-f0-9]{1,64}$/i, wechatPublicKeyId: /^PUB_KEY_ID_\d{1,64}$/ }
+    for (const name of Object.keys(patterns) as (keyof typeof patterns)[]) {
+      if (!patterns[name].test(draft[name].trim())) errors[name] = 'invalidWechatField'
+    }
+  }
   for (const name of ['alipayAppId', 'alipaySellerId'] as const) {
     if (
       !/^[0-9]{0,32}$/.test(draft[name].trim()) ||
@@ -176,6 +192,7 @@ export function paymentErrors(draft: PaymentDraft): PaymentErrors {
   return errors
 }
 export function fieldTab(name: string) {
+  if (name.startsWith('wechat')) return 'wechat'
   if (name === 'alipayAppId' || name === 'alipaySellerId') return 'alipay'
   return name === 'tiers' ||
     name === 'userOffers' ||

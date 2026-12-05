@@ -9,13 +9,16 @@ export type PaymentQuote = {
 }
 export type PaymentOrder = Omit<PaymentQuote, 'bonusPercent'> & {
   id: string
+  method?: RechargeMethod
   status: 'pending' | 'paid' | 'cancelled' | 'expired' | 'failed'
   checkout?: { mode: 'qrcode' | 'redirect'; url: string }
   createdAt: string
   expiresAt: string
   paidAt: string | null
 }
+export type RechargeMethod = 'alipay' | 'wechat'
 export type PaymentConfig = {
+  methods: RechargeMethod[]
   enabled: boolean
   minAmount: string
   maxAmount: string

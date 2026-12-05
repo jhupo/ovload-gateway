@@ -2,6 +2,9 @@
 
 Status: accepted. Date: 2026-09-19.
 
+Current deployment uses one application process, startup migrations, and
+`/healthz`. See [Deployment](../DEPLOYMENT.md) for the live contract.
+
 ## Decision
 Distribute one application image containing the Rust server and compiled frontend.
 Axum/Tower serves static assets; PostgreSQL and Redis run in independent containers
@@ -22,12 +25,7 @@ component and route tests exercise the actual library imports before product use
 
 ## Consequences
 One image controls frontend/backend version alignment. The process requires healthy
-PostgreSQL and Redis in deployed mode, and /readyz probes both. Explicit loopback-only
-preview mode supports UI development without claiming runtime dependency health.
+PostgreSQL and Redis in deployed mode.
 Database rollback is a maintenance operation and can lose data; release-specific
 migration review and backup restore tests remain mandatory. Model forwarding,
 billing, a web-based updater, and business schemas are not implemented by this ADR.
-For the accepted blue/green production release contract, ADR 0012 supersedes the
-single-slot application replacement and startup-migration behavior described here.
-The current Compose implementation still follows this ADR's original single-slot
-behavior until the role and release protocol is implemented.

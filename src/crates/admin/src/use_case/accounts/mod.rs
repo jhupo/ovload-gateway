@@ -14,7 +14,7 @@ use chrono::{Duration, Utc};
 use futures::StreamExt as _;
 use ovload_core::{
     account::ProviderAccountId,
-    engine::probe::{AccountProbe, AccountProbeRequest},
+    engine::{ModelRequestId, probe::{AccountProbe, AccountProbeRequest}},
     routing::{ProviderKind, UpstreamModelId},
     runtime::SnapshotControl,
 };
@@ -27,19 +27,20 @@ use crate::{
             AccountPageItem, AccountUpdateResult, AccountUsage, AccountUsageWindowQuery,
             AccountsUpdateResult, BatchUpdateAccounts, UpdateAccount,
         },
-        observability::TimeRange,
+        observability::{Granularity, RequestMetricPoint, TimeRange, UsageFilter},
         provider_credentials::{
             AccountDirectoryItem, AccountDirectoryPage, AccountExportBundle, AccountPersonalInfo,
             AccountRefreshResult, AccountUsagePeriod, ConsumeProviderResetCredit,
             PrepareCredentialRefresh, ProviderModelCatalogDocument, ProviderModels,
-            ProviderProfileAvatar, ProviderQuota, ProviderQuotaReadRequest, ProviderQuotaRequest,
+            ProviderProfileAvatar, ProviderProfileDailyUsage, ProviderProfileStatistics,
+            ProviderQuota, ProviderQuotaReadRequest, ProviderQuotaRequest,
             ProviderQuotaWindow, ProviderResetCreditResult, ProviderResetCredits,
             QuotaLocalUsageAttribution,
         },
     },
     ports::{
-        provider::ProviderAdminRegistry,
-        store::{AccountRuntimeStore, AccountStore},
+        provider::{ProviderAdminErrorKind, ProviderAdminRegistry},
+        store::{AccountRuntimeStore, AccountStore, AdminStorePorts, ObservabilityStore},
     },
 };
 
@@ -194,6 +195,7 @@ pub trait AccountsService: Send + Sync {
 pub(crate) struct DefaultAccountsService {
     accounts: Arc<dyn AccountStore>,
     account_runtime: Arc<dyn AccountRuntimeStore>,
+    observability: Arc<dyn ObservabilityStore>,
     settings: Arc<dyn crate::ports::store::SettingsStore>,
     timezone: ovload_core::time::DeploymentTimeZone,
     providers: ProviderAdminRegistry,
@@ -204,20 +206,53 @@ pub(crate) struct DefaultAccountsService {
 }
 
 impl DefaultAccountsService {
+    async fn add_gateway_profile_usage(
+        &self,
+        account_id: &ProviderAccountId,
+        provider: &ProviderKind,
+        profile: &mut ProviderProfileStatistics,
+    ) {
+        let now = Utc::now();
+        let Some(start) = self.timezone.days_before(now, 364) else {
+            return;
+        };
+        let Ok(range) = TimeRange::new(start, now) else {
+            return;
+        };
+        let filter = UsageFilter {
+            provider_account_ref: Some(account_id.as_str().to_owned()),
+            provider_kind: Some(provider.as_str().to_owned()),
+            ..UsageFilter::default()
+        };
+        match self
+            .observability
+            .usage_trend(range, filter, Granularity::Day)
+            .await
+        {
+            Ok(points) => fill_profile_usage(profile, points, self.timezone, range),
+            Err(error) => tracing::warn!(
+                provider = %provider,
+                account_id = %account_id,
+                diagnostic_stage = "profile_usage_trend",
+                error_kind = ?error.kind(),
+                "Gateway account usage trend unavailable"
+            ),
+        }
+    }
+
     #[must_use]
     pub(crate) fn new(
-        accounts: Arc<dyn AccountStore>,
-        account_runtime: Arc<dyn AccountRuntimeStore>,
-        settings: Arc<dyn crate::ports::store::SettingsStore>,
+        store: &AdminStorePorts,
         timezone: ovload_core::time::DeploymentTimeZone,
         providers: ProviderAdminRegistry,
         snapshot: Arc<dyn SnapshotControl>,
         probe: Arc<dyn AccountProbe>,
     ) -> Self {
         Self {
-            accounts,
-            account_runtime,
-            settings,
+            accounts: store.accounts(),
+            account_runtime: store.account_runtime(),
+            observability: store.observability(),
+            settings: store.settings(),
             timezone,
             providers,
             snapshot,
@@ -867,30 +902,62 @@ impl AccountsService for DefaultAccountsService {
         account_id: &ProviderAccountId,
     ) -> Result<AccountPersonalInfo, AdminError> {
         let (initial, provider) = self.provider_for_account(account_id).await?;
-        // 两项读取相互独立；不因其中一项失败而取消另一项，也不触发凭据或额度刷新
+        let initial = initial.account;
         let (profile, subscription) = futures::join!(
-            provider.profile_statistics(account_id),
+            provider.profile_statistics_with_revision(account_id),
             provider.subscription(account_id),
         );
-        let profile =
-            profile.map_err(|error| map_provider_error(error, "provider profile statistics"));
-        let subscription = subscription
-            .map_err(|error| map_provider_error(error, "provider subscription"))
-            .ok()
-            .flatten();
+        let (profile, observed_revisions) = match profile {
+            Ok((profile, revision)) => (Ok(profile), revision),
+            Err(error) if error.kind() == ProviderAdminErrorKind::Unsupported
+                && initial.authentication_kind == "oauth"
+                && matches!(initial.provider_kind.as_str(), "claude" | "xai") =>
+            {
+                (Ok(ProviderProfileStatistics {
+                    plan_type: initial.plan_type.clone(),
+                    ..Default::default()
+                }), None)
+            }
+            Err(error) => (Err(map_provider_error(error, "provider profile statistics")), None),
+        };
+        let (subscription, subscription_error) = match subscription {
+            Ok(subscription) => (subscription, None),
+            Err(error) if error.kind() == ProviderAdminErrorKind::Unsupported => (None, None),
+            Err(error) => (
+                None,
+                Some(map_provider_error(error, "provider subscription")),
+            ),
+        };
 
-        // 汇聚等待期间发生重新授权、换绑或删除时，不返回混合身份的数据
-        let current = self.load_account(account_id).await?;
-        if current.account.provider_kind != initial.account.provider_kind
-            || current.account.credential_revision != initial.account.credential_revision
-            || current.account.upstream_user_id != initial.account.upstream_user_id
-            || current.account.upstream_account_id != initial.account.upstream_account_id
+        let mut profile = profile;
+        if let Ok(stats) = &mut profile
+            && stats.daily_usage.is_none()
+        {
+            self.add_gateway_profile_usage(account_id, &initial.provider_kind, stats)
+                .await;
+        }
+
+        let current = self.load_account(account_id).await?.account;
+        let initial_revision = initial.credential_revision.get();
+        let (selected_revision, verified_revision) = observed_revisions.map_or(
+            (initial_revision, initial_revision),
+            |revisions| (revisions.selected.get(), revisions.verified.get()),
+        );
+        if current.provider_kind != initial.provider_kind
+            || current.authentication_kind != initial.authentication_kind
+            || selected_revision != initial_revision
+            || current.credential_revision.get() != verified_revision
+            || current.upstream_user_id != initial.upstream_user_id
+            || current.upstream_account_id != initial.upstream_account_id
+            || (current.credential_revision != initial.credential_revision
+                && (subscription.is_some() || subscription_error.is_some()))
         {
             return Err(AdminError::conflict("账号身份已变化，请刷新信息后重试"));
         }
         Ok(AccountPersonalInfo {
             profile,
             subscription,
+            subscription_error,
         })
     }
 
@@ -1001,13 +1068,8 @@ impl AccountsService for DefaultAccountsService {
 
     async fn connection_test_models(&self, account_id: &ProviderAccountId) -> Result<Vec<crate::model::accounts::AccountTestModel>, AdminError> {
         let (stored, provider) = self.provider_for_account(account_id).await?;
-        let authentication = &stored.account.authentication_kind;
-        let catalog = provider.models(account_id, false).await.map_err(|e| map_provider_error(e, "connection test models"))?;
-        let mut models: Vec<_> = catalog.models.into_iter().filter_map(|model| provider.connection_test_kind(model.id.as_str(), authentication).map(|kind| crate::model::accounts::AccountTestModel { id: model.id.as_str().to_owned(), label: model.name, kind, compact: kind == "text" && provider.supports_compact_test() })).collect();
-        for model in provider.extra_connection_test_models(authentication) {
-            if !models.iter().any(|existing| existing.id == model.id) { models.push(model); }
-        }
-        Ok(models)
+        provider.connection_test_models(account_id, &stored.account).await
+            .map_err(|error| map_provider_error(error, "connection test models"))
     }
     async fn test_connection(&self, account_id: ProviderAccountId, upstream_model: UpstreamModelId) -> Result<AccountConnectionTestEventStream, AdminError> {
         self.test_connection_with_prompt(account_id, upstream_model, None).await
@@ -1040,21 +1102,37 @@ impl AccountsService for DefaultAccountsService {
     ) -> Result<AccountConnectionTestEventStream, AdminError> {
         let (stored, provider) = self.provider_for_account(&account_id).await?;
         let account = stored.account;
-        let kind = provider.connection_test_kind(upstream_model.as_str(), &account.authentication_kind).ok_or_else(|| AdminError::invalid("该模型暂不支持连接测试"))?;
+        let kind = provider.resolve_connection_test_kind(&account_id, &account, upstream_model.as_str()).await
+            .map_err(|error| map_provider_error(error, "connection test model"))?.ok_or_else(|| AdminError::invalid("该模型暂不支持连接测试"))?;
         let input = prompt.filter(|p| !p.trim().is_empty()).unwrap_or_else(|| if kind == "image" { "Generate a simple orange cat sticker on a white background.".to_owned() } else { CONNECTION_TEST_INPUT.to_owned() });
         if input.chars().count() > 2000 || input.contains('\0') { return Err(AdminError::invalid("测试提示词过长或无效")); }
+        let probe_id = ModelRequestId::new(format!("req_{}", uuid::Uuid::now_v7().simple()))
+            .map_err(|_| AdminError::internal("无法生成连接测试编号"))?;
+        let started = AccountConnectionTestEvent::Started {
+            model: upstream_model.as_str().to_owned(),
+            probe_id: probe_id.to_string(),
+        };
         if mode == "compact" {
             if kind != "text" || !provider.supports_compact_test() { return Err(AdminError::invalid("当前账号或模型不支持 Compact 探测")); }
-            let started = AccountConnectionTestEvent::Started { model: upstream_model.as_str().to_owned() };
             let terminal = futures::stream::once(async move {
                 match provider.test_compact(&account_id, &upstream_model, &input).await {
                     Ok(()) => AccountConnectionTestEvent::Completed,
-                    Err(error) => AccountConnectionTestEvent::Failed {
-                        source: ovload_core::engine::probe::AccountProbeErrorSource::Provider,
-                        gateway_error_code: ovload_core::error::GatewayErrorKind::Internal,
-                        send_state: None, message: error.public_message().unwrap_or("Compact 探测失败").to_owned(),
-                        provider_error_code: None, provider_error_type: None, upstream_status: None,
-                        upstream_content_type: None, upstream_body: None,
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "gateway_probe", probe_id = %probe_id,
+                            provider_kind = account.provider_kind.as_str(),
+                            account_id = account_id.as_str(), upstream_model = upstream_model.as_str(),
+                            diagnostic_stage = "compact", error_kind = ?error.kind(),
+                            "账号 Compact 探测失败"
+                        );
+                        AccountConnectionTestEvent::Failed {
+                            probe_id: probe_id.to_string(),
+                            source: ovload_core::engine::probe::AccountProbeErrorSource::Provider,
+                            gateway_error_code: ovload_core::error::GatewayErrorKind::Internal,
+                            send_state: None, message: error.public_message().unwrap_or("Compact 探测失败").to_owned(),
+                            provider_error_code: None, provider_error_type: None, upstream_status: None,
+                            upstream_content_type: None, upstream_body: None,
+                        }
                     }
                 }
             });
@@ -1063,15 +1141,22 @@ impl AccountsService for DefaultAccountsService {
         if mode != "regular" { return Err(AdminError::invalid("无效测试模式")); }
         let model = upstream_model.as_str().to_owned();
         let operation = provider
-            .connection_test_operation_with_reasoning(&upstream_model, &input, reasoning_effort.as_deref())
+            .connection_test_operation_for_kind(&upstream_model, &input, kind, reasoning_effort.as_deref())
             .await
-            .map_err(|error| map_provider_error(error, "provider connection test"))?;
+            .map_err(|error| {
+                tracing::warn!(
+                    target: "gateway_probe", probe_id = %probe_id,
+                    provider_kind = account.provider_kind.as_str(),
+                    account_id = account_id.as_str(), upstream_model = model.as_str(),
+                    diagnostic_stage = "build_operation", error_kind = ?error.kind(),
+                    "账号连接测试请求构造失败"
+                );
+                map_provider_error(error, "provider connection test")
+            })?;
         let antigravity_oauth = account.provider_kind.as_str() == "gemini"
             && account.authentication_kind == "oauth";
         let initial = vec![
-            AccountConnectionTestEvent::Started {
-                model: model.clone(),
-            },
+            started,
             AccountConnectionTestEvent::Request {
                 model,
                 input_text: input,
@@ -1080,13 +1165,15 @@ impl AccountsService for DefaultAccountsService {
             },
         ];
         let probe = Arc::clone(&self.probe);
+        let provider_kind = account.provider_kind;
         let terminal = futures::stream::once(async move {
             let result = probe
                 .probe(
                     AccountProbeRequest {
-                        account_id,
-                        provider_kind: account.provider_kind,
-                        upstream_model,
+                        probe_id: Some(probe_id.clone()),
+                        account_id: account_id.clone(),
+                        provider_kind: provider_kind.clone(),
+                        upstream_model: upstream_model.clone(),
                         operation,
                     },
                     None,
@@ -1097,7 +1184,20 @@ impl AccountsService for DefaultAccountsService {
                     let images = provider.connection_test_images(&result.wire);
                     let mut events: Vec<_> = result.text.into_iter().map(|text| AccountConnectionTestEvent::Content { text }).collect();
                     if kind == "image" && images.is_empty() {
-                        events.push(AccountConnectionTestEvent::Failed { source: ovload_core::engine::probe::AccountProbeErrorSource::Provider, gateway_error_code: ovload_core::error::GatewayErrorKind::Internal, send_state: None, message: "上游未返回可展示的图片".to_owned(), provider_error_code: None, provider_error_type: None, upstream_status: None, upstream_content_type: None, upstream_body: None });
+                        tracing::warn!(
+                            target: "gateway_probe", probe_id = %probe_id,
+                            provider_kind = provider_kind.as_str(), account_id = account_id.as_str(),
+                            upstream_model = upstream_model.as_str(), diagnostic_stage = "image_projection",
+                            diagnostic_code = "empty_image", "账号连接测试未返回可展示的图片"
+                        );
+                        events.push(AccountConnectionTestEvent::Failed {
+                            probe_id: probe_id.to_string(),
+                            source: ovload_core::engine::probe::AccountProbeErrorSource::Provider,
+                            gateway_error_code: ovload_core::error::GatewayErrorKind::Internal,
+                            send_state: None, message: "上游未返回可展示的图片".to_owned(),
+                            provider_error_code: None, provider_error_type: None, upstream_status: None,
+                            upstream_content_type: None, upstream_body: None,
+                        });
                     } else {
                         events.extend(images.into_iter().map(|url| AccountConnectionTestEvent::Image { url }));
                         events.push(AccountConnectionTestEvent::Completed);
@@ -1106,6 +1206,14 @@ impl AccountsService for DefaultAccountsService {
                 },
                 Err(error) => {
                     let upstream_status = error.upstream_status();
+                    tracing::warn!(
+                        target: "gateway_probe", probe_id = %probe_id,
+                        provider_kind = provider_kind.as_str(), account_id = account_id.as_str(),
+                        upstream_model = upstream_model.as_str(), diagnostic_stage = "execution",
+                        failure_kind = error.kind().as_str(), source = error.source().as_str(),
+                        send_state = error.send_state().map(ovload_core::upstream::UpstreamSendState::as_str),
+                        upstream_status, "账号连接测试返回失败"
+                    );
                     let upstream_content_type = error
                         .upstream_response()
                         .and_then(|response| response.content_type())
@@ -1130,6 +1238,7 @@ impl AccountsService for DefaultAccountsService {
                         .or_else(|| error.client_error_code())
                         .map(ToOwned::to_owned);
                     vec![AccountConnectionTestEvent::Failed {
+                        probe_id: probe_id.to_string(),
                         source: error.source(),
                         gateway_error_code: error.kind(),
                         send_state: error.send_state(),
@@ -1201,4 +1310,41 @@ fn quota_usage_window(
         key: window.key.clone(),
         range,
     })
+}
+
+fn fill_profile_usage(
+    profile: &mut ProviderProfileStatistics,
+    points: Vec<RequestMetricPoint>,
+    timezone: ovload_core::time::DeploymentTimeZone,
+    range: TimeRange,
+) {
+    let mut tokens_by_date = BTreeMap::<_, u64>::new();
+    for point in points {
+        let date = timezone.local(point.bucket_start).date_naive();
+        let tokens = tokens_by_date.entry(date).or_default();
+        *tokens = tokens.saturating_add(point.metrics.total_tokens);
+    }
+    let first = timezone.local(range.start).date_naive();
+    let today = timezone.local(range.end).date_naive();
+    let mut usage = Vec::with_capacity(365);
+    let (mut total, mut peak, mut streak, mut longest) = (0_u64, 0_u64, 0_u64, 0_u64);
+    for date in first.iter_days().take_while(|date| *date <= today) {
+        let tokens = tokens_by_date.remove(&date).unwrap_or(0);
+        total = total.saturating_add(tokens);
+        peak = peak.max(tokens);
+        if tokens > 0 {
+            streak += 1;
+            longest = longest.max(streak);
+        } else if date < today {
+            // An unfinished day does not end yesterday's streak.
+            streak = 0;
+        }
+        usage.push(ProviderProfileDailyUsage { date, tokens });
+    }
+    let summary = &mut profile.summary;
+    summary.total_text_tokens.get_or_insert(total);
+    summary.peak_tokens.get_or_insert(peak);
+    summary.current_streak_days.get_or_insert(streak);
+    summary.longest_streak_days.get_or_insert(longest);
+    profile.daily_usage = Some(usage);
 }

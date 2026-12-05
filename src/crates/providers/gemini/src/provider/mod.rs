@@ -1,23 +1,26 @@
 //! Gemini Provider 数据面实现、冷流调度、动态目录缓存与后台监督任务
 
 pub mod capabilities;
+pub(crate) mod catalog_cache;
 pub mod dispatch;
+pub(crate) mod images;
+mod messages;
+mod openai;
 pub mod workers;
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use chrono::{TimeDelta, Utc};
+use ovload_admin::ports::provider::{ProviderAdminError, ProviderAdminErrorKind};
 use ovload_core::account::{
     AccountErrorReason, AccountStateChange, CredentialCasOutcome, CredentialCasUpdate,
     CredentialState, PlaintextCredential, ProviderAccount, ProviderAccountId,
     ProviderAccountUpdate,
 };
 use ovload_core::error::{ProviderError, ProviderErrorKind};
-use ovload_core::provider_ports::ProviderStorePorts;
-use ovload_core::routing::ProviderKind;
+use ovload_core::provider_ports::{ProviderCooldownScope, ProviderStorePorts};
+use ovload_core::routing::{ProviderKind, UpstreamModelId};
 use ovload_core::upstream::UpstreamSendState;
 use secrecy::ExposeSecret;
 
@@ -29,9 +32,9 @@ use crate::credential::oauth::{
 };
 use crate::credential::refresh::GeminiCredentialRefresher;
 use crate::credential::repository::GeminiCredentialRepository;
-use crate::telemetry::queue::AntigravityTelemetryQueue;
-use crate::transport::catalog::{GeminiCatalogModel, GeminiCatalogSnapshot};
-use crate::transport::h2_fingerprint::HyperH2AntigravityTransport;
+use crate::credential::rpc::{RpcFailure, read_json, response_failure};
+use crate::transport::catalog::GeminiCatalogSnapshot;
+use crate::transport::http2::GatewayHttp2Transport;
 
 pub struct GeminiProvider {
     kind: ProviderKind,
@@ -39,11 +42,8 @@ pub struct GeminiProvider {
     ports: ProviderStorePorts,
     repository: GeminiCredentialRepository,
     refresher: GeminiCredentialRefresher,
-    transport: Arc<HyperH2AntigravityTransport>,
-    telemetry_queue: AntigravityTelemetryQueue,
-    catalog_generation: AtomicU64,
-    account_catalogs: RwLock<HashMap<ProviderAccountId, GeminiCatalogSnapshot>>,
-    shared_catalog: RwLock<Option<GeminiCatalogSnapshot>>,
+    transport: Arc<GatewayHttp2Transport>,
+    pub(crate) account_catalogs: catalog_cache::AccountCatalogCache,
 }
 
 impl GeminiProvider {
@@ -52,8 +52,7 @@ impl GeminiProvider {
         kind: ProviderKind,
         config: GeminiConfig,
         ports: ProviderStorePorts,
-        transport: Arc<HyperH2AntigravityTransport>,
-        telemetry_queue: AntigravityTelemetryQueue,
+        transport: Arc<GatewayHttp2Transport>,
     ) -> Self {
         let repository = GeminiCredentialRepository::new(kind.clone(), ports.accounts());
         Self {
@@ -63,10 +62,7 @@ impl GeminiProvider {
             repository,
             refresher: GeminiCredentialRefresher::new(),
             transport,
-            telemetry_queue,
-            catalog_generation: AtomicU64::new(1),
-            account_catalogs: RwLock::new(HashMap::new()),
-            shared_catalog: RwLock::new(None),
+            account_catalogs: catalog_cache::AccountCatalogCache::default(),
         }
     }
 
@@ -96,84 +92,73 @@ impl GeminiProvider {
     }
 
     #[must_use]
-    pub fn transport(&self) -> &HyperH2AntigravityTransport {
+    pub fn transport(&self) -> &GatewayHttp2Transport {
         self.transport.as_ref()
     }
 
     #[must_use]
-    pub const fn telemetry_queue(&self) -> &AntigravityTelemetryQueue {
-        &self.telemetry_queue
-    }
-
-    #[must_use]
     pub fn current_catalog_generation(&self) -> u64 {
-        self.catalog_generation.load(Ordering::Relaxed)
+        self.account_catalogs.generation()
     }
 
-    pub fn bump_catalog_generation(&self) {
-        self.catalog_generation.fetch_add(1, Ordering::Relaxed);
+    pub(crate) fn invalidate_account_catalogs(&self, accounts: &[ProviderAccountId]) {
+        self.account_catalogs.invalidate(accounts);
     }
 
-    #[must_use]
-    pub fn cached_account_catalog(
+    pub(crate) async fn account_catalog(
         &self,
         account_id: &ProviderAccountId,
-    ) -> Option<GeminiCatalogSnapshot> {
+        refresh: bool,
+    ) -> Result<catalog_cache::Observation, ProviderAdminError> {
+        let account = self
+            .repository()
+            .get_account(account_id)
+            .await
+            .map_err(|e| {
+                let kind = if e.kind() == ProviderErrorKind::NoEligibleAccount {
+                    ProviderAdminErrorKind::NotFound
+                } else {
+                    ProviderAdminErrorKind::Unavailable
+                };
+                ProviderAdminError::new(kind)
+            })?;
         self.account_catalogs
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(account_id)
-            .cloned()
-    }
-
-    pub fn store_account_catalog(
-        &self,
-        account_id: ProviderAccountId,
-        snapshot: GeminiCatalogSnapshot,
-    ) {
-        if snapshot.is_empty() {
-            return;
-        }
-        self.account_catalogs
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(account_id, snapshot.clone());
-        *self
-            .shared_catalog
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(snapshot);
-        self.bump_catalog_generation();
+            .load(account_id, account.revision(), refresh, || {
+                self.refresh_catalog_document(account)
+            })
+            .await
     }
 
     #[must_use]
-    pub fn shared_catalog_models(&self) -> Vec<GeminiCatalogModel> {
-        self.shared_catalog
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|snap| snap.models().to_vec())
-            .unwrap_or_default()
-    }
-
-    #[must_use]
-    pub fn resolve_upstream_model(
+    pub(crate) fn catalog_cooldown_scope(
         &self,
-        account_id: &ProviderAccountId,
-        requested_model: &str,
+        account: &ProviderAccount,
+        model: &UpstreamModelId,
         effort: Option<&str>,
-    ) -> String {
-        if let Some(snap) = self.cached_account_catalog(account_id) {
-            return snap.resolve_upstream_model(requested_model, effort);
+        image: bool,
+    ) -> Option<ProviderCooldownScope> {
+        let observation = self
+            .account_catalogs
+            .published(account.id(), account.revision())?;
+        cooldown_scope(&observation.catalog, model, effort, image)
+    }
+
+    #[must_use]
+    pub(crate) fn resolve_upstream_model(
+        &self,
+        account: &ProviderAccount,
+        model: &UpstreamModelId,
+        effort: Option<&str>,
+        image: bool,
+    ) -> Option<String> {
+        let observation = self
+            .account_catalogs
+            .published(account.id(), account.revision())?;
+        let catalog = &observation.catalog;
+        if image {
+            return Some(catalog.image_model(model.as_str())?.id.clone());
         }
-        if let Some(snap) = self
-            .shared_catalog
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
-            return snap.resolve_upstream_model(requested_model, effort);
-        }
-        requested_model.to_owned()
+        catalog.resolve_upstream_model(model.as_str(), effort).map(str::to_owned)
     }
 
     /// Single-flight OAuth access token refresh with CAS persistence and expired-grant quarantine.
@@ -181,6 +166,48 @@ impl GeminiProvider {
         &self,
         account: ProviderAccount,
         force: bool,
+    ) -> Result<(ProviderAccount, GeminiCredentialEnvelope), ProviderError> {
+        self.refresh_oauth(account, force, false).await
+    }
+
+    pub(crate) async fn refresh_profile_credential(
+        &self,
+        account: ProviderAccount,
+        force: bool,
+    ) -> Result<(ProviderAccount, GeminiCredentialEnvelope), ProviderError> {
+        // Legacy imports may lack a Google subject. Only adopt a rotation from the
+        // selected credential in that case.
+        let require_current = account.upstream_user_id().is_none();
+        self.refresh_oauth(account, force, require_current).await
+    }
+
+    /// In-flight requests may adopt a token this call rotated from the selected credential.
+    /// A concurrent credential replacement requires scheduling again.
+    pub(crate) async fn refresh_attempt_credential(
+        &self,
+        account: ProviderAccount,
+        force: bool,
+    ) -> Result<(ProviderAccount, GeminiCredentialEnvelope), ProviderError> {
+        let revision = account.revision();
+        let pair = self.refresh_oauth(account, force, true).await?;
+        if pair.0.revision() != revision {
+            self.account_catalog(pair.0.id(), false)
+                .await
+                .map_err(|_| {
+                    ProviderError::new(
+                        ProviderErrorKind::NoEligibleAccount,
+                        UpstreamSendState::NotSent,
+                    )
+                })?;
+        }
+        Ok(pair)
+    }
+
+    async fn refresh_oauth(
+        &self,
+        account: ProviderAccount,
+        force: bool,
+        require_current: bool,
     ) -> Result<(ProviderAccount, GeminiCredentialEnvelope), ProviderError> {
         let margin = self
             .ports
@@ -213,6 +240,12 @@ impl GeminiProvider {
             .await?;
 
         let already_rotated = latest.revision() != account.revision();
+        if require_current && already_rotated {
+            return Err(ProviderError::new(
+                ProviderErrorKind::NoEligibleAccount,
+                UpstreamSendState::NotSent,
+            ));
+        }
         if (!force || already_rotated)
             && latest
                 .access_token_expires_at()
@@ -225,6 +258,8 @@ impl GeminiProvider {
             ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent)
         })?;
         let (client_id, client_secret) = resolve_oauth_client_credentials().ok_or_else(|| {
+            RpcFailure::new("oauth_automatic_refresh", None, "client_not_configured")
+                .warn(Some(latest.id().as_str()));
             ProviderError::new(
                 ProviderErrorKind::ProviderInfrastructureUnavailable,
                 UpstreamSendState::NotSent,
@@ -234,7 +269,9 @@ impl GeminiProvider {
         let client = self
             .transport
             .build_account_reqwest_client(proxy_url.as_deref())
-            .map_err(|_| {
+            .map_err(|error| {
+                RpcFailure::transport("oauth_automatic_refresh", error)
+                    .warn(Some(latest.id().as_str()));
                 ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent)
             })?;
         let form = build_refresh_form(&client_id, &client_secret, refresh_secret.expose_secret());
@@ -243,18 +280,20 @@ impl GeminiProvider {
             .form(&form)
             .send()
             .await
-            .map_err(|_| {
+            .map_err(|error| {
+                RpcFailure::transport("oauth_automatic_refresh", error)
+                    .warn(Some(latest.id().as_str()));
                 ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent)
             })?;
 
         let status = resp.status();
         if !status.is_success() {
             let body = read_bounded_text(resp, 64 * 1024).await;
-            let permanent_invalid = status.as_u16() == 401
-                || (status.as_u16() == 400
-                    && (body.contains("invalid_grant") || body.contains("unauthorized_client")));
-            if permanent_invalid {
-                let _ = self
+            let document = serde_json::from_str(&body).ok();
+            response_failure("oauth_automatic_refresh", status.as_u16(), document.as_ref())
+                .warn(Some(latest.id().as_str()));
+            if crate::credential::oauth::refresh_grant_rejected(status.as_u16(), &body) {
+                if let Err(error) = self
                     .ports
                     .accounts()
                     .apply_state_change(AccountStateChange {
@@ -266,7 +305,12 @@ impl GeminiProvider {
                         error_reason: Some(AccountErrorReason::CredentialExpired),
                         message: None,
                     })
-                    .await;
+                    .await
+                {
+                    tracing::warn!(provider = "gemini", account_id = %latest.id(),
+                        operation = "mark_oauth_expired", error_kind = ?error.kind(),
+                        "Gemini credential state write failed");
+                }
                 return Err(ProviderError::new(
                     ProviderErrorKind::Unauthorized,
                     UpstreamSendState::NotSent,
@@ -278,9 +322,16 @@ impl GeminiProvider {
             ));
         }
 
-        let refreshed: OAuthTokenResponse = resp.json().await.map_err(|_| {
-            ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
-        })?;
+        let (status, refreshed): (_, OAuthTokenResponse) =
+            read_json("oauth_automatic_refresh", Ok(resp)).await.map_err(|failure| {
+                failure.warn(Some(latest.id().as_str()));
+                ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
+            })?;
+        if refreshed.access_token.trim().is_empty() {
+            RpcFailure::new("oauth_automatic_refresh", Some(status), "invalid_token_grant")
+                .warn(Some(latest.id().as_str()));
+            return Err(ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent));
+        }
         envelope.access_token = refreshed.access_token;
         if let Some(next_refresh) = refreshed.refresh_token.filter(|v| !v.is_empty()) {
             envelope.refresh_token = Some(next_refresh);
@@ -317,16 +368,31 @@ impl GeminiProvider {
             .accounts()
             .compare_and_swap_credential(update)
             .await
-            .map_err(|_| {
+            .map_err(|error| {
+                tracing::warn!(provider = "gemini", account_id = %latest.id(),
+                    operation = "commit_oauth_refresh", error_kind = ?error.kind(),
+                    "Gemini credential write failed");
                 ProviderError::new(
                     ProviderErrorKind::ProviderInfrastructureUnavailable,
                     UpstreamSendState::NotSent,
                 )
             })? {
-            CredentialCasOutcome::Updated(_) => {
+            CredentialCasOutcome::Updated(revision) => {
+                self.account_catalogs
+                    .observe_revision(latest.id(), revision);
                 let updated = self.repository.get_account(latest.id()).await?;
+                if updated.revision() != revision {
+                    return Err(ProviderError::new(
+                        ProviderErrorKind::NoEligibleAccount,
+                        UpstreamSendState::NotSent,
+                    ));
+                }
                 Ok((updated, envelope))
             }
+            CredentialCasOutcome::Conflict if require_current => Err(ProviderError::new(
+                ProviderErrorKind::NoEligibleAccount,
+                UpstreamSendState::NotSent,
+            )),
             CredentialCasOutcome::Conflict => {
                 let current = self.repository.get_account(latest.id()).await?;
                 let current_env = self
@@ -337,6 +403,24 @@ impl GeminiProvider {
             }
         }
     }
+}
+
+fn cooldown_scope(
+    catalog: &GeminiCatalogSnapshot,
+    model: &UpstreamModelId,
+    effort: Option<&str>,
+    image: bool,
+) -> Option<ProviderCooldownScope> {
+    let record = if image {
+        catalog.image_model(model.as_str())?
+    } else {
+        let exact = catalog.resolve_upstream_model(model.as_str(), effort)?;
+        catalog.models().iter().find(|m| m.id == exact)?
+    };
+    Some(match &record.quota_group {
+        Some(group) => ProviderCooldownScope::model_group(group.clone()),
+        None => ProviderCooldownScope::upstream_model(model.clone()),
+    })
 }
 
 async fn read_bounded_text(mut resp: reqwest::Response, max_bytes: usize) -> String {
@@ -375,6 +459,35 @@ fn compute_refresh_schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_model_uses_its_account_specific_group_or_its_own_scope() {
+        use crate::transport::catalog::GeminiCatalogModel;
+        let model = UpstreamModelId::new("gemini-4-example-high").unwrap();
+        let catalog = |group: Option<&str>| {
+            GeminiCatalogSnapshot::from_qualified_models(vec![GeminiCatalogModel {
+                id: model.as_str().into(),
+                display_name: "High".into(),
+                family_display_name: Some("Gemini 4 Example".into()),
+                pricing_parent: None,
+                thinking_level: Some("high".into()),
+                quota_group: group.map(str::to_owned),
+                text_generation: true,
+                image_generation: false,
+            }])
+        };
+        assert_eq!(
+            cooldown_scope(&catalog(None), &model, None, false),
+            Some(ProviderCooldownScope::upstream_model(model.clone()))
+        );
+        for group in ["pool-a", "pool-b"] {
+            assert_eq!(
+                cooldown_scope(&catalog(Some(group)), &model, Some("high"), false),
+                Some(ProviderCooldownScope::model_group(group))
+            );
+        }
+        assert!(cooldown_scope(&catalog(Some("pool-a")), &model, Some("low"), false).is_none());
+    }
 
     #[test]
     fn compute_refresh_schedule_handles_edge_cases() {
