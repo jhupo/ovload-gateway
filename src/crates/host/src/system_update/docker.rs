@@ -130,17 +130,51 @@ pub(super) fn canonical_tag(tag: &str) -> Option<&str> {
         .then_some(version)
 }
 
-pub(super) fn image_reference(repository: &str, tag: &str) -> Result<String, OperationError> {
+pub(super) fn validate_registry(registry: &str) -> Result<String, OperationError> {
+    let trimmed = registry.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed.len() > 253 {
+        return Err(invalid("invalid Docker image registry"));
+    }
+    let (host, port) = match trimmed.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (trimmed.as_str(), None),
+    };
+    if let Some(port) = port
+        && (port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err())
+    {
+        return Err(invalid("invalid Docker image registry port"));
+    }
+    if !host.contains('.')
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+    {
+        return Err(invalid("invalid Docker image registry host"));
+    }
+    Ok(trimmed)
+}
+
+pub(super) fn image_reference(
+    registry: &str,
+    repository: &str,
+    tag: &str,
+) -> Result<String, OperationError> {
+    let registry = validate_registry(registry)?;
     validate_repository(repository)?;
     if repository.split('/').any(|component| {
         component
             .split(|ch: char| !ch.is_ascii_alphanumeric())
             .any(str::is_empty)
     }) {
-        return Err(invalid("update repository is not a valid GHCR image name"));
+        return Err(invalid("update repository is not a valid container image name"));
     }
     canonical_tag(tag).ok_or_else(|| invalid("invalid Docker release tag"))?;
-    Ok(format!("ghcr.io/{}:{tag}", repository.to_ascii_lowercase()))
+    Ok(format!("{registry}/{}:{tag}", repository.to_ascii_lowercase()))
 }
 
 pub(super) fn enqueue(

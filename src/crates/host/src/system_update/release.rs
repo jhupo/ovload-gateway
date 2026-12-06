@@ -507,7 +507,8 @@ impl SystemUpdateConfig {
             return Some(error);
         }
         let support = if self.uses_docker_updater() {
-            super::docker::image_reference(repository, "v0.0.0").map(|_| ())
+            super::docker::image_reference(&self.docker_image_registry, repository, "v0.0.0")
+                .map(|_| ())
         } else {
             self.web_dist_dir().map(|_| ())
         };

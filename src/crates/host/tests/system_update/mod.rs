@@ -276,6 +276,7 @@ impl Fixture {
             self_restart_enabled: false,
             docker_updater_enabled: false,
             docker_updater_dir: self.root.path().join("updater"),
+            docker_image_registry: "ghcr.io".to_owned(),
         }
     }
 

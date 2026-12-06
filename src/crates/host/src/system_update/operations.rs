@@ -220,7 +220,11 @@ impl ProcessSystemOperations {
             .update_repository
             .as_deref()
             .ok_or_else(|| conflict("update repository is not configured"))?;
-        let image = docker::image_reference(repository, &release.tag_name)?;
+        let image = docker::image_reference(
+            &self.config.docker_image_registry,
+            repository,
+            &release.tag_name,
+        )?;
         let operation_id = self.enqueue_docker(Action::Update, Some((target.to_owned(), image)))?;
         Ok(SystemOperationAccepted::Update {
             operation_id,

@@ -13,6 +13,7 @@ use crate::config::ConfigError;
 const APP_BINARY_NAME: &str = "codex-proxy-rs";
 const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com/repos";
 const DEFAULT_UPDATE_REPOSITORY: &str = "jhupo/ovload-gateway";
+const DEFAULT_DOCKER_IMAGE_REGISTRY: &str = "ghcr.io";
 
 /// 系统更新与重启配置；所有字段只由 Host 解释
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -34,6 +35,7 @@ pub struct SystemUpdateConfig {
     pub self_restart_enabled: bool,
     pub docker_updater_enabled: bool,
     pub docker_updater_dir: PathBuf,
+    pub docker_image_registry: String,
 }
 
 impl Default for SystemUpdateConfig {
@@ -80,6 +82,8 @@ impl Default for SystemUpdateConfig {
                 == Some("true"),
             docker_updater_dir: environment_value("CPR_DOCKER_UPDATER_DIR")
                 .map_or_else(|| PathBuf::from("updater"), PathBuf::from),
+            docker_image_registry: environment_value("CPR_DOCKER_IMAGE_REGISTRY")
+                .unwrap_or_else(|| DEFAULT_DOCKER_IMAGE_REGISTRY.to_owned()),
             self_restart_enabled: environment_value("CPR_ENABLE_SELF_RESTART").as_deref()
                 == Some("true"),
         }

@@ -18,6 +18,7 @@ services:
       CPR_DEPLOYMENT_MODE: docker
       CPR_UPDATE_EXE_PATH: /usr/local/bin/ovload-gateway
       CPR_UPDATE_REPOSITORY: jhupo/ovload-gateway
+      CPR_DOCKER_IMAGE_REGISTRY: ${OVLOAD_IMAGE_REGISTRY:-ghcr.io}
       CPR_DOCKER_UPDATER_ENABLED: ${OVLOAD_DOCKER_UPDATER_ENABLED:-true}
       CPR_DOCKER_UPDATER_DIR: /app/.runtime/updater
       CPR_ENABLE_SELF_RESTART: 'false'
@@ -49,6 +50,8 @@ services:
     user: "0:0"
     command: [docker-updater]
     restart: unless-stopped
+    environment:
+      ALLOWED_IMAGE_PREFIX: ${OVLOAD_IMAGE_REGISTRY:-ghcr.io}/jhupo/ovload-gateway:v
     volumes:
       - type: bind
         source: /var/run/docker.sock

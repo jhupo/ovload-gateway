@@ -26,7 +26,7 @@ const REPLACEMENT: &str = "io.ovload.update.operation";
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 const MAX_PULL_LINE: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
-const PULL_TIMEOUT: Duration = Duration::from_secs(600);
+const PULL_TIMEOUT: Duration = Duration::from_secs(900);
 
 pub(super) struct Engine {
     pub(super) socket: PathBuf,
@@ -414,9 +414,10 @@ pub(super) fn valid_name(name: &str) -> bool {
 }
 
 pub(super) fn valid_prefix(prefix: &str) -> Option<&str> {
-    let repository = prefix.strip_prefix("ghcr.io/")?.strip_suffix(":v")?;
-    let reference = image_reference(repository, "v0.0.0").ok()?;
-    (reference.trim_end_matches("0.0.0") == prefix).then_some(prefix.strip_suffix(":v")?)
+    let without_tag = prefix.strip_suffix(":v")?;
+    let (registry, repository) = without_tag.split_once('/')?;
+    let reference = image_reference(registry, repository, "v0.0.0").ok()?;
+    (reference.trim_end_matches("0.0.0") == prefix).then_some(without_tag)
 }
 
 pub(super) fn image_hash(id: &str) -> Result<&str, Error> {
