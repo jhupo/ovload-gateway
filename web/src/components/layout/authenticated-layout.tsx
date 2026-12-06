@@ -1,5 +1,4 @@
 import { Navigate, Outlet, useLocation } from '@tanstack/react-router'
-import { motion } from 'motion/react'
 import { getCookie } from '@/lib/cookies'
 import { managementHomePath } from '@/lib/route-authority'
 import { cn } from '@/lib/utils'
@@ -66,15 +65,5 @@ function WorkspaceGate({ children }: { children: React.ReactNode }) {
       />
     )
   }
-  return (
-    <motion.div
-      key={path}
-      initial={{ opacity: 0.92, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-      className='flex min-h-0 flex-1 flex-col'
-    >
-      {children}
-    </motion.div>
-  )
+  return <div className='flex min-h-0 flex-1 flex-col'>{children}</div>
 }

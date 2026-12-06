@@ -107,7 +107,7 @@ export function StatusCard({
       <ConfigurationSection
         title={group.name}
         action={<HealthBadge health={group.health} />}
-        className='group h-full transition-[transform,border-color,box-shadow] duration-200 hover:border-foreground/20 hover:shadow-md motion-safe:hover:-translate-y-0.5'
+        className='group h-full transition-[border-color,box-shadow] duration-150 hover:border-foreground/15 hover:shadow-md'
       >
         <dl className='grid grid-cols-3 gap-3 px-1 pt-0.5'>
           {(['cacheRate', 'availability', 'firstToken'] as const).map(

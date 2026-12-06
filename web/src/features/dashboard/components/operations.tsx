@@ -18,7 +18,7 @@ import { Card } from '@/components/ui/card'
 import { TelemetryChart, type ChartPalette } from '@/components/telemetry-chart'
 
 const cardClassName =
-  'border-border/60 bg-card shadow-sm dark:shadow-black/30 transition-[box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:shadow-md dark:hover:shadow-black/50 motion-reduce:transition-none motion-reduce:hover:transform-none'
+  'border-border/60 bg-card shadow-sm dark:shadow-black/30 transition-[border-color,box-shadow] duration-150 hover:border-foreground/15 hover:shadow-md dark:hover:shadow-black/50 motion-reduce:transition-none'
 const compact = (value: number) =>
   new Intl.NumberFormat('en', {
     notation: 'compact',

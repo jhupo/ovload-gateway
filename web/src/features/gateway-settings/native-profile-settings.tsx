@@ -83,9 +83,35 @@ export function NativeProfileSettings({
     }
   }
   return (
-    <ConfigurationSection title={t(`${provider}Title`)}>
-      <div className='flex min-w-0 flex-wrap items-end gap-3'>
-        <div className='flex min-w-0 flex-1 basis-full flex-col gap-2 sm:basis-0'>
+    <ConfigurationSection
+      title={t(`${provider}Title`)}
+      action={
+        <div className='flex flex-wrap gap-2'>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            disabled={blocked}
+            onClick={() => onChange(null)}
+          >
+            <RotateCcw className='size-4' />
+            {t('restoreDefaults')}
+          </Button>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            disabled={blocked || pending}
+            onClick={() => void showPreview()}
+          >
+            <Eye className='size-4' />
+            {t('preview')}
+          </Button>
+        </div>
+      }
+    >
+      <div className='grid min-w-0 gap-4 @xl/gateway:grid-cols-2 @3xl/gateway:grid-cols-3'>
+        <div className='flex min-w-0 flex-col gap-2'>
           <Label htmlFor={id}>{t('preset')}</Label>
           <Select
             value={String(configuration.preset)}
@@ -115,26 +141,6 @@ export function NativeProfileSettings({
             </SelectContent>
           </Select>
         </div>
-        <Button
-          type='button'
-          variant='outline'
-          className='h-9'
-          disabled={blocked || pending}
-          onClick={() => void showPreview()}
-        >
-          <Eye className='size-4' />
-          {t('preview')}
-        </Button>
-        <Button
-          type='button'
-          variant='outline'
-          className='h-9'
-          disabled={blocked}
-          onClick={() => onChange(null)}
-        >
-          <RotateCcw className='size-4' />
-          {t('restoreDefaults')}
-        </Button>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className='max-h-[85dvh] overflow-y-auto sm:max-w-xl'>

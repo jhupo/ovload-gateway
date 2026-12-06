@@ -27,24 +27,44 @@ export function UserAuthForm() {
   const policy = useAuthPolicy()
   const [consent, setConsent] = useState<number | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [fieldErrors, setFieldErrors] = useState<{
+    login?: string
+    password?: string
+  }>({})
   const { register } = useForm<Credentials>({
     defaultValues: { login: '', password: '' },
+  })
+  const loginField = register('login', {
+    onChange: () =>
+      setFieldErrors((prev) =>
+        prev.login ? { ...prev, login: undefined } : prev
+      ),
+  })
+  const passwordField = register('password', {
+    onChange: () =>
+      setFieldErrors((prev) =>
+        prev.password ? { ...prev, password: undefined } : prev
+      ),
   })
   function submitForm(form: HTMLFormElement) {
     const values = new FormData(form)
     const login = String(values.get('login') ?? '').trim()
     const password = String(values.get('password') ?? '')
-    const errors = [
-      !login ? t('identity.usernameRequired') : '',
-      !password ? t('validation.password_required') : '',
-      password.length > 256 ? t('validation.password_too_long') : '',
-    ].filter(Boolean)
+    const loginError = !login ? t('identity.usernameRequired') : undefined
+    const passwordError = !password
+      ? t('validation.password_required')
+      : password.length > 256
+        ? t('validation.password_too_long')
+        : undefined
+    const errors = [loginError, passwordError].filter(Boolean) as string[]
     if (errors.length > 0) {
+      setFieldErrors({ login: loginError, password: passwordError })
       const invalid = form.elements.namedItem(!login ? 'login' : 'password')
       if (invalid instanceof HTMLInputElement) invalid.focus()
-      toast.error(errors.join(' '), { id: 'sign-in-error' })
+      toast.error(errors.join(' · '), { id: 'sign-in-error' })
       return
     }
+    setFieldErrors({})
     void onSubmit({ login, password })
   }
   async function onSubmit(data: Credentials) {
@@ -121,23 +141,39 @@ export function UserAuthForm() {
       }}
       className='grid gap-6'
     >
-      <FloatingLabelField
-        label={t('auth.login')}
-        icon={UserRound}
-        type='text'
-        autoComplete='username'
-        {...register('login')}
-      />
-      <FloatingLabelField
-        label={t('auth.password')}
-        icon={KeyRound}
-        type='password'
-        autoComplete='current-password'
-        {...register('password')}
-      />
+      <div className='space-y-1.5'>
+        <FloatingLabelField
+          label={t('auth.login')}
+          icon={UserRound}
+          type='text'
+          autoComplete='username'
+          aria-invalid={!!fieldErrors.login}
+          {...loginField}
+        />
+        {fieldErrors.login && (
+          <p role='alert' className='text-xs text-destructive'>
+            {fieldErrors.login}
+          </p>
+        )}
+      </div>
+      <div className='space-y-1.5'>
+        <FloatingLabelField
+          label={t('auth.password')}
+          icon={KeyRound}
+          type='password'
+          autoComplete='current-password'
+          aria-invalid={!!fieldErrors.password}
+          {...passwordField}
+        />
+        {fieldErrors.password && (
+          <p role='alert' className='text-xs text-destructive'>
+            {fieldErrors.password}
+          </p>
+        )}
+      </div>
       <Link
         to='/forgot-password'
-        className='justify-self-end text-sm text-muted-foreground underline underline-offset-4 hover:text-primary'
+        className='justify-self-end text-sm text-muted-foreground transition-colors hover:text-foreground hover:underline hover:underline-offset-4'
       >
         {t('auth.forgot_password_link')}
       </Link>
@@ -148,6 +184,7 @@ export function UserAuthForm() {
         type='submit'
         className='auth-submit mt-2 h-11 w-full'
         disabled={isSubmitting}
+        data-invalid={Boolean(fieldErrors.login || fieldErrors.password)}
       >
         {isSubmitting ? (
           <Loader2 className='size-4 animate-spin' aria-hidden='true' />

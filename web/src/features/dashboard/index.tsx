@@ -181,7 +181,7 @@ function DashboardContent() {
             />
             <Card
               data-testid='analytics-card'
-              className='min-w-0 gap-4 overflow-hidden border-border/60 bg-card p-4 shadow-sm transition-[box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:shadow-md motion-reduce:transition-none motion-reduce:hover:transform-none dark:shadow-black/30 dark:hover:shadow-black/50'
+              className='min-w-0 gap-4 overflow-hidden border-border/60 bg-card p-4 shadow-sm transition-[border-color,box-shadow] duration-150 hover:border-foreground/15 hover:shadow-md motion-reduce:transition-none dark:shadow-black/30 dark:hover:shadow-black/50'
             >
               <div className='flex flex-wrap items-center justify-between gap-3'>
                 <h2 className='text-sm font-semibold'>

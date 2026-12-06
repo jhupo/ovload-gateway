@@ -262,13 +262,16 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
             </span>
           )}
           {hasUpdate && (
-            <span className='absolute end-1.5 top-1.5 size-2 rounded-full bg-emerald-500 ring-2 ring-background sm:end-0.5' />
+            <span
+              aria-hidden='true'
+              className='size-1.5 shrink-0 rounded-full bg-emerald-500'
+            />
           )}
         </Button>
       </DialogTrigger>
 
       <DialogContent className='gap-0 overflow-hidden p-0 sm:max-w-xl'>
-        <DialogHeader className='flex-row items-center justify-between gap-3 border-b px-5 py-4 pe-16 text-start'>
+        <DialogHeader className='flex-row items-center justify-between gap-3 border-b px-5 py-3.5 pe-14 text-start'>
           <div className='flex min-w-0 items-center gap-2.5'>
             <DialogTitle className='text-base font-semibold'>
               {tr('title')}
@@ -312,24 +315,24 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
           {/* Hero Version Card */}
           <div className='rounded-xl border border-border bg-muted/40 p-4'>
             {hasUpdate ? (
-              <div className='flex items-center justify-between gap-3'>
+              <div className='flex items-end justify-between gap-3'>
                 <div className='min-w-0'>
                   <div className='text-xs text-muted-foreground'>
                     {tr('currentVersion')}
                   </div>
-                  <div className='mt-0.5 font-mono text-xl font-semibold tracking-tight tabular-nums'>
+                  <div className='mt-0.5 font-mono text-xl leading-none font-semibold tracking-tight tabular-nums'>
                     {formatVersionTag(currentVersion)}
                   </div>
                 </div>
                 <ArrowRight
-                  className='size-4 shrink-0 text-muted-foreground'
+                  className='mb-0.5 size-4 shrink-0 text-muted-foreground'
                   aria-hidden='true'
                 />
                 <div className='min-w-0 text-end'>
                   <div className='text-xs font-medium text-[var(--badge-success-foreground)]'>
                     {tr('latestVersion')}
                   </div>
-                  <div className='mt-0.5 font-mono text-xl font-bold tracking-tight text-[var(--badge-success-foreground)] tabular-nums'>
+                  <div className='mt-0.5 font-mono text-xl leading-none font-bold tracking-tight text-[var(--badge-success-foreground)] tabular-nums'>
                     {formatVersionTag(latestVersion)}
                   </div>
                 </div>
@@ -486,11 +489,14 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
                                   })
                                 : entry.message}
                             </div>
-                            {entry.step === 'failed' && entry.message && (
-                              <div className='mt-0.5 text-[11px] opacity-85'>
-                                {entry.message}
-                              </div>
-                            )}
+                            {entry.step === 'failed' &&
+                              entry.message &&
+                              entry.message !==
+                                'Docker operation failed. Check the updater logs' && (
+                                <div className='mt-0.5 text-[11px] opacity-85'>
+                                  {entry.message}
+                                </div>
+                              )}
                           </div>
                         </div>
                         <span className='shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums'>

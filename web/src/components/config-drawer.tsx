@@ -132,7 +132,10 @@ function RadioGroupItem({
   return (
     <Item
       value={item.value}
-      className={cn('group outline-none', 'transition duration-200 ease-in')}
+      className={cn(
+        'group outline-none',
+        'transition-colors duration-150 ease-out'
+      )}
       aria-label={t('theme.select_option_aria', {
         option: item.label.toLowerCase(),
       })}

@@ -57,7 +57,7 @@ function SheetContent({
       <SheetPrimitive.Content
         data-slot='sheet-content'
         className={cn(
-          'fixed z-50 flex flex-col gap-4 bg-background shadow-lg transition ease-in-out motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:duration-300 motion-safe:data-[state=open]:animate-in motion-safe:data-[state=open]:duration-500',
+          'fixed z-50 flex flex-col gap-4 bg-background shadow-lg transition-transform ease-[cubic-bezier(0.32,0.72,0,1)] motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:duration-200 motion-safe:data-[state=open]:animate-in motion-safe:data-[state=open]:duration-300',
           side === 'right' &&
             'inset-y-0 inset-e-0 h-full w-3/4 border-s motion-safe:data-[state=closed]:slide-out-to-end motion-safe:data-[state=open]:slide-in-from-end sm:max-w-sm',
           side === 'left' &&
@@ -71,7 +71,7 @@ function SheetContent({
         {...props}
       >
         {children}
-        <SheetPrimitive.Close className='absolute inset-e-1.5 top-1.5 inline-flex size-11 touch-manipulation items-center justify-center rounded-md opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary/50'>
+        <SheetPrimitive.Close className="absolute inset-e-3 top-3 inline-flex size-8 touch-manipulation items-center justify-center rounded-md text-muted-foreground opacity-80 ring-offset-background transition-[color,background-color,opacity] duration-150 before:absolute before:-inset-1.5 before:content-[''] hover:bg-accent hover:text-accent-foreground hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none">
           <XIcon className='size-4' />
           <span className='sr-only'>
             {t('common.close', { defaultValue: '关闭' })}

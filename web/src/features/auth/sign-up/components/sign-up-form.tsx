@@ -72,7 +72,7 @@ export function SignUpForm() {
       Object.values(errors)
         .map((error) => error?.message)
         .filter(Boolean)
-        .join(' '),
+        .join(' · '),
       { id: 'sign-up-error' }
     )
   }
@@ -120,7 +120,10 @@ export function SignUpForm() {
           retry={() => void policy.refetch()}
         />
       ) : policy.data && !policy.data.registration_enabled ? (
-        <div role='status' className='text-sm text-muted-foreground'>
+        <div
+          role='status'
+          className='rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground'
+        >
           {t('identity.registrationDisabled')}
         </div>
       ) : null}
