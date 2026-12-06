@@ -3,7 +3,7 @@
 # Local configuration belongs in deploy/config.yaml. Keep actual passwords out of Git.
 # Relative paths below are resolved against the deploy directory.
 schema_version: 1
-# Optional, private JSON configuration paths. See docs/DEVELOPMENT.md.
+# Optional, private JSON configuration paths.
 # identity_smtp_config_file: './identity-smtp.json'
 # identity_oauth_config_file: './identity-oauth.json'
 

@@ -57,8 +57,8 @@ export default defineConfig(
     },
   },
   {
-    // Transport modules are framework-neutral. Feature modules consume the
-    // API; the API never reaches into stores, React components, or features.
+      // Transport modules are framework-neutral. Feature modules consume the
+      // API; the API never reaches into stores, React components, or features.
     files: ['src/api/**/*.{ts,tsx}'],
     ignores: ['src/api/**/*.test.{ts,tsx}'],
     rules: {
@@ -66,6 +66,24 @@ export default defineConfig(
         'error',
         {
           patterns: ['@/stores/*', '@/components/*', '@/features/*'],
+        },
+      ],
+    },
+  },
+  {
+    // Production UI uses TelemetryChart for ECharts and never imports test fixtures.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: [
+      'src/**/*.test.{ts,tsx}',
+      'src/test-utils/**',
+      'src/components/telemetry-chart.tsx',
+      'src/components/telemetry-chart-runtime.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: ['echarts', 'echarts/*', '@/test-utils/*', '*/test-utils/*'],
         },
       ],
     },
