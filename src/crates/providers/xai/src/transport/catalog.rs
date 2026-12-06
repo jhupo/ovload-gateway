@@ -128,11 +128,15 @@ impl GrokModelCatalogRequest {
                 session.wire_profile.client_version(),
             ),
             GrokHeader::public("x-grok-client-mode", session.wire_profile.client_mode()),
-            GrokHeader::public("accept", "application/json"),
         ];
         if let Some(email) = &session.email {
             headers.push(GrokHeader::sensitive("x-email", email.clone()));
         }
+        headers.push(GrokHeader::public("accept", "*/*"));
+        headers.push(GrokHeader::public(
+            "user-agent",
+            session.wire_profile.user_agent(),
+        ));
         Ok(Self {
             endpoint,
             headers,
@@ -291,11 +295,15 @@ impl GrokBillingRequest {
                 session.wire_profile.client_version(),
             ),
             GrokHeader::public("x-grok-client-mode", session.wire_profile.client_mode()),
-            GrokHeader::public("accept", "application/json"),
         ];
         if let Some(email) = &session.email {
             headers.push(GrokHeader::sensitive("x-email", email.clone()));
         }
+        headers.push(GrokHeader::public("accept", "*/*"));
+        headers.push(GrokHeader::public(
+            "user-agent",
+            session.wire_profile.user_agent(),
+        ));
         Ok(Self {
             endpoint,
             headers,

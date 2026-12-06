@@ -142,8 +142,9 @@ fn build_reqwest_client_with_env(
     mut builder: reqwest::ClientBuilder,
 ) -> CustomCaResult<reqwest::Client> {
     ensure_rustls_provider();
-    // 与官方 Codex CLI/Core 及 WebSocket 路径保持一致，HTTP 同样使用 rustls (aws-lc-rs)
-    builder = builder.use_rustls_tls();
+    // 与官方 Codex CLI/Core 及 WebSocket 路径保持一致，HTTP 同样使用 rustls (aws-lc-rs)；
+    // 显式关闭 brotli/deflate，防止工作区特性合并后向 Codex 上游多发 br/deflate。
+    builder = builder.use_rustls_tls().no_brotli().no_deflate();
     let Some(bundle) = env_source.configured_ca_bundle() else {
         return builder
             .build()

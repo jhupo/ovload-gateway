@@ -1083,6 +1083,60 @@ async fn billing_transport_should_get_exact_credits_resource_without_redirect() 
         .expect("billing response");
 }
 
+#[tokio::test]
+async fn catalog_transport_should_advertise_official_grok_104_wire_headers_and_compression() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/billing"))
+        .and(query_param("format", "credits"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"config":{"creditUsagePercent":12.5}}"#,
+            "application/json",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let origin = Url::parse(&server.uri()).expect("wiremock origin");
+    let transport = Arc::new(
+        ReqwestGrokModelCatalogTransport::new(loopback_endpoint_policy(&origin))
+            .expect("billing transport"),
+    );
+    let session = GrokModelCatalogSession::new(
+        SecretValue::new("access-token".to_owned()),
+        SecretValue::new("user-id".to_owned()),
+        Some(SecretValue::new("user@example.test".to_owned())),
+        crate::support::xai_wire_profile(),
+    )
+    .expect("catalog session");
+    GrokBillingClient::new(transport)
+        .fetch(&session)
+        .await
+        .expect("billing response");
+
+    let received = server
+        .received_requests()
+        .await
+        .expect("received requests");
+    assert_eq!(received.len(), 1);
+    let hdr = |name: &str| {
+        received[0]
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(hdr("accept"), "*/*");
+    assert_eq!(hdr("user-agent"), "grok-shell/0.2.106 (linux; x86_64)");
+    let ae = hdr("accept-encoding");
+    for token in ["gzip", "br", "zstd", "deflate"] {
+        assert!(
+            ae.split(',').any(|part| part.trim() == token),
+            "expected {token} in accept-encoding: {ae}"
+        );
+    }
+}
+
 #[test]
 fn endpoint_policy_should_reject_private_and_documentation_addresses() {
     let policy = GrokDnsResolutionPolicy::official_oauth();

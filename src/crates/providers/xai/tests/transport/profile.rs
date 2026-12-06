@@ -19,7 +19,7 @@ fn default_identity_should_match_official_grok_shell() {
     let profile = XaiWireProfile::default();
 
     assert_eq!(profile.client_identifier, "grok-shell");
-    assert_eq!(profile.user_agent(), "grok-shell/1.0.13 (linux; x86_64)");
+    assert_eq!(profile.user_agent(), "grok-shell/1.0.104 (linux; x86_64)");
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn user_agent_should_normalize_arm64_like_official_cli() {
         ..XaiWireProfile::default()
     };
 
-    assert_eq!(profile.user_agent(), "grok-shell/1.0.13 (macos; aarch64)");
+    assert_eq!(profile.user_agent(), "grok-shell/1.0.104 (macos; aarch64)");
 }
 
 impl ReleaseTransport {

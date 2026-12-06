@@ -206,10 +206,10 @@ async fn backend_http_should_preserve_business_headers_without_downstream_transp
     let expected_user_agent = profile_snapshot.user_agent();
     let expected_core_version = profile_snapshot.codex_version;
     let client = CodexBackendClient::new(
-        reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("HTTP client"),
+        provider_openai::build_reqwest_client_with_custom_ca(
+            reqwest::Client::builder().no_proxy(),
+        )
+        .expect("HTTP client"),
         format!("http://{address}"),
         profile,
     );

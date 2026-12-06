@@ -75,13 +75,22 @@ fn headers_should_bind_identity_to_the_selected_oauth_account() {
     assert_eq!(value("x-grok-client-version"), Some("0.2.106"));
     assert_eq!(value("x-grok-client-identifier"), Some("grok-shell"));
     assert_eq!(value("x-grok-client-mode"), Some("headless"));
+    assert_eq!(value("x-compactions-remaining"), Some("1"));
+    assert_eq!(value("x-compaction-at"), Some("204800"));
+    assert_eq!(value("x-grok-doom-loop-check"), Some("1024"));
+    assert_eq!(value("x-grok-exact-repetition-check"), Some("64"));
     assert_eq!(value("accept-encoding"), None);
     assert_eq!(value("x-grok-turn-idx"), Some("7"));
     assert_eq!(
         value("user-agent"),
         Some("grok-shell/0.2.106 (linux; x86_64)")
     );
-    assert_eq!(value("idempotency-key"), Some("req_grok_identity"));
+    assert_eq!(value("idempotency-key"), None);
+    assert!(
+        value("x-grok-conv-group-id")
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .is_some()
+    );
     assert!(
         value("x-grok-agent-id")
             .and_then(|value| Uuid::parse_str(value).ok())
@@ -91,6 +100,35 @@ fn headers_should_bind_identity_to_the_selected_oauth_account() {
         value("x-grok-req-id")
             .and_then(|value| Uuid::parse_str(value).ok())
             .is_some()
+    );
+
+    let names: Vec<&str> = headers.iter().map(|header| header.name()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "content-type",
+            "user-agent",
+            "x-grok-client-mode",
+            "x-xai-token-auth",
+            "x-authenticateresponse",
+            "x-compactions-remaining",
+            "x-compaction-at",
+            "x-grok-client-version",
+            "x-grok-client-identifier",
+            "x-grok-user-id",
+            "x-grok-conv-group-id",
+            "authorization",
+            "traceparent",
+            "x-grok-conv-id",
+            "x-grok-req-id",
+            "x-grok-model-override",
+            "x-grok-session-id",
+            "x-grok-agent-id",
+            "x-grok-turn-idx",
+            "accept",
+            "x-grok-doom-loop-check",
+            "x-grok-exact-repetition-check",
+        ]
     );
 }
 

@@ -106,6 +106,7 @@ async fn client_should_send_exact_oauth_headers_without_api_key() {
             header_value(&headers, "x-grok-client-version"),
             header_value(&headers, "x-grok-client-mode"),
             header_value(&headers, "accept"),
+            header_value(&headers, "user-agent"),
             header_value(&headers, "x-api-key"),
             snapshot.etag(),
         ),
@@ -118,10 +119,25 @@ async fn client_should_send_exact_oauth_headers_without_api_key() {
             Some("person@example.com"),
             Some("0.2.106"),
             Some("headless"),
-            Some("application/json"),
+            Some("*/*"),
+            Some("grok-shell/0.2.106 (linux; x86_64)"),
             None,
             Some("\"grok-v1\""),
         )
+    );
+    let names: Vec<&str> = headers.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "authorization",
+            "x-xai-token-auth",
+            "x-userid",
+            "x-grok-client-version",
+            "x-grok-client-mode",
+            "x-email",
+            "accept",
+            "user-agent",
+        ]
     );
 }
 
@@ -173,6 +189,11 @@ async fn billing_client_should_use_official_oauth_headers_and_credits_query() {
         Some("xai-grok-cli")
     );
     assert_eq!(header_value(&headers, "x-userid"), Some("verified-user"));
+    assert_eq!(header_value(&headers, "accept"), Some("*/*"));
+    assert_eq!(
+        header_value(&headers, "user-agent"),
+        Some("grok-shell/0.2.106 (linux; x86_64)")
+    );
     assert_eq!(header_value(&headers, "x-api-key"), None);
     assert_eq!(
         snapshot

@@ -14,16 +14,26 @@ use super::SelectedGrokSession;
 
 /// 进程级 Grok Build 客户端身份；请求级身份在构造 headers 时单独生成
 #[derive(Clone)]
-pub struct GrokClientIdentity(SecretValue);
+pub struct GrokClientIdentity {
+    agent_id: SecretValue,
+    conv_group_id: SecretValue,
+}
 
 impl GrokClientIdentity {
     #[must_use]
     pub fn new() -> Self {
-        Self(SecretValue::new(Uuid::new_v4().hyphenated().to_string()))
+        Self {
+            agent_id: SecretValue::new(Uuid::new_v4().hyphenated().to_string()),
+            conv_group_id: SecretValue::new(Uuid::new_v4().hyphenated().to_string()),
+        }
     }
 
     const fn value(&self) -> &SecretValue {
-        &self.0
+        &self.agent_id
+    }
+
+    const fn conv_group_id(&self) -> &SecretValue {
+        &self.conv_group_id
     }
 }
 
@@ -107,7 +117,7 @@ pub fn build_grok_headers(
     profile: &XaiWireProfileState,
     session: &SelectedGrokSession,
     client_identity: &GrokClientIdentity,
-    request_id: &ModelRequestId,
+    _request_id: &ModelRequestId,
     upstream_session_id: Option<&str>,
     turn_index: Option<&str>,
     model: &UpstreamModelId,
@@ -117,41 +127,56 @@ pub fn build_grok_headers(
     let span_source = Uuid::new_v4().simple().to_string();
     let traceparent = format!("00-{trace_id}-{}-01", &span_source[..16]);
 
+    // 严格对齐官方 Grok CLI 1.0.104 POST /v1/responses 的请求头集合与 wire 顺序
     let mut headers = vec![
+        GrokHeader::public("content-type", "application/json"),
+        GrokHeader::public("user-agent", profile.user_agent()),
+        GrokHeader::public("x-grok-client-mode", profile.client_mode()),
+        GrokHeader::public("x-xai-token-auth", "xai-grok-cli"),
+        GrokHeader::public("x-authenticateresponse", "authenticate-response"),
+        GrokHeader::public("x-compactions-remaining", "1"),
+        GrokHeader::public("x-compaction-at", "204800"),
+        GrokHeader::public("x-grok-client-version", profile.client_version()),
+        GrokHeader::public("x-grok-client-identifier", profile.client_identifier()),
+        GrokHeader::sensitive("x-grok-user-id", session.user_id().clone()),
+        GrokHeader::sensitive(
+            "x-grok-conv-group-id",
+            client_identity.conv_group_id().clone(),
+        ),
         GrokHeader::sensitive(
             "authorization",
             SecretValue::new(format!("Bearer {}", session.access_token().expose())),
         ),
-        GrokHeader::public("X-XAI-Token-Auth", "xai-grok-cli"),
-        GrokHeader::public("x-authenticateresponse", "authenticate-response"),
-        GrokHeader::sensitive("x-grok-user-id", session.user_id().clone()),
-        GrokHeader::public("x-grok-client-version", profile.client_version()),
-        GrokHeader::public("x-grok-client-mode", profile.client_mode()),
-        GrokHeader::public("x-grok-client-identifier", profile.client_identifier()),
-        GrokHeader::public("user-agent", profile.user_agent()),
-        GrokHeader::public("content-type", "application/json"),
-        GrokHeader::public("accept", "text/event-stream"),
-        GrokHeader::sensitive("x-grok-req-id", SecretValue::new(upstream_request_id)),
-        GrokHeader::sensitive(
-            "idempotency-key",
-            SecretValue::new(request_id.as_str().to_owned()),
-        ),
         GrokHeader::public("traceparent", traceparent),
-        GrokHeader::public("x-grok-model-override", model.as_str()),
-        GrokHeader::sensitive("x-grok-agent-id", client_identity.value().clone()),
     ];
     if let Some(upstream_session_id) = upstream_session_id {
         headers.push(GrokHeader::sensitive(
             "x-grok-conv-id",
             SecretValue::new(upstream_session_id.to_owned()),
         ));
+    }
+    headers.push(GrokHeader::sensitive(
+        "x-grok-req-id",
+        SecretValue::new(upstream_request_id),
+    ));
+    headers.push(GrokHeader::public("x-grok-model-override", model.as_str()));
+    if let Some(upstream_session_id) = upstream_session_id {
         headers.push(GrokHeader::sensitive(
             "x-grok-session-id",
             SecretValue::new(upstream_session_id.to_owned()),
         ));
-        if let Some(turn_index) = turn_index {
-            headers.push(GrokHeader::public("x-grok-turn-idx", turn_index));
-        }
     }
+    headers.push(GrokHeader::sensitive(
+        "x-grok-agent-id",
+        client_identity.value().clone(),
+    ));
+    if upstream_session_id.is_some()
+        && let Some(turn_index) = turn_index
+    {
+        headers.push(GrokHeader::public("x-grok-turn-idx", turn_index));
+    }
+    headers.push(GrokHeader::public("accept", "text/event-stream"));
+    headers.push(GrokHeader::public("x-grok-doom-loop-check", "1024"));
+    headers.push(GrokHeader::public("x-grok-exact-repetition-check", "64"));
     headers
 }
