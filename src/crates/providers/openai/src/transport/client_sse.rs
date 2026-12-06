@@ -650,10 +650,9 @@ impl CodexBackendClient {
             .client
             .get(endpoint_url(&self.base_url, path))
             .headers(headers);
-        let client_version = client_version.or_else(|| {
-            (self.protocol == OpenAiUpstreamProtocol::Codex)
-                .then_some(profile.codex_version.as_str())
-        });
+        let normalized_profile_version = (self.protocol == OpenAiUpstreamProtocol::Codex)
+            .then(|| strip_version_prerelease(&profile.codex_version));
+        let client_version = client_version.or(normalized_profile_version.as_deref());
         if let Some(client_version) = client_version {
             request = request.query(&[("client_version", client_version)]);
         }
@@ -881,5 +880,13 @@ async fn append_http_sse_rate_limit_updates(
     }
     if !observations.is_empty() {
         updates.lock().await.extend(observations);
+    }
+}
+
+/// 官方 `codex/models?client_version=` 仅传递 `major.minor.patch`，剥离 `-alpha.N` 等预发布后缀
+fn strip_version_prerelease(version: &str) -> String {
+    match semver::Version::parse(version) {
+        Ok(parsed) => format!("{}.{}.{}", parsed.major, parsed.minor, parsed.patch),
+        Err(_) => version.to_owned(),
     }
 }

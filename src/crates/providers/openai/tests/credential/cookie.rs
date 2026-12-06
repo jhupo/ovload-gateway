@@ -48,3 +48,17 @@ fn replay_should_respect_secure_cookie_attribute() {
         true,
     ));
 }
+
+#[test]
+fn official_policy_should_allow_edge_load_balancer_cookies() {
+    let policy = CodexCookiePolicy::official().expect("official cookie policy");
+    let origin = Url::parse("https://chatgpt.com/backend-api/codex/models").expect("valid URL");
+    for name in ["__oailb", "__cflb", "__cf_bm"] {
+        assert!(
+            policy
+                .validate_capture(&origin, Some("chatgpt.com"), name, "/")
+                .is_ok(),
+            "official policy should allow {name}"
+        );
+    }
+}

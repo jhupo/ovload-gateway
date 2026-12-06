@@ -204,6 +204,144 @@ async fn official_websocket_wire_fingerprint_should_remain_aligned() {
     );
 }
 
+#[tokio::test]
+async fn official_websocket_wire_fingerprint_with_cookie_and_exclude_headers_should_match_codex_0174() {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind fingerprint server");
+    let address = listener.local_addr().expect("fingerprint server address");
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept fingerprint client");
+        let opening = read_http_request(&mut stream).await;
+        let websocket_key = read_header_value(&opening, "sec-websocket-key")
+            .expect("WebSocket key")
+            .to_owned();
+        let response = format!(
+            concat!(
+                "HTTP/1.1 101 Switching Protocols\r\n",
+                "Connection: Upgrade\r\n",
+                "Upgrade: websocket\r\n",
+                "Sec-WebSocket-Accept: {}\r\n",
+                "Sec-WebSocket-Extensions: permessage-deflate\r\n",
+                "\r\n"
+            ),
+            derive_accept_key(websocket_key.as_bytes())
+        );
+        stream
+            .write_all(response.as_bytes())
+            .await
+            .expect("write upgrade response");
+        let _frame = read_client_frame(&mut stream).await;
+        write_server_text_frame(
+            &mut stream,
+            &completed_websocket_response("resp_wire_fingerprint_0174", 1, 1),
+        )
+        .await;
+        opening
+    });
+
+    let payload = ovload_core::operation::ProtocolPayload::json_object(
+        "openai",
+        json!({
+            "model": "gpt-6.2-sol",
+            "input": [],
+            "tool_choice": "auto",
+            "parallel_tool_calls": false,
+            "store": false,
+            "stream": true,
+            "prompt_cache_key": "conversation-fingerprint-0174",
+            "generate": false,
+        })
+        .as_object()
+        .expect("request object")
+        .clone(),
+    )
+    .expect("openai protocol payload")
+    .with_context(serde_json::Map::from_iter([
+        (
+            "opaque_request_headers".to_owned(),
+            json!([
+                [
+                    "x-codex-exclude-stream-fields",
+                    STANDARD.encode("delta.sequence_number,reasoning.added.encrypted_content")
+                ],
+                [
+                    "x-codex-exclude",
+                    STANDARD.encode("tools,usage.attribution")
+                ],
+            ]),
+        ),
+        ("use_websocket".to_owned(), json!(true)),
+    ]));
+    let mut request = provider_openai::encode_generate_request(
+        &ovload_core::operation::GenerateRequest::from_protocol_payload(payload),
+        "gpt-6.2-sol",
+        None,
+    )
+    .expect("encode Codex WebSocket request");
+    request.local_conversation_id = Some("conversation-fingerprint-0174".to_owned());
+    request.turn_metadata = Some(r#"{"kind":"fingerprint"}"#.to_owned());
+    request.beta_features = Some("remote_compaction_v2".to_owned());
+    request.codex_window_id = Some("window-fingerprint:0".to_owned());
+
+    let client = CodexBackendClient::new(
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("HTTP client"),
+        format!("http://{address}/backend-api"),
+        test_wire_profile(),
+    )
+    .with_websocket_pool(Arc::new(CodexWebSocketPool::new(Duration::from_mins(1))));
+
+    client
+        .create_response(
+            &request,
+            CodexRequestContext {
+                trace: None,
+                cookie_header: Some("__oailb=test-jwt; __cf_bm=test-bm; __cflb=test-lb"),
+                turn_metadata: request.turn_metadata.as_deref(),
+                beta_features: request.beta_features.as_deref(),
+                codex_window_id: request.codex_window_id.as_deref(),
+                session_id: Some("session-fingerprint"),
+                thread_id: Some("thread-fingerprint"),
+                client_request_id: Some("request-fingerprint"),
+                ..request_context("req_wire_fingerprint_0174", Some("account-fingerprint"))
+            },
+        )
+        .await
+        .expect("fingerprint WebSocket response");
+
+    let opening = server.await.expect("fingerprint server task");
+    assert_eq!(
+        read_header_names(&opening),
+        vec![
+            "host",
+            "connection",
+            "upgrade",
+            "sec-websocket-version",
+            "sec-websocket-key",
+            "cookie",
+            "chatgpt-account-id",
+            "authorization",
+            "user-agent",
+            "originator",
+            "version",
+            "x-codex-exclude-stream-fields",
+            "x-codex-exclude",
+            "x-codex-beta-features",
+            "x-client-request-id",
+            "session-id",
+            "thread-id",
+            "x-codex-window-id",
+            "x-codex-turn-metadata",
+            "x-codex-routing-hint",
+            "openai-beta",
+            "sec-websocket-extensions",
+        ]
+    );
+}
+
 async fn read_client_frame(stream: &mut TcpStream) -> ClientFrame {
     let first_byte = stream.read_u8().await.expect("frame first byte");
     let second_byte = stream.read_u8().await.expect("frame second byte");

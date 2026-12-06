@@ -28,7 +28,7 @@ fn http_client_hellos_should_match_official_tls_transports() {
     const CASE_ENV: &str = "CODEX_PROXY_TEST_HTTP_CLIENT_HELLO";
     const CASE_COMPLETED: &str = "http-tls-client-hello-case-completed";
 
-    if let Ok(case) = std::env::var(CASE_ENV) {
+    if std::env::var(CASE_ENV).is_ok() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -51,13 +51,10 @@ fn http_client_hellos_should_match_official_tls_transports() {
             );
             hello
         });
-        if case == "custom-ca" {
-            let mut normalized = hello;
-            normalized.extensions.sort_unstable();
-            assert_eq!(normalized, official_http_rustls_hello());
-        } else {
-            assert_eq!(hello, official_http_hello());
-        }
+        let mut normalized = hello;
+        normalized.extensions.sort_unstable();
+        // 官方 Codex CLI 0.174+ 全栈（HTTP/2 与 WebSocket）均使用 rustls (aws-lc-rs)
+        assert_eq!(normalized, official_http_rustls_hello());
         println!("\n{CASE_COMPLETED}");
         return;
     }
@@ -68,7 +65,7 @@ fn http_client_hellos_should_match_official_tls_transports() {
     let directory = tempfile::tempdir().unwrap();
     let ca_path = directory.path().join("ca.pem");
     std::fs::write(&ca_path, TEST_CA_PEM).unwrap();
-    for case in ["native", "custom-ca"] {
+    for case in ["default", "custom-ca"] {
         let mut command = Command::new(&current_exe);
         command
             .arg("--exact")
@@ -122,28 +119,6 @@ async fn websocket_client_hello_should_match_official_rustls_transport() {
     let mut normalized = hello;
     normalized.extensions.sort_unstable();
     assert_eq!(normalized, official_websocket_hello());
-}
-
-fn official_http_hello() -> ClientHello {
-    ClientHello {
-        legacy_version: 771,
-        supported_versions: vec![772, 771],
-        point_formats: vec![0],
-        psk_modes: vec![1],
-        cipher_suites: vec![
-            4866, 4867, 4865, 49196, 49200, 159, 52393, 52392, 52394, 49195, 49199, 158, 49188,
-            49192, 107, 49187, 49191, 103, 49162, 49172, 57, 49161, 49171, 51, 157, 156, 61, 60,
-            53, 47,
-        ],
-        extensions: vec![65281, 0, 11, 10, 35, 22, 23, 13, 43, 45, 51],
-        groups: vec![4588, 29, 23, 30, 24, 25, 256, 257],
-        signature_algorithms: vec![
-            2309, 2310, 2308, 1027, 1283, 1539, 2055, 2056, 2074, 2075, 2076, 2057, 2058, 2059,
-            2052, 2053, 2054, 1025, 1281, 1537, 771, 769, 770, 1026, 1282, 1538,
-        ],
-        key_shares: vec![(4588, 1216), (29, 32)],
-        alpn: Vec::new(),
-    }
 }
 
 fn official_websocket_hello() -> ClientHello {

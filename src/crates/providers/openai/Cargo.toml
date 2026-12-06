@@ -34,10 +34,10 @@ h2 = "=0.4.20"
 hyper = { version = "=1.11.1", default-features = false }
 hyper-rustls = "=0.27.7"
 hyper-util = { version = "=0.1.21", features = ["client-legacy", "http1", "tokio"] }
-# 与官方 Codex Desktop 一致：HTTP 默认走 native-tls，rustls 保留给自定义 CA 回退；
-# vendored OpenSSL 固定 Linux 发布版的 TLS 画像，且不启用压缩特性。
+# 与官方 Codex CLI 保持一致：HTTP 与 WebSocket 统一走 rustls (aws-lc-rs)，
+# 并启用 gzip/zstd 以发送官方 accept-encoding 头及透明解压响应体。
 native-tls = "=0.2.14"
-reqwest = { version = "=0.12.28", features = ["json", "stream", "cookies", "rustls-tls-native-roots", "socks"] }
+reqwest = { version = "=0.12.28", features = ["json", "stream", "cookies", "gzip", "zstd", "rustls-tls-native-roots", "socks"] }
 regex = "1.13.0"
 roxmltree = "0.21.1"
 semver = "1.0.27"

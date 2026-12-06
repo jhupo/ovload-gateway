@@ -317,6 +317,8 @@ pub(crate) fn websocket_header_pairs(headers: &HeaderMap) -> Vec<(String, String
 fn websocket_header_order(name: &str) -> usize {
     const OFFICIAL_INSERTION_ORDER: &[&str] = &[
         "version",
+        "x-codex-exclude-stream-fields",
+        "x-codex-exclude",
         "x-codex-beta-features",
         "x-client-request-id",
         "session-id",
@@ -330,6 +332,7 @@ fn websocket_header_order(name: &str) -> usize {
         "user-agent",
         "authorization",
         "chatgpt-account-id",
+        "cookie",
     ];
     OFFICIAL_INSERTION_ORDER
         .iter()

@@ -142,13 +142,13 @@ fn build_reqwest_client_with_env(
     mut builder: reqwest::ClientBuilder,
 ) -> CustomCaResult<reqwest::Client> {
     ensure_rustls_provider();
+    // 与官方 Codex CLI/Core 及 WebSocket 路径保持一致，HTTP 同样使用 rustls (aws-lc-rs)
+    builder = builder.use_rustls_tls();
     let Some(bundle) = env_source.configured_ca_bundle() else {
         return builder
             .build()
             .map_err(CustomCaError::BuildClientWithSystemRoots);
     };
-
-    builder = builder.use_rustls_tls();
 
     for (idx, cert) in bundle.load_certificates()?.iter().enumerate() {
         let certificate = reqwest::Certificate::from_der(cert.as_ref()).map_err(|source| {

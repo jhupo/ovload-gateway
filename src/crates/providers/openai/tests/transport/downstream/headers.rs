@@ -236,9 +236,18 @@ async fn backend_http_should_preserve_business_headers_without_downstream_transp
         assert!(raw_header_values(&raw, name).is_empty(), "leaked {name}");
     }
     for &(name, _) in DOWNSTREAM_TRANSPORT_HEADERS {
-        // HTTP 正文由 transport 重编码为 zstd，不能沿用下游 Content-Encoding
+        // HTTP 正文由 transport 重编码为 zstd，不能沿用下游 Content-Encoding；
+        // Accept-Encoding 由 reqwest 自身生成（gzip/zstd），不得透传下游的 br
         if name == "content-encoding" {
             assert_eq!(raw_header_values(&raw, name), vec![b"zstd".to_vec()]);
+        } else if name == "accept-encoding" {
+            let values = raw_header_values(&raw, name);
+            assert_eq!(values.len(), 1, "expected single reqwest accept-encoding");
+            let header = std::str::from_utf8(&values[0]).expect("ascii accept-encoding");
+            assert!(
+                header.contains("gzip") && header.contains("zstd") && !header.contains("br"),
+                "unexpected accept-encoding value: {header:?}"
+            );
         } else {
             assert!(
                 raw_header_values(&raw, name).is_empty(),

@@ -385,6 +385,43 @@ async fn fetch_should_send_official_catalog_headers_and_query() {
             "unexpected {forbidden} header"
         );
     }
+    let accept_encoding = headers
+        .get("accept-encoding")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        accept_encoding.contains("gzip") && accept_encoding.contains("zstd"),
+        "expected accept-encoding to advertise gzip and zstd, got {accept_encoding:?}"
+    );
+}
+
+#[tokio::test]
+async fn fetch_should_strip_prerelease_from_client_version_query_while_keeping_version_header() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/codex/models"))
+        .and(query_param("client_version", "0.174.0"))
+        .and(header("version", "0.174.0-alpha.17"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/json")
+                .set_body_raw(OFFICIAL_FIXTURE, "application/json"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut prerelease_profile = profile().snapshot();
+    prerelease_profile.codex_version = "0.174.0-alpha.17".to_owned();
+    let client = CodexBackendClient::new(
+        build_reqwest_client().expect("build Codex client"),
+        server.uri(),
+        CodexWireProfileState::new(prerelease_profile),
+    );
+    client
+        .fetch_models_with_context(context(), None)
+        .await
+        .expect("fetch prerelease profile snapshot");
 }
 
 #[tokio::test]
