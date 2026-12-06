@@ -1,9 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, RefreshCw } from 'lucide-react'
+import {
+  ArrowRight,
+  Check,
+  Download,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  RotateCw,
+  XCircle,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { systemUpdateApi, type SystemUpdateChannel, type SystemUpdateEvent } from '@/api/system-update'
+import {
+  systemUpdateApi,
+  type SystemUpdateChannel,
+  type SystemUpdateEvent,
+} from '@/api/system-update'
 import { allows, useIdentitySession } from '@/stores/identity-session'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -18,7 +33,10 @@ type Action = 'update' | 'rollback' | 'restart'
 type Confirmation =
   | { action: 'update'; version: string; channel: SystemUpdateChannel }
   | { action: 'rollback' }
-  | { action: 'restart'; plan: Awaited<ReturnType<typeof systemUpdateApi.restartCheck>> }
+  | {
+      action: 'restart'
+      plan: Awaited<ReturnType<typeof systemUpdateApi.restartCheck>>
+    }
 
 export function SystemUpdateDialog() {
   const sessionId = useIdentitySession((state) =>
@@ -38,9 +56,20 @@ function releaseLink(value: string | null | undefined) {
   }
 }
 
+function formatVersionTag(value: string | null | undefined) {
+  if (!value) return '—'
+  return value.startsWith('v') ? value : `v${value}`
+}
+
+function shortSha(sha: string | null | undefined) {
+  if (!sha || sha === 'unknown') return null
+  return sha.slice(0, 7)
+}
+
 function SystemUpdate({ sessionId }: { sessionId: string }) {
   const { t } = useTranslation()
-  const tr = (key: string) => t('systemUpdate.' + key)
+  const tr = (key: string, options?: Record<string, unknown>) =>
+    t('systemUpdate.' + key, options)
   const queryClient = useQueryClient()
   const versionKey = ['system-update', sessionId, 'version']
   const detailKey = ['system-update', sessionId, 'detail']
@@ -50,7 +79,8 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
   const [acceptedId, setAcceptedId] = useState<string | null>(null)
   const [events, setEvents] = useState<SystemUpdateEvent[]>([])
   const watchedOperation = useRef<string | null>(null)
-  const awaitingResult = acceptedId !== null &&
+  const awaitingResult =
+    acceptedId !== null &&
     !events.some((event) => event.operationId === acceptedId && event.terminal)
   const streamWanted = open || awaitingResult
   const versionQuery = useQuery({
@@ -79,15 +109,19 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
   const detail = detailQuery.data
   const status = statusQuery.data
   const operation = status?.operation
-  const operationId = !awaitingResult && operation?.status === 'running'
-    ? operation.operationId
-    : acceptedId ?? operation?.operationId
-  const currentEvents = events.filter((event) => event.operationId === operationId)
+  const operationId =
+    !awaitingResult && operation?.status === 'running'
+      ? operation.operationId
+      : acceptedId ?? operation?.operationId
+  const currentEvents = events.filter(
+    (event) => event.operationId === operationId
+  )
   const lastEvent = currentEvents.at(-1)
   const running =
     (awaitingResult && operation?.operationId !== acceptedId) ||
     operation?.status === 'running'
-  const supported = version?.deploymentMode === 'docker' && detail?.updateSupported
+  const supported =
+    version?.deploymentMode === 'docker' && detail?.updateSupported
   const restartBlocked = !supported || statusQuery.isError || !status || running
 
   const refresh = useMutation({
@@ -118,7 +152,9 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
       setAcceptedId(result.operationId)
       setConfirmation(null)
     },
-    onSettled: () => { void statusQuery.refetch() },
+    onSettled: () => {
+      void statusQuery.refetch()
+    },
   })
 
   useEffect(() => {
@@ -137,20 +173,31 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
       watchedOperation.current = operation.operationId
   }, [operation?.operationId, operation?.status])
 
-  const completed = (
-    lastEvent?.terminal && lastEvent.step === 'completed'
-  ) || (
-    operation?.operationId === operationId && operation?.status === 'succeeded'
-  )
+  const completed =
+    (lastEvent?.terminal && lastEvent.step === 'completed') ||
+    (operation?.operationId === operationId &&
+      operation?.status === 'succeeded')
   useEffect(() => {
-    if (!operationId || !completed || watchedOperation.current !== operationId)
+    if (
+      !operationId ||
+      !completed ||
+      watchedOperation.current !== operationId
+    )
       return
     const controller = new AbortController()
     const check = async () => {
-      for (let attempt = 0; attempt < 30 && !controller.signal.aborted; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 1_500 : 1_000))
+      for (
+        let attempt = 0;
+        attempt < 30 && !controller.signal.aborted;
+        attempt++
+      ) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, attempt === 0 ? 1_500 : 1_000)
+        )
         if (controller.signal.aborted) return
-        const healthy = await systemUpdateApi.healthy(controller.signal).catch(() => false)
+        const healthy = await systemUpdateApi
+          .healthy(controller.signal)
+          .catch(() => false)
         if (healthy && !controller.signal.aborted) {
           window.location.reload()
           return
@@ -175,126 +222,412 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
   }
 
   const busy = submit.isPending || restartCheck.isPending
-  const disabled = restartBlocked || busy || refresh.isPending || confirmation !== null
+  const disabled =
+    restartBlocked || busy || refresh.isPending || confirmation !== null
   const link = releaseLink(detail?.releaseUrl)
-  const error = submit.error ?? restartCheck.error ?? refresh.error ??
-    detailQuery.error ?? versionQuery.error
+  const error =
+    submit.error ??
+    restartCheck.error ??
+    refresh.error ??
+    detailQuery.error ??
+    versionQuery.error
   const showPending = running || submit.isPending
-  const badge = detail?.hasUpdate ?? version?.hasUpdate
+  const hasUpdate = Boolean(detail?.hasUpdate ?? version?.hasUpdate)
+  const currentVersion = version?.version ?? detail?.currentVersion
+  const latestVersion = detail?.latestVersion ?? version?.latestVersion
+  const gitSha = shortSha(version?.gitSha)
+  const checking = refresh.isPending || detailQuery.isFetching
+  const showProgress =
+    showPending || currentEvents.length > 0 || Boolean(operation?.error)
 
   return (
-    <Dialog open={open} onOpenChange={(next) => {
-      setOpen(next)
-      if (!next && !busy) setConfirmation(null)
-    }}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next && !busy) setConfirmation(null)
+      }}
+    >
       <DialogTrigger asChild>
-        <Button variant='ghost' size='sm' className='relative max-w-40 gap-1.5' aria-label={
-          badge ? tr('available') : tr('title')
-        }>
+        <Button
+          variant='ghost'
+          size='sm'
+          className='relative max-w-40 gap-1.5'
+          aria-label={hasUpdate ? tr('available') : tr('title')}
+        >
           <Download className='size-4 shrink-0' aria-hidden='true' />
-          {version && <span className='hidden truncate font-mono sm:inline'>{version.version}</span>}
-          {badge && <span className='absolute end-1.5 top-1.5 size-2 rounded-full bg-primary ring-2 ring-background sm:end-0.5' />}
+          {version && (
+            <span className='hidden truncate font-mono sm:inline'>
+              {version.version}
+            </span>
+          )}
+          {hasUpdate && (
+            <span className='absolute end-1.5 top-1.5 size-2 rounded-full bg-emerald-500 ring-2 ring-background sm:end-0.5' />
+          )}
         </Button>
       </DialogTrigger>
-      <DialogContent className='sm:max-w-2xl'>
-        <DialogHeader>
-          <DialogTitle>{tr('title')}</DialogTitle>
-          <DialogDescription>{tr('impact')}</DialogDescription>
+
+      <DialogContent className='gap-0 overflow-hidden p-0 sm:max-w-xl'>
+        <DialogHeader className='flex-row items-center justify-between gap-3 border-b px-5 py-4 pe-16 text-start'>
+          <div className='flex min-w-0 items-center gap-2.5'>
+            <DialogTitle className='text-base font-semibold'>
+              {tr('title')}
+            </DialogTitle>
+            <DialogDescription className='sr-only'>
+              {tr('title')}
+            </DialogDescription>
+            {showPending ? (
+              <span className='inline-flex items-center gap-1.5 rounded-full bg-[var(--badge-info)] px-2.5 py-0.5 text-xs font-medium text-[var(--badge-info-foreground)]'>
+                <span className='size-1.5 animate-pulse rounded-full bg-current' />
+                {tr('updating')}
+              </span>
+            ) : hasUpdate ? (
+              <span className='inline-flex items-center gap-1.5 rounded-full bg-[var(--badge-success)] px-2.5 py-0.5 text-xs font-medium text-[var(--badge-success-foreground)]'>
+                <span className='size-1.5 rounded-full bg-current' />
+                {tr('newVersionBadge')}
+              </span>
+            ) : (
+              <span className='inline-flex items-center rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground'>
+                {tr('upToDate')}
+              </span>
+            )}
+          </div>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            className='h-8 gap-1.5 px-2.5 text-xs'
+            disabled={checking || showPending}
+            onClick={() => refresh.mutate()}
+          >
+            <RefreshCw
+              className={cn('size-3.5', checking && 'animate-spin')}
+              aria-hidden='true'
+            />
+            {tr(checking ? 'checking' : 'check')}
+          </Button>
         </DialogHeader>
 
-        <dl className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm'>
-          <dt className='text-muted-foreground'>{tr('currentVersion')}</dt>
-          <dd className='break-all font-mono'>{version?.version ?? detail?.currentVersion ?? '—'}</dd>
-          <dt className='text-muted-foreground'>Git SHA</dt>
-          <dd className='break-all font-mono'>{version?.gitSha ?? '—'}</dd>
-          <dt className='text-muted-foreground'>{tr('deployment')}</dt>
-          <dd>{version?.deploymentModeLabel ?? '—'}</dd>
-          <dt className='text-muted-foreground'>{tr('latestVersion')}</dt>
-          <dd className='break-all font-mono'>{detail?.latestVersion ?? version?.latestVersion ?? '—'}</dd>
-          {status?.previousVersion && (
-            <>
-              <dt className='text-muted-foreground'>{tr('previousVersion')}</dt>
-              <dd className='break-all font-mono'>{status.previousVersion}</dd>
-            </>
-          )}
-        </dl>
-
-        <div className='flex flex-wrap items-center gap-2'>
-          <Button type='button' variant='outline' size='sm' disabled={refresh.isPending || detailQuery.isFetching || showPending}
-            onClick={() => refresh.mutate()}>
-            <RefreshCw className='size-4' />
-            {tr(refresh.isPending || detailQuery.isFetching ? 'checking' : 'check')}
-          </Button>
-          {link && <Button variant='link' size='sm' asChild>
-            <a href={link} target='_blank' rel='noopener noreferrer'>{tr('releaseLink')}</a>
-          </Button>}
-        </div>
-        {detail?.notes && (
-          <section aria-label={tr('releaseNotes')} tabIndex={0}
-            className='max-h-44 overflow-y-auto rounded-md border p-3 text-sm wrap-break-word whitespace-pre-wrap'>
-            {detail.notes}
-          </section>
-        )}
-        {detail?.warning && <p role='status' className='text-sm text-muted-foreground'>{detail.warning}</p>}
-        {detail && !supported && <p role='status' className='text-sm text-muted-foreground'>
-          {version?.deploymentMode === 'docker' ? detail.unsupportedReason : tr('dockerOnly')}
-        </p>}
-        {error && <p role='alert' className='text-sm text-destructive'>{error.message}</p>}
-        {statusQuery.isError && <p role='status' className='text-sm text-muted-foreground'>{tr('statusUnavailable')}</p>}
-
-        <div className='flex flex-wrap gap-2'>
-          <Button type='button' disabled={disabled || !detail?.hasUpdate} onClick={() => select('update')}>{tr('update')}</Button>
-          <Button type='button' variant='outline' disabled={disabled || !status?.previousVersion} onClick={() => select('rollback')}>{tr('rollback')}</Button>
-          <Button type='button' variant='outline' disabled={disabled} onClick={() => select('restart')}>{tr('restart')}</Button>
-        </div>
-
-        {confirmation && (
-          <div className='grid gap-2 rounded-md border p-3 text-sm'>
-            <p className='font-medium'>{tr('confirm.' + confirmation.action)}</p>
-            {confirmation.action === 'update' && <p className='font-mono'>{confirmation.version}</p>}
-            {confirmation.action === 'restart' && confirmation.plan.incompatiblePlugins.length > 0 && (
-              <ul className='list-disc space-y-1 ps-4'>
-                {confirmation.plan.incompatiblePlugins.map((plugin) => (
-                  <li key={plugin.instanceId}>{plugin.name} — {plugin.reason}</li>
-                ))}
-              </ul>
-            )}
-            <div className='flex flex-wrap gap-2'>
-              <Button type='button' size='sm' disabled={restartBlocked || busy} onClick={() => submit.mutate(confirmation)}>
-                {tr('confirmAction')}
-              </Button>
-              <Button type='button' size='sm' variant='outline' disabled={submit.isPending}
-                onClick={() => setConfirmation(null)}>{tr('cancel')}</Button>
-            </div>
-          </div>
-        )}
-
-        {(showPending || currentEvents.length > 0 || operation?.error) && (
-          <section className='grid gap-2'>
-            <h3 className='text-sm font-medium'>{tr('progress')}</h3>
-            {showPending && <p role='status' className='text-xs text-muted-foreground'>{tr('pending')}</p>}
-            {currentEvents.length > 0 && (
-              <ol role='log' aria-label={tr('progress')} tabIndex={0} className='max-h-44 space-y-1 overflow-y-auto rounded-md border p-3 text-sm'>
-                {currentEvents.map((entry) => (
-                  <li key={entry.id} className={entry.level === 'error' ? 'text-destructive' : undefined}>
-                    <span className='me-2 font-mono text-xs text-muted-foreground'>{entry.atDisplay}</span>
-                    {entry.step
-                      ? t('systemUpdate.steps.' + entry.step, {
-                          defaultValue: entry.message,
-                        })
-                      : entry.message}
-                    {entry.step === 'failed' && (
-                      <span className='block text-xs'>{entry.message}</span>
+        <div className='space-y-4 p-5'>
+          {/* Hero Version Card */}
+          <div className='rounded-xl border border-border bg-muted/40 p-4'>
+            {hasUpdate ? (
+              <div className='flex items-center justify-between gap-3'>
+                <div className='min-w-0'>
+                  <div className='text-xs text-muted-foreground'>
+                    {tr('currentVersion')}
+                  </div>
+                  <div className='mt-0.5 font-mono text-xl font-semibold tracking-tight tabular-nums'>
+                    {formatVersionTag(currentVersion)}
+                  </div>
+                </div>
+                <ArrowRight
+                  className='size-4 shrink-0 text-muted-foreground'
+                  aria-hidden='true'
+                />
+                <div className='min-w-0 text-end'>
+                  <div className='text-xs font-medium text-[var(--badge-success-foreground)]'>
+                    {tr('latestVersion')}
+                  </div>
+                  <div className='mt-0.5 font-mono text-xl font-bold tracking-tight text-[var(--badge-success-foreground)] tabular-nums'>
+                    {formatVersionTag(latestVersion)}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className='flex items-center justify-between gap-4'>
+                <div className='min-w-0'>
+                  <div className='text-xs text-muted-foreground'>
+                    {tr('currentVersion')}
+                  </div>
+                  <div className='mt-0.5 flex items-baseline gap-2'>
+                    <span className='font-mono text-2xl font-bold tracking-tight tabular-nums'>
+                      {formatVersionTag(currentVersion)}
+                    </span>
+                    {gitSha && (
+                      <span className='font-mono text-xs text-muted-foreground'>
+                        {gitSha}
+                      </span>
                     )}
-                  </li>
-                ))}
-              </ol>
+                  </div>
+                </div>
+                {version?.deploymentModeLabel && (
+                  <div className='text-end'>
+                    <div className='text-xs text-muted-foreground'>
+                      {tr('deployment')}
+                    </div>
+                    <div className='mt-1 inline-flex items-center rounded-md border border-border bg-card px-2 py-0.5 text-xs font-medium'>
+                      {version.deploymentMode === 'docker'
+                        ? 'Docker · GHCR'
+                        : version.deploymentModeLabel}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
-            {operation?.error && !lastEvent?.terminal && (
-              <p role='alert' className='text-sm text-destructive'>{operation.error}</p>
+
+            {(hasUpdate || status?.previousVersion || (hasUpdate && gitSha)) && (
+              <div className='mt-3 flex flex-wrap items-center gap-2 border-t border-border/80 pt-2.5 text-xs text-muted-foreground'>
+                {version?.deploymentModeLabel && (
+                  <span className='rounded-md border border-border bg-card px-2 py-0.5'>
+                    {version.deploymentMode === 'docker'
+                      ? 'Docker · GHCR'
+                      : version.deploymentModeLabel}
+                  </span>
+                )}
+                {gitSha && (
+                  <span className='rounded-md border border-border bg-card px-2 py-0.5 font-mono'>
+                    SHA {gitSha}
+                  </span>
+                )}
+                {status?.previousVersion && (
+                  <span className='rounded-md border border-border bg-card px-2 py-0.5 font-mono'>
+                    {tr('previousVersion')} {formatVersionTag(status.previousVersion)}
+                  </span>
+                )}
+              </div>
             )}
-          </section>
-        )}
+          </div>
+
+          {/* Release Notes */}
+          {!showProgress && (detail?.notes || link) && (
+            <section
+              aria-label={tr('releaseNotes')}
+              className='overflow-hidden rounded-xl border border-border'
+            >
+              <div className='flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs'>
+                <span className='font-medium'>
+                  {tr('releaseNotes')}
+                  {latestVersion ? ` · ${formatVersionTag(latestVersion)}` : ''}
+                </span>
+                {link && (
+                  <a
+                    href={link}
+                    target='_blank'
+                    rel='noopener noreferrer'
+                    className='inline-flex items-center gap-1 font-medium text-[var(--badge-info-foreground)] hover:underline'
+                  >
+                    GitHub
+                    <ExternalLink className='size-3' aria-hidden='true' />
+                  </a>
+                )}
+              </div>
+              {detail?.notes && (
+                <div
+                  tabIndex={0}
+                  className='max-h-44 overflow-y-auto px-3.5 py-3 text-xs leading-relaxed break-words whitespace-pre-wrap text-muted-foreground'
+                >
+                  {detail.notes}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Visual Stepper Progress */}
+          {showProgress && (
+            <section className='space-y-3 rounded-xl border border-border p-4'>
+              <div className='flex items-center justify-between gap-2 text-xs'>
+                <span className='font-semibold'>{tr('progress')}</span>
+                {showPending && (
+                  <span className='inline-flex items-center gap-1.5 text-[var(--badge-info-foreground)]'>
+                    <Loader2 className='size-3.5 animate-spin' />
+                    {tr('updating')}
+                  </span>
+                )}
+              </div>
+              {currentEvents.length > 0 ? (
+                <ol
+                  role='log'
+                  aria-label={tr('progress')}
+                  tabIndex={0}
+                  className='max-h-48 space-y-2.5 overflow-y-auto text-xs'
+                >
+                  {currentEvents.map((entry, idx) => {
+                    const isLast = idx === currentEvents.length - 1
+                    const isError = entry.level === 'error'
+                    const isDone =
+                      entry.step === 'completed' ||
+                      (!isLast && !isError)
+                    const isActive = isLast && !entry.terminal && showPending
+                    return (
+                      <li
+                        key={entry.id}
+                        className={cn(
+                          'flex items-start justify-between gap-3',
+                          isError && 'text-destructive'
+                        )}
+                      >
+                        <div className='flex min-w-0 items-start gap-2'>
+                          <span
+                            className={cn(
+                              'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full',
+                              isError
+                                ? 'bg-[var(--badge-danger)] text-[var(--badge-danger-foreground)]'
+                                : isDone
+                                  ? 'bg-[var(--badge-success)] text-[var(--badge-success-foreground)]'
+                                  : isActive
+                                    ? 'bg-[var(--badge-info)] text-[var(--badge-info-foreground)]'
+                                    : 'bg-muted text-muted-foreground'
+                            )}
+                          >
+                            {isError ? (
+                              <XCircle className='size-3' />
+                            ) : isDone ? (
+                              <Check className='size-3' />
+                            ) : (
+                              <span className='size-1.5 animate-pulse rounded-full bg-current' />
+                            )}
+                          </span>
+                          <div className='min-w-0'>
+                            <div className={cn(isActive && 'font-medium')}>
+                              {entry.step
+                                ? t('systemUpdate.steps.' + entry.step, {
+                                    defaultValue: entry.message,
+                                  })
+                                : entry.message}
+                            </div>
+                            {entry.step === 'failed' && entry.message && (
+                              <div className='mt-0.5 text-[11px] opacity-85'>
+                                {entry.message}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <span className='shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums'>
+                          {entry.atDisplay}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ol>
+              ) : (
+                showPending && (
+                  <p role='status' className='text-xs text-muted-foreground'>
+                    {tr('pending')}
+                  </p>
+                )
+              )}
+              {operation?.error && !lastEvent?.terminal && (
+                <p role='alert' className='text-xs text-destructive'>
+                  {operation.error}
+                </p>
+              )}
+            </section>
+          )}
+
+          {/* Inline Alerts / Warnings */}
+          {detail?.warning && (
+            <p role='status' className='text-xs text-muted-foreground'>
+              {detail.warning}
+            </p>
+          )}
+          {detail && !supported && (
+            <p role='status' className='text-xs text-muted-foreground'>
+              {version?.deploymentMode === 'docker'
+                ? detail.unsupportedReason
+                : tr('dockerOnly')}
+            </p>
+          )}
+          {error && (
+            <p role='alert' className='text-xs text-destructive'>
+              {error.message}
+            </p>
+          )}
+          {statusQuery.isError && (
+            <p role='status' className='text-xs text-muted-foreground'>
+              {tr('statusUnavailable')}
+            </p>
+          )}
+
+          {/* Compact Inline Confirmation */}
+          {confirmation && (
+            <div className='flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/50 px-3.5 py-2.5 text-xs'>
+              <div className='min-w-0 space-y-1'>
+                <p className='font-medium'>
+                  {tr('confirm.' + confirmation.action)}
+                  {confirmation.action === 'update' && (
+                    <span className='ms-1.5 font-mono'>
+                      {formatVersionTag(confirmation.version)}
+                    </span>
+                  )}
+                </p>
+                {confirmation.action === 'restart' &&
+                  confirmation.plan.incompatiblePlugins.length > 0 && (
+                    <ul className='list-disc space-y-0.5 ps-4 text-muted-foreground'>
+                      {confirmation.plan.incompatiblePlugins.map((plugin) => (
+                        <li key={plugin.instanceId}>
+                          {plugin.name} — {plugin.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+              </div>
+              <div className='flex shrink-0 items-center gap-2'>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  className='h-7 px-2.5 text-xs'
+                  disabled={submit.isPending}
+                  onClick={() => setConfirmation(null)}
+                >
+                  {tr('cancel')}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  className='h-7 px-3 text-xs'
+                  disabled={restartBlocked || busy}
+                  onClick={() => submit.mutate(confirmation)}
+                >
+                  {tr('confirmAction')}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Structured Action Footer */}
+        <div className='flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/40 px-5 py-3.5'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              className='h-8 gap-1.5 text-xs'
+              disabled={disabled || !status?.previousVersion}
+              onClick={() => select('rollback')}
+            >
+              <RotateCcw className='size-3.5' aria-hidden='true' />
+              {tr('rollback')}
+            </Button>
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              className='h-8 gap-1.5 text-xs'
+              disabled={disabled}
+              onClick={() => select('restart')}
+            >
+              <RotateCw className='size-3.5' aria-hidden='true' />
+              {tr('restart')}
+            </Button>
+          </div>
+          <Button
+            type='button'
+            size='sm'
+            className='h-8 gap-1.5 px-4 text-xs'
+            disabled={disabled || !detail?.hasUpdate}
+            onClick={() => select('update')}
+          >
+            <Download className='size-3.5' aria-hidden='true' />
+            {showPending
+              ? tr('updating')
+              : detail?.hasUpdate
+                ? tr('updateTo', { version: detail.latestVersion })
+                : tr('upToDate')}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   )

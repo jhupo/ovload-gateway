@@ -3047,7 +3047,11 @@
       "completed": "Gateway health check passed.",
       "rolled_back": "The operation failed. The previous gateway image has been restored and is healthy.",
       "failed": "The operation failed. Check the updater service logs."
-    }
+    },
+    "upToDate": "Up to date",
+    "updating": "Updating",
+    "newVersionBadge": "Update available",
+    "updateTo": "Upgrade to v{{version}}"
   },
   "gatewaySettings": {
     "title": "Gateway settings",
@@ -3514,7 +3518,14 @@
     "sampleTime": "Sample time",
     "noMonitoredGroups": "No monitoring groups configured",
     "noResults": "No matching groups",
-    "addGroups": "Add monitoring group"
+    "addGroups": "Add monitoring group",
+    "bucketStatus": {
+      "healthy": "Healthy",
+      "degraded": "Degraded",
+      "down": "Down",
+      "paused": "Paused",
+      "empty": "No traffic"
+    }
   },
   "authConsent": {
     "accept": "I have read and accept the terms",

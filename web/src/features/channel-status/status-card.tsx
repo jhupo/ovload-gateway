@@ -19,19 +19,23 @@ function formatBucketTime(iso: string, locale: string) {
 }
 
 const barTone = {
-  healthy: 'bg-emerald-500/80 hover:bg-emerald-400',
-  degraded: 'bg-amber-500/80 hover:bg-amber-400',
-  down: 'bg-destructive/80 hover:bg-destructive',
-  paused: 'bg-muted-foreground/30 hover:bg-muted-foreground/50',
-  empty: 'bg-muted-foreground/20 hover:bg-muted-foreground/40',
+  healthy:
+    'bg-emerald-500 hover:bg-emerald-600 dark:bg-emerald-500/85 dark:hover:bg-emerald-400',
+  degraded:
+    'bg-amber-500 hover:bg-amber-600 dark:bg-amber-500/85 dark:hover:bg-amber-400',
+  down: 'bg-rose-500 hover:bg-rose-600 dark:bg-destructive/85 dark:hover:bg-destructive',
+  paused:
+    'bg-slate-400/75 hover:bg-slate-500 dark:bg-slate-500/50 dark:hover:bg-slate-400/75',
+  empty:
+    'bg-slate-300 hover:bg-slate-400 dark:bg-slate-600/45 dark:hover:bg-slate-500/75',
 } as const
 
 const dotTone = {
   healthy: 'bg-emerald-500',
   degraded: 'bg-amber-500',
-  down: 'bg-destructive',
-  paused: 'bg-muted-foreground/50',
-  empty: 'bg-muted-foreground/40',
+  down: 'bg-rose-500 dark:bg-destructive',
+  paused: 'bg-slate-400 dark:bg-slate-500',
+  empty: 'bg-slate-400 dark:bg-slate-500',
 } as const
 
 export function StatusCard({
@@ -103,7 +107,7 @@ export function StatusCard({
       <ConfigurationSection
         title={group.name}
         action={<HealthBadge health={group.health} />}
-        className='group h-full transition-[transform,border-color,box-shadow] duration-200 hover:border-primary/30 hover:shadow-md motion-safe:hover:-translate-y-0.5'
+        className='group h-full transition-[transform,border-color,box-shadow] duration-200 hover:border-foreground/20 hover:shadow-md motion-safe:hover:-translate-y-0.5'
       >
         <dl className='grid grid-cols-3 gap-3 px-1 pt-0.5'>
           {(['cacheRate', 'availability', 'firstToken'] as const).map(
@@ -124,7 +128,7 @@ export function StatusCard({
                   <dd
                     className={cn(
                       'mt-1 text-xl font-semibold tracking-tight tabular-nums transition-colors duration-150',
-                      metric.empty && 'text-muted-foreground/50',
+                      metric.empty && 'text-muted-foreground',
                       !metric.empty &&
                         key === 'availability' &&
                         group.enabled &&
@@ -150,17 +154,14 @@ export function StatusCard({
           )}
         </dl>
 
-        <div className='border-t border-border/50 pt-3.5'>
+        <div className='border-t border-border pt-3.5'>
           <div className='mb-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground'>
             <span>{t('channelStatus.intervals', { count: totalBars })}</span>
             <span>{t(`channelStatus.windows.${window}`)}</span>
           </div>
 
           {totalBars > 0 && (
-            <div
-              className='relative'
-              onMouseLeave={() => setHovered(null)}
-            >
+            <div className='relative' onMouseLeave={() => setHovered(null)}>
               <AnimatePresence>
                 {hoveredBucket && (
                   <motion.div
@@ -179,11 +180,11 @@ export function StatusCard({
                     }
                     transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
                     className={cn(
-                      'pointer-events-none absolute bottom-full z-30 mb-2.5 w-max min-w-52 max-w-68 rounded-lg border border-border/80 bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md',
+                      'pointer-events-none absolute bottom-full z-30 mb-2.5 w-max min-w-52 max-w-68 rounded-lg border border-border bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-lg',
                       tooltipAlignClass
                     )}
                   >
-                    <div className='flex items-center justify-between gap-4 border-b border-border/50 pb-1.5'>
+                    <div className='flex items-center justify-between gap-4 border-b border-border pb-1.5'>
                       <span className='inline-flex items-center gap-1.5 font-medium tabular-nums'>
                         <span
                           aria-hidden
@@ -194,18 +195,16 @@ export function StatusCard({
                         />
                         {formatBucketTime(hoveredBucket.bucket, i18n.language)}
                       </span>
-                      <span className='text-[11px] text-muted-foreground tabular-nums'>
-                        {t('customerAccess.requestCount', {
-                          count: hoveredBucket.requests,
-                        })}
+                      <span className='rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground'>
+                        {t(`channelStatus.bucketStatus.${hoveredBucket.status}`)}
                       </span>
                     </div>
-                    <dl className='mt-1.5 grid grid-cols-3 gap-3 tabular-nums'>
+                    <dl className='mt-2 grid grid-cols-3 gap-3 tabular-nums'>
                       <div>
                         <dt className='text-[10px] text-muted-foreground'>
                           {t('channelStatus.availability')}
                         </dt>
-                        <dd className='mt-0.5 font-medium'>
+                        <dd className='mt-0.5 font-semibold'>
                           {fmtPct(hoveredBucket.availability)}
                         </dd>
                       </div>
@@ -213,7 +212,7 @@ export function StatusCard({
                         <dt className='text-[10px] text-muted-foreground'>
                           {t('channelStatus.cacheRate')}
                         </dt>
-                        <dd className='mt-0.5 font-medium'>
+                        <dd className='mt-0.5 font-semibold'>
                           {fmtPct(hoveredBucket.cacheRate)}
                         </dd>
                       </div>
@@ -221,7 +220,7 @@ export function StatusCard({
                         <dt className='text-[10px] text-muted-foreground'>
                           {t('channelStatus.firstToken')}
                         </dt>
-                        <dd className='mt-0.5 font-medium'>
+                        <dd className='mt-0.5 font-semibold'>
                           {fmtMs(hoveredBucket.firstTokenMs)}
                         </dd>
                       </div>
@@ -241,7 +240,7 @@ export function StatusCard({
                 {group.history.map((item, i) => {
                   const isActive = hovered === i
                   const isDimmed = hovered !== null && !isActive
-                  const barLabel = `${formatBucketTime(item.bucket, i18n.language)} · ${t('channelStatus.availability')} ${fmtPct(item.availability)}`
+                  const barLabel = `${formatBucketTime(item.bucket, i18n.language)} · ${t(`channelStatus.bucketStatus.${item.status}`)}`
                   return (
                     <button
                       key={item.bucket}
@@ -254,7 +253,7 @@ export function StatusCard({
                         setHovered((current) => (current === i ? null : current))
                       }
                       className={cn(
-                        'h-6 min-w-0 flex-1 cursor-pointer rounded-[3px] border-0 outline-none transition-[transform,opacity,background-color] duration-150 ease-out focus-visible:brightness-125',
+                        'h-6 min-w-0 flex-1 cursor-pointer rounded-[3px] border-0 outline-none transition-[transform,opacity,background-color] duration-150 ease-out focus-visible:brightness-90 dark:focus-visible:brightness-125',
                         barTone[item.status],
                         isActive && 'opacity-100 motion-safe:scale-y-[1.18]',
                         isDimmed && 'opacity-45'
@@ -266,7 +265,7 @@ export function StatusCard({
             </div>
           )}
 
-          <div className='mt-2 flex items-center justify-between text-[11px] text-muted-foreground/80'>
+          <div className='mt-2 flex items-center justify-between text-[11px] text-muted-foreground'>
             <span>{t(`channelStatus.starts.${window}`)}</span>
             <span>{t('channelStatus.now')}</span>
           </div>

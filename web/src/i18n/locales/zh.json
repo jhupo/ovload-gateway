@@ -3042,7 +3042,11 @@
       "completed": "网关健康检查已通过。",
       "rolled_back": "操作失败，已恢复上一个网关镜像并通过健康检查。",
       "failed": "操作失败，请检查更新服务日志。"
-    }
+    },
+    "upToDate": "已是最新",
+    "updating": "正在升级",
+    "newVersionBadge": "发现新版本",
+    "updateTo": "升级到 v{{version}}"
   },
   "gatewaySettings": {
     "title": "网关设置",
@@ -3507,7 +3511,14 @@
     "sampleTime": "样例时间",
     "noMonitoredGroups": "尚未添加监控分组",
     "noResults": "没有符合条件的分组",
-    "addGroups": "添加监控分组"
+    "addGroups": "添加监控分组",
+    "bucketStatus": {
+      "healthy": "正常",
+      "degraded": "波动",
+      "down": "异常",
+      "paused": "已停用",
+      "empty": "无流量"
+    }
   },
   "authConsent": {
     "accept": "我已阅读并同意登录条款",
