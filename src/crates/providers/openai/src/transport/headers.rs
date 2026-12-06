@@ -13,6 +13,7 @@ use super::client::{
     CodexBackendClient, CodexClientResult, CodexRequestContext, OpenAiUpstreamProtocol,
     openai_subagent_from_metadata,
 };
+use super::downstream::is_codex_responses_context_header;
 use super::profile::CodexWireProfile;
 use super::protocol::responses::CodexResponsesRequest;
 
@@ -220,9 +221,45 @@ impl CodexBackendClient {
             None => format!("model={}", request.model()),
         };
         insert_optional_protocol_header(&mut headers, "x-codex-routing-hint", Some(&routing_hint));
-        append_passthrough_headers(&mut headers, &request.passthrough_headers);
+        let codex_responses_only = self.protocol == OpenAiUpstreamProtocol::Codex;
+        append_passthrough_headers(
+            &mut headers,
+            &request.passthrough_headers,
+            codex_responses_only,
+        );
         self.append_middleware_headers(&mut headers)?;
         Ok(headers)
+    }
+
+    pub(super) fn scope_response_request(
+        &self,
+        request: &CodexResponsesRequest,
+        body: &mut serde_json::Value,
+        headers: &mut HeaderMap,
+        context: CodexRequestContext<'_>,
+    ) -> CodexClientResult<()> {
+        let default_http_session = self.protocol == OpenAiUpstreamProtocol::Codex
+            && context.installation_id.is_some()
+            && request.downstream_websocket_connection_id.is_none();
+        if default_http_session
+            && headers
+                .get("session-id")
+                .and_then(|value| value.to_str().ok())
+                .is_none_or(|session| session.trim().is_empty())
+        {
+            headers.insert("session-id", HeaderValue::from_str(context.request_id)?);
+        }
+        super::correlation::scope_request(body, headers, context.installation_id);
+        if default_http_session
+            && headers.get("x-codex-window-id").is_none_or(HeaderValue::is_empty)
+            && let Some(session) = headers
+                .get("session-id")
+                .and_then(|value| value.to_str().ok())
+        {
+            let window_id = HeaderValue::from_str(&format!("{session}:0"))?;
+            headers.insert("x-codex-window-id", window_id);
+        }
+        Ok(())
     }
 
     pub(super) fn append_middleware_headers(
@@ -242,10 +279,16 @@ impl CodexBackendClient {
     }
 }
 
-pub(super) fn append_passthrough_headers(headers: &mut HeaderMap, passthrough: &HeaderMap) {
+pub(super) fn append_passthrough_headers(
+    headers: &mut HeaderMap,
+    passthrough: &HeaderMap,
+    codex_responses_only: bool,
+) {
     for name in passthrough.keys() {
         // 身份与传输字段只由画像/正文生成；其余协议头保留原始多值字节
-        if is_managed_identity_header(name.as_str())
+        if (codex_responses_only
+            && (!is_codex_responses_context_header(name.as_str()) || headers.contains_key(name)))
+            || is_managed_identity_header(name.as_str())
             || matches!(
                 name.as_str(),
                 "openai-beta"

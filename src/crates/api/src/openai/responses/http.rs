@@ -5,19 +5,21 @@
 use crate::request_context::request_client_context;
 
 use std::collections::VecDeque;
+use std::error::Error as _;
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 
 use axum::{
-    body::Bytes,
+    body::{Body, Bytes, to_bytes},
     extract::{Extension, State, connect_info::ConnectInfo},
     http::{
         HeaderMap, HeaderName, HeaderValue, StatusCode,
         header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE},
     },
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use futures::future::BoxFuture;
+use http_body_util::LengthLimitError;
 use ovload_core::engine::{
     CommitRequirement, EngineError,
     execution::{ClientTransport, ExecutionSession, StartedExecution},
@@ -34,6 +36,7 @@ use ovload_protocol::openai::sse::{DONE_SSE_FRAME, response_failed_sse_event_wit
 
 use crate::ApiState;
 use crate::middleware::headers::encode_headers;
+use crate::openai::error::openai_error_response;
 use crate::openai::middleware::{
     ExpectedBody, PendingExecution, RequestInput, error_response, finalize_session,
     into_http_response, into_http_response_with_protocol, invoke_request,
@@ -54,6 +57,8 @@ use super::{
 };
 
 const OPENAI_PROTOCOL: &str = "openai";
+
+const MAX_OPENAI_TEXT_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 enum ClientBoundary {
@@ -119,7 +124,7 @@ pub(crate) async fn responses(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     ingress_id: Option<Extension<tower_http::request_id::RequestId>>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     responses_boundary(
         state,
@@ -137,7 +142,7 @@ pub(crate) async fn chat_completions(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     ingress_id: Option<Extension<tower_http::request_id::RequestId>>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     responses_boundary(
         state,
@@ -155,13 +160,38 @@ async fn responses_boundary(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     ingress_id: Option<Extension<tower_http::request_id::RequestId>>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
     boundary: ClientBoundary,
 ) -> Response {
     let service = state.openai().clone();
     let client = match authenticate_client(&service, &headers).await {
         Ok(client) => client,
         Err(error) => return client_access_error_response(error),
+    };
+    let body = match to_bytes(body, MAX_OPENAI_TEXT_BODY_BYTES).await {
+        Ok(body) => body,
+        Err(error)
+            if error
+                .source()
+                .is_some_and(|cause| cause.is::<LengthLimitError>()) =>
+        {
+            return openai_error_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Request body exceeds the 64 MiB limit.",
+                "invalid_request_error",
+                "request_too_large",
+            )
+            .into_response();
+        }
+        Err(_) => {
+            return openai_error_response(
+                StatusCode::BAD_REQUEST,
+                "Unable to read the request body.",
+                "invalid_request_error",
+                "invalid_request",
+            )
+            .into_response();
+        }
     };
     let maximum_body_bytes = client.snapshot().responses_max_decompressed_body_bytes();
     let (decoded, middleware_body, _) = match boundary.decode(&body, &headers, maximum_body_bytes) {

@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use ovload_core::account::ProviderAccount;
+use ovload_core::engine::middleware::MiddlewareHeader;
 use ovload_core::error::{ProviderError, ProviderErrorKind};
 use ovload_core::routing::UpstreamModelId;
 use ovload_core::upstream::UpstreamSendState;
-use reqwest::header::{HeaderMap, HeaderValue};
+use ovload_protocol::claude::ANTHROPIC_BETA_HEADER;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Url};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -309,6 +311,81 @@ pub(crate) fn build_claude_headers(
         headers.insert("x-api-key", key);
     }
     Ok(headers)
+}
+
+pub(crate) fn apply_claude_request_headers(
+    headers: &mut HeaderMap,
+    requested_betas: Option<&str>,
+    middleware_headers: &[MiddlewareHeader],
+) -> Result<(), ProviderError> {
+    if let Some(betas) = requested_betas {
+        headers.append(
+            ANTHROPIC_BETA_HEADER,
+            HeaderValue::from_str(betas).map_err(|_| invalid())?,
+        );
+    }
+    for header in middleware_headers {
+        let name = HeaderName::from_bytes(header.name().as_bytes()).map_err(|_| invalid())?;
+        let value = HeaderValue::from_bytes(header.value()).map_err(|_| invalid())?;
+        if name == ANTHROPIC_BETA_HEADER {
+            headers.append(name, value);
+        } else {
+            headers.insert(name, value);
+        }
+    }
+    let mut betas = Vec::new();
+    let beta_headers = headers.get_all(ANTHROPIC_BETA_HEADER);
+    for value in beta_headers.iter() {
+        let value = value.to_str().map_err(|_| invalid())?;
+        for beta in value
+            .split(',')
+            .map(str::trim)
+            .filter(|beta| !beta.is_empty())
+        {
+            if !betas.contains(&beta) {
+                betas.push(beta);
+            }
+        }
+    }
+    let merged = betas.join(",");
+    headers.remove(ANTHROPIC_BETA_HEADER);
+    if !merged.is_empty() {
+        headers.insert(
+            ANTHROPIC_BETA_HEADER,
+            HeaderValue::from_str(&merged).map_err(|_| invalid())?,
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combines_client_and_middleware_betas_with_provider_defaults() {
+        for default in [None, Some("oauth,common")] {
+            let mut headers = HeaderMap::new();
+            if let Some(default) = default {
+                headers.insert(ANTHROPIC_BETA_HEADER, HeaderValue::from_static(default));
+            }
+            apply_claude_request_headers(
+                &mut headers,
+                Some("common, client"),
+                &[MiddlewareHeader::new(
+                    ANTHROPIC_BETA_HEADER,
+                    bytes::Bytes::from_static(b"client,middleware"),
+                )],
+            )
+            .unwrap();
+            let expected = if default.is_some() {
+                "oauth,common,client,middleware"
+            } else {
+                "common,client,middleware"
+            };
+            assert_eq!(headers[ANTHROPIC_BETA_HEADER], expected);
+        }
+    }
 }
 
 pub(crate) async fn fetch_models(

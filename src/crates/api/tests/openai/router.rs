@@ -149,6 +149,53 @@ async fn large_responses_bodies_should_reach_authentication() {
 }
 
 #[tokio::test]
+async fn openai_text_routes_authenticate_before_polling_body() {
+    let router = api_router_with_origins(ModelsExecution::new(), Vec::new()).await;
+    for path in [
+        "/v1/responses",
+        "/chat/completions",
+        "/backend-api/codex/responses",
+    ] {
+        let body = Body::from_stream(futures::stream::poll_fn(
+            |_| -> std::task::Poll<Option<Result<bytes::Bytes, std::io::Error>>> {
+                panic!("unauthenticated request body was polled")
+            },
+        ));
+        let response = router
+            .clone()
+            .oneshot(Request::post(path).body(body).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn authenticated_openai_text_body_over_limit_returns_json_413() {
+    use axum::body::to_bytes;
+    use serde_json::Value;
+
+    let router = api_router_with_origins(ModelsExecution::new(), Vec::new()).await;
+    let chunk = bytes::Bytes::from(vec![b' '; 1024 * 1024]);
+    let body = Body::from_stream(futures::stream::iter(
+        (0..65).map(move |_| Ok::<_, std::io::Error>(chunk.clone())),
+    ));
+    let response = router
+        .oneshot(
+            Request::post("/v1/responses")
+                .header("authorization", "Bearer sk_models_test")
+                .body(body)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["type"], "invalid_request_error");
+}
+
+#[tokio::test]
 async fn configured_cors_origin_assembles_router_and_answers_preflight() {
     let router = api_router_with_origins(
         ModelsExecution::new(),
@@ -206,6 +253,14 @@ async fn non_v1_and_codex_direct_openai_routes_reach_handlers_without_shadowing_
         (Method::POST, "/responses"),
         (Method::POST, "/backend-api/codex/responses"),
         (Method::POST, "/chat/completions"),
+        (Method::POST, "/v1/responses/compact"),
+        (Method::POST, "/responses/compact"),
+        (Method::POST, "/backend-api/codex/responses/compact"),
+        (Method::POST, "/v1/responses/input_tokens"),
+        (Method::POST, "/responses/input_tokens"),
+        (Method::POST, "/backend-api/codex/responses/input_tokens"),
+        (Method::POST, "/v1/embeddings"),
+        (Method::POST, "/embeddings"),
         (Method::GET, "/models"),
         (Method::GET, "/models/gpt-5.4"),
         (Method::GET, "/backend-api/codex/models"),

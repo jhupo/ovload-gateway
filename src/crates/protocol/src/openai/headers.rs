@@ -23,7 +23,7 @@ pub fn parse_retry_after_seconds(value: &str) -> Option<u64> {
 pub fn is_client_credential_header(name: &str) -> bool {
     matches!(
         name,
-        "authorization" | "x-api-key" | "x-goog-api-key" | "cookie" | "cookie2"
+        "authorization" | "api-key" | "x-api-key" | "x-goog-api-key" | "cookie" | "cookie2"
     )
 }
 

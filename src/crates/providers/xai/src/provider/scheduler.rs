@@ -173,6 +173,12 @@ fn grok_selection_facts(
     context: &AttemptContext,
     adapted: bool,
 ) -> Result<GrokSelectionFacts, ProviderError> {
+    let translated = if !adapted && generate.protocol_payload().protocol() == "claude" {
+        Some(translate_claude_generate(generate.clone())?)
+    } else {
+        None
+    };
+    let generate = translated.as_ref().unwrap_or(generate);
     let previous_session = if adapted {
         None
     } else {

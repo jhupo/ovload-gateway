@@ -1704,11 +1704,25 @@ impl RuntimeSnapshot {
         );
         let mut missing_price = false;
         for provider in &providers {
-            if !self.providers.contains(provider)
-                || (matches!(operation, Operation::Generate(request)
-                    if request.protocol_payload().protocol() == "gemini")
-                    && !super::PublicModelProtocol::Gemini.allows_provider(provider))
-            {
+            let built_in_support = match operation {
+                Operation::Generate(request) => match request.protocol_payload().protocol() {
+                    "claude" => super::PublicModelProtocol::Claude.allows_provider(provider),
+                    "gemini" => super::PublicModelProtocol::Gemini.allows_provider(provider),
+                    _ => true,
+                },
+                Operation::CountTokens(request) if request.payload().protocol() == "openai" => {
+                    provider.as_str() == "openai_api"
+                }
+                Operation::ProviderHttp(request) if request.payload().protocol() == "openai" => {
+                    match request.endpoint() {
+                        "responses-compact" => matches!(provider.as_str(), "openai" | "openai_api"),
+                        "embeddings" => provider.as_str() == "openai_api",
+                        _ => true,
+                    }
+                }
+                _ => true,
+            };
+            if !self.providers.contains(provider) || !built_in_support {
                 continue;
             }
             if self

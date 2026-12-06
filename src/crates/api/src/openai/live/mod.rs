@@ -38,7 +38,7 @@ pub(crate) const LIVE_CALLS_ENDPOINT: &str = "realtime-calls";
 pub(crate) const LIVE_CALLS_QUERY: &str = "intent=quicksilver&architecture=avas";
 
 pub(crate) fn router() -> Router<crate::ApiState> {
-    Router::new()
+    let mut router = Router::new()
         .route("/v1/live", post(live_call))
         .route("/live", post(live_call))
         .route("/v1/live/{call_id}", get(sideband))
@@ -52,26 +52,43 @@ pub(crate) fn router() -> Router<crate::ApiState> {
         .route("/v1/realtime/calls/{call_id}/hangup", post(hangup))
         .route("/realtime/calls/{call_id}/hangup", post(hangup))
         .route("/backend-api/codex/realtime/calls", post(live_call))
-        .route("/backend-api/codex/{call_id}", get(sideband))
-        // Codex OAuth 上游与本网关都不提供这些 realtime 能力；显式 501 优于神秘 404。
-        .route("/v1/realtime/translations", any(translation_unsupported))
-        .route(
-            "/v1/realtime/translations/client_secrets",
-            any(translation_unsupported),
-        )
-        .route(
-            "/v1/realtime/transcription_sessions",
-            post(transcription_unsupported),
-        )
-        .route(
-            "/v1/realtime/client_secrets",
-            post(client_secrets_unsupported),
-        )
-        .route("/v1/realtime/sessions", post(legacy_sessions_unsupported))
-        .route("/v1/realtime/calls/{call_id}/accept", post(sip_unsupported))
-        .route("/v1/realtime/calls/{call_id}/reject", post(sip_unsupported))
-        .route("/v1/realtime/calls/{call_id}/refer", post(sip_unsupported))
-        .layer(DefaultBodyLimit::max(MAX_LIVE_BODY_BYTES))
+        .route("/backend-api/codex/{call_id}", get(sideband));
+    for prefix in ["/v1/realtime", "/realtime"] {
+        router = router
+            .route(
+                &format!("{prefix}/translations"),
+                any(translation_unsupported),
+            )
+            .route(
+                &format!("{prefix}/translations/client_secrets"),
+                any(translation_unsupported),
+            )
+            .route(
+                &format!("{prefix}/transcription_sessions"),
+                post(transcription_unsupported),
+            )
+            .route(
+                &format!("{prefix}/client_secrets"),
+                post(client_secrets_unsupported),
+            )
+            .route(
+                &format!("{prefix}/sessions"),
+                post(legacy_sessions_unsupported),
+            )
+            .route(
+                &format!("{prefix}/calls/{{call_id}}/accept"),
+                post(sip_unsupported),
+            )
+            .route(
+                &format!("{prefix}/calls/{{call_id}}/reject"),
+                post(sip_unsupported),
+            )
+            .route(
+                &format!("{prefix}/calls/{{call_id}}/refer"),
+                post(sip_unsupported),
+            );
+    }
+    router.layer(DefaultBodyLimit::max(MAX_LIVE_BODY_BYTES))
 }
 
 /// `/v1/live` 与 `/v1/realtime*` 的错误投影差异：前者是普通 JSON 错误对象，

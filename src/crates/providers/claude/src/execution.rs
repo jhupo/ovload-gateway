@@ -23,10 +23,9 @@ use ovload_core::event::{
     ToolCallDelta, UpstreamHttpVersion,
 };
 use ovload_core::metering::{CalculatedCost, Usage};
-use ovload_core::operation::Operation;
+use ovload_core::operation::{Operation, RawJsonPayload};
 use ovload_core::routing::UpstreamModelId;
 use ovload_core::upstream::{OpaqueUpstreamValue, UpstreamSendState, UpstreamTransport};
-use ovload_protocol::claude::CLAUDE_CODE_SYSTEM_PROMPT;
 use ovload_protocol::claude::codec::{
     ensure_prompt_cache_breakpoints, validate_count_tokens_request, validate_messages_request,
 };
@@ -34,14 +33,15 @@ use ovload_protocol::claude::converter::responses_to_messages_request;
 use ovload_protocol::claude::stream_decoder::{
     ClaudeBlockEvent, ClaudeNativeSseDecoder, ClaudeToResponsesTranslator,
 };
+use ovload_protocol::claude::{ANTHROPIC_BETA_HEADER, CLAUDE_CODE_SYSTEM_PROMPT};
 use ovload_protocol::openai::sse::SseEventDecoder;
 use reqwest::Url;
-use reqwest::header::{HeaderName, HeaderValue};
+use reqwest::header::HeaderValue;
 use serde_json::{Map, Value, json};
 
 use super::network::{
-    account_client, bounded_body, build_claude_headers, endpoint, normalize_remote_dns_proxy,
-    retry_after, sha256_hex, status_error,
+    account_client, apply_claude_request_headers, bounded_body, build_claude_headers, endpoint,
+    normalize_remote_dns_proxy, retry_after, sha256_hex, status_error,
 };
 use super::scheduler::SelectedClaudeAccount;
 use super::{ClaudeCredential, ClaudeProvider, err, invalid, pricing, protocol_sent};
@@ -149,7 +149,7 @@ pub(crate) fn stream_operation(
             selected,
             model,
             context,
-            req.payload().body().clone(),
+            req.payload().clone(),
             middleware_headers,
         );
     }
@@ -160,6 +160,7 @@ pub(crate) fn stream_operation(
     let ingress_protocol = payload.protocol().to_owned();
     let original_body = payload.body().clone();
     let native_claude_ingress = ingress_protocol == "claude";
+    let requested_betas = payload.context().get(ANTHROPIC_BETA_HEADER).cloned();
 
     let metadata = ProviderCallMetadata::new(
         provider.kind.clone(),
@@ -194,35 +195,11 @@ pub(crate) fn stream_operation(
             context.request_profile(),
             &selected.credential,
         )?;
-        for header in &middleware_headers {
-            let name = HeaderName::from_bytes(header.name().as_bytes()).map_err(|_| invalid())?;
-            let value = HeaderValue::from_bytes(header.value()).map_err(|_| invalid())?;
-            if name.as_str().eq_ignore_ascii_case("anthropic-beta")
-                && selected.credential.oauth.is_some()
-            {
-                let mut combined = Vec::new();
-                if let Some(existing) = outgoing_headers.get("anthropic-beta").and_then(|v| v.to_str().ok()) {
-                    for s in existing.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                        if !combined.contains(&s.to_owned()) {
-                            combined.push(s.to_owned());
-                        }
-                    }
-                }
-                if let Ok(extra) = value.to_str() {
-                    for s in extra.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                        if !combined.contains(&s.to_owned()) {
-                            combined.push(s.to_owned());
-                        }
-                    }
-                }
-                outgoing_headers.insert(
-                    name,
-                    HeaderValue::from_str(&combined.join(",")).map_err(|_| invalid())?,
-                );
-            } else {
-                outgoing_headers.insert(name, value);
-            }
-        }
+        apply_claude_request_headers(
+            &mut outgoing_headers,
+            requested_betas.as_ref().and_then(Value::as_str),
+            &middleware_headers,
+        )?;
         if let Some(privacy) = context.privacy() {
             let mut body_val = Value::Object(body_map);
             privacy
@@ -583,7 +560,7 @@ fn count_tokens_stream(
     selected: Arc<SelectedClaudeAccount>,
     model: UpstreamModelId,
     context: AttemptContext,
-    raw_body: Bytes,
+    payload: RawJsonPayload,
     middleware_headers: Vec<MiddlewareHeader>,
 ) -> Result<ProviderStream, ProviderError> {
     let metadata = ProviderCallMetadata::new(
@@ -602,7 +579,8 @@ fn count_tokens_stream(
         let _capacity = provider.network_capacity.clone().try_acquire_owned().map_err(|_| {
             err(ProviderErrorKind::AccountCapacityUnavailable, UpstreamSendState::NotSent)
         })?;
-        let mut body: Map<String, Value> = serde_json::from_slice(&raw_body).map_err(|_| invalid())?;
+        let mut body: Map<String, Value> =
+            serde_json::from_slice(payload.body()).map_err(|_| invalid())?;
         validate_count_tokens_request(&body).map_err(|_| invalid())?;
         body.insert("model".to_owned(), Value::String(model.as_str().to_owned()));
         let endpoint_url = endpoint(&selected.credential, "messages/count_tokens")?;
@@ -612,11 +590,11 @@ fn count_tokens_stream(
             &selected.credential,
         )?;
         outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("application/json"));
-        for header in &middleware_headers {
-            let name = HeaderName::from_bytes(header.name().as_bytes()).map_err(|_| invalid())?;
-            let value = HeaderValue::from_bytes(header.value()).map_err(|_| invalid())?;
-            outgoing_headers.insert(name, value);
-        }
+        apply_claude_request_headers(
+            &mut outgoing_headers,
+            payload.context().get(ANTHROPIC_BETA_HEADER).and_then(Value::as_str),
+            &middleware_headers,
+        )?;
         let client = account_client(&selected.account, &endpoint_url).await?;
         let final_bytes = serde_json::to_vec(&body).map_err(|_| invalid())?;
         let mut req = reqwest::Request::new(reqwest::Method::POST, endpoint_url);

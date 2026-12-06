@@ -174,7 +174,8 @@ impl ExecutionService for ModelsExecution {
         protocol: ovload_core::routing::PublicModelProtocol,
     ) -> Vec<PublicModelId> {
         let ids: &[&str] = match protocol {
-            ovload_core::routing::PublicModelProtocol::OpenAi => &["model-a", "model-b"],
+            ovload_core::routing::PublicModelProtocol::OpenAi
+            | ovload_core::routing::PublicModelProtocol::Claude => &["model-a", "model-b"],
             ovload_core::routing::PublicModelProtocol::Gemini => &["model-a"],
         };
         ids.iter()
@@ -213,6 +214,32 @@ fn authorized_request(path: &str) -> Request<Body> {
         .header(AUTHORIZATION, "Bearer sk_models_test")
         .body(Body::empty())
         .expect("build models request")
+}
+
+#[tokio::test]
+async fn codex_format_with_api_key_header_uses_catalog_and_honors_explicit_version() {
+    let execution = ModelsExecution::with_profiles();
+    let app = api_router(execution.clone()).await;
+    for (path, expected) in [
+        ("/models?format=codex", ""),
+        ("/v1/models?format=codex&client_version=0.174.1", "0.174.1"),
+    ] {
+        let response = app.clone().oneshot(
+            Request::get(path)
+                .header("x-api-key", "sk_models_test")
+                .body(Body::empty()).unwrap(),
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 65536).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["models"][0]["slug"], "grok-4.5");
+        assert_eq!(execution.requested_versions.lock().unwrap().last().unwrap(), expected);
+    }
+    let response = app.oneshot(Request::get("/v1/models")
+        .header("authorization", "Bearer incorrect")
+        .header("x-api-key", "sk_models_test")
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

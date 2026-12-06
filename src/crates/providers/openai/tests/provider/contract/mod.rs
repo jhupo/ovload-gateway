@@ -7071,7 +7071,7 @@ async fn completed_response_session_state_should_not_copy_the_conversation_trans
 }
 
 #[tokio::test]
-async fn account_change_drops_only_account_bound_opaque_headers() {
+async fn account_change_drops_account_bound_headers_and_always_filters_unknown_headers() {
     let protocol_context = Map::from_iter([(
         "opaque_request_headers".to_owned(),
         json!([
@@ -7128,16 +7128,112 @@ async fn account_change_drops_only_account_bound_opaque_headers() {
             expected,
         );
     }
-    assert_eq!(
-        captured_header_values(&same_account, "x-openai-future"),
-        vec![b"keep-on-switch".to_vec()]
-    );
+    assert!(captured_header_values(&same_account, "x-openai-future").is_empty());
     assert!(captured_header_values(&cross_account, "x-codex-turn-state").is_empty());
     assert!(captured_header_values(&cross_account, "x-codex-turn-metadata").is_empty());
-    assert_eq!(
-        captured_header_values(&cross_account, "x-openai-future"),
-        vec![b"keep-on-switch".to_vec()]
-    );
+    assert!(captured_header_values(&cross_account, "x-openai-future").is_empty());
+}
+
+#[tokio::test]
+async fn codex_oauth_defaults_stateless_body_and_scopes_missing_http_session() {
+    for instructions in [
+        None,
+        Some(json!(null)),
+        Some(json!("Keep this instruction")),
+    ] {
+        let mut body = json!({"model":"gpt-5.4", "input":"hello", "store":true})
+            .as_object()
+            .unwrap()
+            .clone();
+        if let Some(instructions) = instructions.clone() {
+            body.insert("instructions".to_owned(), instructions);
+        }
+        let request = capture_scoped_http_request(
+            "req_ordinary_http",
+            "acct_scope_same",
+            "acct_scope_same",
+            body,
+            Map::new(),
+        )
+        .await;
+        let body = captured_request_body(&request);
+        assert_eq!(body["store"], false);
+        assert_eq!(
+            body["instructions"],
+            instructions
+                .filter(Value::is_string)
+                .unwrap_or_else(|| json!(""))
+        );
+        let session = request.headers["session-id"].to_str().unwrap();
+        assert!(uuid::Uuid::parse_str(session).is_ok());
+        assert_eq!(
+            request.headers["x-codex-window-id"],
+            format!("{session}:0").as_str()
+        );
+    }
+}
+
+#[tokio::test]
+async fn codex_provider_routes_anthropic_messages_and_projects_the_response() {
+    let store = Arc::new(MemoryAccountStore::default());
+    create_account(&store, "acct_provider_contract").await;
+    let server = MockServer::start().await;
+    let item = json!({"type":"message","id":"message_1","role":"assistant","content":[
+        {"type":"output_text","text":"hello","annotations":[]}
+    ]});
+    let created = json!({"type":"response.created","response":{
+        "id":"resp_claude","model":"gpt-5.4","status":"in_progress","output":[]
+    }});
+    let response = json!({"type":"response.completed","response":{
+        "id":"resp_claude","model":"gpt-5.4","status":"completed","output":[item],
+        "usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}
+    }});
+    Mock::given(method("POST"))
+        .and(path("/codex/responses"))
+        .respond_with(ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(format!(
+                "event: response.created\ndata: {created}\n\nevent: response.completed\ndata: {response}\n\n"
+            )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let payload = ProtocolPayload::json_object(
+        "claude",
+        json!({"model":"gpt-5.4","system":"instructions","messages":[{"role":"user","content":"hi"}],"max_tokens":32})
+            .as_object().unwrap().clone(),
+    ).unwrap().with_context(Map::from_iter([("use_websocket".to_owned(), json!(false))]));
+    let operation = Operation::Generate(GenerateRequest::from_protocol_payload(payload));
+    let mut stream = provider_with_base_url(&store, server.uri())
+        .account_scheduler()
+        .prepare_attempt(
+            planned_request("openai", operation),
+            context("req_claude_native", CancellationToken::new()),
+        )
+        .await
+        .unwrap();
+    let mut messages = Vec::new();
+    while let Some(event) = stream.next().await {
+        let event = event.unwrap();
+        let terminal = event
+            .canonical_facts()
+            .iter()
+            .any(|fact| matches!(fact, GatewayEvent::Completed(_)));
+        for projected in stream.translate_native_response(event, terminal).unwrap() {
+            if let Some(wire) = projected.wire_event() {
+                assert_eq!(wire.protocol(), "claude");
+                messages.push(wire.data().clone());
+            }
+        }
+    }
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["content"][0]["text"], "hello");
+    assert_eq!(messages[0]["stop_reason"], "end_turn");
+    let requests = server.received_requests().await.unwrap();
+    let body = captured_request_body(&requests[0]);
+    assert_eq!(body["instructions"], "instructions");
+    assert_eq!(body["input"][0]["content"][0]["text"], "hi");
+    assert!(!requests[0].headers.contains_key("anthropic-beta"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -12838,7 +12934,8 @@ async fn grok_unrelated_text_and_unmarked_requests_are_preserved() {
         .as_object()
         .expect("request object")
         .clone();
-        let original_body = body.clone();
+        let mut original_body = body.clone();
+        original_body.insert("instructions".to_owned(), json!(""));
         body = capture_grok_request(body, context, false).await;
         assert_eq!(body, original_body);
     }

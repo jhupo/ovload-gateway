@@ -1,5 +1,9 @@
 //! 已识别的非 Codex 环境信息过滤；官方身份和会话规则由 transport 自身维护
 
+use ovload_protocol::openai::{
+    X_OPENAI_INTERNAL_CODEX_RESPONSES_LITE_HEADER, X_OPENAI_MEMGEN_REQUEST_HEADER,
+};
+
 /// 调用方须传入 HeaderName 规范化后的小写名称
 ///
 /// 此处的“官方”仅指 Codex Core/Desktop 发往 Codex 上游的请求协议，
@@ -36,4 +40,25 @@ pub(super) fn is_non_codex_request_header(name: &str) -> bool {
                 // 会话语义，上游按 session-id 输出，这里仅过滤原始 HTTP 头
                 | "session_id"
         )
+}
+
+pub(in crate::transport) fn is_codex_responses_context_header(name: &str) -> bool {
+    matches!(
+        name,
+        "session-id"
+            | "thread-id"
+            | "x-codex-window-id"
+            | "x-codex-turn-state"
+            | "x-codex-turn-metadata"
+            | "x-codex-beta-features"
+            | "x-responsesapi-include-timing-metrics"
+            | "x-codex-parent-thread-id"
+            | "x-openai-subagent"
+            | "x-client-turn-id"
+            | "x-codex-guardian"
+            | "x-codex-exclude-stream-fields"
+            | "x-codex-exclude"
+            | X_OPENAI_MEMGEN_REQUEST_HEADER
+            | X_OPENAI_INTERNAL_CODEX_RESPONSES_LITE_HEADER
+    )
 }

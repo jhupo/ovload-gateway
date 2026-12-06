@@ -481,8 +481,13 @@ impl GenerateRequest {
     /// 返回最大输出 token 数
     #[must_use]
     pub fn max_output_tokens(&self) -> Option<u64> {
+        let field = if self.protocol_payload().protocol() == "claude" {
+            "max_tokens"
+        } else {
+            "max_output_tokens"
+        };
         self.body()
-            .get("max_output_tokens")
+            .get(field)
             .and_then(Value::as_u64)
             .filter(|tokens| *tokens > 0)
     }
@@ -553,6 +558,23 @@ impl GenerateRequest {
         if self.body().get("reasoning").is_some_and(Value::is_object) {
             requirements = requirements.require(Feature::Reasoning);
         }
+        if self.protocol_payload().protocol() == "claude" {
+            if self
+                .body()
+                .get("messages")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|message| claude_content_has_image(&message["content"]))
+            {
+                requirements = requirements.require(Feature::Vision);
+            }
+            if self.body().get("thinking").is_some_and(|thinking| {
+                matches!(thinking["type"].as_str(), Some("enabled" | "adaptive"))
+            }) {
+                requirements = requirements.require(Feature::Reasoning);
+            }
+        }
         if self
             .body()
             .get("text")
@@ -607,6 +629,18 @@ fn contains_type(value: Option<&Value>, expected: &str) -> bool {
         }
         _ => false,
     }
+}
+
+fn claude_content_has_image(content: &Value) -> bool {
+    content.as_array().into_iter().flatten().any(|block| {
+        block["type"] == "image"
+            || (block["type"] == "tool_result"
+                && block["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|part| part["type"] == "image"))
+    })
 }
 
 /// 原生工具声明授权上游生成图片，Codex 的被动 namespace 与图片输入不属于该权限

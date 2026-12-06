@@ -133,11 +133,7 @@ impl CodexBackendClient {
             headers.insert(CONTENT_ENCODING, HeaderValue::from_static("zstd"));
         }
         profile.apply_context_versions(&mut upstream_body);
-        super::correlation::scope_request(
-            &mut upstream_body,
-            &mut headers,
-            context.installation_id,
-        );
+        self.scope_response_request(upstream_request, &mut upstream_body, &mut headers, context)?;
         self.apply_privacy(&mut upstream_body, &mut headers)?;
         let body =
             serde_json::to_vec(&upstream_body).map_err(CodexClientError::RequestBodyEncode)?;
@@ -323,7 +319,7 @@ impl CodexBackendClient {
             self.request_headers_for_websocket_response(&profile, &websocket_request, context)?;
         let mut body = serde_json::Value::Object(std::mem::take(websocket_request.body_mut()));
         profile.apply_context_versions(&mut body);
-        super::correlation::scope_request(&mut body, &mut headers, context.installation_id);
+        self.scope_response_request(&websocket_request, &mut body, &mut headers, context)?;
         let original_headers = self.privacy.as_ref().map(|_| headers.clone());
         self.apply_privacy(&mut body, &mut headers)?;
         if let Some(body) = body.as_object() {
@@ -652,7 +648,9 @@ impl CodexBackendClient {
             .headers(headers);
         let normalized_profile_version = (self.protocol == OpenAiUpstreamProtocol::Codex)
             .then(|| strip_version_prerelease(&profile.codex_version));
-        let client_version = client_version.or(normalized_profile_version.as_deref());
+        let client_version = client_version
+            .filter(|version| !version.is_empty())
+            .or(normalized_profile_version.as_deref());
         if let Some(client_version) = client_version {
             request = request.query(&[("client_version", client_version)]);
         }

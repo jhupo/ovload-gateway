@@ -4,6 +4,7 @@
 
 pub mod auth;
 mod chat;
+mod compat;
 mod endpoint;
 pub mod error;
 pub mod images;

@@ -261,7 +261,8 @@ impl GrokBuildProvider {
         let Operation::Generate(generate) = operation else {
             return Err(protocol_not_sent());
         };
-        if generate.protocol_payload().protocol() != "openai"
+        let source = generate.protocol_payload();
+        if !matches!(source.protocol(), "openai" | "claude")
             || native_request_requirements(&generate) != frozen_requirements
         {
             return Err(provider_error(
@@ -269,6 +270,18 @@ impl GrokBuildProvider {
                 UpstreamSendState::NotSent,
             ));
         }
+        let claude_reply = if source.protocol() == "claude" {
+            Some(ovload_protocol::claude::to_openai::responses_projector(
+                source.body(),
+            ))
+        } else {
+            None
+        };
+        let generate = if claude_reply.is_some() {
+            translate_claude_generate(generate)?
+        } else {
+            generate
+        };
         let previous_session = decode_xai_session_state(&generate)?;
         let operation_account =
             if crate::transport::compaction::has_terminal_compaction_trigger(&generate) {
@@ -289,10 +302,14 @@ impl GrokBuildProvider {
             context,
         };
         if crate::transport::compaction::has_terminal_compaction_trigger(&prepared.generate) {
-            self.execute_prepared_compaction(prepared).await
-        } else {
-            self.execute_prepared_generate(prepared).await
+            return self.execute_prepared_compaction(prepared).await;
         }
+        let stream = self.execute_prepared_generate(prepared).await?;
+        Ok(if let Some(project) = claude_reply {
+            stream.with_json_wire_projection("openai", "claude", project)
+        } else {
+            stream
+        })
     }
 
     async fn execute_prepared_generate(
@@ -490,6 +507,27 @@ impl GrokBuildProvider {
             stream
         })
     }
+}
+
+fn translate_claude_generate(generate: GenerateRequest) -> Result<GenerateRequest, ProviderError> {
+    let invalid = || {
+        provider_error(
+            ProviderErrorKind::InvalidRequest,
+            UpstreamSendState::NotSent,
+        )
+    };
+    let body = ovload_protocol::claude::to_openai::messages_to_responses_request(
+        generate.protocol_payload().body(),
+    )
+    .map_err(|_| invalid())?;
+    let body = serde_json::to_vec(&body).map_err(|_| invalid())?;
+    let Operation::Generate(generate) = Operation::Generate(generate)
+        .translate_protocol_wire("openai", body.into())
+        .map_err(|_| invalid())?
+    else {
+        return Err(invalid());
+    };
+    Ok(generate)
 }
 
 fn native_request_requirements(request: &GenerateRequest) -> CapabilityRequirements {

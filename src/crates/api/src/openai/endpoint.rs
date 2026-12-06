@@ -11,11 +11,16 @@ use axum::{
 };
 use ovload_core::{
     engine::{
-        execution::{AuthenticatedClient, StartedExecution},
+        EngineError,
+        execution::{
+            AuthenticatedClient, ClientTransport, ExecutionRequestMetadata,
+            PreparedExecutionRequest, StartedExecution,
+        },
         middleware::{MiddlewareError, MiddlewareFrame, MiddlewareFraming, MiddlewareResponse},
     },
-    error::GatewayError,
+    error::{GatewayError, GatewayErrorKind},
     operation::Operation,
+    routing::PublicModelId,
 };
 
 use crate::middleware::headers::encode_headers;
@@ -26,7 +31,10 @@ use crate::openai::middleware::{
 use ovload_core::event::{ProviderEvent, ProviderResponseHeader};
 
 use super::{
-    error::{engine_error_response, gateway_error_response, protocol_error_response},
+    error::{
+        engine_error_response, gateway_error_response, openai_error_response,
+        protocol_error_response,
+    },
     responses::{ProtocolError, ProtocolErrorBody},
     service::OpenAiService,
 };
@@ -43,6 +51,33 @@ pub(super) async fn provider_endpoint_response<F, Fut>(
 where
     F: FnOnce(Bytes, HeaderMap) -> Fut + Send + 'static,
     Fut: Future<Output = Result<Operation, GatewayError>> + Send,
+{
+    model_endpoint_response(
+        service,
+        client,
+        input,
+        client_ip,
+        user_agent,
+        move |body, headers| async move {
+            decode(body, headers)
+                .await
+                .map(|operation| (None, operation))
+        },
+    )
+    .await
+}
+
+pub(super) async fn model_endpoint_response<F, Fut>(
+    service: OpenAiService,
+    client: AuthenticatedClient,
+    input: RequestInput,
+    client_ip: Option<IpAddr>,
+    user_agent: Option<String>,
+    decode: F,
+) -> Response
+where
+    F: FnOnce(Bytes, HeaderMap) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(Option<PublicModelId>, Operation), GatewayError>> + Send,
 {
     let execution = service.execution();
     let prepared = match execution.prepare_execution(client).await {
@@ -61,21 +96,59 @@ where
                 if protocol != "openai" {
                     return Err(MiddlewareError::Rejected);
                 }
-                let operation = request.apply_capabilities(decode(body, headers).await?)?;
-                let started = match service
+                let (model, operation) = decode(body, headers).await?;
+                let operation = request.apply_capabilities(operation)?;
+                let model_scoped = model.is_some();
+                let started = if let Some(public_model) = model {
+                    service
+                        .execution()
+                        .start_prepared(
+                            prepared,
+                            PreparedExecutionRequest {
+                                public_model,
+                                operation,
+                                metadata: ExecutionRequestMetadata {
+                                    protocol: "openai".to_owned(),
+                                    endpoint,
+                                    transport: ClientTransport::HttpJson,
+                                    stream: false,
+                                    client_ip,
+                                    user_agent,
+                                    previous_response_id: None,
+                                },
+                            },
+                        )
+                        .await
+                } else {
+                    service
                     .start_prepared_provider_endpoint(
                         prepared, operation,
                         // 原生端点的模型语义由 Provider 从正文提取并检查账号政策
                         None, client_ip, user_agent, endpoint,
                     )
                     .await
-                {
+                };
+                let started = match started {
                     Ok(started) => started,
+                    Err(error)
+                        if model_scoped
+                            && matches!(
+                                error.kind(),
+                                GatewayErrorKind::NoAvailableProvider
+                                    | GatewayErrorKind::Unsupported
+                            ) =>
+                    {
+                        return buffered_response(
+                            "openai",
+                            unsupported_endpoint(StatusCode::NOT_FOUND),
+                        )
+                        .await;
+                    }
                     Err(error) => {
                         return buffered_response("openai", gateway_error_response(&error)).await;
                     }
                 };
-                collect_raw_json_response(started).await
+                collect_raw_json_response(started, model_scoped).await
             })
         }),
     )
@@ -94,6 +167,7 @@ where
 /// 只收集正文，不提前 commit；外层完成响应变换与校验后才提交 Core
 async fn collect_raw_json_response(
     started: StartedExecution,
+    model_scoped: bool,
 ) -> Result<MiddlewareResponse, MiddlewareError> {
     let mut execution = PendingExecution::new(started.session);
     let session = execution
@@ -115,6 +189,16 @@ async fn collect_raw_json_response(
             }
             None => invalid_upstream_response(),
         },
+        Err(EngineError::Provider(error))
+            if model_scoped && error.upstream_status() == Some(404) =>
+        {
+            unsupported_endpoint(StatusCode::NOT_FOUND)
+        }
+        Err(EngineError::Provider(error))
+            if model_scoped && error.upstream_status() == Some(501) =>
+        {
+            unsupported_endpoint(StatusCode::NOT_IMPLEMENTED)
+        }
         Err(error) => engine_error_response(&error),
     };
     let response = super::with_model_request_id(response, &started.request_id);
@@ -134,6 +218,16 @@ async fn collect_raw_json_response(
         MiddlewareFrame::new(bytes, framing, true).with_transformed(transformed),
         execution,
     ))
+}
+
+fn unsupported_endpoint(status: StatusCode) -> Response {
+    openai_error_response(
+        status,
+        "This endpoint is unavailable for the requested model.",
+        "invalid_request_error",
+        "endpoint_not_supported",
+    )
+    .into_response()
 }
 
 fn raw_json_body(events: Vec<ProviderEvent>) -> Option<Bytes> {

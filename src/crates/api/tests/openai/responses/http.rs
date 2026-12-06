@@ -3468,7 +3468,10 @@ async fn chat_json_uses_existing_commit_and_usage_once() {
             chat_fixture_event("response.created", json!([])),
             chat_fixture_event(
                 "response.completed",
-                json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"synthetic answer","annotations":[]}]}]),
+                json!([
+                    {"type":"reasoning","id":"rs_test","summary":[{"type":"summary_text","text":"Check the facts"}],"encrypted_content":"opaque"},
+                    {"type":"message","role":"assistant","content":[{"type":"output_text","text":"synthetic answer","annotations":[]}]}
+                ]),
             ),
         ],
     );
@@ -3479,6 +3482,8 @@ async fn chat_json_uses_existing_commit_and_usage_once() {
     assert_eq!(body["object"], "chat.completion");
     assert_eq!(body["model"], "model-a");
     assert_eq!(body["choices"][0]["message"]["content"], "synthetic answer");
+    assert_eq!(body["choices"][0]["message"]["reasoning_content"], "Check the facts");
+    assert!(!body.to_string().contains("opaque"));
     assert_eq!(
         body["usage"],
         json!({"prompt_tokens":3,"completion_tokens":2,"total_tokens":5})
@@ -3580,7 +3585,7 @@ async fn responses_sse_delivers_gemini_reasoning_summary_and_terminal_event() {
 #[tokio::test]
 async fn chat_stream_keeps_internal_prelude_uncommitted_until_first_wire_frame() {
     let trace = Arc::new(Trace::default());
-    let steps = vec![
+    let mut steps = vec![
         NextStep::Event(delivery_provider(
             ProviderEvent::canonical(GatewayEvent::ReasoningDelta(
                 ovload_core::event::ReasoningDelta {
@@ -3594,18 +3599,35 @@ async fn chat_stream_keeps_internal_prelude_uncommitted_until_first_wire_frame()
             chat_fixture_event("response.created", json!([])),
             CommitRequirement::CommitBeforeDelivery,
         )),
+    ];
+    let reasoning = json!({"type":"reasoning","id":"rs_test","summary":[{"type":"summary_text","text":"visible summary"}],"encrypted_content":"opaque"});
+    for (kind, mut data) in [
+        ("response.output_item.added", json!({"output_index":0,"item":{"type":"reasoning","id":"rs_test","summary":[]}})),
+        ("response.reasoning_summary_part.added", json!({"output_index":0,"item_id":"rs_test","summary_index":0,"part":{"type":"summary_text","text":""}})),
+        ("response.reasoning_summary_text.delta", json!({"output_index":0,"item_id":"rs_test","summary_index":0,"delta":"visible summary"})),
+        ("response.output_item.done", json!({"output_index":0,"item":reasoning})),
+    ] {
+        data["type"] = json!(kind);
+        steps.push(NextStep::Event(delivery_provider(
+            super::openai_wire_event(vec![], kind, data),
+            CommitRequirement::AlreadyCommitted,
+        )));
+    }
+    steps.extend([
         NextStep::Event(delivery_provider(
-            chat_fixture_event("response.completed", json!([])),
+            chat_fixture_event("response.completed", json!([reasoning])),
             CommitRequirement::AlreadyCommitted,
         )),
         NextStep::FinalizeSuccess,
-    ];
+    ]);
     let response =
         chat_fixture_response(FakeSession::streaming(Arc::clone(&trace), steps), true).await;
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
     let text = std::str::from_utf8(&bytes).unwrap();
     assert!(!text.contains("internal-only"));
+    assert!(text.contains("\"reasoning_content\":\"visible summary\""));
+    assert!(!text.contains("opaque"));
     assert!(text.contains("\"prompt_tokens\":3"));
     assert!(text.ends_with("data: [DONE]\n\n"));
     assert_eq!(trace.client_statuses(), vec![200]);

@@ -78,14 +78,7 @@ fn assert_isolated_request(
         );
     }
     assert_eq!(headers["x-codex-guardian"], "true");
-    assert_eq!(
-        headers
-            .get_all("x-business-extension")
-            .iter()
-            .map(|value| value.as_bytes())
-            .collect::<Vec<_>>(),
-        vec![b"first".as_slice(), b"second".as_slice()],
-    );
+    assert!(!headers.contains_key("x-business-extension"));
     assert_eq!(
         body.pointer("/client_metadata/parent_response_id")
             .and_then(Value::as_str),

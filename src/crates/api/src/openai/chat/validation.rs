@@ -163,6 +163,9 @@ impl DeliveryState {
             || message
                 .get("refusal")
                 .is_some_and(|v| !(v.is_string() || v.is_null()))
+            || message
+                .get("reasoning_content")
+                .is_some_and(|v| !v.is_string())
         {
             return Err(MiddlewareError::InvalidState);
         }
@@ -271,13 +274,15 @@ impl DeliveryState {
             .get("delta")
             .and_then(Value::as_object)
             .ok_or(MiddlewareError::InvalidState)?;
-        if delta
-            .keys()
-            .any(|key| !matches!(key.as_str(), "role" | "content" | "refusal" | "tool_calls"))
-            || delta
-                .get("role")
-                .is_some_and(|role| role.as_str() != Some("assistant"))
-            || ["content", "refusal"]
+        if delta.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "role" | "content" | "refusal" | "reasoning_content" | "tool_calls"
+            )
+        }) || delta
+            .get("role")
+            .is_some_and(|role| role.as_str() != Some("assistant"))
+            || ["content", "refusal", "reasoning_content"]
                 .iter()
                 .any(|key| delta.get(*key).is_some_and(|value| !value.is_string()))
         {

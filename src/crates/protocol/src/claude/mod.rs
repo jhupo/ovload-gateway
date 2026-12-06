@@ -5,9 +5,11 @@
 pub mod codec;
 pub mod converter;
 pub mod stream_decoder;
+pub mod to_openai;
 
 /// Anthropic Messages API 默认版本头
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
+pub const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 /// 客户端未显式指定 `max_tokens` 时的现代 Claude 默认输出上限
 pub const DEFAULT_MAX_TOKENS: u64 = 32_768;
 /// Claude Code OAuth 订阅通道要求的身份引导提示词前缀

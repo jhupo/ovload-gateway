@@ -72,7 +72,6 @@ fn unsupported_semantics_and_invalid_tool_history_fail_before_dispatch() {
     for (field, value) in [
         ("n", json!(2)),
         ("stop", json!("END")),
-        ("max_tokens", json!(64)),
         ("logprobs", json!(true)),
         ("audio", json!({})),
         ("previous_response_id", json!("resp_other")),
@@ -86,7 +85,7 @@ fn unsupported_semantics_and_invalid_tool_history_fail_before_dispatch() {
         );
     }
     for messages in [
-        json!([{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.invalid/synthetic.png"}}]}]),
+        json!([{"role":"assistant","content":[{"type":"image_url","image_url":{"url":"https://example.invalid/synthetic.png"}}]}]),
         json!([{"role":"tool","tool_call_id":"missing","content":"synthetic"}]),
         json!([{"role":"assistant","content":null,"tool_calls":[{"id":"call_a","type":"function","function":{"name":"lookup","arguments":"{}"}}]}]),
         json!([{"role":"user","content":[]}]),
@@ -98,6 +97,31 @@ fn unsupported_semantics_and_invalid_tool_history_fail_before_dispatch() {
     let mut body = base;
     body["messages"] = Value::Array(vec![json!({"role":"user","content":"synthetic"}); 257]);
     assert!(convert_request(&serde_json::to_vec(&body).unwrap()).is_err());
+}
+
+#[test]
+fn chat_request_maps_legacy_token_limit_and_user_images() {
+    let mut request = json!({
+        "model":"public-text", "max_tokens":64,
+        "messages":[{"role":"user","content":[
+            {"type":"text","text":"Describe these"},
+            {"type":"image_url","image_url":"https://example.invalid/first.png"},
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,AA==","detail":"low"}}
+        ]}]
+    });
+    let converted = convert_request(&serde_json::to_vec(&request).unwrap()).unwrap();
+    assert_eq!(converted.responses["max_output_tokens"], 64);
+    assert_eq!(
+        converted.responses["input"][0]["content"],
+        json!([
+            {"type":"input_text","text":"Describe these"},
+            {"type":"input_image","image_url":"https://example.invalid/first.png"},
+            {"type":"input_image","image_url":"data:image/png;base64,AA==","detail":"low"}
+        ])
+    );
+    request["max_completion_tokens"] = json!(128);
+    let converted = convert_request(&serde_json::to_vec(&request).unwrap()).unwrap();
+    assert_eq!(converted.responses["max_output_tokens"], 128);
 }
 
 #[test]
@@ -120,12 +144,73 @@ fn buffered_fixture_maps_authoritative_usage_and_rejects_unrepresentable_output(
     let mut invalid = response.clone();
     invalid["output"][0]["content"][0]["annotations"] = json!([{"type":"url_citation"}]);
     assert!(convert_response(&invalid, "public-text").is_err());
-    let mut invalid = response;
-    invalid["output"]
+    let mut with_reasoning = response;
+    with_reasoning["output"].as_array_mut().unwrap().push(
+        json!({"type":"reasoning","summary":[{"type":"summary_text","text":"synthetic"}],
+            "encrypted_content":"opaque"}),
+    );
+    let projected = convert_response(&with_reasoning, "public-text").unwrap();
+    assert_eq!(
+        projected["choices"][0]["message"]["reasoning_content"],
+        "synthetic"
+    );
+    assert_eq!(projected["usage"], chat["usage"]);
+    assert!(!projected.to_string().contains("opaque"));
+}
+
+#[test]
+fn streamed_reasoning_is_separate_from_text_and_does_not_expose_ciphertext() {
+    let mut converter = ChatStreamConverter::new("public-text".to_owned(), true);
+    start(&mut converter);
+    emit_content(&mut converter);
+    let encrypted =
+        json!({"type":"reasoning","summary":[],"encrypted_content":"secret-ciphertext"});
+    assert!(event(
+        &mut converter,
+        json!({"type":"response.output_item.added","output_index":2,"item":encrypted}),
+    )
+    .unwrap()
+    .is_empty());
+    assert!(event(
+        &mut converter,
+        json!({"type":"response.output_item.done","output_index":2,"item":encrypted}),
+    )
+    .unwrap()
+    .is_empty());
+    let visible =
+        json!({"type":"reasoning","summary":[{"type":"summary_text","text":"Check the facts"}]});
+    event(&mut converter, json!({"type":"response.output_item.added","output_index":3,"item":{"type":"reasoning","summary":[]}})).unwrap();
+    event(&mut converter, json!({"type":"response.reasoning_summary_part.added","output_index":3,"summary_index":0,"part":{"type":"summary_text","text":""}})).unwrap();
+    let frames = event(&mut converter, json!({"type":"response.reasoning_summary_text.delta","output_index":3,"summary_index":0,"delta":"Check the facts"})).unwrap();
+    let frame = std::str::from_utf8(&frames[0]).unwrap();
+    let event_value: Value =
+        serde_json::from_str(&parse_sse_events(frame).unwrap()[0].data).unwrap();
+    assert_eq!(
+        event_value["choices"][0]["delta"],
+        json!({"reasoning_content":"Check the facts"})
+    );
+    assert!(
+        event(
+            &mut converter,
+            json!({"type":"response.output_item.done","output_index":3,"item":visible})
+        )
+        .unwrap()
+        .is_empty()
+    );
+    let mut response = completed();
+    response["output"]
         .as_array_mut()
         .unwrap()
-        .push(json!({"type":"reasoning","summary":[{"type":"summary_text","text":"synthetic"}]}));
-    assert!(convert_response(&invalid, "public-text").is_err());
+        .extend([encrypted, visible]);
+    event(
+        &mut converter,
+        json!({"type":"response.completed","response":response}),
+    )
+    .unwrap();
+    let tail = converter.push(DONE_SSE_FRAME.as_bytes()).unwrap();
+    assert_eq!(tail.len(), 3);
+    assert_eq!(tail[2], DONE_SSE_FRAME.as_bytes());
+    converter.finish().unwrap();
 }
 
 fn emit_content(converter: &mut ChatStreamConverter) -> Vec<Vec<u8>> {

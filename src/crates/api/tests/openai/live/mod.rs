@@ -481,36 +481,41 @@ async fn sideband_requires_a_websocket_upgrade() {
 
 #[tokio::test]
 async fn realtime_capability_stubs_return_501() {
-    for (method, path) in [
-        ("POST", "/v1/realtime/sessions"),
-        ("POST", "/v1/realtime/client_secrets"),
-        ("POST", "/v1/realtime/transcription_sessions"),
-        ("POST", "/v1/realtime/translations"),
-        ("POST", "/v1/realtime/calls/call_1/accept"),
-    ] {
-        let response = api_router(ModelsExecution::new())
-            .await
-            .oneshot(
-                Request::builder()
-                    .method(method)
-                    .uri(path)
-                    .header(AUTHORIZATION, "Bearer sk_models_test")
-                    .body(Body::empty())
-                    .expect("build realtime stub request"),
-            )
-            .await
-            .expect("route realtime stub request");
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
-        let body: Value = serde_json::from_slice(
-            &axum::body::to_bytes(response.into_body(), 4096)
+    let router = api_router(ModelsExecution::new()).await;
+    for prefix in ["/v1/realtime", "/realtime"] {
+        for suffix in [
+            "/sessions",
+            "/client_secrets",
+            "/transcription_sessions",
+            "/translations",
+            "/translations/client_secrets",
+            "/calls/call_1/accept",
+            "/calls/call_1/reject",
+            "/calls/call_1/refer",
+        ] {
+            let path = format!("{prefix}{suffix}");
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::post(path.as_str())
+                        .header(AUTHORIZATION, "Bearer sk_models_test")
+                        .body(Body::empty())
+                        .expect("build realtime stub request"),
+                )
                 .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            body["error"]["code"], "realtime_capability_not_supported",
-            "{path}"
-        );
+                .expect("route realtime stub request");
+            assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
+            let body: Value = serde_json::from_slice(
+                &axum::body::to_bytes(response.into_body(), 4096)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                body["error"]["code"], "realtime_capability_not_supported",
+                "{path}"
+            );
+        }
     }
 }
 

@@ -31,6 +31,7 @@ const CODEX_BASE_INSTRUCTIONS: &str = "You are Codex, a coding agent. Follow the
 #[derive(Debug, Deserialize)]
 pub(crate) struct ModelsQuery {
     client_version: Option<String>,
+    format: Option<String>,
 }
 
 /// `GET /v1/models`
@@ -66,6 +67,7 @@ async fn models_response(
         .client_version
         .as_deref()
         .filter(|version| !version.trim().is_empty())
+        .or_else(|| (query.format.as_deref() == Some("codex")).then_some(""))
     {
         if version.len() > 64
             || !version

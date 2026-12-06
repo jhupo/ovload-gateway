@@ -475,12 +475,15 @@ fn encode_xai_api_request(request: &ProviderRequest) -> Result<Map<String, Value
         return Err(unsupported_req());
     };
     let payload = generate.protocol_payload();
-    if payload.protocol() != "openai" {
-        return Err(unsupported_req());
-    }
-    let body = payload.body();
-    validate_xai_api_body(body)?;
-    let mut body = body.clone();
+    let mut body = match payload.protocol() {
+        "openai" => payload.body().clone(),
+        "claude" => {
+            ovload_protocol::claude::to_openai::messages_to_responses_request(payload.body())
+                .map_err(|_| invalid_req())?
+        }
+        _ => return Err(unsupported_req()),
+    };
+    validate_xai_api_body(&body)?;
     crate::tool_choice::restrict_allowed_tools(&mut body, |ns, name| ns.is_empty().then(|| name.to_owned()))
         .map_err(|_| invalid_req())?;
     let model = request
@@ -1049,17 +1052,31 @@ impl AccountScheduler for XaiApiScheduler {
                                         adapter,
                                     );
                                 }
-                                let body = encode_xai_api_request(&ProviderRequest::new(
-                                    operation, candidate,
-                                ))?;
-                                run_native_stream(
+                                let request = ProviderRequest::new(operation, candidate);
+                                let body = encode_xai_api_request(&request)?;
+                                let stream = run_native_stream(
                                     provider,
                                     selected,
                                     model,
                                     terminal_context,
                                     body,
                                     headers,
-                                )
+                                )?;
+                                let Operation::Generate(generate) = request.operation() else {
+                                    return Err(unsupported_req());
+                                };
+                                let payload = generate.protocol_payload();
+                                Ok(if payload.protocol() == "claude" {
+                                    stream.with_json_wire_projection(
+                                        "openai",
+                                        "claude",
+                                        ovload_protocol::claude::to_openai::responses_projector(
+                                            payload.body(),
+                                        ),
+                                    )
+                                } else {
+                                    stream
+                                })
                             })
                         }),
                     )

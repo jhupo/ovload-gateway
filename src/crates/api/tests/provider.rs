@@ -25,7 +25,7 @@ use ovload_core::{
     error::{GatewayError, GatewayErrorKind},
     event::{ProtocolWireEvent, ProviderEvent, ProviderResponseHeader},
     operation::{Operation, ProviderHttpMethod},
-    routing::PublicModelId,
+    routing::{ProviderKind, PublicModelId, UpstreamModelId},
 };
 use tower::ServiceExt as _;
 
@@ -100,12 +100,24 @@ impl ExecutionService for ProviderExecution {
         false
     }
 
-    fn start(&self, _: StartExecution) -> BoxFuture<'_, Result<StartedExecution, GatewayError>> {
-        Box::pin(async {
-            Err(GatewayError::new(
-                GatewayErrorKind::Internal,
-                "provider operation test must use a provider endpoint",
-            ))
+    fn start(
+        &self,
+        request: StartExecution,
+    ) -> BoxFuture<'_, Result<StartedExecution, GatewayError>> {
+        if request.public_model.as_str() != "compat-model" {
+            return Box::pin(async {
+                Err(GatewayError::new(
+                    GatewayErrorKind::NoAvailableProvider,
+                    "fixture model",
+                ))
+            });
+        }
+        self.start_provider_endpoint(StartProviderExecution {
+            client: request.client,
+            provider: ProviderKind::new("openai_api").unwrap(),
+            upstream_model: Some(UpstreamModelId::new(request.public_model.as_str()).unwrap()),
+            operation: request.operation,
+            metadata: request.metadata,
         })
     }
 
@@ -116,6 +128,11 @@ impl ExecutionService for ProviderExecution {
         Box::pin(async move {
             let (captured, response, status) = match request.operation {
                 Operation::CountTokens(count) => {
+                    let protocol = if count.payload().protocol() == "openai" {
+                        "openai"
+                    } else {
+                        "token-count"
+                    };
                     let model = request
                         .upstream_model
                         .expect("token count model binding")
@@ -129,9 +146,12 @@ impl ExecutionService for ProviderExecution {
                             endpoint: request.metadata.endpoint,
                             body: count.payload().body().clone(),
                         },
-                        SessionResponse::Json(Bytes::from_static(
-                            br#"{ "input_tokens": 2, "tokenizer":"local_whitespace_v1" }"#,
-                        )),
+                        SessionResponse::Json(
+                            protocol,
+                            Bytes::from_static(
+                                br#"{ "input_tokens": 2, "tokenizer":"local_whitespace_v1" }"#,
+                            ),
+                        ),
                         StatusCode::OK.as_u16(),
                     )
                 }
@@ -156,7 +176,16 @@ impl ExecutionService for ProviderExecution {
                                 .collect(),
                             body: http.payload().body().clone(),
                         },
-                        SessionResponse::Opaque(match http.endpoint() {
+                        match http.endpoint() {
+                            "responses-compact" => SessionResponse::Json(
+                                "openai",
+                                Bytes::from_static(br#"{"output":[]}"#),
+                            ),
+                            "embeddings" => SessionResponse::Json(
+                                "openai",
+                                Bytes::from_static(br#"{"data":[]}"#),
+                            ),
+                            endpoint => SessionResponse::Opaque(match endpoint {
                             "oversized-fragment-fixture" => {
                                 vec![Bytes::from(vec![0; 64 * 1024 + 1])]
                             }
@@ -169,7 +198,8 @@ impl ExecutionService for ProviderExecution {
                                 Bytes::from_static(b"\0raw-provider-"),
                                 Bytes::from_static(b"body\xff"),
                             ],
-                        }),
+                            }),
+                        },
                         status.as_u16(),
                     )
                 }
@@ -196,7 +226,7 @@ impl ExecutionService for ProviderExecution {
 }
 
 enum SessionResponse {
-    Json(Bytes),
+    Json(&'static str, Bytes),
     Opaque(Vec<Bytes>),
 }
 
@@ -214,8 +244,8 @@ impl ExecutionSession for ProviderSession {
     fn collect_uncommitted(&mut self) -> BoxFuture<'_, Result<Vec<ProviderEvent>, EngineError>> {
         Box::pin(async move {
             match self.response.take().expect("single response") {
-                SessionResponse::Json(body) => Ok(vec![ProviderEvent::wire(
-                    ProtocolWireEvent::raw_json("token-count", body).expect("JSON protocol"),
+                SessionResponse::Json(protocol, body) => Ok(vec![ProviderEvent::wire(
+                    ProtocolWireEvent::raw_json(protocol, body).expect("JSON protocol"),
                 )]),
                 SessionResponse::Opaque(chunks) => Ok(chunks
                     .into_iter()
@@ -280,6 +310,90 @@ impl ExecutionSession for ProviderSession {
             self.finalized.store(true, Ordering::Release);
         })
     }
+}
+
+#[tokio::test]
+async fn openai_json_aliases_should_dispatch_model_scoped_operations() {
+    let execution = ProviderExecution::new();
+    let app = crate::openai::api_router(execution.clone()).await;
+    for (path, endpoint, result_field) in [
+        ("/v1/responses/compact", "responses-compact", "output"),
+        ("/responses/compact", "responses-compact", "output"),
+        (
+            "/backend-api/codex/responses/compact",
+            "responses-compact",
+            "output",
+        ),
+        ("/v1/responses/input_tokens", "", "input_tokens"),
+        ("/responses/input_tokens", "", "input_tokens"),
+        (
+            "/backend-api/codex/responses/input_tokens",
+            "",
+            "input_tokens",
+        ),
+        ("/v1/embeddings", "embeddings", "data"),
+        ("/embeddings", "embeddings", "data"),
+    ] {
+        let body = Bytes::from_static(br#"{"model":"compat-model","input":"hello"}"#);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(path)
+                    .header("x-api-key", "sk_provider_operation_test")
+                    .body(Body::from(body.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert!(json.get(result_field).is_some(), "{path}");
+        let captured = execution.captured();
+        if endpoint.is_empty() {
+            assert_eq!(
+                captured.last(),
+                Some(&CapturedOperation::CountTokens {
+                    provider: "openai_api".into(),
+                    model: "compat-model".into(),
+                    protocol: "openai".into(),
+                    endpoint: path.into(),
+                    body,
+                })
+            );
+        } else {
+            assert_eq!(
+                captured.last(),
+                Some(&CapturedOperation::Http {
+                    provider: "openai_api".into(),
+                    endpoint_id: endpoint.into(),
+                    method: ProviderHttpMethod::Post,
+                    query: None,
+                    protocol: "openai".into(),
+                    route: path.into(),
+                    headers: Vec::new(),
+                    body,
+                })
+            );
+        }
+    }
+
+    let response = app
+        .oneshot(
+            Request::post("/v1/embeddings")
+                .header("x-api-key", "sk_provider_operation_test")
+                .body(Body::from(
+                    br#"{"model":"unsupported-model","input":"hello"}"#.as_slice(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(json["error"]["code"], "endpoint_not_supported");
+    assert_eq!(execution.captured().len(), 8);
 }
 
 #[tokio::test]

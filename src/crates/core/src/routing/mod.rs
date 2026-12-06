@@ -140,6 +140,7 @@ impl ConfigRevision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublicModelProtocol {
     OpenAi,
+    Claude,
     Gemini,
 }
 
@@ -147,7 +148,10 @@ impl PublicModelProtocol {
     #[must_use]
     pub fn allows_provider(self, provider: &ProviderKind) -> bool {
         // The Gemini response encoder consumes native Gemini wire events.
-        self == Self::OpenAi || provider.as_str() == "gemini"
+        match self {
+            Self::OpenAi | Self::Claude => true,
+            Self::Gemini => provider.as_str() == "gemini",
+        }
     }
 }
 

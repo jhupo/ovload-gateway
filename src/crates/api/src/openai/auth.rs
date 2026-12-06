@@ -48,28 +48,40 @@ pub(crate) async fn authenticate_client(
     service: &OpenAiService,
     headers: &HeaderMap,
 ) -> Result<AuthenticatedClient, ClientApiKeyAuthError> {
-    let request = client_authentication_request(headers)?;
+    let request = client_authentication_request(headers, true)?;
     service.authenticate(request).await
 }
 
-/// 复用数据面入口认证计划，但不记录 Key 使用事实或执行推理准入
+/// 复用数据面入口认证计划，但不记录 Key 使用事实或执行推理准入；只读额度查询仅接受 Bearer
 pub(crate) async fn verify_client(
     service: &OpenAiService,
     headers: &HeaderMap,
 ) -> Result<AuthenticatedClient, ClientApiKeyAuthError> {
-    let request = client_authentication_request(headers)?;
+    let request = client_authentication_request(headers, false)?;
     service.verify(request).await
 }
 
 fn client_authentication_request(
     headers: &HeaderMap,
+    allow_x_api_key_fallback: bool,
 ) -> Result<ClientAuthenticationRequest, ClientApiKeyAuthError> {
-    let raw = headers
-        .get(AUTHORIZATION)
-        .ok_or(ClientApiKeyAuthError::MissingAuthorization)?
-        .to_str()
-        .map_err(|_| ClientApiKeyAuthError::MalformedAuthorization)?;
-    let request = ClientAuthenticationRequest::new(raw.to_owned())
+    let raw = if let Some(value) = headers.get(AUTHORIZATION) {
+        value
+            .to_str()
+            .map_err(|_| ClientApiKeyAuthError::MalformedAuthorization)?
+            .to_owned()
+    } else if allow_x_api_key_fallback {
+        let key = headers
+            .get("x-api-key")
+            .ok_or(ClientApiKeyAuthError::MissingAuthorization)?
+            .to_str()
+            .map_err(|_| ClientApiKeyAuthError::MalformedAuthorization)?
+            .trim();
+        format!("Bearer {key}")
+    } else {
+        return Err(ClientApiKeyAuthError::MissingAuthorization);
+    };
+    let request = ClientAuthenticationRequest::new(raw)
         .map_err(|_| ClientApiKeyAuthError::MalformedAuthorization)?;
     let request = request.with_request_context(
         crate::middleware::current().and_then(|context| context.extensions.shared_request()),

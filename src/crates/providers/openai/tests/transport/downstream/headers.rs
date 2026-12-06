@@ -49,6 +49,10 @@ const DOWNSTREAM_CLIENT_HEADERS: &[(&str, &str)] = &[
     ("x-grok-session-id", "synthetic-grok-session"),
     ("X-XAI-Token-Auth", "synthetic-token-auth"),
     ("x-xai-future-field", "future"),
+    ("api-key", "downstream-key"),
+    ("x-title", "downstream-title"),
+    ("accept-language", "en-US"),
+    ("x-openrouter-title", "downstream-openrouter-title"),
 ];
 
 fn request_with_opaque_headers(use_websocket: bool) -> CodexResponsesRequest {
@@ -188,7 +192,7 @@ fn raw_header_values(request: &[u8], target: &str) -> Vec<Vec<u8>> {
 }
 
 #[tokio::test]
-async fn backend_http_should_preserve_business_headers_without_downstream_transport_headers() {
+async fn backend_http_should_send_only_codex_response_headers() {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind opaque HTTP server");
@@ -255,31 +259,28 @@ async fn backend_http_should_preserve_business_headers_without_downstream_transp
             );
         }
     }
-    assert_eq!(
-        raw_header_values(&raw, "x-openai-future-mode"),
-        vec![b"future-ascii".to_vec(), b"\x80\xff".to_vec()]
-    );
+    assert!(raw_header_values(&raw, "x-openai-future-mode").is_empty());
     assert!(raw_header_values(&raw, "openai-beta").is_empty());
     assert_eq!(
         raw_header_values(&raw, "x-codex-turn-state"),
-        vec![b"turn-ascii".to_vec(), b"turn-\x80".to_vec()]
+        vec![b"typed-turn-state".to_vec()]
     );
     for (name, value) in [
         ("accept", b"text/event-stream".as_slice()),
         ("content-type", b"application/json".as_slice()),
-        ("x-still-valid", b"after-invalid".as_slice()),
         ("authorization", b"Bearer lease-token".as_slice()),
         ("chatgpt-account-id", b"lease-account".as_slice()),
-        ("chatgpt-organization-id", b"unclassified-org".as_slice()),
-        ("chatgpt-org-id", b"unclassified-org".as_slice()),
-        ("x-openai-organization", b"unclassified-org".as_slice()),
-        ("x-openai-project", b"unclassified-project".as_slice()),
     ] {
         assert_eq!(raw_header_values(&raw, name), vec![value.to_vec()]);
     }
     assert!(raw_header_values(&raw, "traceparent").is_empty());
     let session = raw_header_values(&raw, "session-id");
-    assert!(uuid::Uuid::parse_str(std::str::from_utf8(&session[0]).unwrap()).is_ok());
+    let session = std::str::from_utf8(&session[0]).unwrap();
+    assert!(uuid::Uuid::parse_str(session).is_ok());
+    assert_eq!(
+        raw_header_values(&raw, "x-codex-window-id"),
+        vec![format!("{session}:0").into_bytes()]
+    );
     // 指纹头由运行时画像生成，不透传客户端值
     assert_eq!(
         raw_header_values(&raw, "user-agent"),
@@ -301,6 +302,11 @@ async fn backend_http_should_preserve_business_headers_without_downstream_transp
         "x-oai-attestation",
         "x-oai-is",
         "x-oai-is-update",
+        "x-still-valid",
+        "chatgpt-organization-id",
+        "chatgpt-org-id",
+        "x-openai-organization",
+        "x-openai-project",
     ] {
         assert!(
             raw_header_values(&raw, dropped).is_empty(),
@@ -313,7 +319,10 @@ async fn backend_http_should_preserve_business_headers_without_downstream_transp
         "sec-ch-business",
         "x-stainlessbusiness",
     ] {
-        assert_eq!(raw_header_values(&raw, name).len(), 1, "missing {name}");
+        assert!(
+            raw_header_values(&raw, name).is_empty(),
+            "unexpected {name}"
+        );
     }
     for secret in [b"client-secret".as_slice(), b"client-account"] {
         assert!(!raw.windows(secret.len()).any(|window| window == secret));
@@ -324,7 +333,7 @@ async fn backend_http_should_preserve_business_headers_without_downstream_transp
 }
 
 #[tokio::test]
-async fn backend_websocket_should_preserve_business_headers_without_downstream_transport_headers() {
+async fn backend_websocket_should_send_only_codex_response_headers() {
     let received = Arc::new(Mutex::new(WsHeaderMap::new()));
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -409,9 +418,10 @@ async fn backend_websocket_should_preserve_business_headers_without_downstream_t
             .expect("extension value")
             .contains("permessage-deflate")
     );
+    assert!(values("x-openai-future-mode").is_empty());
     assert_eq!(
-        values("x-openai-future-mode"),
-        vec![b"future-ascii".to_vec()]
+        values("x-codex-turn-state"),
+        vec![b"typed-turn-state".to_vec()]
     );
     assert_eq!(
         values("openai-beta"),
@@ -433,6 +443,11 @@ async fn backend_websocket_should_preserve_business_headers_without_downstream_t
         "x-oai-attestation",
         "x-oai-is",
         "x-oai-is-update",
+        "x-still-valid",
+        "chatgpt-organization-id",
+        "chatgpt-org-id",
+        "x-openai-organization",
+        "x-openai-project",
     ] {
         assert!(values(dropped).is_empty(), "unexpected {dropped}");
     }
@@ -450,18 +465,14 @@ async fn backend_websocket_should_preserve_business_headers_without_downstream_t
         "sec-ch-business",
         "x-stainlessbusiness",
     ] {
-        assert_eq!(values(name).len(), 1, "missing {name}");
-    }
-    for (name, value) in [
-        ("chatgpt-organization-id", b"unclassified-org".as_slice()),
-        ("chatgpt-org-id", b"unclassified-org".as_slice()),
-        ("x-openai-organization", b"unclassified-org".as_slice()),
-        ("x-openai-project", b"unclassified-project".as_slice()),
-    ] {
-        assert_eq!(values(name), vec![value.to_vec()], "missing {name}");
+        assert!(values(name).is_empty(), "unexpected {name}");
     }
     assert!(values("traceparent").is_empty());
     let session = values("session-id");
-    assert!(uuid::Uuid::parse_str(std::str::from_utf8(&session[0]).unwrap()).is_ok());
-    assert_eq!(values("x-codex-turn-state"), vec![b"turn-ascii".to_vec()]);
+    let session = std::str::from_utf8(&session[0]).unwrap();
+    assert!(uuid::Uuid::parse_str(session).is_ok());
+    assert_eq!(
+        values("x-codex-window-id"),
+        vec![format!("{session}:0").into_bytes()]
+    );
 }

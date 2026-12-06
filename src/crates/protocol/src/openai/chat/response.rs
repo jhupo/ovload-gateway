@@ -13,6 +13,7 @@ pub fn convert_response(response: &Value, model: &str) -> Result<Value, Conversi
     }
     let mut text = String::new();
     let mut refusal = String::new();
+    let mut reasoning = String::new();
     let mut calls = Vec::new();
     for item in output {
         match item.get("type").and_then(Value::as_str) {
@@ -30,7 +31,13 @@ pub fn convert_response(response: &Value, model: &str) -> Result<Value, Conversi
                 }
             }
             Some("function_call") => calls.push(json!({"id":required_text(item,"call_id")?,"type":"function","function":{"name":required_text(item,"name")?,"arguments":required_text(item,"arguments")?}})),
-            Some("reasoning") if reasoning_is_hidden(item) => {},
+            Some("reasoning") => {
+                for kind in ReasoningPart::ALL {
+                    for part in kind.parts(item)? {
+                        reasoning.push_str(kind.text(part)?);
+                    }
+                }
+            }
             _ => return Err(ConversionError::InvalidResponse),
         }
     }
@@ -38,6 +45,9 @@ pub fn convert_response(response: &Value, model: &str) -> Result<Value, Conversi
     let mut message = json!({"role":"assistant","content":if text.is_empty(){Value::Null}else{Value::String(text)},"refusal":if refusal.is_empty(){Value::Null}else{Value::String(refusal)}});
     if !calls.is_empty() {
         message["tool_calls"] = Value::Array(calls);
+    }
+    if !reasoning.is_empty() {
+        message["reasoning_content"] = Value::String(reasoning);
     }
     let mut converted = json!({"id":id,"object":"chat.completion","created":created,"model":model,"choices":[{"index":0,"message":message,"finish_reason":finish,"logprobs":null}],"usage":usage(response)?});
     if let Some(tier) = response
@@ -123,9 +133,35 @@ pub(super) fn required_text<'a>(value: &'a Value, key: &str) -> Result<&'a str, 
         .and_then(Value::as_str)
         .ok_or(ConversionError::InvalidResponse)
 }
-pub(super) fn reasoning_is_hidden(value: &Value) -> bool {
-    value
-        .get("summary")
-        .is_none_or(|summary| summary.as_array().is_some_and(Vec::is_empty))
-        && value.get("encrypted_content").is_none_or(Value::is_null)
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ReasoningPart {
+    Summary,
+    Content,
+}
+
+impl ReasoningPart {
+    pub(super) const ALL: [Self; 2] = [Self::Summary, Self::Content];
+
+    pub(super) fn parts(self, item: &Value) -> Result<&[Value], ConversionError> {
+        let field = match self {
+            Self::Summary => "summary",
+            Self::Content => "content",
+        };
+        match item.get(field) {
+            None | Some(Value::Null) => Ok(&[]),
+            Some(Value::Array(parts)) => Ok(parts),
+            _ => Err(ConversionError::InvalidResponse),
+        }
+    }
+
+    pub(super) fn text(self, part: &Value) -> Result<&str, ConversionError> {
+        let expected_type = match self {
+            Self::Summary => "summary_text",
+            Self::Content => "reasoning_text",
+        };
+        if required_text(part, "type")? != expected_type {
+            return Err(ConversionError::InvalidResponse);
+        }
+        required_text(part, "text")
+    }
 }

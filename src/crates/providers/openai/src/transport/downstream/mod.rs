@@ -13,7 +13,8 @@ use serde_json::{Map, Value};
 
 use super::protocol::responses::CodexResponsesRequest;
 
-pub(super) use body::normalize_codex_request_body;
+pub(super) use body::normalize_codex_compatible_body;
+pub(super) use headers::is_codex_responses_context_header;
 
 pub(crate) fn normalize_selected_codex_downstream_body(
     request: &mut CodexResponsesRequest,
@@ -22,6 +23,7 @@ pub(crate) fn normalize_selected_codex_downstream_body(
     request_id: &str,
 ) {
     let body = request.body_mut();
+    body::normalize_codex_request_body(body);
     body::normalize_non_codex_request_body(body);
     grok::normalize_request_body(body, context);
     search_history::normalize_search_history(request, middleware_headers, request_id);

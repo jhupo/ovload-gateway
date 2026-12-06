@@ -22,6 +22,7 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
             "stream",
             "stream_options",
             "n",
+            "max_tokens",
             "max_completion_tokens",
             "temperature",
             "top_p",
@@ -86,7 +87,7 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
         if !pending.is_empty() {
             return Err(ConversionError::InvalidRequest);
         }
-        let content = text_content(message.get("content"), role == "assistant")?;
+        let content = message_content(message.get("content"), role)?;
         if !content.is_empty() {
             input.push(json!({"type":"message","role":role,"content":content}));
         }
@@ -140,7 +141,10 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
             responses.insert(name.to_owned(), value.clone());
         }
     }
-    if let Some(value) = object.get("max_completion_tokens") {
+    if let Some(value) = object
+        .get("max_completion_tokens")
+        .or_else(|| object.get("max_tokens"))
+    {
         if value.as_u64().filter(|n| *n > 0).is_none() {
             return Err(ConversionError::InvalidRequest);
         }
@@ -284,31 +288,52 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
     })
 }
 
-fn text_content(value: Option<&Value>, assistant: bool) -> Result<Vec<Value>, ConversionError> {
-    let texts = match value {
-        Some(Value::String(text)) => vec![text.as_str()],
+fn message_content(value: Option<&Value>, role: &str) -> Result<Vec<Value>, ConversionError> {
+    match value {
+        Some(Value::String(text)) => Ok(vec![json!({"type":"input_text","text":text})]),
         Some(Value::Array(parts)) => {
             if parts.is_empty() || parts.len() > 256 {
                 return Err(ConversionError::LimitExceeded);
             }
-            let mut texts = Vec::new();
-            for part in parts {
-                let part = object(part)?;
-                keys(part, &["type", "text"])?;
-                if string(part.get("type"))? != "text" {
+            parts.iter().map(|part| content_part(part, role)).collect()
+        }
+        None | Some(Value::Null) if role == "assistant" => Ok(Vec::new()),
+        _ => Err(ConversionError::InvalidRequest),
+    }
+}
+
+fn content_part(part: &Value, role: &str) -> Result<Value, ConversionError> {
+    let part = object(part)?;
+    match string(part.get("type"))? {
+        "text" => {
+            keys(part, &["type", "text"])?;
+            Ok(json!({"type":"input_text","text":string_allow_empty(part.get("text"))?}))
+        }
+        "image_url" if role == "user" => {
+            keys(part, &["type", "image_url"])?;
+            let image = part
+                .get("image_url")
+                .ok_or(ConversionError::InvalidRequest)?;
+            let (url, detail) = match image {
+                Value::String(_) => (string(Some(image))?, None),
+                Value::Object(image) => {
+                    keys(image, &["url", "detail"])?;
+                    (string(image.get("url"))?, image.get("detail"))
+                }
+                _ => return Err(ConversionError::InvalidRequest),
+            };
+            let mut converted = json!({"type":"input_image","image_url":url});
+            if let Some(detail) = detail {
+                let detail = string(Some(detail))?;
+                if !matches!(detail, "auto" | "low" | "high" | "original") {
                     return Err(ConversionError::InvalidRequest);
                 }
-                texts.push(string_allow_empty(part.get("text"))?);
+                converted["detail"] = json!(detail);
             }
-            texts
+            Ok(converted)
         }
-        None | Some(Value::Null) if assistant => Vec::new(),
-        _ => return Err(ConversionError::InvalidRequest),
-    };
-    Ok(texts
-        .into_iter()
-        .map(|text| json!({"type":"input_text","text":text}))
-        .collect())
+        _ => Err(ConversionError::InvalidRequest),
+    }
 }
 
 fn content_is_missing(value: Option<&Value>) -> bool {

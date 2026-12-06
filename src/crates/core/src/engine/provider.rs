@@ -225,6 +225,74 @@ pub trait NativeResponseTranslator: Send + 'static {
 
 const MAX_NATIVE_RESPONSE_EVENTS_PER_INPUT: usize = 64;
 
+struct JsonWireProjection<F> {
+    previous: Option<Box<dyn NativeResponseTranslator>>,
+    source: &'static str,
+    target: &'static str,
+    project: F,
+}
+
+impl<F, E> NativeResponseTranslator for JsonWireProjection<F>
+where
+    F: FnMut(&str, &serde_json::Value) -> Result<Vec<serde_json::Value>, E> + Send + 'static,
+{
+    fn source_protocol(&self) -> &str {
+        match &self.previous {
+            Some(previous) => previous.source_protocol(),
+            None => self.source,
+        }
+    }
+
+    fn target_protocol(&self) -> &str {
+        self.target
+    }
+
+    fn translate(
+        &mut self,
+        event: &ProtocolWireEvent,
+    ) -> Result<Vec<ProtocolWireEvent>, ProviderError> {
+        let mut output = Vec::new();
+        let source = self.source;
+        let target = self.target;
+        let projection = &mut self.project;
+        let mut project = |wire: &ProtocolWireEvent| -> Result<(), ProviderError> {
+            if wire.protocol() != source {
+                return Err(native_response_protocol_error());
+            }
+            if wire.has_json_data() {
+                let kind = wire
+                    .event_type()
+                    .or_else(|| wire.data().get("type").and_then(serde_json::Value::as_str))
+                    .ok_or_else(native_response_protocol_error)?;
+                for value in
+                    projection(kind, wire.data()).map_err(|_| native_response_protocol_error())?
+                {
+                    let kind = value
+                        .get("type")
+                        .and_then(serde_json::Value::as_str)
+                        .map(ToOwned::to_owned);
+                    output.push(
+                        ProtocolWireEvent::json(target, kind, value)
+                            .map_err(|_| native_response_protocol_error())?,
+                    );
+                    if output.len() > MAX_NATIVE_RESPONSE_EVENTS_PER_INPUT {
+                        return Err(native_response_protocol_error());
+                    }
+                }
+            }
+            Ok(())
+        };
+        if let Some(previous) = self.previous.as_mut() {
+            for wire in previous.translate(event)? {
+                project(&wire)?;
+            }
+        } else {
+            project(event)?;
+        }
+        Ok(output)
+    }
+}
+
 /// Metadata、canonical event stream 与 owned lease 的统一返回值
 ///
 /// 底层 stream 必须是 cold stream：在第一次 poll 前不得发送请求级 handshake
@@ -375,6 +443,26 @@ impl ProviderStream {
     ) -> Self {
         self.native_response_translator = Some(Box::new(translator));
         self
+    }
+
+    /// Applies a JSON wire projection after any existing native translator.
+    #[must_use]
+    pub fn with_json_wire_projection<F, E>(
+        mut self,
+        source: &'static str,
+        target: &'static str,
+        project: F,
+    ) -> Self
+    where
+        F: FnMut(&str, &serde_json::Value) -> Result<Vec<serde_json::Value>, E> + Send + 'static,
+    {
+        let previous = self.native_response_translator.take();
+        self.with_native_response_translator(JsonWireProjection {
+            previous,
+            source,
+            target,
+            project,
+        })
     }
 
     /// 在 Core 已记录原始事实且完成 `BeforeTranslation` 后执行原生转换

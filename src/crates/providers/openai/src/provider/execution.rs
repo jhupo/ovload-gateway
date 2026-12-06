@@ -8,6 +8,8 @@ use super::*;
 use crate::credential::CodexSelectionModel;
 use ovload_core::operation::RawJsonPayload;
 
+pub(super) const CODEX_COMPACT_PATH: &str = "/codex/responses/compact";
+
 impl CodexProvider {
     pub(super) async fn image_session_affinity(
         &self,
@@ -122,6 +124,7 @@ impl CodexProvider {
                 .map_err(map_selection_error)?;
         }
         let lease = Arc::new(lease);
+        let compact_payload;
         let payload = match &operation {
             Operation::GenerateImage(image) => {
                 let Operation::GenerateImage(original) = &request.operation else {
@@ -158,6 +161,28 @@ impl CodexProvider {
                 }
                 search.payload()
             }
+            Operation::ProviderHttp(http)
+                if request.endpoint_path == CODEX_COMPACT_PATH
+                    && http.endpoint() == "responses-compact"
+                    && http.payload().protocol() == PROVIDER_NAME =>
+            {
+                let invalid = || {
+                    provider_error(
+                        ProviderErrorKind::InvalidRequest,
+                        UpstreamSendState::NotSent,
+                    )
+                };
+                let model = request.bound_model.as_ref().ok_or_else(invalid)?;
+                let mut body: Map<String, Value> =
+                    serde_json::from_slice(http.payload().body()).map_err(|_| invalid())?;
+                body.insert("model".to_owned(), Value::String(model.as_str().to_owned()));
+                body.remove("stream");
+                body.remove("store");
+                let body = serde_json::to_vec(&body).map_err(|_| invalid())?;
+                compact_payload =
+                    RawJsonPayload::new(PROVIDER_NAME, body.into()).map_err(|_| invalid())?;
+                &compact_payload
+            }
             _ => {
                 return Err(provider_error(
                     ProviderErrorKind::InvalidRequest,
@@ -191,13 +216,23 @@ impl CodexProvider {
             endpoint_requested_model(payload).map(|model| model.as_str().to_owned()),
             lease.account_id().clone(),
         );
-        let metadata = ProviderCallMetadata::for_provider_endpoint(
-            provider_kind,
-            lease.account_id().clone(),
-            UpstreamTransport::new(HTTP_JSON_TRANSPORT).map_err(|_| {
-                provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
-            })?,
-        )
+        let transport = UpstreamTransport::new(HTTP_JSON_TRANSPORT)
+            .map_err(|_| provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?;
+        let metadata = if request.endpoint_path == CODEX_COMPACT_PATH {
+            let model = request.bound_model.clone().ok_or_else(|| {
+                provider_error(
+                    ProviderErrorKind::InvalidRequest,
+                    UpstreamSendState::NotSent,
+                )
+            })?;
+            ProviderCallMetadata::new(provider_kind, model, lease.account_id().clone(), transport)
+        } else {
+            ProviderCallMetadata::for_provider_endpoint(
+                provider_kind,
+                lease.account_id().clone(),
+                transport,
+            )
+        }
         .with_account_snapshot(Some(
             ovload_core::account::AccountHistorySnapshot::from_account(lease.account()),
         ))
@@ -226,6 +261,9 @@ impl CodexProvider {
         };
         let events = cold_json_response_stream(ColdJsonResponse {
             search_cost,
+            compact_model: request
+                .bound_model
+                .filter(|_| request.endpoint_path == CODEX_COMPACT_PATH),
             client: self
                 .client_for_request(&context)?
                 .for_account(lease.account())
@@ -288,6 +326,7 @@ pub(super) struct ColdResponse {
 
 pub(super) struct ColdJsonResponse {
     pub(super) search_cost: Option<CalculatedCost>,
+    pub(super) compact_model: Option<UpstreamModelId>,
     pub(super) client: CodexBackendClient,
     pub(super) response_origin: Url,
     pub(super) endpoint_path: &'static str,
@@ -597,9 +636,28 @@ pub(super) fn cold_json_response_stream(request: ColdJsonResponse) -> EventStrea
             }
         }
 
+        let compact_usage = if request.compact_model.is_some() {
+            let body: Value = serde_json::from_slice(&response.body).map_err(|_| {
+                provider_error(ProviderErrorKind::Protocol, UpstreamSendState::Sent)
+            })?;
+            if !body["output"].is_array() {
+                Err(provider_error(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
+            }
+            crate::public_api::auxiliary_usage(&body)
+        } else {
+            None
+        };
         let response_meta =
             ResponseMeta::for_provider_endpoint(request.context.request_id().as_str());
         yield ProviderEvent::canonical(GatewayEvent::Started(response_meta.clone()));
+        if let (Some(model), Some(usage)) = (request.compact_model.as_ref(), compact_usage) {
+            let provider = ProviderKind::new(PROVIDER_NAME)
+                .map_err(|_| provider_error(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
+            yield crate::public_api::project_cost(
+                ProviderEvent::canonical(GatewayEvent::Usage(usage)),
+                model.as_str(), None, request.context.model_pricing(&provider, model.as_str()),
+            );
+        }
         if let Some(cost) = request.search_cost {
             yield ProviderEvent::canonical(GatewayEvent::CalculatedCost(cost));
         }

@@ -122,7 +122,8 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
                         "opaque_request_headers".into(),
                         json!([
                             ["x-future-business", STANDARD.encode(b"first")],
-                            ["x-future-business", STANDARD.encode(b"second")]
+                            ["x-future-business", STANDARD.encode(b"second")],
+                            ["api-key", STANDARD.encode(b"synthetic-downstream-key")]
                         ]),
                     ),
                 ]));
@@ -173,10 +174,13 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
                 "native field changed: {field}, api_key={api_key}"
             );
         }
-        assert_eq!(
-            captured_header_values(&requests[1], "x-future-business"),
-            vec![b"first".to_vec(), b"second".to_vec()]
-        );
+        let headers = captured_header_values(&requests[1], "x-future-business");
+        assert!(captured_header_values(&requests[1], "api-key").is_empty());
+        if api_key {
+            assert_eq!(headers, vec![b"first".to_vec(), b"second".to_vec()]);
+        } else {
+            assert!(headers.is_empty());
+        }
     }
 }
 

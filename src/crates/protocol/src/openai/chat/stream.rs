@@ -5,7 +5,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::{
     ConversionError, MAX_FRAME_BYTES, MAX_ITEMS,
-    response::{finish_reason, identity, reasoning_is_hidden, required_text, usage},
+    response::{ReasoningPart, finish_reason, identity, required_text, usage},
 };
 use crate::openai::sse::{DONE_SSE_FRAME, parse_sse_events};
 
@@ -17,6 +17,7 @@ pub struct ChatStreamConverter {
     items: BTreeMap<u64, OutputItem>,
     calls: BTreeMap<u64, ToolCall>,
     parts: BTreeMap<(u64, u64), ContentPart>,
+    reasoning: BTreeMap<(u64, ReasoningPart, u64), ContentDigest>,
     last_text_part: Option<(u64, u64)>,
     last_refusal_part: Option<(u64, u64)>,
     terminal: Option<(String, Value)>,
@@ -34,7 +35,7 @@ struct OutputItem {
 enum OutputKind {
     Message,
     FunctionCall,
-    HiddenReasoning,
+    Reasoning,
 }
 
 struct ToolCall {
@@ -82,6 +83,7 @@ impl ChatStreamConverter {
             items: BTreeMap::new(),
             calls: BTreeMap::new(),
             parts: BTreeMap::new(),
+            reasoning: BTreeMap::new(),
             last_text_part: None,
             last_refusal_part: None,
             terminal: None,
@@ -240,6 +242,18 @@ impl ChatStreamConverter {
                 self.finish_part(part_key(&event)?, refusal, text)?;
                 Ok(Vec::new())
             }
+            "response.reasoning_summary_part.added"
+            | "response.reasoning_summary_part.done"
+            | "response.reasoning_summary_text.delta"
+            | "response.reasoning_summary_text.done" => {
+                self.reasoning_event(&event, kind, ReasoningPart::Summary)
+            }
+            "response.reasoning_part.added"
+            | "response.reasoning_part.done"
+            | "response.reasoning_text.delta"
+            | "response.reasoning_text.done" => {
+                self.reasoning_event(&event, kind, ReasoningPart::Content)
+            }
             "response.function_call_arguments.delta" => {
                 let output = output_index(&event)?;
                 let call = self
@@ -271,8 +285,7 @@ impl ChatStreamConverter {
             }
             "response.output_item.done" => {
                 let item = event.get("item").ok_or(ConversionError::InvalidResponse)?;
-                self.finish_item(output_index(&event)?, item)?;
-                Ok(Vec::new())
+                self.finish_item(output_index(&event)?, item)
             }
             "response.completed" | "response.incomplete" => {
                 let response = event
@@ -355,9 +368,74 @@ impl ChatStreamConverter {
                 );
                 Ok(vec![self.chunk(json!({"tool_calls":[{"index":index,"id":id,"type":"function","function":{"name":name,"arguments":text}}]}), None, None)?])
             }
-            Some("reasoning") if reasoning_is_hidden(item) => Ok(Vec::new()),
+            Some("reasoning") => Ok(Vec::new()),
             _ => Err(ConversionError::InvalidResponse),
         }
+    }
+
+    fn reasoning_event(
+        &mut self,
+        event: &Value,
+        event_type: &str,
+        kind: ReasoningPart,
+    ) -> Result<Vec<Vec<u8>>, ConversionError> {
+        let output = output_index(event)?;
+        if self
+            .items
+            .get(&output)
+            .is_none_or(|item| item.done || item.kind != OutputKind::Reasoning)
+        {
+            return Err(ConversionError::InvalidResponse);
+        }
+        let index_field = match kind {
+            ReasoningPart::Summary => "summary_index",
+            ReasoningPart::Content => "content_index",
+        };
+        let index = event
+            .get(index_field)
+            .and_then(Value::as_u64)
+            .ok_or(ConversionError::InvalidResponse)?;
+        let key = (output, kind, index);
+        let text = if event_type.ends_with(".delta") {
+            required_text(event, "delta")?
+        } else if event_type.contains("_part.") {
+            kind.text(event.get("part").ok_or(ConversionError::InvalidResponse)?)?
+        } else {
+            required_text(event, "text")?
+        };
+        if event_type.ends_with(".done") {
+            if let Some(part) = self.reasoning.get(&key).filter(|part| part.bytes > 0) {
+                return if part.matches(text) {
+                    Ok(Vec::new())
+                } else {
+                    Err(ConversionError::InvalidResponse)
+                };
+            }
+            return self.record_reasoning(key, text);
+        }
+        if event_type.ends_with(".added") && self.reasoning.contains_key(&key) {
+            return Err(ConversionError::InvalidResponse);
+        }
+        self.record_reasoning(key, text)
+    }
+
+    fn record_reasoning(
+        &mut self,
+        key: (u64, ReasoningPart, u64),
+        text: &str,
+    ) -> Result<Vec<Vec<u8>>, ConversionError> {
+        if self.reasoning.len() >= 256 && !self.reasoning.contains_key(&key) {
+            return Err(ConversionError::LimitExceeded);
+        }
+        self.reasoning.entry(key).or_default().append(text)?;
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![self.chunk(
+            json!({"reasoning_content":text}),
+            None,
+            None,
+        )?])
     }
 
     fn finish_part(
@@ -451,13 +529,55 @@ impl ChatStreamConverter {
                     }
                 }
             }
-            Some("reasoning") if reasoning_is_hidden(item) => {}
+            Some("reasoning") => {
+                let mut count = 0;
+                for kind in ReasoningPart::ALL {
+                    for (index, part) in kind.parts(item)?.iter().enumerate() {
+                        let key = (output, kind, index as u64);
+                        let current = self
+                            .reasoning
+                            .get(&key)
+                            .ok_or(ConversionError::InvalidResponse)?;
+                        if !current.matches(kind.text(part)?) {
+                            return Err(ConversionError::InvalidResponse);
+                        }
+                        count += 1;
+                    }
+                }
+                if count
+                    != self
+                        .reasoning
+                        .keys()
+                        .filter(|(index, _, _)| *index == output)
+                        .count()
+                {
+                    return Err(ConversionError::InvalidResponse);
+                }
+            }
             _ => return Err(ConversionError::InvalidResponse),
         }
         Ok(())
     }
 
-    fn finish_item(&mut self, output: u64, item: &Value) -> Result<(), ConversionError> {
+    fn finish_item(&mut self, output: u64, item: &Value) -> Result<Vec<Vec<u8>>, ConversionError> {
+        let registered = self
+            .items
+            .get(&output)
+            .ok_or(ConversionError::InvalidResponse)?;
+        if registered.done || registered.kind != output_kind(item)? {
+            return Err(ConversionError::InvalidResponse);
+        }
+        let mut frames = Vec::new();
+        if registered.kind == OutputKind::Reasoning {
+            for kind in ReasoningPart::ALL {
+                for (index, part) in kind.parts(item)?.iter().enumerate() {
+                    let key = (output, kind, index as u64);
+                    if self.reasoning.get(&key).is_none_or(|part| part.bytes == 0) {
+                        frames.extend(self.record_reasoning(key, kind.text(part)?)?);
+                    }
+                }
+            }
+        }
         self.validate_item(output, item)?;
         self.items
             .get_mut(&output)
@@ -471,7 +591,7 @@ impl ChatStreamConverter {
                 part.done = true;
             }
         }
-        Ok(())
+        Ok(frames)
     }
 
     fn validate_terminal(&self, response: &Value) -> Result<(), ConversionError> {
@@ -503,7 +623,9 @@ impl ChatStreamConverter {
             if item.get("type").and_then(Value::as_str) == Some("function_call") {
                 calls += 1;
             }
-            if let Some(content) = item.get("content").and_then(Value::as_array) {
+            if item.get("type").and_then(Value::as_str) == Some("message")
+                && let Some(content) = item.get("content").and_then(Value::as_array)
+            {
                 parts += content.len();
             }
         }
@@ -542,7 +664,7 @@ fn output_kind(item: &Value) -> Result<OutputKind, ConversionError> {
             Ok(OutputKind::Message)
         }
         Some("function_call") => Ok(OutputKind::FunctionCall),
-        Some("reasoning") if reasoning_is_hidden(item) => Ok(OutputKind::HiddenReasoning),
+        Some("reasoning") => Ok(OutputKind::Reasoning),
         _ => Err(ConversionError::InvalidResponse),
     }
 }

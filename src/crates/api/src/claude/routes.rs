@@ -27,7 +27,7 @@ use ovload_core::{
     routing::PublicModelId,
 };
 use ovload_protocol::claude::{
-    ProtocolClaudeError,
+    ANTHROPIC_BETA_HEADER, ProtocolClaudeError,
     codec::{
         MAX_MESSAGES_BODY_BYTES, validate_count_tokens_request, validate_messages_request,
     },
@@ -116,7 +116,7 @@ async fn create_message(
     let stream = map.get("stream").and_then(Value::as_bool).unwrap_or(false);
 
     let payload = match ProtocolPayload::json_object(CLAUDE_PROTOCOL, map) {
-        Ok(payload) => payload,
+        Ok(payload) => payload.with_context(beta_context(&headers)),
         Err(_) => {
             return anthropic_error(
                 StatusCode::BAD_REQUEST,
@@ -216,7 +216,7 @@ async fn count_tokens(
         );
     };
     let payload = match RawJsonPayload::new(CLAUDE_PROTOCOL, body) {
-        Ok(payload) => payload,
+        Ok(payload) => payload.with_context(beta_context(&headers)),
         Err(_) => {
             return anthropic_error(
                 StatusCode::BAD_REQUEST,
@@ -260,6 +260,21 @@ async fn count_tokens(
     };
 
     deliver_json_response(started).await
+}
+
+fn beta_context(headers: &HeaderMap) -> Map<String, Value> {
+    let values = headers.get_all(ANTHROPIC_BETA_HEADER);
+    let betas = values
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>();
+    if betas.is_empty() {
+        return Map::new();
+    }
+    Map::from_iter([(
+        ANTHROPIC_BETA_HEADER.to_owned(),
+        Value::String(betas.join(",")),
+    )])
 }
 
 async fn authenticate_claude_client(

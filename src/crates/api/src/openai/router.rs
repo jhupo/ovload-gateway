@@ -7,6 +7,7 @@ use axum::{
 };
 
 use super::{
+    compat::responses_json_endpoint,
     images::{image_edits, image_generations},
     live,
     models::{model_detail, models},
@@ -46,6 +47,20 @@ pub(crate) fn router() -> Router<ApiState> {
             "/backend-api/codex/responses",
             get(responses_websocket).post(responses),
         )
+        .route("/v1/responses/compact", post(responses_json_endpoint))
+        .route("/responses/compact", post(responses_json_endpoint))
+        .route(
+            "/backend-api/codex/responses/compact",
+            post(responses_json_endpoint),
+        )
+        .route("/v1/responses/input_tokens", post(responses_json_endpoint))
+        .route("/responses/input_tokens", post(responses_json_endpoint))
+        .route(
+            "/backend-api/codex/responses/input_tokens",
+            post(responses_json_endpoint),
+        )
+        .route("/v1/embeddings", post(responses_json_endpoint))
+        .route("/embeddings", post(responses_json_endpoint))
         .route(
             CHAT_COMPLETIONS_PATH,
             post(super::responses::chat_completions),

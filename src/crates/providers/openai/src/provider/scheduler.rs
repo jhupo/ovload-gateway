@@ -1,6 +1,6 @@
 //! Codex account scheduling and one-shot dispatch planning.
 
-use super::execution::RawJsonEndpointRequest;
+use super::execution::{CODEX_COMPACT_PATH, RawJsonEndpointRequest};
 use super::live::LIVE_CALLS_ENDPOINT;
 use super::*;
 use crate::credential::CodexSelectionModel;
@@ -53,6 +53,32 @@ impl AccountScheduler for CodexAccountScheduler {
             return self.schedule_search(search, candidate, context).await;
         }
         if let Operation::ProviderHttp(request) = request.operation() {
+            if request.endpoint() == "responses-compact"
+                && request.method() == ProviderHttpMethod::Post
+                && request.payload().protocol() == PROVIDER_NAME
+            {
+                let model = candidate.upstream_model().cloned().ok_or_else(|| {
+                    provider_error(
+                        ProviderErrorKind::InvalidRequest,
+                        UpstreamSendState::NotSent,
+                    )
+                })?;
+                let response_origin = self.provider.responses_url.clone();
+                return self
+                    .schedule_raw_json_endpoint(
+                        context,
+                        RawJsonEndpointRequest {
+                            operation: Operation::ProviderHttp(request.clone()),
+                            response_origin,
+                            endpoint_path: CODEX_COMPACT_PATH,
+                            body: request.payload().body().clone(),
+                            bound_model: Some(model),
+                            image_turn_id: None,
+                            session_affinity: None,
+                        },
+                    )
+                    .await;
+            }
             return self
                 .schedule_live_call(request.clone(), candidate.upstream_model(), context)
                 .await;
@@ -364,10 +390,23 @@ impl CodexAccountScheduler {
             Operation::Search(search) => endpoint_requested_model(search.payload()),
             _ => None,
         };
-        let model = if matches!(&request.operation, Operation::GenerateImage(_)) {
-            CodexSelectionModel::Image(requested_model.as_ref().map(|model| model.as_str()))
-        } else {
-            CodexSelectionModel::Search(requested_model.as_ref().map(|model| model.as_str()))
+        let model = match &request.operation {
+            Operation::GenerateImage(_) => {
+                CodexSelectionModel::Image(requested_model.as_ref().map(|model| model.as_str()))
+            }
+            Operation::ProviderHttp(_) => CodexSelectionModel::Requested(
+                request
+                    .bound_model
+                    .as_ref()
+                    .ok_or_else(|| {
+                        provider_error(
+                            ProviderErrorKind::InvalidRequest,
+                            UpstreamSendState::NotSent,
+                        )
+                    })?
+                    .as_str(),
+            ),
+            _ => CodexSelectionModel::Search(requested_model.as_ref().map(|model| model.as_str())),
         };
         let selection_started_at = Instant::now();
         let lease = self

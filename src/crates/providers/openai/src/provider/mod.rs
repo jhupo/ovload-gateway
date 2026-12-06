@@ -601,7 +601,8 @@ impl CodexProvider {
                 UpstreamSendState::NotSent,
             ));
         };
-        if generate.protocol_payload().protocol() != PROVIDER_NAME
+        let source = generate.protocol_payload();
+        if !matches!(source.protocol(), "openai" | "claude")
             || native_request_requirements(&generate) != frozen_requirements
         {
             return Err(provider_error(
@@ -609,6 +610,34 @@ impl CodexProvider {
                 UpstreamSendState::NotSent,
             ));
         }
+        let claude_reply = if source.protocol() == "claude" {
+            Some(ovload_protocol::claude::to_openai::responses_projector(
+                source.body(),
+            ))
+        } else {
+            None
+        };
+        let generate = if claude_reply.is_some() {
+            let invalid = || {
+                provider_error(
+                    ProviderErrorKind::InvalidRequest,
+                    UpstreamSendState::NotSent,
+                )
+            };
+            let body =
+                ovload_protocol::claude::to_openai::messages_to_responses_request(source.body())
+                    .map_err(|_| invalid())?;
+            let body = serde_json::to_vec(&body).map_err(|_| invalid())?;
+            let Operation::Generate(translated) = Operation::Generate(generate)
+                .translate_protocol_wire("openai", body.into())
+                .map_err(|_| invalid())?
+            else {
+                return Err(invalid());
+            };
+            translated
+        } else {
+            generate
+        };
         crate::transport::diagnostics::evidence::record_request(
             &context.trace(),
             "provider.request.input",
@@ -928,6 +957,11 @@ impl CodexProvider {
             session_capture,
         });
         let stream = ProviderStream::new(metadata, events, lease);
+        let stream = if let Some(project) = claude_reply {
+            stream.with_json_wire_projection("openai", "claude", project)
+        } else {
+            stream
+        };
         Ok(if allows_account_state_mutation {
             stream.with_filtered_account_feedback(
                 Arc::clone(&self.account_feedback),
