@@ -4,7 +4,6 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       target: gateway
-      network: host
       args:
         HTTP_PROXY: ${OVLOAD_BUILD_PROXY:-}
         HTTPS_PROXY: ${OVLOAD_BUILD_PROXY:-}

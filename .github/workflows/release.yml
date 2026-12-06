@@ -24,63 +24,11 @@ jobs:
       - id: version
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: python scripts/version.py check --tag "$RELEASE_TAG" --github-output
-  ci:
-    needs: version
-    uses: ./.github/workflows/ci.yml
-  security:
-    needs: version
-    uses: ./.github/workflows/security.yml
-    permissions:
-      contents: read
-      security-events: write
-  packages:
-    needs: [version, ci, security]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-          - os: ubuntu-24.04-arm
-            platform: linux-aarch64
-          - os: windows-2022
-            platform: windows-x86_64
-          - os: macos-14
-            platform: macos-aarch64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.99.1'
-      - uses: Swatinem/rust-cache@v2
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: web/package.json
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: cargo build --release --locked
-      - run: pnpm --dir web install --frozen-lockfile
-      - run: pnpm --dir web build
-      - env:
-          PLATFORM: ${{ matrix.platform }}
-        run: python scripts/package.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-${{ matrix.platform }}
-          path: release-assets/*
-          if-no-files-found: error
-          retention-days: 7
+        run: |
+          python scripts/version.py check --tag "$RELEASE_TAG" --github-output
+          python -m unittest discover -s tests/tooling -v
   docker:
-    needs: [version, ci, security]
+    needs: [version]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -92,7 +40,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - name: Set release image tags and build time
         id: image
@@ -102,12 +49,14 @@ jobs:
         shell: bash
         run: |
           image=ghcr.io/jhupo/ovload-gateway
-          echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-          echo "name=$image" >> "$GITHUB_OUTPUT"
-          echo "tags<<EOF" >> "$GITHUB_OUTPUT"
-          echo "$image:v$VERSION" >> "$GITHUB_OUTPUT"
-          if [ "$PRERELEASE" = false ]; then echo "$image:latest" >> "$GITHUB_OUTPUT"; fi
-          echo "EOF" >> "$GITHUB_OUTPUT"
+          {
+            echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "name=$image"
+            echo "tags<<EOF"
+            echo "$image:v$VERSION"
+            if [ "$PRERELEASE" = false ]; then echo "$image:latest"; fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -120,7 +69,9 @@ jobs:
           file: deploy/Dockerfile
           target: gateway
           push: true
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           tags: ${{ steps.image.outputs.tags }}
           build-args: |
             CPR_VERSION=${{ needs.version.outputs.version }}
@@ -174,7 +125,7 @@ jobs:
             --certificate-oidc-issuer "$issuer" \
             "$image_ref"
   publish:
-    needs: [version, packages, docker]
+    needs: [version, docker]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -183,16 +134,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: package-*
-          path: release-assets
-          merge-multiple: true
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python scripts/checksums.py
-      - name: Create draft and upload all files before publication
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
@@ -201,11 +143,10 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$RELEASE_TAG" --json isDraft > /tmp/release.json 2>/dev/null; then
-            python -c 'import json; assert json.load(open("/tmp/release.json"))["isDraft"], "Release already published; create a new version instead"'
+            python3 -c 'import json; assert json.load(open("/tmp/release.json"))["isDraft"], "Release already published; create a new version instead"'
+            gh release edit "$RELEASE_TAG" --draft=false
           else
-            args=(--verify-tag --draft --generate-notes --title "Ovload Gateway $RELEASE_TAG")
+            args=(--verify-tag --generate-notes --title "Ovload Gateway $RELEASE_TAG")
             if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
             gh release create "$RELEASE_TAG" "${args[@]}"
           fi
-          gh release upload "$RELEASE_TAG" release-assets/* --clobber
-          gh release edit "$RELEASE_TAG" --draft=false

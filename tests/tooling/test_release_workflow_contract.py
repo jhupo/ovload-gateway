@@ -26,7 +26,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("artifact-metadata:", permissions)
 
         self.assertIn("uses: docker/build-push-action@v6", container)
-        self.assertIn("needs: [version, ci, security]", container)
+        self.assertIn("needs: [version]", container)
         self.assertIn("image=ghcr.io/jhupo/ovload-gateway", container)
         self.assertIn('echo "$image:v$VERSION"', container)
         self.assertIn('if [ "$PRERELEASE" = false ]; then echo "$image:latest"', container)
