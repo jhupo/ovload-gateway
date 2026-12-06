@@ -4,6 +4,15 @@ All notable changes are documented here. Versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.2]
+
+### Added
+- Configurable GHCR mirror registry support (`OVLOAD_IMAGE_REGISTRY` / `CPR_DOCKER_IMAGE_REGISTRY`, defaulting to `ghcr.io`) for fast Docker online upgrades across regions.
+
+### Changed
+- Redesigned Channel Status cards: removed permanent detail row and white focus ring, hid request count from tooltips, improved Light Mode contrast, and added floating hover tooltips.
+- Redesigned System Update dialog with version comparison hero card, structured Release Notes panel, visual upgrade progress stepper, and clean action footer.
+
 ## [0.1.1]
 
 ### Added
