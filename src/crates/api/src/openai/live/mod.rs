@@ -40,11 +40,19 @@ pub(crate) const LIVE_CALLS_QUERY: &str = "intent=quicksilver&architecture=avas"
 pub(crate) fn router() -> Router<crate::ApiState> {
     Router::new()
         .route("/v1/live", post(live_call))
+        .route("/live", post(live_call))
         .route("/v1/live/{call_id}", get(sideband))
+        .route("/live/{call_id}", get(sideband))
         .route("/v1/realtime", post(live_call).get(realtime_get))
+        .route("/realtime", post(live_call).get(realtime_get))
         .route("/v1/realtime/calls", post(live_call))
+        .route("/realtime/calls", post(live_call))
         .route("/v1/realtime/calls/{call_id}", get(sideband))
+        .route("/realtime/calls/{call_id}", get(sideband))
         .route("/v1/realtime/calls/{call_id}/hangup", post(hangup))
+        .route("/realtime/calls/{call_id}/hangup", post(hangup))
+        .route("/backend-api/codex/realtime/calls", post(live_call))
+        .route("/backend-api/codex/{call_id}", get(sideband))
         // Codex OAuth 上游与本网关都不提供这些 realtime 能力；显式 501 优于神秘 404。
         .route("/v1/realtime/translations", any(translation_unsupported))
         .route(

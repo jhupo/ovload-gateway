@@ -327,11 +327,15 @@ async fn collect_live_call_response(started: StartedExecution, path: String) -> 
     with_model_request_id(response, &request_id)
 }
 
-/// `/v1/realtime*` 家族的 `Location` 改写为网关自身路径，保持客户端可回环。
+/// `/v1/realtime*` 与 `/realtime*` 家族的 `Location` 改写为网关自身路径，保持客户端可回环。
 fn rewrite_realtime_location(response: &mut Response, path: &str) {
-    if !path.starts_with("/v1/realtime") {
+    let prefix = if path.starts_with("/v1/realtime") {
+        "/v1/realtime/calls"
+    } else if path.starts_with("/realtime") {
+        "/realtime/calls"
+    } else {
         return;
-    }
+    };
     let Some(location) = response
         .headers()
         .get(header::LOCATION)
@@ -343,7 +347,7 @@ fn rewrite_realtime_location(response: &mut Response, path: &str) {
     let Some(call_id) = ovload_core::live::call_id_from_location(&location) else {
         return;
     };
-    if let Ok(value) = header::HeaderValue::from_str(&format!("/v1/realtime/calls/{call_id}")) {
+    if let Ok(value) = header::HeaderValue::from_str(&format!("{prefix}/{call_id}")) {
         response.headers_mut().insert(header::LOCATION, value);
     }
 }

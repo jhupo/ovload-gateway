@@ -31,18 +31,37 @@ pub(super) const USAGE_PATH: &str = "/v1/usage";
 pub(crate) fn router() -> Router<ApiState> {
     Router::new()
         .route(IMAGE_GENERATIONS_PATH, post(image_generations))
+        .route("/images/generations", post(image_generations))
         .route(IMAGE_EDITS_PATH, post(image_edits))
+        .route("/images/edits", post(image_edits))
         .route("/v1/images/jobs/{id}", get(super::images::jobs::get))
+        .route("/images/jobs/{id}", get(super::images::jobs::get))
         .route_layer(axum::middleware::from_fn(super::images::jobs::limit_body))
         .route(SEARCH_PATH, post(standalone_search))
+        .route("/alpha/search", post(standalone_search))
+        .route("/backend-api/codex/alpha/search", post(standalone_search))
         .route(RESPONSES_PATH, get(responses_websocket).post(responses))
+        .route("/responses", get(responses_websocket).post(responses))
+        .route(
+            "/backend-api/codex/responses",
+            get(responses_websocket).post(responses),
+        )
         .route(
             CHAT_COMPLETIONS_PATH,
             post(super::responses::chat_completions),
         )
+        .route(
+            "/chat/completions",
+            post(super::responses::chat_completions),
+        )
         .route(MODELS_PATH, get(models))
+        .route("/models", get(models))
+        .route("/backend-api/codex/models", get(models))
         // 官方 OpenAI 模型详情合同使用 path ID；它不属于 Admin API 约束
         .route(MODEL_DETAIL_PATH, get(model_detail))
+        .route("/models/{model_id}", get(model_detail))
+        .route("/backend-api/codex/models/{model_id}", get(model_detail))
+        // 注意：`/usage` 是前端 SPA 页面路由，不能在根路径添加别名，仅保留 `/v1/usage`
         .merge(usage::router())
         .merge(live::router())
         // OpenAI 数据面正文属于客户端/上游协议；代理不能用私有大小上限提前拒绝

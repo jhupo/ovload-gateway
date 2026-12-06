@@ -55,7 +55,15 @@ pub(crate) fn router() -> Router<ApiState> {
             post(create_message).layer(DefaultBodyLimit::disable()),
         )
         .route(
+            "/messages",
+            post(create_message).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
             "/v1/messages/count_tokens",
+            post(count_tokens).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/messages/count_tokens",
             post(count_tokens).layer(DefaultBodyLimit::disable()),
         )
 }

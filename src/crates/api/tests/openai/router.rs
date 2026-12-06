@@ -197,3 +197,101 @@ async fn configured_cors_origin_assembles_router_and_answers_preflight() {
         .to_str().unwrap().split(',').any(|method| method.trim() == "PUT"));
     assert!(allow_headers.contains("x-request-id"));
 }
+
+#[tokio::test]
+async fn non_v1_and_codex_direct_openai_routes_reach_handlers_without_shadowing_spa_usage() {
+    let router = api_router_with_origins(ModelsExecution::new(), Vec::new()).await;
+
+    for (method, path) in [
+        (Method::POST, "/responses"),
+        (Method::POST, "/backend-api/codex/responses"),
+        (Method::POST, "/chat/completions"),
+        (Method::GET, "/models"),
+        (Method::GET, "/models/gpt-5.4"),
+        (Method::GET, "/backend-api/codex/models"),
+        (Method::GET, "/backend-api/codex/models/gpt-5.4"),
+        (Method::POST, "/alpha/search"),
+        (Method::POST, "/backend-api/codex/alpha/search"),
+        (Method::POST, "/images/generations"),
+        (Method::POST, "/images/edits"),
+        (Method::GET, "/images/jobs/job_test"),
+        (Method::POST, "/live"),
+        (Method::POST, "/realtime"),
+        (Method::POST, "/realtime/calls"),
+        (Method::POST, "/backend-api/codex/realtime/calls"),
+        (Method::GET, "/v1/usage"),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method.clone())
+                    .uri(path)
+                    .body(Body::empty())
+                    .expect("build compat request"),
+            )
+            .await
+            .expect("route compat request");
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {path} should reach OpenAI handler auth instead of SPA fallback"
+        );
+    }
+
+    // Large payload on non-/v1 /responses must also bypass Axum's default 2 MiB body limit.
+    let large_response = router
+        .clone()
+        .oneshot(
+            Request::post("/responses")
+                .body(Body::from(vec![b'a'; LARGE_BODY_BYTES]))
+                .expect("build large /responses request"),
+        )
+        .await
+        .expect("route large /responses request");
+    assert_eq!(large_response.status(), StatusCode::UNAUTHORIZED);
+
+    // WebSocket GET aliases on /responses and /backend-api/codex/responses must match /v1/responses exactly.
+    let v1_ws_status = router
+        .clone()
+        .oneshot(
+            Request::get("/v1/responses")
+                .body(Body::empty())
+                .expect("build /v1/responses ws request"),
+        )
+        .await
+        .expect("route /v1/responses ws request")
+        .status();
+    assert_eq!(v1_ws_status, StatusCode::BAD_REQUEST);
+    for ws_path in ["/responses", "/backend-api/codex/responses"] {
+        let ws_response = router
+            .clone()
+            .oneshot(
+                Request::get(ws_path)
+                    .body(Body::empty())
+                    .expect("build ws alias request"),
+            )
+            .await
+            .expect("route ws alias request");
+        assert_eq!(
+            ws_response.status(),
+            v1_ws_status,
+            "GET {ws_path} should match GET /v1/responses"
+        );
+    }
+
+    // Root /usage belongs to the frontend SPA and must NOT be shadowed by OpenAI /v1/usage.
+    let spa_usage = router
+        .oneshot(
+            Request::get("/usage")
+                .body(Body::empty())
+                .expect("build /usage request"),
+        )
+        .await
+        .expect("route /usage request");
+    assert_ne!(
+        spa_usage.status(),
+        StatusCode::UNAUTHORIZED,
+        "GET /usage must fall through to SPA rather than OpenAI auth"
+    );
+}
