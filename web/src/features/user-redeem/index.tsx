@@ -111,10 +111,10 @@ export function UserRedeem() {
   ]
   if (!ready) return <QueryState error={error} retry={refresh} />
   return (
-    <ContentSection title={t('userWorkspace.redeem')}>
-      <div className='space-y-8'>
+    <ContentSection title={t('userWorkspace.redeem')} fill>
+      <div className='flex min-h-0 flex-1 flex-col gap-6'>
         <form
-          className='max-w-xl space-y-3'
+          className='max-w-xl flex-none space-y-3'
           onSubmit={(event) => {
             event.preventDefault()
             if (!code.trim() || busy) return
@@ -146,16 +146,17 @@ export function UserRedeem() {
           </div>
         </form>
         <section
-          className='min-w-0 space-y-4'
+          className='flex min-h-0 min-w-0 flex-1 flex-col gap-4'
           aria-labelledby='personal-redemption-history'
         >
           <h4
             id='personal-redemption-history'
-            className='text-base font-semibold'
+            className='flex-none text-base font-semibold'
           >
             {tr('history')}
           </h4>
           <DataTableFrame
+            className='min-h-0 flex-1'
             server={tableState}
             onFilterChange={setTableFilters}
             filterState={tableFilters}

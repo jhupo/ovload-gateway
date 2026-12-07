@@ -1,6 +1,6 @@
 import { useContext, useId, useRef, useState, type FormEvent } from 'react'
 import { useBlocker } from '@tanstack/react-router'
-import { Save } from 'lucide-react'
+import { KeyRound, Save, UserRound } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -11,12 +11,19 @@ import {
   useIdentitySession,
 } from '@/stores/identity-session'
 import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { PasswordInput } from '@/components/password-input'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { SettingsActionTargetContext } from '../action-target'
+import { ProfileInvitation } from './profile-invitation'
 import { ProfileSummary } from './profile-summary'
 
 export function ProfileForm() {
@@ -140,72 +147,140 @@ function ProfileFormContent() {
           </>,
           actionTarget
         )}
-      <div className='space-y-6'>
+      <div className='max-w-3xl space-y-5'>
         <ProfileSummary />
         {customer && (
-          <form
-            id={`${id}-profile`}
-            onSubmit={save}
-            className='max-w-xl space-y-2'
-          >
-            <Label htmlFor={`${id}-name`}>{t('identity.displayName')}</Label>
-            <Input
-              id={`${id}-name`}
-              value={name}
-              required
-              maxLength={160}
-              autoComplete='nickname'
-              onChange={(e) => setNameDraft(e.target.value)}
-              disabled={pending}
-            />
-            {!actionTarget && (
-              <Button disabled={!dirty || pending}>
-                {t('personalProfile.save')}
-              </Button>
-            )}
-          </form>
+          <Card className='gap-4 py-5 shadow-none'>
+            <CardHeader className='px-5'>
+              <CardTitle className='flex items-center gap-2 text-base font-semibold'>
+                <UserRound
+                  className='size-4 text-muted-foreground'
+                  aria-hidden='true'
+                />
+                <span>{t('personalProfile.title')}</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className='px-5'>
+              <form
+                id={`${id}-profile`}
+                onSubmit={save}
+                className='space-y-4'
+              >
+                <div className='grid gap-4 sm:grid-cols-2'>
+                  <div className='min-w-0 space-y-2'>
+                    <Label htmlFor={`${id}-name`}>
+                      {t('identity.displayName')}
+                    </Label>
+                    <Input
+                      id={`${id}-name`}
+                      value={name}
+                      required
+                      maxLength={160}
+                      autoComplete='nickname'
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      disabled={pending}
+                    />
+                  </div>
+                  <div className='min-w-0 space-y-2'>
+                    <Label htmlFor={`${id}-email`}>
+                      {t('identity.email')}
+                    </Label>
+                    <Input
+                      id={`${id}-email`}
+                      value={customer.email}
+                      readOnly
+                      disabled
+                      className='text-muted-foreground'
+                    />
+                  </div>
+                </div>
+                {!actionTarget && (
+                  <div className='flex justify-end'>
+                    <Button disabled={!dirty || pending}>
+                      <Save className='size-4' aria-hidden='true' />
+                      {t('personalProfile.save')}
+                    </Button>
+                  </div>
+                )}
+              </form>
+            </CardContent>
+          </Card>
         )}
-        <section
-          className='max-w-xl space-y-5'
+        {customer && <ProfileInvitation />}
+        <Card
+          className='gap-4 py-5 shadow-none'
           aria-labelledby={`${id}-password-title`}
         >
-          <h3 id={`${id}-password-title`} className='text-base font-semibold'>
-            {t('personalProfile.changePassword')}
-          </h3>
-          <form
-            onSubmit={changePassword}
-            onChange={() => setPasswordDirty(true)}
-            className='space-y-4'
-          >
-            {[
-              ['current_password', 'currentPassword'],
-              ['new_password', 'newPassword'],
-              ['confirmation', 'confirmPassword'],
-            ].map(([field, label]) => (
-              <div key={field} className='space-y-2'>
-                <Label htmlFor={`${id}-${field}`}>
-                  {t(`identity.${label}`)}
+          <CardHeader className='px-5'>
+            <CardTitle
+              id={`${id}-password-title`}
+              className='flex items-center gap-2 text-base font-semibold'
+            >
+              <KeyRound
+                className='size-4 text-muted-foreground'
+                aria-hidden='true'
+              />
+              <span>{t('personalProfile.changePassword')}</span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className='px-5'>
+            <form
+              onSubmit={changePassword}
+              onChange={() => setPasswordDirty(true)}
+              className='space-y-4'
+            >
+              <div className='space-y-2'>
+                <Label htmlFor={`${id}-current_password`}>
+                  {t('identity.currentPassword')}
                 </Label>
                 <PasswordInput
-                  id={`${id}-${field}`}
-                  name={field}
+                  id={`${id}-current_password`}
+                  name='current_password'
                   required
-                  minLength={field === 'current_password' ? 1 : 12}
+                  minLength={1}
                   maxLength={256}
-                  autoComplete={
-                    field === 'current_password'
-                      ? 'current-password'
-                      : 'new-password'
-                  }
+                  autoComplete='current-password'
                   disabled={pending}
                 />
               </div>
-            ))}
-            <Button disabled={pending || !passwordDirty}>
-              {t('personalProfile.changePassword')}
-            </Button>
-          </form>
-        </section>
+              <div className='grid gap-4 sm:grid-cols-2'>
+                <div className='min-w-0 space-y-2'>
+                  <Label htmlFor={`${id}-new_password`}>
+                    {t('identity.newPassword')}
+                  </Label>
+                  <PasswordInput
+                    id={`${id}-new_password`}
+                    name='new_password'
+                    required
+                    minLength={12}
+                    maxLength={256}
+                    autoComplete='new-password'
+                    disabled={pending}
+                  />
+                </div>
+                <div className='min-w-0 space-y-2'>
+                  <Label htmlFor={`${id}-confirmation`}>
+                    {t('identity.confirmPassword')}
+                  </Label>
+                  <PasswordInput
+                    id={`${id}-confirmation`}
+                    name='confirmation'
+                    required
+                    minLength={12}
+                    maxLength={256}
+                    autoComplete='new-password'
+                    disabled={pending}
+                  />
+                </div>
+              </div>
+              <div className='flex justify-end pt-1'>
+                <Button disabled={pending || !passwordDirty}>
+                  {t('personalProfile.changePassword')}
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
       </div>
       <ConfirmDialog
         open={discardOpen || blocker.status === 'blocked'}

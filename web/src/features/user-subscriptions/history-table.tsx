@@ -135,6 +135,7 @@ export function SubscriptionHistory({
   ]
   return (
     <DataTableFrame
+      className='min-h-0 flex-1'
       data={records}
       columns={columns}
       label={tr('history')}

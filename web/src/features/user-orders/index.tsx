@@ -227,8 +227,9 @@ export function UserOrders() {
     : []
   if (!ready) return <QueryState error={error} retry={refresh} />
   return (
-    <ContentSection title={t('userWorkspace.orders')}>
+    <ContentSection title={t('userWorkspace.orders')} fill>
       <DataTableFrame
+        className='min-h-0 flex-1'
         server={tableState}
         onFilterChange={setTableFilters}
         filterState={tableFilters}

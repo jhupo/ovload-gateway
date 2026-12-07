@@ -1,10 +1,16 @@
 import { useId } from 'react'
-import { Copy } from 'lucide-react'
+import { Copy, Handshake } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useEngagement, type ReferralState } from '@/hooks/use-engagement'
 import { useWorkspaceVisibility } from '@/hooks/use-workspace-settings'
 import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -73,20 +79,30 @@ export function ProfileInvitation() {
     ? `${window.location.origin}/sign-up?ref=${encodeURIComponent(code)}`
     : ''
   return (
-    <section
-      className='grid min-w-0 gap-5 border-t pt-6 @2xl/profile:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'
-      aria-label={tr('invitation')}
-    >
-      <InvitationField
-        label={tr('code')}
-        copyLabel={tr('copyCode')}
-        value={code}
-      />
-      <InvitationField
-        label={tr('link')}
-        copyLabel={tr('copyLink')}
-        value={link}
-      />
-    </section>
+    <Card className='gap-4 py-5 shadow-none'>
+      <CardHeader className='px-5'>
+        <CardTitle className='flex items-center gap-2 text-base font-semibold'>
+          <Handshake className='size-4 text-muted-foreground' aria-hidden='true' />
+          <span>{t('sidebar.referrals')}</span>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className='px-5'>
+        <div
+          className='grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'
+          aria-label={tr('invitation')}
+        >
+          <InvitationField
+            label={tr('code')}
+            copyLabel={tr('copyCode')}
+            value={code}
+          />
+          <InvitationField
+            label={tr('link')}
+            copyLabel={tr('copyLink')}
+            value={link}
+          />
+        </div>
+      </CardContent>
+    </Card>
   )
 }

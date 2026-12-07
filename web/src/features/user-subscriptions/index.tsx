@@ -95,35 +95,46 @@ export function UserSubscriptions() {
   }
   if (!ready) return <QueryState error={error} retry={refresh} />
   return (
-    <ContentSection title={t('userWorkspace.subscriptions')}>
+    <ContentSection title={t('userWorkspace.subscriptions')} fill>
       <Tabs
         value={view}
         onValueChange={setView}
-        className='@container/subscriptions min-w-0 gap-5'
+        className='@container/subscriptions flex min-h-0 min-w-0 flex-1 flex-col gap-5'
       >
         <TabsList
           aria-label={tr('views')}
-          className='h-auto max-w-full flex-wrap justify-start'
+          className='h-auto max-w-full flex-none flex-wrap justify-start self-start'
         >
           <TabsTrigger value='current'>{tr('current')}</TabsTrigger>
           <TabsTrigger value='history'>{tr('history')}</TabsTrigger>
         </TabsList>
-        <TabsContent value='current' className='m-0 space-y-4'>
-          {current.length ? (
-            current.map((record) => (
-              <SubscriptionCard
-                key={record.id}
-                record={record}
-                onDetails={showDetails}
-              />
-            ))
-          ) : (
-            <div className='flex min-h-48 flex-col items-center justify-center gap-3 text-sm text-muted-foreground'>
-              {t('commerce.noSubscriptions')}
-            </div>
-          )}
+        <TabsContent
+          value='current'
+          className='m-0 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto'
+        >
+          <div className='space-y-4'>
+            {current.length ? (
+              current.map((record) => (
+                <SubscriptionCard
+                  key={record.id}
+                  record={record}
+                  onDetails={showDetails}
+                />
+              ))
+            ) : (
+              <div className='flex min-h-48 flex-col items-center justify-center gap-3 text-sm text-muted-foreground'>
+                {t('commerce.noSubscriptions')}
+              </div>
+            )}
+          </div>
+          <div className='mt-auto pt-2'>
+            <ServerPagination state={tableState} />
+          </div>
         </TabsContent>
-        <TabsContent value='history' className='m-0'>
+        <TabsContent
+          value='history'
+          className='m-0 flex min-h-0 flex-1 flex-col'
+        >
           <SubscriptionHistory
             records={history}
             onDetails={showDetails}
@@ -133,7 +144,6 @@ export function UserSubscriptions() {
           />
         </TabsContent>
       </Tabs>
-      {view === 'current' && <ServerPagination state={tableState} />}
       {selected && (
         <SubscriptionDetails
           record={selected}
