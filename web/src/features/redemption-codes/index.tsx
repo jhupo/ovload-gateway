@@ -384,7 +384,7 @@ export function RedemptionCodes() {
   if (!ready) return <QueryState error={error} retry={refresh} />
   return (
     <>
-      <Header>
+      <Header fixed className='bg-background'>
         <ProfileDropdown />
       </Header>
       <Main fixed id='content' className='min-h-0'>
@@ -461,7 +461,7 @@ export function RedemptionCodes() {
           <div className='h-full overflow-auto rounded-md border bg-card'>
             <div className='hidden xl:block [&>[data-slot=table-container]]:overflow-visible'>
               <Table className='table-fixed' aria-label={tr('title')}>
-                <TableHeader className='sticky top-0 z-10 bg-card'>
+                <TableHeader className='sticky top-0 z-20 bg-card'>
                   {table.getHeaderGroups().map((g) => (
                     <TableRow key={g.id} className='transition-none'>
                       {g.headers.map((h) => (
@@ -469,7 +469,7 @@ export function RedemptionCodes() {
                           key={h.id}
                           className={
                             h.column.id === 'actions'
-                              ? 'sticky right-0 z-20 bg-card px-2 text-end'
+                              ? 'sticky right-0 z-20 border-l bg-card px-2 text-end'
                               : 'px-3'
                           }
                           style={{
@@ -497,7 +497,7 @@ export function RedemptionCodes() {
                           key={c.id}
                           className={
                             c.column.id === 'actions'
-                              ? 'sticky right-0 z-10 bg-card px-2 py-4 text-end transition-colors group-hover/row:bg-muted/50'
+                              ? 'sticky right-0 z-10 border-l bg-card px-2 py-4 text-end transition-colors group-hover/row:bg-muted'
                               : 'px-3 py-4 whitespace-normal'
                           }
                         >

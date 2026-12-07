@@ -12,6 +12,7 @@ import {
 } from '@tanstack/react-table'
 import { CalendarDays, Download, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { downloadCsv } from '@/lib/csv'
 import { useEngagement, type ReferralState } from '@/hooks/use-engagement'
 import { useErrorToast } from '@/hooks/use-error-toast'
 import { Badge } from '@/components/ui/badge'
@@ -29,6 +30,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -112,6 +114,7 @@ function Records({
     person ? `referrals-${person.id}` : 'referrals'
   )
   const ledgers = state.data ?? emptyLedgers
+  const loading = state.isPending && !state.data
   useErrorToast(invalid ? tr('invalidRange') : undefined, 'referral-range')
   const money = (n: number, currency = 'USD') =>
     new Intl.NumberFormat(i18n.language, {
@@ -174,7 +177,7 @@ function Records({
             : id === 'payment'
               ? r.credited
               : id === 'status'
-                ? 'completed'
+                ? (r.status ?? 'completed')
                 : id === 'order'
                   ? r.id
                   : r[id as keyof LedgerRow],
@@ -237,7 +240,11 @@ function Records({
       (r) => (
         <Badge
           variant='secondary'
-          className='bg-badge-success font-normal text-badge-success-foreground'
+          className={
+            r.status === 'frozen'
+              ? 'bg-badge-warning font-normal text-badge-warning-foreground'
+              : 'bg-badge-success font-normal text-badge-success-foreground'
+          }
         >
           {r.status === 'frozen'
             ? t('personalReferrals.frozen')
@@ -283,15 +290,61 @@ function Records({
     getPaginationRowModel: getPaginationRowModel(),
     getRowId: (r) => r.id,
   })
+  const exportRecords = () => {
+    const fields = {
+      invitations: ['invitee_id', 'invitee_name', 'code', 'amount_cents'],
+      rebates: [
+        'invitee_id',
+        'invitee_name',
+        'credited_cents',
+        'paid_cents',
+        'amount_cents',
+        'rate_percent',
+        'status',
+      ],
+      withdrawals: [
+        'amount_cents',
+        'balance_cents',
+        'available_cents',
+        'frozen_cents',
+        'total_cents',
+      ],
+    }
+    downloadCsv(`referrals-${kind}.csv`, [
+      ['id', 'at', 'user_id', 'user_name', 'user_email', ...fields[kind]],
+      ...table.getSortedRowModel().rows.map(({ original: r }) => [
+        r.id,
+        r.at,
+        r.user.id,
+        r.user.name,
+        r.user.email,
+        ...(kind === 'withdrawals'
+          ? [r.amount, r.balance, r.available, r.frozen, r.total]
+          : kind === 'invitations'
+            ? [r.invitee?.id, r.invitee?.name, r.code, r.amount]
+            : [
+                r.invitee?.id,
+                r.invitee?.name,
+                r.credited,
+                r.paid,
+                r.amount,
+                r.rate,
+                r.status ?? 'completed',
+              ]),
+      ]),
+    ])
+  }
   return (
     <div className='flex min-h-0 flex-1 flex-col gap-4'>
       <DataTableToolbarLayout
         actions={
           <>
             <Button
+              type='button'
               size='sm'
               variant='outline'
               disabled={!data.length || invalid}
+              onClick={exportRecords}
             >
               <Download className='size-4' />
               {tr('export')}
@@ -301,7 +354,7 @@ function Records({
         }
       >
         <Input
-          className='h-8 w-44 sm:w-56'
+          className='h-8 w-full text-base sm:w-56 md:text-sm'
           aria-label={tr('search')}
           placeholder={tr('search')}
           value={query}
@@ -347,16 +400,19 @@ function Records({
           {tr('invalidRange')}
         </p>
       )}
-      <div className='min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card'>
+      <div
+        className='min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card'
+        aria-busy={loading}
+      >
         <div
           className={
             person
               ? 'hidden sm:block [&>[data-slot=table-container]]:overflow-visible'
-              : 'hidden xl:block [&>[data-slot=table-container]]:overflow-visible'
+              : 'hidden lg:block [&>[data-slot=table-container]]:overflow-visible'
           }
         >
           <Table className='table-fixed'>
-            <TableHeader className='sticky top-0 z-10 bg-background'>
+            <TableHeader className='sticky top-0 z-10 bg-card'>
               {table.getHeaderGroups().map((g) => (
                 <TableRow key={g.id}>
                   {g.headers.map((h) => (
@@ -387,7 +443,7 @@ function Records({
             </TableBody>
           </Table>
         </div>
-        <div className={person ? 'divide-y sm:hidden' : 'divide-y xl:hidden'}>
+        <div className={person ? 'divide-y sm:hidden' : 'divide-y lg:hidden'}>
           {!invalid &&
             table.getRowModel().rows.map((row) => (
               <div
@@ -405,7 +461,19 @@ function Records({
               </div>
             ))}
         </div>
-        {(!data.length || invalid) && (
+        {loading && !invalid && (
+          <div className='divide-y' role='status'>
+            <span className='sr-only'>{t('data_table.loading')}</span>
+            {Array.from({ length: 5 }, (_, index) => (
+              <div key={index} className='flex items-center gap-4 p-4'>
+                <Skeleton className='h-5 w-1/3 motion-reduce:animate-none' />
+                <Skeleton className='h-5 w-1/4 motion-reduce:animate-none' />
+                <Skeleton className='ms-auto h-5 w-1/6 motion-reduce:animate-none' />
+              </div>
+            ))}
+          </div>
+        )}
+        {((!loading && !data.length) || invalid) && (
           <div className='p-12 text-center text-sm text-muted-foreground'>
             {invalid ? t('referrals.invalidRange') : t('data_table.no_results')}
           </div>
@@ -425,13 +493,14 @@ export function ReferralPage({ kind }: { kind: RecordKind }) {
     person ? `referrals-${person.id}` : 'referrals',
     !!person
   )
+  const detailLoading = detail.isPending && !detail.data
   const open = (p: Person) => {
     if (!person) trigger.current = document.activeElement as HTMLElement
     setPerson(p)
   }
   return (
     <>
-      <Header>
+      <Header fixed className='bg-background'>
         <ProfileDropdown />
       </Header>
       <Main fixed id='content' className='min-h-0'>
@@ -540,7 +609,10 @@ export function ReferralPage({ kind }: { kind: RecordKind }) {
                       {person.name}
                     </div>
                   </div>
-                  <dl className='grid grid-cols-2 gap-3'>
+                  <dl
+                    className='grid grid-cols-2 gap-3'
+                    aria-busy={detailLoading}
+                  >
                     {metrics.map(([key, value]) => (
                       <div
                         key={key}
@@ -552,7 +624,11 @@ export function ReferralPage({ kind }: { kind: RecordKind }) {
                         <dd
                           className={`mt-2 font-semibold break-all tabular-nums ${key === 'code' ? 'font-mono text-sm' : 'text-base'}`}
                         >
-                          {value}
+                          {detailLoading ? (
+                            <Skeleton className='mt-2 h-6 w-20 motion-reduce:animate-none' />
+                          ) : (
+                            value
+                          )}
                         </dd>
                       </div>
                     ))}

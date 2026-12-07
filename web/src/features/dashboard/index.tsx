@@ -86,7 +86,7 @@ function DashboardContent() {
   useErrorToast(metrics.error?.message, 'dashboard-metrics')
   return (
     <>
-      <Header>
+      <Header fixed className='bg-background'>
         <ProfileDropdown />
       </Header>
       <Main id='content' className='flex-1'>

@@ -364,7 +364,7 @@ export function BackupRecords({
                     key={header.id}
                     className={
                       header.column.id === 'actions'
-                        ? 'sticky right-0 z-20 w-12 bg-card px-2 text-end'
+                        ? 'sticky right-0 z-20 w-12 border-l bg-card px-2 text-end'
                         : undefined
                     }
                   >
@@ -385,7 +385,7 @@ export function BackupRecords({
                     key={cell.id}
                     className={
                       cell.column.id === 'actions'
-                        ? 'sticky right-0 z-10 w-12 bg-card px-2 text-end transition-colors group-hover/row:bg-muted/50'
+                        ? 'sticky right-0 z-10 w-12 border-l bg-card px-2 text-end transition-colors group-hover/row:bg-muted'
                         : undefined
                     }
                   >

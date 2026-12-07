@@ -18,7 +18,7 @@ export function Users() {
   const owner = session?.audience === 'management' ? session.id : undefined
   return (
     <UsersProvider key={owner ?? 'signed-out'} owner={owner}>
-      <Header>
+      <Header fixed className='bg-background'>
         <ProfileDropdown />
       </Header>
       <Main fixed id='content' className='min-h-0'>

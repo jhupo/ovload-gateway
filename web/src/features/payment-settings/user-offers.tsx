@@ -207,7 +207,7 @@ export function UserOffers({
                       key={header.id}
                       className={
                         header.column.id === 'actions'
-                          ? 'sticky right-0 z-20 w-12 bg-card px-2 text-end whitespace-nowrap'
+                          ? 'sticky right-0 z-20 w-12 border-l bg-card px-2 text-end whitespace-nowrap'
                           : 'whitespace-nowrap'
                       }
                     >
@@ -229,7 +229,7 @@ export function UserOffers({
                         key={cell.id}
                         className={
                           cell.column.id === 'actions'
-                            ? 'sticky right-0 z-10 w-12 bg-card px-2 text-end transition-colors group-hover/row:bg-muted/50'
+                            ? 'sticky right-0 z-10 w-12 border-l bg-card px-2 text-end transition-colors group-hover/row:bg-muted'
                             : undefined
                         }
                       >

@@ -712,7 +712,7 @@ function AccountsContent() {
                       <TableRow
                         key={row.id}
                         data-state={row.getIsSelected() ? 'selected' : undefined}
-                        className='group/row bg-card hover:bg-muted/50'
+                        className='group/row bg-card hover:bg-muted data-[state=selected]:bg-muted'
                       >
                         {row.getVisibleCells().map((cell) => {
                           const pinned = pinnedColumnClass(cell.column.id)
@@ -722,7 +722,7 @@ function AccountsContent() {
                               className={cn(
                                 'px-2.5 py-2.5 whitespace-nowrap',
                                 pinned &&
-                                  'bg-card transition-colors duration-150 group-hover/row:bg-muted/50 group-data-[state=selected]/row:bg-muted/50',
+                                  'bg-card transition-colors duration-150 group-hover/row:bg-muted group-data-[state=selected]/row:bg-muted',
                                 pinned
                               )}
                             >

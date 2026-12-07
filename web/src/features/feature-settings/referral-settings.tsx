@@ -175,7 +175,7 @@ export function ReferralSettings({
                   />
                   <span
                     aria-hidden='true'
-                    className='pointer-events-none absolute inset-y-0 end-3 flex items-center text-xs text-muted-foreground'
+                    className='pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground'
                   >
                     {unit}
                   </span>
@@ -211,7 +211,7 @@ export function ReferralSettings({
         <div className='relative max-w-sm'>
           <Search
             aria-hidden='true'
-            className='pointer-events-none absolute start-3 top-2.5 size-4 text-muted-foreground'
+            className='pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground'
           />
           <Input
             name='referral-search'
@@ -236,7 +236,7 @@ export function ReferralSettings({
                 <TableHead className='hidden @lg/referral:table-cell'>
                   {t('referralSettings.dedicatedRate')}
                 </TableHead>
-                <TableHead className='w-20 pe-4'>
+                <TableHead className='w-24 pe-4'>
                   <span className='sr-only'>
                     {t('referralSettings.actions')}
                   </span>
@@ -288,7 +288,7 @@ export function ReferralSettings({
                       {rate}
                     </TableCell>
                     <TableCell className='pe-3'>
-                      <div className='flex justify-end'>
+                      <div className='flex justify-end gap-1'>
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button
@@ -414,7 +414,7 @@ function OverrideEditor({
     >
       <DialogContent
         showCloseButton={false}
-        className='max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-md'
+        className='flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-md'
         onInteractOutside={(event) => {
           if (dirty) event.preventDefault()
         }}
@@ -426,14 +426,14 @@ function OverrideEditor({
           restoreFocus()
         }}
       >
-        <DialogHeader className='text-start'>
+        <DialogHeader className='shrink-0 border-b px-6 py-4 text-start'>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className='sr-only'>{title}</DialogDescription>
         </DialogHeader>
         <form
           ref={formRef}
           noValidate
-          className='space-y-5'
+          className='flex min-h-0 flex-1 flex-col overflow-hidden'
           onSubmit={(event) => {
             event.preventDefault()
             const next = overrideErrors(
@@ -459,131 +459,136 @@ function OverrideEditor({
             })
           }}
         >
-          <div className='space-y-2'>
-            <Label htmlFor='referral-user'>{t('referralSettings.user')}</Label>
-            <Popover modal open={pickerOpen} onOpenChange={setPickerOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  id='referral-user'
-                  type='button'
-                  variant='outline'
-                  role='combobox'
-                  aria-expanded={pickerOpen}
-                  aria-invalid={!!errors.userId}
-                  aria-describedby={
-                    errors.userId ? 'referral-user-error' : undefined
-                  }
-                  disabled={!!initial.userId}
-                  className='h-11 w-full min-w-0 justify-between dark:aria-invalid:border-destructive'
+          <div className='min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-6 py-4'>
+            <div className='space-y-2'>
+              <Label htmlFor='referral-user'>{t('referralSettings.user')}</Label>
+              <Popover modal open={pickerOpen} onOpenChange={setPickerOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    id='referral-user'
+                    type='button'
+                    variant='outline'
+                    role='combobox'
+                    aria-expanded={pickerOpen}
+                    aria-invalid={!!errors.userId}
+                    aria-describedby={
+                      errors.userId ? 'referral-user-error' : undefined
+                    }
+                    disabled={!!initial.userId}
+                    className='h-9 w-full min-w-0 justify-between dark:aria-invalid:border-destructive'
+                  >
+                    <span className='truncate'>
+                      {selected?.username ?? t('referralSettings.selectUser')}
+                    </span>
+                    <ChevronsUpDown
+                      aria-hidden='true'
+                      className='size-4 shrink-0 opacity-50'
+                    />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  align='start'
+                  className='w-[var(--radix-popover-trigger-width)] p-0'
                 >
-                  <span className='truncate'>
-                    {selected?.username ?? t('referralSettings.selectUser')}
-                  </span>
-                  <ChevronsUpDown
-                    aria-hidden='true'
-                    className='size-4 shrink-0 opacity-50'
-                  />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent
-                align='start'
-                className='w-[var(--radix-popover-trigger-width)] p-0'
-              >
-                <Command>
-                  <CommandInput
-                    aria-label={t('referralSettings.search')}
-                    placeholder={t('referralSettings.search')}
-                  />
-                  <CommandList className='max-h-[min(13rem,calc(var(--radix-popover-content-available-height)-3rem))] overscroll-contain'>
-                    <CommandEmpty>
-                      {t('referralSettings.noResults')}
-                    </CommandEmpty>
-                    <CommandGroup>
-                      {users
-                        .filter(
-                          (user) =>
-                            !entries.some((item) => item.userId === user.id)
-                        )
-                        .map((user) => (
-                          <CommandItem
-                            key={user.id}
-                            value={`${user.id} ${user.username} ${user.email}`}
-                            onSelect={() => {
-                              change('userId', user.id)
-                              setPickerOpen(false)
-                            }}
-                          >
-                            <div className='min-w-0 flex-1'>
-                              <UserIdentity user={user} />
-                            </div>
-                            {value.userId === user.id && (
-                              <Check aria-hidden='true' className='size-4' />
-                            )}
-                          </CommandItem>
-                        ))}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
-            {errors.userId && (
-              <p id='referral-user-error' className='sr-only'>
-                {t('referralSettings.' + errors.userId)}
-              </p>
-            )}
+                  <Command>
+                    <CommandInput
+                      aria-label={t('referralSettings.search')}
+                      placeholder={t('referralSettings.search')}
+                    />
+                    <CommandList className='max-h-[min(13rem,calc(var(--radix-popover-content-available-height)-3rem))] overscroll-contain'>
+                      <CommandEmpty>
+                        {t('referralSettings.noResults')}
+                      </CommandEmpty>
+                      <CommandGroup>
+                        {users
+                          .filter(
+                            (user) =>
+                              !entries.some((item) => item.userId === user.id)
+                          )
+                          .map((user) => (
+                            <CommandItem
+                              key={user.id}
+                              value={`${user.id} ${user.username} ${user.email}`}
+                              onSelect={() => {
+                                change('userId', user.id)
+                                setPickerOpen(false)
+                              }}
+                            >
+                              <div className='min-w-0 flex-1'>
+                                <UserIdentity user={user} />
+                              </div>
+                              {value.userId === user.id && (
+                                <Check aria-hidden='true' className='size-4' />
+                              )}
+                            </CommandItem>
+                          ))}
+                      </CommandGroup>
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+              {errors.userId && (
+                <p id='referral-user-error' className='text-xs text-destructive'>
+                  {t('referralSettings.' + errors.userId)}
+                </p>
+              )}
+            </div>
+            <div className='space-y-2'>
+              <Label htmlFor='referral-code'>
+                {t('referralSettings.invitationCode')}
+              </Label>
+              <Input
+                id='referral-code'
+                name='invitationCode'
+                autoComplete='off'
+                spellCheck={false}
+                maxLength={32}
+                placeholder={t('referralSettings.defaultCode')}
+                value={value.invitationCode}
+                aria-invalid={!!errors.invitationCode}
+                aria-describedby={
+                  errors.invitationCode ? 'referral-code-error' : undefined
+                }
+                onChange={(event) => change('invitationCode', event.target.value)}
+              />
+              {errors.invitationCode && (
+                <p id='referral-code-error' className='text-xs text-destructive'>
+                  {t('referralSettings.' + errors.invitationCode)}
+                </p>
+              )}
+            </div>
+            <div className='space-y-2'>
+              <Label htmlFor='referral-override-rate'>
+                {t('referralSettings.dedicatedRate')} (%)
+              </Label>
+              <Input
+                id='referral-override-rate'
+                name='dedicatedRate'
+                type='number'
+                inputMode='decimal'
+                autoComplete='off'
+                min={0}
+                max={100}
+                step='0.01'
+                placeholder={t('referralSettings.globalRate')}
+                value={value.rate}
+                aria-invalid={!!errors.rate}
+                aria-describedby={
+                  errors.rate ? 'referral-override-rate-error' : undefined
+                }
+                onChange={(event) => change('rate', event.target.value)}
+              />
+              {errors.rate && (
+                <p
+                  id='referral-override-rate-error'
+                  className='text-xs text-destructive'
+                >
+                  {t('referralSettings.' + errors.rate)}
+                </p>
+              )}
+            </div>
           </div>
-          <div className='space-y-2'>
-            <Label htmlFor='referral-code'>
-              {t('referralSettings.invitationCode')}
-            </Label>
-            <Input
-              id='referral-code'
-              name='invitationCode'
-              autoComplete='off'
-              spellCheck={false}
-              maxLength={32}
-              placeholder={t('referralSettings.defaultCode')}
-              value={value.invitationCode}
-              aria-invalid={!!errors.invitationCode}
-              aria-describedby={
-                errors.invitationCode ? 'referral-code-error' : undefined
-              }
-              onChange={(event) => change('invitationCode', event.target.value)}
-            />
-            {errors.invitationCode && (
-              <p id='referral-code-error' className='sr-only'>
-                {t('referralSettings.' + errors.invitationCode)}
-              </p>
-            )}
-          </div>
-          <div className='space-y-2'>
-            <Label htmlFor='referral-override-rate'>
-              {t('referralSettings.dedicatedRate')} (%)
-            </Label>
-            <Input
-              id='referral-override-rate'
-              name='dedicatedRate'
-              type='number'
-              inputMode='decimal'
-              autoComplete='off'
-              min={0}
-              max={100}
-              step='0.01'
-              placeholder={t('referralSettings.globalRate')}
-              value={value.rate}
-              aria-invalid={!!errors.rate}
-              aria-describedby={
-                errors.rate ? 'referral-override-rate-error' : undefined
-              }
-              onChange={(event) => change('rate', event.target.value)}
-            />
-            {errors.rate && (
-              <p id='referral-override-rate-error' className='sr-only'>
-                {t('referralSettings.' + errors.rate)}
-              </p>
-            )}
-          </div>
-          <DialogFooter>
+          <DialogFooter className='shrink-0 border-t px-6 py-4'>
             <Button type='button' variant='outline' onClick={onClose}>
               {t('common.cancel')}
             </Button>

@@ -154,7 +154,7 @@ function MonitoringContent() {
 
   return (
     <>
-      <Header>
+      <Header fixed className='bg-background'>
         <ProfileDropdown />
       </Header>
       <Main id='content' className='flex flex-1 flex-col'>

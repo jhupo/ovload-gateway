@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
 
 export function InvitationRecords() {
-  const { data } = useEngagement<ReferralState>('referrals')
+  const { data, isPending } = useEngagement<ReferralState>('referrals')
   const personalInvitations = (data?.invitations ?? []).map((r) => ({
     ...r,
     invitee: r.inviteeName,
@@ -52,6 +52,7 @@ export function InvitationRecords() {
   return (
     <DataTableFrame
       data={personalInvitations}
+      loading={isPending && !data}
       columns={columns}
       label={tr('invitations')}
       searchPlaceholder={tr('searchInvitations')}
@@ -62,7 +63,7 @@ export function InvitationRecords() {
 }
 
 export function RebateRecords() {
-  const { data } = useEngagement<ReferralState>('referrals')
+  const { data, isPending } = useEngagement<ReferralState>('referrals')
   const personalRebates = (data?.rebates ?? []).map((r) => ({
     ...r,
     invitee: r.inviteeName,
@@ -142,6 +143,7 @@ export function RebateRecords() {
   return (
     <DataTableFrame
       data={personalRebates}
+      loading={isPending && !data}
       columns={columns}
       label={tr('rebates')}
       searchPlaceholder={tr('searchRebates')}
@@ -162,7 +164,7 @@ export function RebateRecords() {
 }
 
 export function TransferRecords() {
-  const { data } = useEngagement<ReferralState>('referrals')
+  const { data, isPending } = useEngagement<ReferralState>('referrals')
   const personalTransfers = data?.withdrawals ?? []
   const { t } = useTranslation()
   const tr = (key: string) => t(`personalReferrals.${key}`)
@@ -207,6 +209,7 @@ export function TransferRecords() {
   return (
     <DataTableFrame
       data={personalTransfers}
+      loading={isPending && !data}
       columns={columns}
       label={tr('transfers')}
       searchPlaceholder={tr('searchTransfers')}

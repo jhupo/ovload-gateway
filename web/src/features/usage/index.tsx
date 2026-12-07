@@ -777,7 +777,7 @@ function UsageContent() {
                               )}
                               className='w-full'
                             >
-                              <TableHeader className='sticky top-0 z-10 bg-card'>
+                              <TableHeader className='sticky top-0 z-20 bg-card'>
                                 {table.getHeaderGroups().map((group) => (
                                   <TableRow key={group.id}>
                                     {group.headers.map((header) => (
@@ -785,7 +785,7 @@ function UsageContent() {
                                         key={header.id}
                                         className={
                                           header.column.id === 'actions'
-                                            ? 'sticky right-0 z-20 w-12 bg-card px-2 text-end'
+                                            ? 'sticky right-0 z-20 w-12 border-l bg-card px-2 text-end'
                                             : undefined
                                         }
                                       >
@@ -806,7 +806,7 @@ function UsageContent() {
                                         key={cell.id}
                                         className={
                                           cell.column.id === 'actions'
-                                            ? 'sticky right-0 z-10 w-12 bg-card px-2 py-3 text-end whitespace-nowrap transition-colors group-hover/row:bg-muted/50'
+                                            ? 'sticky right-0 z-10 w-12 border-l bg-card px-2 py-3 text-end whitespace-nowrap transition-colors group-hover/row:bg-muted'
                                             : 'py-3 whitespace-nowrap'
                                         }
                                       >

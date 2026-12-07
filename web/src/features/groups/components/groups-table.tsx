@@ -180,7 +180,7 @@ export function GroupsTable({
         aria-label={t('groups.title')}
         className='min-w-[1080px] border-separate border-spacing-0'
       >
-        <TableHeader className='sticky top-0 z-10 bg-card'>
+        <TableHeader className='sticky top-0 z-20 bg-card'>
           {table.getHeaderGroups().map((group) => (
             <TableRow key={group.id} className='group/row'>
               {group.headers.map((header) => (
@@ -188,11 +188,11 @@ export function GroupsTable({
                   key={header.id}
                   colSpan={header.colSpan}
                   className={cn(
-                    'bg-card',
+                    'border-b border-border/60 bg-card',
                     header.column.columnDef.meta?.className,
                     header.column.columnDef.meta?.thClassName,
                     header.column.id === 'actions' &&
-                      'sticky right-0 z-20 bg-card px-2 text-end'
+                      'sticky right-0 z-20 border-l bg-card px-2 text-end'
                   )}
                 >
                   {header.isPlaceholder
@@ -211,17 +211,17 @@ export function GroupsTable({
             <TableRow
               key={row.id}
               data-testid='group-row'
-              className='group/row border-border/60 transition-[background-color] hover:bg-muted/50'
+              className='group/row'
             >
               {row.getVisibleCells().map((cell) => (
                 <TableCell
                   key={cell.id}
                   className={cn(
-                    'bg-card py-2.5 transition-colors group-hover/row:bg-muted/50',
+                    'border-b border-border/60 bg-card py-2.5 transition-colors group-hover/row:bg-muted',
                     cell.column.columnDef.meta?.className,
                     cell.column.columnDef.meta?.tdClassName,
                     cell.column.id === 'actions' &&
-                      'sticky right-0 z-10 bg-card px-2 text-end transition-colors group-hover/row:bg-muted/50'
+                      'sticky right-0 z-10 border-l bg-card px-2 text-end transition-colors group-hover/row:bg-muted'
                   )}
                 >
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}

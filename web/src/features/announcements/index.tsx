@@ -39,6 +39,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -73,10 +74,12 @@ export function Announcements() {
   const now = Math.floor(Date.now() / 15000) * 15000
   const {
     data: records = emptyAnnouncements,
+    isPending,
     execute,
     busy,
     refresh,
   } = useEngagement<Announcement[]>('announcements')
+  const loading = isPending && !records.length
   const groups = useAnnouncementGroups()
   const data = useMemo(
     () =>
@@ -319,7 +322,7 @@ export function Announcements() {
   )
   return (
     <>
-      <Header>
+      <Header fixed className='bg-background'>
         <ProfileDropdown />
       </Header>
       <Main fixed id='content' className='min-h-0'>
@@ -387,13 +390,14 @@ export function Announcements() {
           <div
             className='min-h-0 flex-none overflow-auto overscroll-contain rounded-md border bg-card xl:flex-1'
             data-testid='announcements-list'
+            aria-busy={loading}
           >
             <div className='hidden xl:block [&>[data-slot=table-container]]:overflow-visible'>
               <Table
                 className='table-fixed'
                 aria-label={t('announcements.title')}
               >
-                <TableHeader className='sticky top-0 z-10 bg-card'>
+                <TableHeader className='sticky top-0 z-20 bg-card'>
                   {table.getHeaderGroups().map((group) => (
                     <TableRow key={group.id}>
                       {group.headers.map((header) => (
@@ -401,7 +405,7 @@ export function Announcements() {
                           key={header.id}
                           className={
                             header.column.id === 'actions'
-                              ? 'sticky right-0 z-20 bg-card px-2 text-end'
+                              ? 'sticky right-0 z-20 border-l bg-card px-2 text-end'
                               : 'bg-card px-4'
                           }
                           style={{
@@ -425,7 +429,7 @@ export function Announcements() {
                           key={cell.id}
                           className={
                             cell.column.id === 'actions'
-                              ? 'sticky right-0 z-10 bg-card px-2 py-4 text-end transition-colors group-hover/row:bg-muted/50'
+                              ? 'sticky right-0 z-10 border-l bg-card px-2 py-4 text-end transition-colors group-hover/row:bg-muted'
                               : 'px-4 py-4 whitespace-normal'
                           }
                         >
@@ -437,7 +441,7 @@ export function Announcements() {
                       ))}
                     </TableRow>
                   ))}
-                  {!data.length && (
+                  {!loading && !data.length && (
                     <TableRow className='transition-none'>
                       <TableCell
                         colSpan={columns.length}
@@ -481,12 +485,23 @@ export function Announcements() {
                   {table.getColumn('createdAt')?.getIsVisible() && times(item)}
                 </article>
               ))}
-              {!data.length && (
+              {!loading && !data.length && (
                 <div className='grid h-40 place-items-center text-sm text-muted-foreground'>
                   {t('common.no_data')}
                 </div>
               )}
             </div>
+            {loading && (
+              <div className='divide-y' role='status'>
+                <span className='sr-only'>{t('data_table.loading')}</span>
+                {Array.from({ length: 5 }, (_, index) => (
+                  <div key={index} className='flex items-center gap-4 p-4'>
+                    <Skeleton className='h-5 w-2/5 motion-reduce:animate-none' />
+                    <Skeleton className='h-5 w-1/4 motion-reduce:animate-none' />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           <DataTablePagination table={table} />
         </div>

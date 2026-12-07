@@ -678,7 +678,7 @@ export function UsageInsightsGrid({
         <div className='min-h-0 flex-1 overflow-auto rounded-lg border border-border/60'>
           {diagItems.length > 0 ? (
             <Table>
-              <TableHeader className='sticky top-0 z-10 bg-muted/50'>
+              <TableHeader className='sticky top-0 z-10 bg-card'>
                 <TableRow>
                   <TableHead className='h-8 px-2.5 text-xs'>
                     {activeDimLabel}

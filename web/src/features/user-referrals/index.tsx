@@ -5,8 +5,10 @@ import { toast } from 'sonner'
 import { formatUsd } from '@/lib/usd'
 import { useEngagement, type ReferralState } from '@/hooks/use-engagement'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Tooltip,
@@ -106,26 +108,17 @@ export function UserReferrals() {
           aria-label={tr('overview')}
           aria-busy={state.isPending && !data}
         >
-          <dl className='grid grid-cols-2 gap-x-5 gap-y-6 @3xl/profile:flex @3xl/profile:items-start @3xl/profile:justify-between'>
-            {stats.map(([key, value], idx) => (
-              <div
-                key={key}
-                className={
-                  idx === 0
-                    ? 'min-w-0 space-y-2'
-                    : idx === stats.length - 1
-                      ? 'min-w-0 space-y-2 @3xl/profile:text-right'
-                      : 'min-w-0 space-y-2 @3xl/profile:text-center'
-                }
-              >
+          <dl className='grid grid-cols-2 gap-3 @3xl/profile:grid-cols-4'>
+            {stats.map(([key, value]) => (
+              <Card key={key} className='min-w-0 gap-2 p-3 sm:p-4'>
                 <dt className='text-xs text-muted-foreground'>{tr(key)}</dt>
                 <dd
                   className='text-xl font-semibold break-words tabular-nums'
                   data-testid={`referral-${key}`}
                 >
                   {state.isPending && !data ? (
-                    <span
-                      className='inline-block h-6 w-16 animate-pulse rounded bg-muted align-middle motion-reduce:animate-none'
+                    <Skeleton
+                      className='h-6 w-16 motion-reduce:animate-none'
                       role='status'
                       aria-label={t('common.loading')}
                     />
@@ -133,7 +126,7 @@ export function UserReferrals() {
                     value
                   )}
                 </dd>
-              </div>
+              </Card>
             ))}
           </dl>
           <div className='flex flex-wrap items-center justify-between gap-3'>
@@ -185,7 +178,7 @@ export function UserReferrals() {
         <Tabs defaultValue='invitations' className='min-w-0 gap-4'>
           <TabsList
             aria-label={tr('records')}
-            className='h-auto max-w-full flex-wrap justify-start'
+            className='grid h-auto w-full grid-cols-3 sm:inline-flex sm:w-auto'
           >
             {['invitations', 'rebates', 'transfers'].map((key) => (
               <TabsTrigger key={key} value={key}>

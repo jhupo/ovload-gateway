@@ -400,7 +400,7 @@ function ProxyDirectory() {
     .rows.map((row) => row.original)
   return (
     <>
-      <Header>
+      <Header fixed className='bg-background'>
         <ProfileDropdown />
       </Header>
       <Main fixed id='content' className='min-h-0'>
@@ -462,7 +462,7 @@ function ProxyDirectory() {
         <TableViewport>
           <div className='hidden md:block'>
             <Table>
-              <TableHeader className='sticky top-0 z-10 bg-card'>
+              <TableHeader className='sticky top-0 z-20 bg-card'>
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id}>
                     {group.headers.map((header) => (
@@ -472,7 +472,7 @@ function ProxyDirectory() {
                           header.id === 'select'
                             ? 'w-10 ps-4'
                             : header.id === 'actions'
-                              ? 'sticky right-0 z-20 w-12 bg-card pe-2 text-end'
+                              ? 'sticky right-0 z-20 w-12 border-l bg-card pe-2 text-end'
                               : undefined
                         }
                       >
@@ -501,7 +501,7 @@ function ProxyDirectory() {
                           cell.column.id === 'select'
                             ? 'ps-4'
                             : cell.column.id === 'actions'
-                              ? 'sticky right-0 z-10 w-12 bg-card pe-2 text-end transition-colors group-hover/row:bg-muted/50'
+                              ? 'sticky right-0 z-10 w-12 border-l bg-card pe-2 text-end transition-colors group-hover/row:bg-muted'
                               : undefined
                         }
                       >

@@ -21,13 +21,13 @@ import {
 } from '@/components/ui/table'
 import {
   DataTableColumnHeader,
-  DataTablePagination,
+  DataTableFrame,
   DataTableToolbar,
 } from '@/components/data-table'
 import { type LotteryRound } from './data'
 
 export function RoundsTable() {
-  const { data } = useEngagement<LotteryState>('lottery')
+  const { data, isPending } = useEngagement<LotteryState>('lottery')
   const pastRounds = data?.rounds ?? []
   const { t, i18n } = useTranslation()
   const columns = useMemo<ColumnDef<LotteryRound>[]>(
@@ -130,59 +130,67 @@ export function RoundsTable() {
     getPaginationRowModel: getPaginationRowModel(),
     initialState: { pagination: { pageIndex: 0, pageSize: 10 } },
   })
-  return (
-    <div className='min-w-0 space-y-4' data-testid='lottery-rounds'>
-      <DataTableToolbar
-        table={table}
-        searchKey='id'
-        searchPlaceholder={t('lottery.searchRounds')}
-      />
-      <div className='overflow-x-auto rounded-lg border'>
-        <Table aria-label={t('lottery.pastRounds')}>
-          <TableHeader>
-            {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
-                {group.headers.map((header) => (
-                  <TableHead key={header.id}>
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(
-                          header.column.columnDef.header,
-                          header.getContext()
-                        )}
-                  </TableHead>
-                ))}
-              </TableRow>
+  const roundsTable = (
+    <Table aria-label={t('lottery.pastRounds')}>
+      <TableHeader>
+        {table.getHeaderGroups().map((group) => (
+          <TableRow key={group.id}>
+            {group.headers.map((header) => (
+              <TableHead key={header.id}>
+                {header.isPlaceholder
+                  ? null
+                  : flexRender(
+                      header.column.columnDef.header,
+                      header.getContext()
+                    )}
+              </TableHead>
             ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id} className='tabular-nums'>
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext()
-                      )}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={table.getVisibleLeafColumns().length}
-                  className='h-24 text-center text-muted-foreground'
-                >
-                  {data ? t('liveInfrastructure.empty') : null}
+          </TableRow>
+        ))}
+      </TableHeader>
+      <TableBody>
+        {table.getRowModel().rows.length ? (
+          table.getRowModel().rows.map((row) => (
+            <TableRow key={row.id}>
+              {row.getVisibleCells().map((cell) => (
+                <TableCell key={cell.id} className='tabular-nums'>
+                  {flexRender(
+                    cell.column.columnDef.cell,
+                    cell.getContext()
+                  )}
                 </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-      <DataTablePagination table={table} />
-    </div>
+              ))}
+            </TableRow>
+          ))
+        ) : (
+          <TableRow>
+            <TableCell
+              colSpan={table.getVisibleLeafColumns().length}
+              className='h-24 text-center text-muted-foreground'
+            >
+              {t('liveInfrastructure.empty')}
+            </TableCell>
+          </TableRow>
+        )}
+      </TableBody>
+    </Table>
+  )
+  return (
+    <DataTableFrame
+      table={table}
+      loading={isPending && !data}
+      empty={roundsTable}
+      testId='lottery-rounds'
+      viewportClassName='rounded-lg'
+      toolbar={
+        <DataTableToolbar
+          table={table}
+          searchKey='id'
+          searchPlaceholder={t('lottery.searchRounds')}
+        />
+      }
+    >
+      {roundsTable}
+    </DataTableFrame>
   )
 }

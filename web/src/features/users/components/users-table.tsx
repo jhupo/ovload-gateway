@@ -237,7 +237,7 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
           </div>
         ) : (
           <Table aria-label={t('users.title')}>
-            <TableHeader className='sticky top-0 z-10 bg-card'>
+            <TableHeader className='sticky top-0 z-20 bg-card'>
               {table.getHeaderGroups().map((group) => (
                 <TableRow key={group.id} className='group/row'>
                   {group.headers.map((header) => (
@@ -275,7 +275,7 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
                       <TableCell
                         key={cell.id}
                         className={cn(
-                          'bg-card align-middle transition-colors group-hover/row:bg-muted/50',
+                          'bg-card align-middle transition-colors group-hover/row:bg-muted',
                           cell.column.columnDef.meta?.className,
                           cell.column.columnDef.meta?.tdClassName,
                           cell.column.id === 'actions' &&

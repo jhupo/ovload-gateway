@@ -40,10 +40,10 @@ import { DataTableViewOptions } from './view-options'
 type FacetedFilters<T> = ComponentProps<typeof DataTableToolbar<T>>['filters']
 
 export const STICKY_ACTION_HEAD_CLASS =
-  'sticky right-0 z-20 w-12 bg-card px-2 text-end'
+  'sticky right-0 z-20 w-12 border-l bg-card px-2 text-end'
 
 export const STICKY_ACTION_CELL_CLASS =
-  'sticky right-0 z-10 w-12 bg-card px-2 text-end transition-colors group-hover/row:bg-muted/50'
+  'sticky right-0 z-10 w-12 border-l bg-card px-2 text-end shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.06)] transition-colors group-hover/row:bg-muted'
 
 export function isStickyActionColumn(columnId: string) {
   return (
@@ -51,7 +51,7 @@ export function isStickyActionColumn(columnId: string) {
   )
 }
 
-export type DataTableFrameProps<T extends { id: string }> = {
+export type DataTableFrameProps<T extends { id: string | number }> = {
   data?: T[]
   columns?: ColumnDef<T>[]
   table?: TanStackTable<T>
@@ -85,7 +85,7 @@ export type DataTableFrameProps<T extends { id: string }> = {
  * Feature code may provide children when it needs a custom table body (for
  * example fixed columns), while the frame still owns the surrounding layout.
  */
-export function DataTableFrame<T extends { id: string }>({
+export function DataTableFrame<T extends { id: string | number }>({
   data = [],
   columns = [],
   table: providedTable,
@@ -125,7 +125,7 @@ export function DataTableFrame<T extends { id: string }>({
   const internalTable = useReactTable({
     data: providedTable ? [] : data,
     columns: providedTable ? [] : columns,
-    getRowId: (record) => record.id,
+    getRowId: (record) => String(record.id),
     manualPagination: !!server || pagination !== undefined,
     manualSorting: !!server,
     manualFiltering: !!server,
@@ -192,7 +192,7 @@ export function DataTableFrame<T extends { id: string }>({
                   : undefined
               }
             >
-              <TableHeader className='sticky top-0 z-10 bg-background'>
+              <TableHeader className='sticky top-0 z-20 bg-card'>
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id}>
                     {group.headers.map((header) => {

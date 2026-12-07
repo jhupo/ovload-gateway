@@ -365,7 +365,7 @@ export function SettingsSelectionTable({
                   : 'min-w-[520px] table-fixed'
               }
             >
-              <TableHeader className='sticky top-0 z-10 bg-card'>
+              <TableHeader className='sticky top-0 z-20 bg-card'>
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id}>
                     {group.headers.map((header) => (
@@ -373,7 +373,7 @@ export function SettingsSelectionTable({
                         key={header.id}
                         className={
                           header.id === 'actions'
-                            ? 'sticky right-0 z-20 w-12 bg-card px-2 text-end'
+                            ? 'sticky right-0 z-20 w-12 border-l bg-card px-2 text-end'
                             : header.id === 'name'
                               ? filterDetail
                                 ? 'w-[28%]'
@@ -404,7 +404,7 @@ export function SettingsSelectionTable({
                         key={cell.id}
                         className={
                           cell.column.id === 'actions'
-                            ? 'sticky right-0 z-10 w-12 bg-card px-2 text-end transition-colors group-hover/row:bg-muted/50'
+                            ? 'sticky right-0 z-10 w-12 border-l bg-card px-2 text-end transition-colors group-hover/row:bg-muted'
                             : undefined
                         }
                       >
