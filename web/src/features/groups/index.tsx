@@ -179,6 +179,7 @@ function GroupsContent() {
               <RefreshCw className='size-4' />
             </Button>
             <Button
+              size='sm'
               disabled={!writable || !page.data || mutation.isPending}
               onClick={(event) => openEditor(undefined, event.currentTarget)}
             >

@@ -251,7 +251,7 @@ function AccountsContent() {
         canManage ? 'left-9' : 'left-0'
       )
     if (id === 'actions')
-      return 'sticky right-0 z-10 w-12 min-w-12 px-2 text-end'
+      return 'sticky right-0 z-10 w-12 min-w-12 border-l px-2 text-end'
     return undefined
   }
   const renderQuota = (

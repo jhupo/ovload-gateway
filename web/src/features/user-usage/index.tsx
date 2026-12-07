@@ -277,7 +277,7 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
               })
             }}
           >
-            <SelectTrigger aria-label={tr('range')} className='h-8 w-36'>
+            <SelectTrigger size='sm' aria-label={tr('range')} className='h-8 w-36'>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -496,7 +496,7 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
                 setCursors([undefined])
               }}
             >
-              <SelectTrigger aria-label={tr('pageSize')} className='h-8 w-20'>
+              <SelectTrigger size='sm' aria-label={tr('pageSize')} className='h-8 w-20'>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

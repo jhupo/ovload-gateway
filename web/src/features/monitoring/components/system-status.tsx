@@ -106,32 +106,33 @@ export function SystemStatus({
     concurrency: concurrencyPercent,
     jobs: jobsPercent,
   }
+  const isZh = i18n.language.toLowerCase().startsWith('zh')
   const details: Record<string, [string, string]> = {
     cpu: [
       load
-        ? `负载 ${n(load[0], 2)} · ${n(load[1], 2)}`
-        : `使用率 ${formatPct(cpuPercent)}`,
-      cores != null ? `${n(cores, 0)} 核` : '100%',
+        ? `${isZh ? '负载' : 'Load'} ${n(load[0], 2)} · ${n(load[1], 2)}`
+        : `${isZh ? '使用率' : 'Usage'} ${formatPct(cpuPercent)}`,
+      cores != null ? `${n(cores, 0)}${isZh ? ' 核' : 'c'}` : '100%',
     ],
     memory: [
-      `已用 ${n(memory?.used == null ? null : memory.used / 1073741824, 1)} GiB`,
-      `总计 ${n(memory?.total == null ? null : memory.total / 1073741824, 1)} GiB`,
+      `${n(memory?.used == null ? null : memory.used / 1073741824, 1)} GiB`,
+      `${isZh ? '共' : '/'} ${n(memory?.total == null ? null : memory.total / 1073741824, 1)} GiB`,
     ],
     database: [
-      `${tr('dbActive')} ${n(dbActive, 0)} · 连接 ${n(data?.database.size, 0)}`,
-      `最大 ${n(data?.database.max, 0)}`,
+      `${tr('dbActive')} ${n(dbActive, 0)} · ${isZh ? '连' : 'Pool'} ${n(data?.database.size, 0)}`,
+      `${isZh ? '上限' : 'Max'} ${n(data?.database.max, 0)}`,
     ],
     redis: [
-      `连接 ${n(data?.redis.connected, 0)} · ${tr('redisBlocked')} ${n(data?.redis.blocked, 0)}`,
-      `最大 ${n(data?.redis.max, 0)}`,
+      `${isZh ? '连接' : 'Conn'} ${n(data?.redis.connected, 0)} · ${tr('redisBlocked')} ${n(data?.redis.blocked, 0)}`,
+      `${isZh ? '上限' : 'Max'} ${n(data?.redis.max, 0)}`,
     ],
     concurrency: [
-      `当前 ${n(capacity?.usedSlots, 0)}`,
-      `最大 ${n(capacity?.totalSlots, 0)}`,
+      `${isZh ? '当前' : 'Active'} ${n(capacity?.usedSlots, 0)}`,
+      `${isZh ? '上限' : 'Max'} ${n(capacity?.totalSlots, 0)}`,
     ],
     jobs: [
       `${tr('jobsRunning')} ${n(data?.process.jobs.running, 0)} · ${tr('jobsFailed')} ${n(data?.process.jobs.failed, 0)}`,
-      `总计 ${n(data?.process.jobs.total, 0)}`,
+      `${isZh ? '共' : 'Tot'} ${n(data?.process.jobs.total, 0)}`,
     ],
   }
   const cards = [

@@ -55,7 +55,7 @@ export function DataTableToolbar<TData>({
           onChange={(event) =>
             table.getColumn(searchKey)?.setFilterValue(event.target.value)
           }
-          className='h-8 w-44 sm:w-56'
+          className='h-8 w-full sm:w-56'
         />
       ) : (
         <Input
@@ -63,7 +63,7 @@ export function DataTableToolbar<TData>({
           placeholder={placeholder}
           value={table.getState().globalFilter ?? ''}
           onChange={(event) => table.setGlobalFilter(event.target.value)}
-          className='h-8 w-44 sm:w-56'
+          className='h-8 w-full sm:w-56'
         />
       )}
       {filters.map((filter) => {

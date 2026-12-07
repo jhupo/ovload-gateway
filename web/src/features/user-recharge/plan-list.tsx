@@ -34,7 +34,7 @@ export function PlanList() {
       </div>
     )
   return (
-    <>
+    <div className='space-y-4'>
       <div className='grid items-stretch gap-4 @2xl/recharge:grid-cols-2 @5xl/recharge:grid-cols-3'>
         {published.map((plan) => (
           <Card
@@ -130,6 +130,6 @@ export function PlanList() {
             .catch(() => {})
         }}
       />
-    </>
+    </div>
   )
 }

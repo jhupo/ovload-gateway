@@ -64,9 +64,9 @@ export function ActiveRequests({
       </div>
       <Table className='w-full table-fixed'>
         <colgroup>
-          <col className='w-[28%]' />
-          <col className='w-[24%]' />
-          <col className='w-[25%]' />
+          <col className='w-[26%]' />
+          <col className='w-[22%]' />
+          <col className='w-[29%]' />
           <col className='w-[23%]' />
         </colgroup>
         <TableHeader className='sticky top-0 z-10 bg-card'>
@@ -74,7 +74,7 @@ export function ActiveRequests({
             {['user', 'provider', 'concurrency', 'status'].map((key) => (
               <TableHead
                 key={key}
-                className='overflow-hidden px-3 text-xs text-ellipsis text-muted-foreground sm:text-xs'
+                className='overflow-hidden px-2 text-xs text-ellipsis text-muted-foreground sm:px-3 sm:text-xs'
               >
                 {t(`monitoring.activeRequests.${key}`)}
               </TableHead>
@@ -151,12 +151,13 @@ export function ActiveRequests({
       </Table>
       {!!summary?.total && (
         <DataTablePaginationControls
+          compact
           pageIndex={page}
           pageSize={size}
           pageCount={Math.ceil((summary?.total ?? 0) / size)}
           onPageChange={onPageChange}
           onPageSizeChange={onPageSizeChange}
-          className='px-3 py-2'
+          className='shrink-0 border-t px-3 py-2'
         />
       )}
     </section>

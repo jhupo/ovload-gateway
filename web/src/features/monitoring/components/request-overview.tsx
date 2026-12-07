@@ -126,10 +126,10 @@ export function RequestOverview({
             transition={{ duration: 0.24, delay: idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
             className='group flex min-w-0 flex-col rounded-xl border border-border/70 bg-card p-3 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-border hover:shadow-md sm:p-4'
           >
-            <div className='flex items-start justify-between gap-1.5 sm:gap-2'>
-              <div className='flex min-w-0 items-center gap-2 sm:gap-2.5'>
+            <div className='flex items-start justify-between gap-1 sm:gap-2'>
+              <div className='flex min-w-0 items-center gap-1.5 sm:gap-2.5'>
                 <span
-                  className={`flex size-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105 sm:size-8 ${tone}`}
+                  className={`flex size-6 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105 sm:size-8 ${tone}`}
                 >
                   <Icon aria-hidden className='size-3.5 sm:size-4' />
                 </span>
@@ -138,7 +138,7 @@ export function RequestOverview({
                     {label}
                   </h3>
                   <strong
-                    className={`mt-0.5 block font-mono text-xl leading-tight font-bold tabular-nums sm:text-2xl ${value === null ? 'text-muted-foreground/60' : 'text-foreground'}`}
+                    className={`mt-0.5 block font-mono text-lg leading-tight font-bold whitespace-nowrap tabular-nums sm:text-2xl ${value === null ? 'text-muted-foreground/60' : 'text-foreground'}`}
                   >
                     {value ?? '—'}
                   </strong>
@@ -150,7 +150,7 @@ export function RequestOverview({
                     type='button'
                     variant='ghost'
                     size='xs'
-                    className="relative h-7 shrink-0 touch-manipulation px-2 text-[11px] text-muted-foreground before:absolute before:-inset-x-1.5 before:-inset-y-2 before:content-[''] sm:text-xs"
+                    className="relative h-6 shrink-0 touch-manipulation px-1.5 text-[11px] text-muted-foreground before:absolute before:-inset-x-1.5 before:-inset-y-2 before:content-[''] sm:h-7 sm:px-2 sm:text-xs"
                     aria-label={`${t('monitoring.requests.details')}: ${label}`}
                   >
                     {t('monitoring.requests.details')}
@@ -178,14 +178,14 @@ export function RequestOverview({
                 </DialogContent>
               </Dialog>
             </div>
-            <dl className='mt-2.5 flex items-center justify-between gap-1.5 border-t pt-2 text-[11px] sm:mt-3 sm:gap-2 sm:pt-2.5 sm:text-xs'>
+            <dl className='mt-2.5 flex flex-col gap-1 border-t pt-2 text-[11px] sm:mt-3 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:pt-2.5 sm:text-xs'>
               {rows.map(([title, detail]) => (
                 <div
                   key={title}
-                  className='flex min-w-0 items-baseline gap-1 whitespace-nowrap sm:gap-1.5'
+                  className='flex min-w-0 items-baseline justify-between gap-1 whitespace-nowrap sm:justify-start sm:gap-1.5'
                 >
                   <dt className='truncate text-muted-foreground'>{title}</dt>
-                  <dd className='font-mono font-semibold text-foreground tabular-nums'>
+                  <dd className='shrink-0 font-mono font-semibold text-foreground tabular-nums'>
                     {detail}
                   </dd>
                 </div>

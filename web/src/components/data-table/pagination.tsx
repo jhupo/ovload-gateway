@@ -48,6 +48,7 @@ export function DataTablePaginationControls({
   onPageChange,
   onPageSizeChange,
   disabled = false,
+  compact = false,
   className,
   actions,
 }: {
@@ -57,6 +58,7 @@ export function DataTablePaginationControls({
   onPageChange: (page: number) => void
   onPageSizeChange: (size: number) => void
   disabled?: boolean
+  compact?: boolean
   className?: string
   actions?: ReactNode
 }) {
@@ -67,8 +69,8 @@ export function DataTablePaginationControls({
   return (
     <div
       className={cn(
-        'flex items-center justify-between overflow-clip px-2',
-        '@max-2xl/content:flex-col-reverse @max-2xl/content:gap-4',
+        'flex items-center justify-between gap-2 overflow-clip px-2',
+        !compact && '@max-2xl/content:flex-col-reverse @max-2xl/content:gap-4',
         actions && 'flex-wrap gap-3',
         className
       )}
@@ -76,14 +78,25 @@ export function DataTablePaginationControls({
     >
       <div
         className={cn(
-          'flex w-full items-center justify-between',
+          'flex items-center justify-between gap-2',
+          !compact && 'w-full',
           actions && '@2xl/content:w-auto'
         )}
       >
-        <div className='flex items-center justify-center text-sm font-medium text-nowrap @2xl/content:hidden'>
+        <div
+          className={cn(
+            'flex items-center justify-center text-sm font-medium text-nowrap',
+            compact ? 'text-xs text-muted-foreground' : '@2xl/content:hidden'
+          )}
+        >
           {t('data_table.page_of', { current: currentPage, total: totalPages })}
         </div>
-        <div className='flex items-center gap-2 @max-2xl/content:flex-row-reverse'>
+        <div
+          className={cn(
+            'flex items-center gap-2',
+            !compact && '@max-2xl/content:flex-row-reverse'
+          )}
+        >
           <Select
             disabled={disabled}
             value={`${pageSize}`}
@@ -92,6 +105,7 @@ export function DataTablePaginationControls({
             }}
           >
             <SelectTrigger
+              size='sm'
               className='h-8 w-17.5'
               aria-label={t('data_table.rows_per_page')}
             >
@@ -105,30 +119,36 @@ export function DataTablePaginationControls({
               ))}
             </SelectContent>
           </Select>
-          <p className='hidden text-sm font-medium sm:block'>
-            {t('data_table.rows_per_page')}
-          </p>
+          {!compact && (
+            <p className='hidden text-sm font-medium whitespace-nowrap sm:block'>
+              {t('data_table.rows_per_page')}
+            </p>
+          )}
         </div>
       </div>
 
       {actions && (
         <div className='flex justify-center @2xl/content:flex-1'>{actions}</div>
       )}
-      <div className='flex items-center sm:space-x-6 lg:space-x-8'>
-        <div className='flex items-center justify-center text-sm font-medium text-nowrap @max-3xl/content:hidden'>
-          {t('data_table.page_of', { current: currentPage, total: totalPages })}
-        </div>
-        <div className='flex items-center space-x-2'>
-          <Button
-            variant='outline'
-            size='icon-sm'
-            className='@max-md/content:hidden'
-            onClick={() => onPageChange(0)}
-            disabled={disabled || pageIndex <= 0}
-          >
-            <span className='sr-only'>{t('data_table.first_page')}</span>
-            <DoubleArrowLeftIcon className='h-4 w-4' />
-          </Button>
+      <div className={cn('flex items-center', !compact && 'sm:space-x-6 lg:space-x-8')}>
+        {!compact && (
+          <div className='flex items-center justify-center text-sm font-medium text-nowrap @max-3xl/content:hidden'>
+            {t('data_table.page_of', { current: currentPage, total: totalPages })}
+          </div>
+        )}
+        <div className={cn('flex items-center', compact ? 'gap-1' : 'space-x-2')}>
+          {!compact && (
+            <Button
+              variant='outline'
+              size='icon-sm'
+              className='@max-md/content:hidden'
+              onClick={() => onPageChange(0)}
+              disabled={disabled || pageIndex <= 0}
+            >
+              <span className='sr-only'>{t('data_table.first_page')}</span>
+              <DoubleArrowLeftIcon className='h-4 w-4' />
+            </Button>
+          )}
           <Button
             variant='outline'
             size='icon-sm'
@@ -171,16 +191,18 @@ export function DataTablePaginationControls({
             <span className='sr-only'>{t('data_table.next_page')}</span>
             <ChevronRightIcon className='h-4 w-4' />
           </Button>
-          <Button
-            variant='outline'
-            size='icon-sm'
-            className='@max-md/content:hidden'
-            onClick={() => onPageChange(totalPages - 1)}
-            disabled={disabled || pageIndex >= totalPages - 1}
-          >
-            <span className='sr-only'>{t('data_table.last_page')}</span>
-            <DoubleArrowRightIcon className='h-4 w-4' />
-          </Button>
+          {!compact && (
+            <Button
+              variant='outline'
+              size='icon-sm'
+              className='@max-md/content:hidden'
+              onClick={() => onPageChange(totalPages - 1)}
+              disabled={disabled || pageIndex >= totalPages - 1}
+            >
+              <span className='sr-only'>{t('data_table.last_page')}</span>
+              <DoubleArrowRightIcon className='h-4 w-4' />
+            </Button>
+          )}
         </div>
       </div>
     </div>

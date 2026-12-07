@@ -25,7 +25,7 @@ export function LanguageSwitch() {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant='ghost' size='icon' className='scale-95 rounded-full'>
+        <Button variant='ghost' size='icon' className='rounded-full'>
           <Languages className='size-[1.2rem]' />
           <span className='sr-only'>{t('common.language')}</span>
         </Button>
