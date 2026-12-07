@@ -6,9 +6,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
-  MoreHorizontal,
+  Pencil,
   Plus,
+  Power,
   RefreshCw,
+  RotateCw,
+  Trash2,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -19,6 +22,7 @@ import {
   type ModelKeyInput,
 } from '@/api/model-keys'
 import { useIdentitySession } from '@/stores/identity-session'
+import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -29,11 +33,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTableColumnHeader } from '@/components/data-table'
@@ -71,8 +74,15 @@ function ApiKeysContent() {
     value: IssuedModelKey
   } | null>(null)
   const pendingCommand = useRef<{ signature: string; key: string } | null>(null)
+  const timeZone = useSiteTimezone()
   const [filters, setFilters] = useState<ServerFilters>({ search: '', columns: [] })
-  const statuses = (filters.columns.find(column => column.id === 'status')?.value as string[] | undefined)?.join(',') ?? ''
+  const selectedStatuses =
+    (filters.columns.find((column) => column.id === 'status')?.value as
+      | string[]
+      | undefined) ?? []
+  const statuses = selectedStatuses.length
+    ? selectedStatuses.join(',')
+    : 'active,disabled,expired'
   const page = cursors.length - 1
   const keys = useQuery({
     queryKey: ['model-keys', owner, cursors[page], filters.search, statuses],
@@ -148,7 +158,7 @@ function ApiKeysContent() {
       ? new Intl.DateTimeFormat(i18n.language, {
           dateStyle: 'short',
           timeStyle: 'short',
-          timeZone: 'UTC',
+          timeZone,
         }).format(new Date(value))
       : tr('never')
   const status = (record: ModelKey) =>
@@ -184,9 +194,16 @@ function ApiKeysContent() {
     {
       accessorKey: 'group_id',
       header: tr('group'),
-      cell: ({ row }) =>
-        groups.data?.find((group) => group.id === row.original.group_id)
-          ?.name ?? row.original.group_id,
+      cell: ({ row }) => {
+        const label =
+          groups.data?.find((group) => group.id === row.original.group_id)
+            ?.name ?? row.original.group_id
+        return (
+          <Badge variant='outline' className='font-normal'>
+            {label}
+          </Badge>
+        )
+      },
     },
     {
       id: 'status',
@@ -237,52 +254,79 @@ function ApiKeysContent() {
     {
       id: 'actions',
       enableHiding: false,
-      header: '',
-      cell: ({ row }) => !row.original.revoked_at && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant='ghost'
-              size='icon'
-              className='size-8'
-              disabled={mutation.isPending}
-              aria-label={tr('actions')}
-              title={tr('actions')}
-            >
-              <MoreHorizontal className='size-4' />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align='end'>
-            <DropdownMenuItem
-              onSelect={() => setEditor({ record: row.original })}
-            >
-              {tr('edit')}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() =>
-                sendCommand({ type: 'toggle', record: row.original })
-              }
-            >
-              {tr(row.original.enabled ? 'disable' : 'enable')}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() =>
-                setConfirmation({ type: 'rotate', record: row.original })
-              }
-            >
-              {tr('rotate')}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              className='text-destructive'
-              onSelect={() =>
-                setConfirmation({ type: 'revoke', record: row.original })
-              }
-            >
-              {tr('revoke')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ),
+      header: tr('actions'),
+      cell: ({ row }) => {
+        const record = row.original
+        if (record.revoked_at) return null
+        return (
+          <div className='flex items-center justify-end gap-1'>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant='ghost'
+                  size='icon'
+                  className='size-8'
+                  disabled={mutation.isPending}
+                  aria-label={tr('edit')}
+                  onClick={() => setEditor({ record })}
+                >
+                  <Pencil className='size-4' />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{tr('edit')}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant='ghost'
+                  size='icon'
+                  className='size-8'
+                  disabled={mutation.isPending}
+                  aria-label={tr(record.enabled ? 'disable' : 'enable')}
+                  onClick={() => sendCommand({ type: 'toggle', record })}
+                >
+                  <Power
+                    className={`size-4 ${record.enabled ? 'text-muted-foreground' : 'text-emerald-500'}`}
+                  />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {tr(record.enabled ? 'disable' : 'enable')}
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant='ghost'
+                  size='icon'
+                  className='size-8'
+                  disabled={mutation.isPending}
+                  aria-label={tr('rotate')}
+                  onClick={() => setConfirmation({ type: 'rotate', record })}
+                >
+                  <RotateCw className='size-4' />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{tr('rotate')}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant='ghost'
+                  size='icon'
+                  className='size-8 text-muted-foreground hover:text-destructive'
+                  disabled={mutation.isPending}
+                  aria-label={tr('revoke')}
+                  onClick={() => setConfirmation({ type: 'revoke', record })}
+                >
+                  <Trash2 className='size-4' />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{tr('revoke')}</TooltipContent>
+            </Tooltip>
+          </div>
+        )
+      },
     },
   ]
   const pagination = (
@@ -317,7 +361,7 @@ function ApiKeysContent() {
     </div>
   )
   return (
-    <Main>
+    <Main fixed id='content' className='min-h-0'>
       <div
         data-slot='page-heading'
         className='flex flex-wrap items-center justify-between gap-3'
@@ -360,13 +404,18 @@ function ApiKeysContent() {
         <RequestErrorToast message={keys.error.message} />
       ) : (
         <DataTableFrame
+          className='min-h-0 flex-1'
           pagination={pagination}
           filterState={filters}
           onFilterChange={next => {
             setFilters(next)
             setCursors([undefined])
           }}
-          data={keys.data.items}
+          data={
+            selectedStatuses.includes('revoked')
+              ? keys.data.items
+              : keys.data.items.filter((item) => !item.revoked_at)
+          }
           columns={columns}
           label={tr('title')}
           searchPlaceholder={tr('search')}
