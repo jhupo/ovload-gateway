@@ -494,7 +494,7 @@ impl DefaultExecutionService {
             })?;
             let value: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
             let mut text = String::new();
-            crate::content_audit::append_text(&value, &mut text, 1000000);
+            crate::content_audit::append_user_input_text(&value, &mut text, 1000000);
             port.prepare(
                 crate::content_audit::AuditContext {
                     request_id: request_id.as_str().to_owned(),

@@ -41,6 +41,142 @@ pub trait ContentAudit: Send + Sync {
     ) -> BoxFuture<'a, Result<(), GatewayError>>;
 }
 
+/// Extract only the latest user input text from a client request, excluding
+/// system/developer prompts, assistant/model history, tool calls/results, and inline media.
+pub fn append_user_input_text(value: &Value, output: &mut String, maximum: usize) {
+    let mut count = output.chars().count();
+    let Some(object) = value.as_object() else {
+        return;
+    };
+    if let Some(messages) = object.get("messages").and_then(Value::as_array) {
+        if let Some(last_user) = messages
+            .iter()
+            .rev()
+            .find(|item| item.get("role").and_then(Value::as_str) == Some("user"))
+        {
+            append_user_message_content(last_user, output, &mut count, maximum);
+        }
+        return;
+    }
+    if let Some(contents) = object.get("contents").and_then(Value::as_array) {
+        if let Some(last_user) = contents.iter().rev().find(|item| {
+            matches!(
+                item.get("role").and_then(Value::as_str),
+                None | Some("user")
+            )
+        }) {
+            append_gemini_user_parts(last_user, output, &mut count, maximum);
+        }
+        return;
+    }
+    if let Some(input) = object.get("input") {
+        match input {
+            Value::String(s) => {
+                append_piece(s, output, &mut count, maximum);
+                append_piece("\n", output, &mut count, maximum);
+            }
+            Value::Array(items) => {
+                // Skip pure tool-output continuation turns (no new user message since the tool call).
+                if matches!(
+                    items.last().and_then(|item| item.get("type")).and_then(Value::as_str),
+                    Some("function_call_output" | "custom_tool_call_output" | "local_shell_call_output")
+                ) {
+                    return;
+                }
+                if let Some(last_user) = items.iter().rev().find(|item| {
+                    item.get("role").and_then(Value::as_str) == Some("user")
+                        && matches!(
+                            item.get("type").and_then(Value::as_str),
+                            None | Some("message")
+                        )
+                }) {
+                    append_user_message_content(last_user, output, &mut count, maximum);
+                }
+            }
+            Value::Object(_) => {
+                if input.get("role").and_then(Value::as_str) == Some("user") {
+                    append_user_message_content(input, output, &mut count, maximum);
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    for key in ["prompt", "query"] {
+        if let Some(text) = object.get(key).and_then(Value::as_str) {
+            append_piece(text, output, &mut count, maximum);
+            append_piece("\n", output, &mut count, maximum);
+        }
+    }
+}
+
+fn append_user_message_content(
+    message: &Value,
+    output: &mut String,
+    count: &mut usize,
+    maximum: usize,
+) {
+    if *count > maximum {
+        return;
+    }
+    let Some(content) = message.get("content") else {
+        return;
+    };
+    match content {
+        Value::String(s) => {
+            append_piece(s, output, count, maximum);
+            append_piece("\n", output, count, maximum);
+        }
+        Value::Array(parts) => {
+            for part in parts {
+                if *count > maximum {
+                    break;
+                }
+                match part {
+                    Value::String(s) => {
+                        append_piece(s, output, count, maximum);
+                        append_piece("\n", output, count, maximum);
+                    }
+                    Value::Object(obj) => {
+                        let part_type = obj.get("type").and_then(Value::as_str);
+                        if matches!(part_type, None | Some("text" | "input_text"))
+                            && let Some(text) = obj.get("text").and_then(Value::as_str)
+                        {
+                            append_piece(text, output, count, maximum);
+                            append_piece("\n", output, count, maximum);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn append_gemini_user_parts(
+    content: &Value,
+    output: &mut String,
+    count: &mut usize,
+    maximum: usize,
+) {
+    if *count > maximum {
+        return;
+    }
+    let Some(parts) = content.get("parts").and_then(Value::as_array) else {
+        return;
+    };
+    for part in parts {
+        if *count > maximum {
+            break;
+        }
+        if let Some(text) = part.get("text").and_then(Value::as_str) {
+            append_piece(text, output, count, maximum);
+            append_piece("\n", output, count, maximum);
+        }
+    }
+}
+
 /// Extract human text while excluding inline images, URLs and credentials.
 pub fn append_text(value: &Value, output: &mut String, maximum: usize) {
     let mut count = output.chars().count();
@@ -509,5 +645,89 @@ mod tests {
         let mut resp_text = String::new();
         append_text(&response, &mut resp_text, 1024);
         assert!(resp_text.contains("safe reply"));
+    }
+    #[test]
+    fn user_input_audit_extracts_only_latest_user_turn_across_protocols() {
+        // OpenAI Chat Completions: ignores system, earlier user, and assistant history
+        let chat = serde_json::json!({
+            "messages": [
+                {"role": "system", "content": "secret system prompt"},
+                {"role": "user", "content": "first user turn"},
+                {"role": "assistant", "content": "assistant reply"},
+                {"role": "user", "content": [
+                    {"type": "text", "text": "latest chat turn"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}}
+                ]}
+            ]
+        });
+        let mut out = String::new();
+        append_user_input_text(&chat, &mut out, 1024);
+        assert_eq!(out.trim(), "latest chat turn");
+
+        // OpenAI Responses array: ignores instructions, developer, tool calls/outputs, and older user turns
+        let responses = serde_json::json!({
+            "instructions": "long codex instructions",
+            "input": [
+                {"type": "message", "role": "developer", "content": "dev rules"},
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "old turn"}]},
+                {"type": "function_call", "name": "shell", "arguments": "{\"cmd\":\"ls\"}"},
+                {"type": "function_call_output", "call_id": "c1", "output": "file list"},
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "latest responses turn"}]}
+            ]
+        });
+        out.clear();
+        append_user_input_text(&responses, &mut out, 1024);
+        assert_eq!(out.trim(), "latest responses turn");
+
+        // OpenAI Responses string input: ignores instructions
+        let responses_str = serde_json::json!({
+            "instructions": "system instructions",
+            "input": "single string input"
+        });
+        out.clear();
+        append_user_input_text(&responses_str, &mut out, 1024);
+        assert_eq!(out.trim(), "single string input");
+
+        // Claude Messages: ignores system, assistant, and tool_result blocks
+        let claude = serde_json::json!({
+            "system": "claude system prompt",
+            "messages": [
+                {"role": "user", "content": "old claude turn"},
+                {"role": "assistant", "content": [{"type": "text", "text": "claude reply"}]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "t1", "content": "tool stdout"},
+                    {"type": "text", "text": "latest claude turn"}
+                ]}
+            ]
+        });
+        out.clear();
+        append_user_input_text(&claude, &mut out, 1024);
+        assert_eq!(out.trim(), "latest claude turn");
+
+        // Gemini Native: ignores systemInstruction, model turns, and inlineData
+        let gemini = serde_json::json!({
+            "systemInstruction": {"parts": [{"text": "gemini system"}]},
+            "contents": [
+                {"role": "user", "parts": [{"text": "old gemini turn"}]},
+                {"role": "model", "parts": [{"text": "model reply"}]},
+                {"role": "user", "parts": [
+                    {"text": "latest gemini turn"},
+                    {"inlineData": {"mimeType": "audio/wav", "data": "UklGRg=="}}
+                ]}
+            ]
+        });
+        out.clear();
+        append_user_input_text(&gemini, &mut out, 1024);
+        assert_eq!(out.trim(), "latest gemini turn");
+
+        // Pure tool_result continuation yields empty string (no new user prompt)
+        let tool_only = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}
+            ]
+        });
+        out.clear();
+        append_user_input_text(&tool_only, &mut out, 1024);
+        assert!(out.trim().is_empty());
     }
 }

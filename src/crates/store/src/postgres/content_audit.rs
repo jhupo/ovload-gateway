@@ -95,7 +95,7 @@ impl ContentAudit for PgContentAudit {
                 context,
                 config: settings,
             };
-            if plan.config["prompt"]["enabled"] == true {
+            if plan.config["prompt"]["enabled"] == true && !input.trim().is_empty() {
                 self.evaluate(&plan, "input", &input, input.chars().count() > 1000000)
                     .await?;
             }
