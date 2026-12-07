@@ -101,6 +101,29 @@ pub struct DefaultExecutionService {
 }
 
 impl DefaultExecutionService {
+    fn direct_realtime_models(&self, client: &AuthenticatedClient) -> BTreeSet<PublicModelId> {
+        let scope = client.policy().account_scope();
+        let mut models = BTreeSet::new();
+        if !scope.allows_live() {
+            return models;
+        }
+        for provider in scope.provider_kinds() {
+            let Some(gateway) = self.realtime_gateway(provider) else {
+                continue;
+            };
+            for &model in gateway.direct_realtime_models() {
+                if scope.allows_public_model(model)
+                    && scope.allows_provider_model(provider, model)
+                    && scope.model_target(model).is_none_or(|target| target == model)
+                    && let Ok(id) = PublicModelId::new(model)
+                {
+                    models.insert(id);
+                }
+            }
+        }
+        models
+    }
+
     pub fn with_content_audit(mut self, port: Arc<dyn crate::content_audit::ContentAudit>) -> Self {
         self.content_audit = Some(port);
         self
@@ -1749,11 +1772,17 @@ impl ExecutionService for DefaultExecutionService {
         client: &AuthenticatedClient,
         protocol: crate::routing::PublicModelProtocol,
     ) -> Vec<PublicModelId> {
-        client.snapshot.available_public_models(
+        let mut models = client.snapshot.available_public_models(
             client.policy.account_scope(),
             protocol,
             &self.model_pricing_defaults,
-        )
+        );
+        if protocol == crate::routing::PublicModelProtocol::OpenAi {
+            models.extend(self.direct_realtime_models(client));
+            models.sort_unstable();
+            models.dedup();
+        }
+        models
     }
 
     fn client_model_catalog<'a>(
@@ -1857,7 +1886,7 @@ impl ExecutionService for DefaultExecutionService {
             client.snapshot.public_catalog_allows(
                 provider, model, scope, None, &self.model_pricing_defaults,
             )
-        })
+        }) || self.direct_realtime_models(client).contains(model)
     }
 
     fn prepare_execution(

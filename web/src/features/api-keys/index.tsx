@@ -194,9 +194,26 @@ function ApiKeysContent() {
       header: tr('status'),
       filterFn: (row, id, values: string[]) =>
         values.includes(row.getValue(id)),
-      cell: ({ row }) => (
-        <Badge variant='secondary'>{tr(status(row.original))}</Badge>
-      ),
+      cell: ({ row }) => {
+        const state = status(row.original)
+        const tone = {
+          active: 'bg-badge-success text-badge-success-foreground',
+          disabled: 'bg-badge-neutral text-badge-neutral-foreground',
+          expired: 'bg-badge-warning text-badge-warning-foreground',
+          revoked: 'bg-badge-danger text-badge-danger-foreground',
+        }[state]
+        return (
+          <Badge
+            variant='secondary'
+            className={tone}
+            title={
+              row.original.revoked_at ? date(row.original.revoked_at) : undefined
+            }
+          >
+            {tr(state)}
+          </Badge>
+        )
+      },
     },
     {
       id: 'concurrency',
@@ -221,14 +238,14 @@ function ApiKeysContent() {
       id: 'actions',
       enableHiding: false,
       header: '',
-      cell: ({ row }) => (
+      cell: ({ row }) => !row.original.revoked_at && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant='ghost'
               size='icon'
               className='size-8'
-              disabled={mutation.isPending || !!row.original.revoked_at}
+              disabled={mutation.isPending}
               aria-label={tr('actions')}
               title={tr('actions')}
             >

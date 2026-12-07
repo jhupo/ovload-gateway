@@ -457,6 +457,16 @@ export function PricingSettings({
         })
       ),
       {
+        id: 'realtimeSessionUsd',
+        accessorFn: (row) => row.effective.realtimeSessionUsd,
+        header: t('procurementPricing.realtimeSessionShort'),
+        cell: ({ row }) => (
+          <span className='whitespace-nowrap tabular-nums'>
+            {row.original.effective.realtimeSessionUsd ?? '\u2014'}
+          </span>
+        ),
+      },
+      {
         id: 'source',
         header: t('procurementPricing.source'),
         cell: ({ row }) => (

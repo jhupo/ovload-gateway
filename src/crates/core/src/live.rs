@@ -283,6 +283,11 @@ impl std::error::Error for LiveGatewayError {}
 /// 会话 TTL（官方 FramelessBidi 客户端会在传输中断后重连同一 call）；
 /// 确认结束（挂断成功、上游报告通话不存在）才删除绑定。
 pub trait LiveGateway: Send + Sync {
+    /// Stable public IDs accepted by the direct Realtime endpoint.
+    fn direct_realtime_models(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     fn open_realtime<'a>(
         &'a self,
         _request: DirectRealtimeRequest<'a>,

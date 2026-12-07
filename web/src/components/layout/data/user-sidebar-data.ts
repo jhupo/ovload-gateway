@@ -3,6 +3,7 @@ import {
   ChartNoAxesCombined,
   CreditCard,
   Gift,
+  Handshake,
   HeartPulse,
   KeyRound,
   LayoutDashboard,
@@ -46,7 +47,7 @@ export function useUserSidebarData(): SidebarData {
         ],
       },
       {
-        title: t('sidebar.pages'),
+        title: t('sidebar.features'),
         items: [
           {
             title: t('sidebar.channel_status'),
@@ -54,6 +55,11 @@ export function useUserSidebarData(): SidebarData {
             icon: HeartPulse,
           },
           { title: t('lottery.title'), url: '/user/lottery', icon: Gift },
+          {
+            title: t('sidebar.referrals'),
+            url: '/user/referrals',
+            icon: Handshake,
+          },
         ],
       },
       {

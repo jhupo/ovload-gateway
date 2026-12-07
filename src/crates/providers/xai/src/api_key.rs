@@ -1815,6 +1815,10 @@ fn run_managed_adapter(
 }
 
 impl LiveGateway for XaiApiProvider {
+    fn direct_realtime_models(&self) -> &'static [&'static str] {
+        &["grok-voice"]
+    }
+
     fn open_realtime<'a>(
         &'a self,
         request: DirectRealtimeRequest<'a>,
@@ -1879,7 +1883,9 @@ impl Provider for XaiApiProvider {
             .await?;
         for (account, catalog) in catalogs {
             for model in catalog.models {
-                models.entry(model).or_default().insert(account.clone());
+                if !self.direct_realtime_models().contains(&model.as_str()) {
+                    models.entry(model).or_default().insert(account.clone());
+                }
             }
         }
         Ok(models

@@ -1819,6 +1819,10 @@ fn run_managed_adapter(
 }
 
 impl LiveGateway for OpenAiApiProvider {
+    fn direct_realtime_models(&self) -> &'static [&'static str] {
+        &["gpt-realtime"]
+    }
+
     fn open_realtime<'a>(
         &'a self,
         request: DirectRealtimeRequest<'a>,
@@ -1914,18 +1918,19 @@ impl Provider for OpenAiApiProvider {
         Ok(models
             .into_iter()
             .map(|(model, accounts)| {
+                let operations = if self.direct_realtime_models().contains(&model.as_str()) {
+                    [OperationKind::ProviderHttp].into()
+                } else {
+                    [
+                        OperationKind::Generate,
+                        OperationKind::ProviderHttp,
+                        OperationKind::CountTokens,
+                    ]
+                    .into()
+                };
                 ProviderModelCapabilities::new(
                     model,
-                    ModelCapabilities::new(
-                        [
-                            OperationKind::Generate,
-                            OperationKind::ProviderHttp,
-                            OperationKind::CountTokens,
-                        ]
-                        .into(),
-                        None,
-                    )
-                    .with_upstream_feature_validation(),
+                    ModelCapabilities::new(operations, None).with_upstream_feature_validation(),
                 )
                 .with_catalog_accounts(accounts)
             })

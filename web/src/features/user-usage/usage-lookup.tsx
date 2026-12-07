@@ -61,7 +61,7 @@ export function UsageLookup({
           if (!open) openRequest()
         }}
       >
-        <DialogContent className='max-h-[90dvh] overflow-auto'>
+        <DialogContent className='max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-2xl'>
           <DialogHeader>
             <DialogTitle>{tr('request')}</DialogTitle>
           </DialogHeader>
@@ -70,6 +70,7 @@ export function UsageLookup({
           {detail.error && <p role='alert'>{detail.error.message}</p>}
           {row && (
             <MetricRows
+              className='min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-4 gap-y-2 [&_dd]:min-w-0 [&_dd]:break-all [&_dd]:whitespace-normal'
               entries={[
                 [tr('key'), row.context?.key_name ?? row.api_key_id],
                 ...(

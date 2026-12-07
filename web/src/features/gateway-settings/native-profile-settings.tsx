@@ -13,7 +13,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -22,11 +21,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { ConfigurationSection } from '@/components/configuration-section'
+import { FieldLayout } from '@/components/field-layout'
 import {
   requestProfileApi,
   type ProfileConfiguration,
   type ProfilePreview,
 } from './profile-api'
+import { defaultProfile } from './profile-draft'
 
 export function NativeProfileSettings({
   provider,
@@ -57,8 +58,7 @@ export function NativeProfileSettings({
     options.isError ? t('loadFailed') : undefined,
     `client-profile-options-${provider}`
   )
-  const configuration = value ??
-    options.data?.defaults ?? { preset: 'linux-x64' }
+  const configuration = value ?? defaultProfile(provider, options.data)
   const signature = JSON.stringify([owner, provider, configuration])
   useEffect(() => () => controller.current?.abort(), [signature])
   const blocked = disabled || !options.data
@@ -111,8 +111,7 @@ export function NativeProfileSettings({
       }
     >
       <div className='grid min-w-0 gap-4 @xl/gateway:grid-cols-2 @3xl/gateway:grid-cols-3'>
-        <div className='flex min-w-0 flex-col gap-2'>
-          <Label htmlFor={id}>{t('preset')}</Label>
+        <FieldLayout id={id} label={t('preset')}>
           <Select
             value={String(configuration.preset)}
             disabled={blocked}
@@ -140,7 +139,7 @@ export function NativeProfileSettings({
               ))}
             </SelectContent>
           </Select>
-        </div>
+        </FieldLayout>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className='max-h-[85dvh] overflow-y-auto sm:max-w-xl'>

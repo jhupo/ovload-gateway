@@ -791,10 +791,11 @@ impl CodexProvider {
                 context.request_id().as_str(),
             );
         }
-        // The global switch controls all location rewriting. Never substitute a direct
-        // location for an unknown proxy exit, or report a configured placeholder as observed.
+        // The switch enables rewriting with the selected account's egress location.
         if context.request_location().is_some() {
-            let location = if let Some(probe) = &self.proxy_probe {
+            let location = if let Some(location) = lease.account().request_location() {
+                Some(location.clone())
+            } else if let Some(probe) = &self.proxy_probe {
                 let result = tokio::select! {
                     _ = context.cancellation().cancelled() => return Err(provider_error(
                         ProviderErrorKind::Cancelled, UpstreamSendState::NotSent,
@@ -806,7 +807,7 @@ impl CodexProvider {
                     _ => None,
                 }
             } else {
-                lease.account().request_location().or(context.request_location()).cloned()
+                None
             };
             if let Some(location) = location {
                 align_structured_location_fields(upstream_request.body_mut(), &location);

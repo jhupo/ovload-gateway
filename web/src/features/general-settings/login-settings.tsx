@@ -51,7 +51,7 @@ export function RegistrationSettings({
   ) => (key === 'passwordRecoveryEnabled' ? 'passwordRecovery' : key)
   return (
     <ConfigurationSection title={t('generalSettings.registration')}>
-      <div className='grid gap-3 @md/settings:grid-cols-3'>
+      <div className='grid gap-3 @xl/settings:grid-cols-2 @3xl/settings:grid-cols-3'>
         {(
           [
             'openRegistration',
@@ -124,7 +124,7 @@ export function QuickLoginSettings({
   const names = { github: 'GitHub', google: 'Google', linuxdo: 'LinuxDo' }
   return (
     <ConfigurationSection title={t('generalSettings.quickLogin')}>
-      <div className='grid gap-3 @md/settings:grid-cols-3'>
+      <div className='grid gap-3 @xl/settings:grid-cols-2 @3xl/settings:grid-cols-3'>
         {loginProviders.map((key) => (
           <SettingsControlCard key={key} title={names[key]} compact>
             <CapabilitySwitch

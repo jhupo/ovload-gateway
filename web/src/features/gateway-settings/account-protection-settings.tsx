@@ -58,7 +58,7 @@ export function AccountProtectionSettings({
         {field('accountAutoFreezeWindowSeconds')}
         {field('accountAutoFreezeDurationSeconds')}
       </div>
-      <div className='grid min-w-0 grid-cols-1 gap-4 @xl/gateway:grid-cols-2'>
+      <div className={grid}>
         {(
           [
             'accountAutoFreezeProbeEnabled',
@@ -74,8 +74,8 @@ export function AccountProtectionSettings({
             onChange={(value) => update(name, value)}
           />
         ))}
+        {field('accountAutoFreezeProbeModel')}
       </div>
-      {field('accountAutoFreezeProbeModel')}
     </ConfigurationSection>
   )
 }

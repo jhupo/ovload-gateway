@@ -265,7 +265,18 @@ pub trait ProviderAdmin: Send + Sync {
     /// Test UI projection; non-text models are opt-in per provider.
     fn connection_test_kind(&self, model: &str, _authentication: &str) -> Option<&'static str> {
         let id = model.to_ascii_lowercase();
-        if ["image", "dall-e", "embedding", "tts", "whisper", "audio", "video", "realtime", "moderation", "imagen", "veo"].iter().any(|part| id.contains(part)) { None } else { Some("text") }
+        if id == "grok-voice"
+            || [
+                "image", "dall-e", "embedding", "tts", "whisper", "audio", "video", "realtime",
+                "moderation", "imagen", "veo",
+            ]
+            .iter()
+            .any(|part| id.contains(part))
+        {
+            None
+        } else {
+            Some("text")
+        }
     }
     fn extra_connection_test_models(&self, _account: &AccountRecord) -> Vec<AccountTestModel> { Vec::new() }
 

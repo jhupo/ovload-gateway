@@ -87,7 +87,7 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
   const tr = (key: string) => t(`generalSettings.${key}`)
   const [tab, setTab] = useState('basic')
   const siteSettings = useSiteSettings(canManage)
-  const authSettings = useAuthSettings(canManage && tab !== 'basic')
+  const authSettings = useAuthSettings(canManage)
   const { formRef: authFormRef } = authSettings
   const publicPolicy = useAuthPolicy()
   const settings = tab === 'basic' ? siteSettings : authSettings
@@ -326,83 +326,100 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
                   />
                 )}
                 {!canManage && <div role='status'>{tr('forbidden')}</div>}
-                {authSettings.loading && (
-                  <Skeleton
-                    className='h-24 w-full'
-                    aria-label={t('identity.loading')}
-                  />
+                {canManage &&
+                  !policy &&
+                  (authSettings.loading || !authSettings.loadFailed) && (
+                    <Skeleton
+                      className='h-24 w-full'
+                      aria-label={t('identity.loading')}
+                    />
+                  )}
+                {canManage && authSettings.loadFailed && !authSettings.loading && (
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <p role='alert' className='text-sm text-destructive'>
+                      {t('featureAvailability.unavailable')}
+                    </p>
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='outline'
+                      onClick={() => void authSettings.load()}
+                    >
+                      {t('identity.retry')}
+                    </Button>
+                  </div>
                 )}
-                <fieldset disabled={blocked} className='min-w-0 space-y-6'>
-                  {tab === 'login' ? (
-                    <>
-                      <RegistrationSettings
-                        value={login}
-                        errors={authSettings.errors}
-                        mailAvailable={
-                          publicPolicy.data?.mail_available === true
-                        }
-                        onChange={(value) => {
-                          authSettings.setEmailWhitelist(value.emailWhitelist)
-                          patchPolicy({
-                            registration_enabled: value.openRegistration,
-                            verification_required: value.emailVerification,
-                            recovery_enabled: value.passwordRecoveryEnabled,
-                          })
-                        }}
-                      />
-                      <fieldset>
-                        <QuickLoginSettings
+                {canManage && policy && (
+                  <fieldset disabled={blocked} className='min-w-0 space-y-6'>
+                    {tab === 'login' ? (
+                      <>
+                        <RegistrationSettings
                           value={login}
-                          available={
-                            publicPolicy.data?.mail_available
-                              ? publicPolicy.data.oauth_available
-                              : []
+                          errors={authSettings.errors}
+                          mailAvailable={
+                            publicPolicy.data?.mail_available === true
                           }
-                          onChange={(value) =>
+                          onChange={(value) => {
+                            authSettings.setEmailWhitelist(value.emailWhitelist)
                             patchPolicy({
-                              enabled_providers: Object.entries(value.providers)
-                                .filter(([, v]) => v.enabled)
-                                .map(([key]) => key)
-                                .sort(),
+                              registration_enabled: value.openRegistration,
+                              verification_required: value.emailVerification,
+                              recovery_enabled: value.passwordRecoveryEnabled,
                             })
-                          }
+                          }}
                         />
-                      </fieldset>
-                      <UserDefaultsSettings
-                        value={{
-                          defaultBalance: policy?.gift_usd ?? '',
-                          defaultConcurrency: String(
-                            policy?.default_user_concurrency ?? ''
-                          ),
-                          defaultRpm: String(policy?.default_user_rpm ?? ''),
-                        }}
-                        errors={authSettings.errors}
-                        onChange={(key, value) => {
-                          if (key === 'defaultBalance')
-                            patchPolicy({ gift_usd: value })
-                          else if (key === 'defaultConcurrency')
-                            patchPolicy({
-                              default_user_concurrency: Number(value),
-                              default_customer_concurrency: Number(value),
-                            })
-                          else
-                            patchPolicy({
-                              default_user_rpm: Number(value),
-                              default_customer_rpm: Number(value),
-                            })
-                        }}
-                      />
-                    </>
-                  ) : (
-                    policy && (
+                        <fieldset>
+                          <QuickLoginSettings
+                            value={login}
+                            available={
+                              publicPolicy.data?.mail_available
+                                ? publicPolicy.data.oauth_available
+                                : []
+                            }
+                            onChange={(value) =>
+                              patchPolicy({
+                                enabled_providers: Object.entries(value.providers)
+                                  .filter(([, v]) => v.enabled)
+                                  .map(([key]) => key)
+                                  .sort(),
+                              })
+                            }
+                          />
+                        </fieldset>
+                        <UserDefaultsSettings
+                          value={{
+                            defaultBalance: policy.gift_usd ?? '',
+                            defaultConcurrency: String(
+                              policy.default_user_concurrency ?? ''
+                            ),
+                            defaultRpm: String(policy.default_user_rpm ?? ''),
+                          }}
+                          errors={authSettings.errors}
+                          onChange={(key, value) => {
+                            if (key === 'defaultBalance')
+                              patchPolicy({ gift_usd: value })
+                            else if (key === 'defaultConcurrency')
+                              patchPolicy({
+                                default_user_concurrency: Number(value),
+                                default_customer_concurrency: Number(value),
+                              })
+                            else
+                              patchPolicy({
+                                default_user_rpm: Number(value),
+                                default_customer_rpm: Number(value),
+                              })
+                          }}
+                        />
+                      </>
+                    ) : (
                       <AgreementSettings
                         value={policy.agreement}
                         error={authSettings.errors.agreement}
                         onChange={(agreement) => patchPolicy({ agreement })}
                       />
-                    )
-                  )}
-                </fieldset>
+                    )}
+                  </fieldset>
+                )}
               </form>
             )}
           </div>

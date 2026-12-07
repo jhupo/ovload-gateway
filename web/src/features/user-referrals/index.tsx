@@ -16,7 +16,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { ContentSection } from '@/features/settings/components/content-section'
+import { Main } from '@/components/layout/main'
 import { InvitationRecords, RebateRecords, TransferRecords } from './records'
 
 function InvitationField({
@@ -82,7 +82,10 @@ export function UserReferrals() {
     ['invited', data ? String(data.summary.invited) : unknown],
   ]
   return (
-    <ContentSection title={t('sidebar.referrals')}>
+    <Main id='content'>
+      <div data-slot='page-heading'>
+        <h1 className='text-2xl font-semibold'>{t('sidebar.referrals')}</h1>
+      </div>
       <div className='min-w-0 space-y-7'>
         {state.isError && !data && (
           <div
@@ -219,6 +222,6 @@ export function UserReferrals() {
           }}
         />
       </div>
-    </ContentSection>
+    </Main>
   )
 }

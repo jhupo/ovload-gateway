@@ -134,6 +134,7 @@ export function RequestProfileSettings({
     change: (value: string) => void
   ) => (
     <FieldLayout
+      key={name}
       id={`${id}-${name}`}
       label={t(name)}
       error={errors[name] ? t(errors[name]) : undefined}
@@ -346,7 +347,7 @@ export function RequestProfileSettings({
           </div>
         </>
       ) : (
-        <div className='grid min-w-0 gap-4 @xl/gateway:grid-cols-2'>
+        <div className='grid min-w-0 gap-4 @xl/gateway:grid-cols-2 @3xl/gateway:grid-cols-3'>
           {versionMode}
           {fixed && field('clientVersion', false, undefined, 64)}
           {['clientIdentifier', 'clientMode', 'targetOs', 'targetArch'].map(
@@ -367,7 +368,10 @@ export function RequestProfileSettings({
                   ]),
                 ]
                   .filter(Boolean)
-                  .map((value) => ({ value, label: value })),
+                  .map((value) => ({
+                    value,
+                    label: t(value, { defaultValue: value }),
+                  })),
                 (value) => patch({ [name]: value })
               )
           )}
@@ -392,7 +396,7 @@ export function RequestProfileSettings({
                   {preview.userAgent}
                 </p>
               </div>
-              <dl className='grid min-w-0 gap-x-6 gap-y-3 text-sm @xl/gateway:grid-cols-2'>
+              <dl className='grid min-w-0 gap-x-6 gap-y-3 text-sm sm:grid-cols-2'>
                 {previewFields
                   .filter(
                     (name) => typeof preview[name] === 'string' && preview[name]

@@ -6,6 +6,7 @@ import { useIdentitySession } from '@/stores/identity-session'
 import { formatUsd } from '@/lib/usd'
 import { useWallet } from '@/hooks/use-wallet'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Main } from '@/components/layout/main'
 import { RequestErrorToast } from '@/components/request-error-toast'
@@ -40,7 +41,7 @@ function UserRechargeContent() {
           </Link>
         </Button>
       </div>
-      <div className='flex items-center gap-4 py-1'>
+      <Card className='flex min-w-0 flex-row items-center gap-4 p-4 shadow-none sm:p-5'>
         <div className='flex size-11 shrink-0 items-center justify-center rounded-md bg-muted'>
           <Wallet className='size-5 text-muted-foreground' aria-hidden='true' />
         </div>
@@ -59,13 +60,16 @@ function UserRechargeContent() {
             />
           )}
         </div>
-      </div>
+      </Card>
       <Tabs
         value={view}
         onValueChange={setView}
         className='@container/recharge min-w-0 gap-6'
       >
-        <TabsList aria-label={tr('views')} className='max-w-full'>
+        <TabsList
+          aria-label={tr('views')}
+          className='grid h-auto w-full grid-cols-2 sm:inline-flex sm:w-fit'
+        >
           <TabsTrigger value='balance'>{tr('balanceRecharge')}</TabsTrigger>
           <TabsTrigger value='plans'>{tr('plans')}</TabsTrigger>
         </TabsList>

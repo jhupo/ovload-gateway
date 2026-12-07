@@ -44,7 +44,7 @@ export function SchedulingSettings({
   return (
     <>
       <ConfigurationSection title={tr('selection')}>
-        <div className='grid min-w-0 grid-cols-1 gap-4 @xl/gateway:grid-cols-2'>
+        <div className='grid min-w-0 gap-4 @xl/gateway:grid-cols-2 @3xl/gateway:grid-cols-3'>
           <div className='min-w-0 space-y-2'>
             <Label htmlFor='scheduling-rotation'>
               {tr('rotationStrategy')}
@@ -69,19 +69,7 @@ export function SchedulingSettings({
               }
             />
           </div>
-          {numbers(['maxAccountRotations'])}
-          <fieldset
-            aria-describedby='affinity-concurrency-wait-description'
-            className='min-w-0 space-y-2'
-          >
-            {numbers(['openaiAffinityConcurrencyWaitSeconds'])}
-            <p
-              id='affinity-concurrency-wait-description'
-              className='text-sm text-muted-foreground'
-            >
-              {tr('openaiAffinityConcurrencyWaitHelp')}
-            </p>
-          </fieldset>
+          {numbers(['maxAccountRotations', 'openaiAffinityConcurrencyWaitSeconds'])}
         </div>
       </ConfigurationSection>
       <ConfigurationSection

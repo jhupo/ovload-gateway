@@ -39,7 +39,7 @@ export function PlanList() {
         {published.map((plan) => (
           <Card
             key={plan.id}
-            className='min-w-0 gap-5 rounded-lg p-5 shadow-none'
+            className='min-w-0 gap-5 p-4 shadow-none sm:p-5'
             data-testid='available-plan'
           >
             <div className='space-y-2'>

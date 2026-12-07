@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { payments, type PaymentOrder, type PaymentQuote, type RechargeMethod } from '@/api/payments'
 import { useIdentitySession } from '@/stores/identity-session'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -170,9 +171,9 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
           e.preventDefault()
           void create()
         }}
-        className='grid min-w-0 gap-8 @3xl/recharge:grid-cols-[minmax(0,1fr)_minmax(280px,0.65fr)]'
+        className='grid min-w-0 gap-4 @3xl/recharge:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]'
       >
-        <div className='min-w-0 space-y-6'>
+        <Card className='min-w-0 gap-6 self-start p-4 shadow-none sm:p-5'>
           <fieldset
             className='min-w-0 space-y-4'
             disabled={!config.data?.enabled || pending}
@@ -280,11 +281,15 @@ export function BalanceForm({ balanceUsd }: { balanceUsd?: string }) {
               {t('integrationSettings.currentOrder')}
             </Button>
           )}
-        </div>
+        </Card>
         <BalanceCheckout
           balanceUsd={balanceUsd}
           method={method}
-          quote={quote.data}
+          quote={
+            isAmountValid && trimmedAmount === quotedAmount
+              ? quote.data
+              : undefined
+          }
           calculating={isCalculatingQuote}
           disabled={
             !method ||

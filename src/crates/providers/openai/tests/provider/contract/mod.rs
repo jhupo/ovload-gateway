@@ -799,7 +799,7 @@ async fn selected_proxy_location_overrides_global_and_reloads_without_mutating_c
     for (index, (proxy, location, global_enabled, expected)) in [
         (&first_proxy, Some(json!({"country":"JP", "region":"Tokyo", "city":"Tokyo", "timezone":"Asia/Tokyo"})), true, Some("Asia/Tokyo")),
         (&second_proxy, Some(json!({"country":"US", "region":"New York", "city":"New York", "timezone":"America/New_York"})), true, Some("America/New_York")),
-        (&second_proxy, None, true, Some("Pacific/Auckland")),
+        (&second_proxy, None, true, None),
         (&second_proxy, None, false, None),
         (&first_proxy, Some(json!({"country":"JP", "region":"Tokyo", "city":"Tokyo", "timezone":"Asia/Tokyo"})), false, None),
     ].into_iter().enumerate() {
@@ -13238,13 +13238,19 @@ async fn request_location_uses_observed_exit_and_respects_master_switch() {
             }
         }
     }
-    for (proxied, fail) in [(false, false), (true, false), (false, true), (true, true)] {
+    for (proxied, fail, saved) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
         let store = Arc::new(MemoryAccountStore::default());
         create_account(&store, "acct_provider_contract").await;
         let server = MockServer::start().await;
         Mock::given(method("POST")).and(path("/codex/responses")).respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/event-stream").set_body_string(CAPTURE_COMPLETED_SSE)).mount(&server).await;
         let proxy = proxied.then(|| OutboundProxy::parse(&server.uri()).unwrap());
-        store.set_egress("acct_provider_contract", proxy.clone(), Some(global_request_location()));
+        store.set_egress("acct_provider_contract", proxy.clone(), saved.then(global_request_location));
         let probe = Arc::new(Probe { expected_proxy: proxy.as_ref().map(|p|p.expose_url().to_string()), fail, calls: AtomicUsize::new(0) });
         let provider = provider_with_base_url(&store, if proxied { "http://upstream.invalid".to_owned() } else { server.uri() });
         let provider = Arc::new(provider.as_ref().clone().with_proxy_probe(Some(probe.clone())));
@@ -13255,8 +13261,13 @@ async fn request_location_uses_observed_exit_and_respects_master_switch() {
             while let Some(event) = stream.next().await { event.unwrap(); }
             let requests=server.received_requests().await.unwrap();
             let body=captured_request_body(requests.last().unwrap());
-            assert_eq!(body.pointer("/tools/0/user_location/timezone"), (enabled && !fail).then(||json!("Asia/Tokyo")).as_ref());
+            let expected = match (enabled, saved, fail) {
+                (true, true, _) => Some(json!("Pacific/Auckland")),
+                (true, false, false) => Some(json!("Asia/Tokyo")),
+                _ => None,
+            };
+            assert_eq!(body.pointer("/tools/0/user_location/timezone"), expected.as_ref());
         }
-        assert_eq!(probe.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(probe.calls.load(Ordering::SeqCst), usize::from(!saved));
     }
 }

@@ -21,13 +21,19 @@ test('settings starts open, stays collapsible and exposes the new user destinati
   await sidebar.getByRole('link', { name: 'My orders', exact: true }).click()
   const header = await page.getByTestId('user-workspace-header').elementHandle()
   const tabs = await page.getByRole('tablist', { name: 'Settings', exact: true }).elementHandle()
-  for (const [name, route] of [['Redeem', 'redeem'], ['Referral Rewards', 'referrals'], ['My orders', 'orders']]) {
+  for (const [name, route] of [['Redeem', 'redeem'], ['My orders', 'orders']]) {
     await page.getByRole('tab', { name, exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/user/${route}$`))
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
     expect(await header!.evaluate(element => element.isConnected)).toBe(true)
     expect(await tabs!.evaluate(element => element.isConnected)).toBe(true)
   }
+  await sidebar.getByRole('link', { name: 'Referral Rewards', exact: true }).click()
+  await expect(page).toHaveURL(/\/user\/referrals$/)
+  await expect(page.getByRole('heading', { name: 'Referral Rewards', exact: true })).toBeVisible()
+  await expect(page.getByRole('tablist', { name: 'Settings', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Rebates', exact: true })).toBeVisible()
+  expect(await header!.evaluate(element => element.isConnected)).toBe(true)
 })
 
 test('personal orders support pagination, search, faceted filters, column controls and read-only details', async ({ page }) => {
@@ -139,7 +145,7 @@ test('disabled referrals are hidden and direct routes stay in the user workspace
 
 test('new settings pages keep the mobile active tab visible and tables scroll inside the content', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 1000 })
-  for (const [route, label] of [['orders', 'My orders'], ['redeem', 'Redeem'], ['referrals', 'Referral Rewards']]) {
+  for (const [route, label] of [['orders', 'My orders'], ['redeem', 'Redeem']]) {
     await page.goto(`/user/${route}`)
     const tabs = page.getByRole('tablist', { name: 'Settings', exact: true })
     const selected = tabs.getByRole('tab', { name: label, exact: true })

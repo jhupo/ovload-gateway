@@ -43,32 +43,22 @@ pub fn format_compact_number(value: u64) -> String {
 }
 
 /// 货币展示格式化
-/// USD uses two decimals, with up to three for amounts below one dollar.
+/// USD rounds up to thousandths and keeps at least two decimal places.
 #[must_use]
 pub fn format_decimal_currency(amount: &str, currency: &str) -> String {
     if currency != "USD" {
         return format!("{currency} {amount}");
     }
 
-    const DECIMAL_SCALE: u128 = 10_000_000_000;
+    const ROUNDING_UNIT: u128 = 10_000_000;
+    const DISPLAY_SCALE: u128 = 1_000;
     let scaled = amount.parse::<Decimal>().unwrap_or_default().scaled();
-    let precision = if scaled != 0 && scaled < DECIMAL_SCALE {
-        3_u32
+    let rounded = scaled.div_ceil(ROUNDING_UNIT);
+    let whole = rounded / DISPLAY_SCALE;
+    let fraction = rounded % DISPLAY_SCALE;
+    if fraction.is_multiple_of(10) {
+        format!("${whole}.{:02}", fraction / 10)
     } else {
-        2_u32
-    };
-    let rounding_unit = 10_u128.pow(10 - precision);
-    let rounded = (scaled + rounding_unit / 2) / rounding_unit;
-    let display_scale = 10_u128.pow(precision);
-    let whole = rounded / display_scale;
-    let fraction = rounded % display_scale;
-    let mut display = format!("{whole}.{fraction:0width$}", width = precision as usize);
-    while display.ends_with('0')
-        && display
-            .split_once('.')
-            .is_some_and(|(_, fraction)| fraction.len() > 2)
-    {
-        display.pop();
+        format!("${whole}.{fraction:03}")
     }
-    format!("${display}")
 }

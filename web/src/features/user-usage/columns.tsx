@@ -47,7 +47,7 @@ export function useUsageColumns(
       meta: { label: tr('key') },
       cell: ({ row: { original: r } }) => (
         <span
-          title={r.api_key_id}
+          title={r.context?.key_name || r.api_key_id}
           className='block max-w-40 truncate font-medium'
         >
           {r.context?.key_name || r.api_key_id}
@@ -133,13 +133,9 @@ export function useUsageColumns(
             />
           }
         >
-          <MetricRows
-            entries={[
-              [tr('input'), format.number(record.input_tokens)],
-              [tr('output'), format.number(record.output_tokens)],
-              [tr('cacheRead'), format.compact(record.cached_input_tokens)],
-            ]}
-          />
+          <span className='font-medium tabular-nums'>
+            {format.number(record.total_tokens)}
+          </span>
         </MetricPreview>
       ),
     },

@@ -123,7 +123,16 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
   const [showTrend, setShowTrend] = useState(true)
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(
     () => {
-      const defaults = { user_agent: false, operation: false, funding: false }
+      const defaults = {
+        reasoning_effort: false,
+        endpoint: false,
+        ip: false,
+        group_name: false,
+        billing_unit: false,
+        user_agent: false,
+        operation: false,
+        funding: false,
+      }
       try {
         const saved = JSON.parse(
           localStorage.getItem('customer-usage-columns') ?? '{}'
@@ -259,7 +268,7 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
     ],
   ] as const
   return (
-    <Main fluid id='content' className='@container/usage min-w-0'>
+    <Main id='content' className='@container/usage min-w-0'>
       <div
         data-slot='page-heading'
         className='flex flex-wrap items-center justify-between gap-3'

@@ -21,7 +21,7 @@ export function UserDefaultsSettings({
   const { t } = useTranslation()
   return (
     <ConfigurationSection title={t('generalSettings.userDefaults')}>
-      <div className='grid gap-4 @lg/settings:grid-cols-3'>
+      <div className='grid gap-4 @xl/settings:grid-cols-2 @3xl/settings:grid-cols-3'>
         {(
           [
             {

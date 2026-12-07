@@ -3179,6 +3179,100 @@ fn probe_observation_store_failure_preserves_the_provider_error() {
 
 struct FailingProvider;
 
+struct RealtimeCatalogProvider {
+    name: &'static str,
+    models: &'static [&'static str],
+}
+
+impl ovload_core::live::LiveGateway for RealtimeCatalogProvider {
+    fn direct_realtime_models(&self) -> &'static [&'static str] {
+        self.models
+    }
+}
+
+#[async_trait]
+impl Provider for RealtimeCatalogProvider {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn catalog_generation(&self) -> ProviderCatalogGeneration {
+        ProviderCatalogGeneration::default()
+    }
+
+    async fn query_model_capabilities(&self) -> Result<Vec<ProviderModelCapabilities>, ProviderError> {
+        Ok(Vec::new())
+    }
+
+    fn account_scheduler(self: Arc<Self>) -> Arc<dyn ovload_core::engine::provider::AccountScheduler> {
+        Arc::new(FailingProvider)
+    }
+
+    fn realtime_gateway(self: Arc<Self>) -> Option<Arc<dyn ovload_core::live::LiveGateway>> {
+        Some(self)
+    }
+}
+
+#[test]
+fn direct_realtime_models_follow_scope_without_a_token_tariff() {
+    use ovload_core::routing::PublicModelProtocol;
+
+    for (name, model, declared) in [
+        ("openai_api", "gpt-realtime", &["gpt-realtime"][..]),
+        ("xai_api", "grok-voice", &["grok-voice"][..]),
+    ] {
+        let provider = ProviderKind::new(name).unwrap();
+        for allow_live in [true, false] {
+            let scope = account_scope(&provider, "acct_start")
+                .as_ref()
+                .clone()
+                .with_group_controls(ovload_core::metering::GroupControls {
+                    allow_live,
+                    ..Default::default()
+                });
+            let snapshot = RuntimeSnapshot::new(
+                ConfigRevision::new(1).unwrap(),
+                ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+                vec![provider.clone()],
+                vec![],
+                vec![ClientPolicy::new(
+                    ClientApiKeyId::new("key_start_test").unwrap(),
+                    1,
+                    Arc::new(scope),
+                    true,
+                    RateLimits::unlimited(),
+                )],
+            )
+            .unwrap();
+            let service = DefaultExecutionService::new(
+                Arc::default(),
+                RuntimeSnapshotHandle::new(snapshot),
+                (
+                    Arc::new(crate::model_keys::FixtureAuthority::default()),
+                    Arc::new(RecordingClientApiKeyUsage::default()),
+                ),
+                Arc::new(TrackingExecutionStore::default()),
+                ProviderRegistry::new([Arc::new(RealtimeCatalogProvider {
+                    name,
+                    models: declared,
+                }) as Arc<dyn Provider>])
+                .unwrap(),
+                Arc::new(UnusedAdmissions),
+                Arc::new(UnusedContinuation),
+                Arc::new(crate::RecordingDiagnostics::default()),
+            );
+            let client = service.authenticate_fixture("sk_start_test").unwrap();
+            let model = PublicModelId::new(model).unwrap();
+            assert_eq!(
+                service.public_models(&client, PublicModelProtocol::OpenAi),
+                if allow_live { vec![model.clone()] } else { vec![] },
+            );
+            assert_eq!(service.contains_public_model(&client, &model), allow_live);
+            assert!(service.public_models(&client, PublicModelProtocol::Claude).is_empty());
+        }
+    }
+}
+
 struct NativeCatalogProvider {
     fail: bool,
     empty: bool,

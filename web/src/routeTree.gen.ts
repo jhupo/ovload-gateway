@@ -65,7 +65,7 @@ import { Route as AuthenticatedChannelsMonitoringRouteImport } from './routes/_a
 import { Route as AuthenticatedUserSettingsRouteRouteImport } from './routes/_authenticated/user/_settings/route'
 import { Route as AuthenticatedUserSettingsSubscriptionsRouteImport } from './routes/_authenticated/user/_settings/subscriptions'
 import { Route as AuthenticatedUserSettingsSettingsRouteImport } from './routes/_authenticated/user/_settings/settings'
-import { Route as AuthenticatedUserSettingsReferralsRouteImport } from './routes/_authenticated/user/_settings/referrals'
+import { Route as AuthenticatedUserReferralsRouteImport } from './routes/_authenticated/user/referrals'
 import { Route as AuthenticatedUserSettingsRedeemRouteImport } from './routes/_authenticated/user/_settings/redeem'
 import { Route as AuthenticatedUserSettingsOrdersRouteImport } from './routes/_authenticated/user/_settings/orders'
 
@@ -382,11 +382,11 @@ const AuthenticatedUserSettingsSettingsRoute =
     path: '/settings',
     getParentRoute: () => AuthenticatedUserSettingsRouteRoute,
   } as any)
-const AuthenticatedUserSettingsReferralsRoute =
-  AuthenticatedUserSettingsReferralsRouteImport.update({
+const AuthenticatedUserReferralsRoute =
+  AuthenticatedUserReferralsRouteImport.update({
     id: '/referrals',
     path: '/referrals',
-    getParentRoute: () => AuthenticatedUserSettingsRouteRoute,
+    getParentRoute: () => AuthenticatedUserRouteRoute,
   } as any)
 const AuthenticatedUserSettingsRedeemRoute =
   AuthenticatedUserSettingsRedeemRouteImport.update({
@@ -456,7 +456,7 @@ export interface FileRoutesByFullPath {
   '/users/': typeof AuthenticatedUsersIndexRoute
   '/user/orders': typeof AuthenticatedUserSettingsOrdersRoute
   '/user/redeem': typeof AuthenticatedUserSettingsRedeemRoute
-  '/user/referrals': typeof AuthenticatedUserSettingsReferralsRoute
+  '/user/referrals': typeof AuthenticatedUserReferralsRoute
   '/user/settings': typeof AuthenticatedUserSettingsSettingsRoute
   '/user/subscriptions': typeof AuthenticatedUserSettingsSubscriptionsRoute
 }
@@ -513,7 +513,7 @@ export interface FileRoutesByTo {
   '/users': typeof AuthenticatedUsersIndexRoute
   '/user/orders': typeof AuthenticatedUserSettingsOrdersRoute
   '/user/redeem': typeof AuthenticatedUserSettingsRedeemRoute
-  '/user/referrals': typeof AuthenticatedUserSettingsReferralsRoute
+  '/user/referrals': typeof AuthenticatedUserReferralsRoute
   '/user/settings': typeof AuthenticatedUserSettingsSettingsRoute
   '/user/subscriptions': typeof AuthenticatedUserSettingsSubscriptionsRoute
 }
@@ -575,7 +575,7 @@ export interface FileRoutesById {
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
   '/_authenticated/user/_settings/orders': typeof AuthenticatedUserSettingsOrdersRoute
   '/_authenticated/user/_settings/redeem': typeof AuthenticatedUserSettingsRedeemRoute
-  '/_authenticated/user/_settings/referrals': typeof AuthenticatedUserSettingsReferralsRoute
+  '/_authenticated/user/referrals': typeof AuthenticatedUserReferralsRoute
   '/_authenticated/user/_settings/settings': typeof AuthenticatedUserSettingsSettingsRoute
   '/_authenticated/user/_settings/subscriptions': typeof AuthenticatedUserSettingsSubscriptionsRoute
 }
@@ -754,7 +754,7 @@ export interface FileRouteTypes {
     | '/_authenticated/users/'
     | '/_authenticated/user/_settings/orders'
     | '/_authenticated/user/_settings/redeem'
-    | '/_authenticated/user/_settings/referrals'
+    | '/_authenticated/user/referrals'
     | '/_authenticated/user/_settings/settings'
     | '/_authenticated/user/_settings/subscriptions'
   fileRoutesById: FileRoutesById
@@ -1167,12 +1167,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUserSettingsSettingsRouteImport
       parentRoute: typeof AuthenticatedUserSettingsRouteRoute
     }
-    '/_authenticated/user/_settings/referrals': {
-      id: '/_authenticated/user/_settings/referrals'
+    '/_authenticated/user/referrals': {
+      id: '/_authenticated/user/referrals'
       path: '/referrals'
       fullPath: '/user/referrals'
-      preLoaderRoute: typeof AuthenticatedUserSettingsReferralsRouteImport
-      parentRoute: typeof AuthenticatedUserSettingsRouteRoute
+      preLoaderRoute: typeof AuthenticatedUserReferralsRouteImport
+      parentRoute: typeof AuthenticatedUserRouteRoute
     }
     '/_authenticated/user/_settings/redeem': {
       id: '/_authenticated/user/_settings/redeem'
@@ -1208,7 +1208,6 @@ const AuthenticatedSettingsRouteRouteWithChildren =
 interface AuthenticatedUserSettingsRouteRouteChildren {
   AuthenticatedUserSettingsOrdersRoute: typeof AuthenticatedUserSettingsOrdersRoute
   AuthenticatedUserSettingsRedeemRoute: typeof AuthenticatedUserSettingsRedeemRoute
-  AuthenticatedUserSettingsReferralsRoute: typeof AuthenticatedUserSettingsReferralsRoute
   AuthenticatedUserSettingsSettingsRoute: typeof AuthenticatedUserSettingsSettingsRoute
   AuthenticatedUserSettingsSubscriptionsRoute: typeof AuthenticatedUserSettingsSubscriptionsRoute
 }
@@ -1217,8 +1216,6 @@ const AuthenticatedUserSettingsRouteRouteChildren: AuthenticatedUserSettingsRout
   {
     AuthenticatedUserSettingsOrdersRoute: AuthenticatedUserSettingsOrdersRoute,
     AuthenticatedUserSettingsRedeemRoute: AuthenticatedUserSettingsRedeemRoute,
-    AuthenticatedUserSettingsReferralsRoute:
-      AuthenticatedUserSettingsReferralsRoute,
     AuthenticatedUserSettingsSettingsRoute:
       AuthenticatedUserSettingsSettingsRoute,
     AuthenticatedUserSettingsSubscriptionsRoute:
@@ -1237,6 +1234,7 @@ interface AuthenticatedUserRouteRouteChildren {
   AuthenticatedUserDashboardRoute: typeof AuthenticatedUserDashboardRoute
   AuthenticatedUserLotteryRoute: typeof AuthenticatedUserLotteryRoute
   AuthenticatedUserRechargeRoute: typeof AuthenticatedUserRechargeRoute
+  AuthenticatedUserReferralsRoute: typeof AuthenticatedUserReferralsRoute
   AuthenticatedUserUsageRoute: typeof AuthenticatedUserUsageRoute
   AuthenticatedUserDeveloperRoute: typeof AuthenticatedUserDeveloperRoute
   AuthenticatedUserIndexRoute: typeof AuthenticatedUserIndexRoute
@@ -1251,6 +1249,7 @@ const AuthenticatedUserRouteRouteChildren: AuthenticatedUserRouteRouteChildren =
     AuthenticatedUserDashboardRoute: AuthenticatedUserDashboardRoute,
     AuthenticatedUserLotteryRoute: AuthenticatedUserLotteryRoute,
     AuthenticatedUserRechargeRoute: AuthenticatedUserRechargeRoute,
+    AuthenticatedUserReferralsRoute: AuthenticatedUserReferralsRoute,
     AuthenticatedUserUsageRoute: AuthenticatedUserUsageRoute,
     AuthenticatedUserDeveloperRoute: AuthenticatedUserDeveloperRoute,
     AuthenticatedUserIndexRoute: AuthenticatedUserIndexRoute,
