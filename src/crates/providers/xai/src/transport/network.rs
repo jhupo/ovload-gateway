@@ -714,10 +714,12 @@ fn build_official_client(
     if let Some(proxy) = proxy {
         // 统一将 socks5:// 提升为 socks5h:// 远端代理解析，杜绝宿主机 DNS 泄露与污染
         let proxy_url = normalize_remote_dns_proxy(proxy.expose_url());
-        builder = builder.proxy(
-            reqwest::Proxy::all(proxy_url.as_ref())
-                .map_err(|_| GrokReqwestTransportBuildError::ClientInitialization)?,
-        );
+        builder = builder
+            .local_address(proxy.ip_family().local_address())
+            .proxy(
+                reqwest::Proxy::all(proxy_url.as_ref())
+                    .map_err(|_| GrokReqwestTransportBuildError::ClientInitialization)?,
+            );
     } else {
         builder = builder.dns_resolver(Arc::new(StrictDnsResolver::new(dns_policy)?));
     }

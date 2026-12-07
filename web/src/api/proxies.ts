@@ -20,6 +20,9 @@ export type ProxyTest = {
   exitIpv6: string | null
   message: string
 }
+export const proxyIpFamilies = ['auto', 'ipv4_only', 'ipv6_only'] as const
+export type ProxyIpFamily = (typeof proxyIpFamilies)[number]
+
 export type ProxyRecord = {
   id: string
   name: string
@@ -27,6 +30,7 @@ export type ProxyRecord = {
   hasAuthentication: boolean
   enabled: boolean
   maxWebsocketConnections: number
+  ipFamily: ProxyIpFamily
   autoLocation: boolean
   location: ProxyLocation | null
   detectedLocation: { location: ProxyLocation; detectedAt: string } | null
@@ -52,6 +56,7 @@ export type ProxyInput = {
   name: string
   proxyUrl?: string
   maxWebsocketConnections: number
+  ipFamily?: ProxyIpFamily
   autoLocation: boolean
   enabled: boolean
   location?: ProxyLocation | null
@@ -95,12 +100,14 @@ export const proxies = {
             name,
             proxyUrl,
             maxWebsocketConnections,
+            ipFamily,
             autoLocation,
             location,
           }) => ({
             name,
             proxyUrl,
             maxWebsocketConnections,
+            ipFamily,
             autoLocation,
             location,
           })
@@ -131,10 +138,10 @@ export const proxies = {
       body: [{ ...revision(record), detectLocation }],
       timeoutMs: 60_000,
     }),
-  probe: (proxyUrl: string, detectLocation: boolean) =>
+  probe: (proxyUrl: string, detectLocation: boolean, ipFamily?: ProxyIpFamily) =>
     platformRequest<ProxyTest>('/proxies/probe', {
       method: 'POST',
-      body: { proxyUrl, detectLocation },
+      body: { proxyUrl, detectLocation, ipFamily },
       timeoutMs: 60_000,
     }),
   removeAccount: (proxyId: string, accountId: string) =>

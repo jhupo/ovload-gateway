@@ -140,6 +140,11 @@ impl GeminiProvider {
         let observation = self
             .account_catalogs
             .published(account.id(), account.revision())?;
+        let effort = if account.authentication_kind() == "api_key" {
+            None
+        } else {
+            effort
+        };
         cooldown_scope(&observation.catalog, model, effort, image)
     }
 
@@ -158,7 +163,14 @@ impl GeminiProvider {
         if image {
             return Some(catalog.image_model(model.as_str())?.id.clone());
         }
-        catalog.resolve_upstream_model(model.as_str(), effort).map(str::to_owned)
+        let effort = if account.authentication_kind() == "api_key" {
+            None
+        } else {
+            effort
+        };
+        catalog
+            .resolve_upstream_model(model.as_str(), effort)
+            .map(str::to_owned)
     }
 
     /// Single-flight OAuth access token refresh with CAS persistence and expired-grant quarantine.
@@ -188,6 +200,19 @@ impl GeminiProvider {
         account: ProviderAccount,
         force: bool,
     ) -> Result<(ProviderAccount, GeminiCredentialEnvelope), ProviderError> {
+        if account.authentication_kind() == "api_key" {
+            let envelope = self
+                .repository
+                .load_envelope(account.id(), account.revision())
+                .await?;
+            if envelope.channel_kind != crate::credential::model::GeminiChannelKind::ApiKey {
+                return Err(ProviderError::new(
+                    ProviderErrorKind::Unauthorized,
+                    UpstreamSendState::NotSent,
+                ));
+            }
+            return Ok((account, envelope));
+        }
         let revision = account.revision();
         let pair = self.refresh_oauth(account, force, true).await?;
         if pair.0.revision() != revision {
@@ -265,10 +290,9 @@ impl GeminiProvider {
                 UpstreamSendState::NotSent,
             )
         })?;
-        let proxy_url = latest.outbound_proxy().map(|p| p.expose_url().to_owned());
         let client = self
             .transport
-            .build_account_reqwest_client(proxy_url.as_deref())
+            .build_account_reqwest_client(latest.outbound_proxy())
             .map_err(|error| {
                 RpcFailure::transport("oauth_automatic_refresh", error)
                     .warn(Some(latest.id().as_str()));

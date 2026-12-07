@@ -116,20 +116,30 @@ fn prepare_claude_generate_body(
             );
         }
         native.insert("system".to_owned(), Value::Array(system_blocks));
-        let user_id_payload = json!({
-            "device_id": sha256_hex(format!("ovload-device:{}", tokens.subject).as_bytes()),
-            "account_uuid": tokens.subject,
-            "session_id": uuid::Uuid::now_v7().to_string(),
-        });
-        let user_id = serde_json::to_string(&user_id_payload).map_err(|_| invalid())?;
         let mut metadata = native
             .get("metadata")
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        metadata
-            .entry("user_id")
-            .or_insert_with(|| Value::String(user_id));
+        let session_id = metadata
+            .get("user_id")
+            .and_then(Value::as_str)
+            .and_then(|value| {
+                if let Ok(identity) = serde_json::from_str::<Value>(value) {
+                    let session = identity.get("session_id").or_else(|| identity.get("sessionId"))?;
+                    return uuid::Uuid::parse_str(session.as_str()?).ok();
+                }
+                let (_, session) = value.rsplit_once("_session_")?;
+                uuid::Uuid::parse_str(session).ok()
+            })
+            .unwrap_or_else(uuid::Uuid::now_v7);
+        let user_id_payload = json!({
+            "device_id": sha256_hex(format!("ovload-device:{}", tokens.subject).as_bytes()),
+            "account_uuid": tokens.subject,
+            "session_id": session_id.to_string(),
+        });
+        let user_id = serde_json::to_string(&user_id_payload).map_err(|_| invalid())?;
+        metadata.insert("user_id".into(), Value::String(user_id));
         native.insert("metadata".to_owned(), Value::Object(metadata));
     }
     Ok((client_stream, native))

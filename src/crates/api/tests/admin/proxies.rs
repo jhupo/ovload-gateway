@@ -284,8 +284,12 @@ impl ProxyStore for MemoryProxies {
             if record.proxy.expose_url() != proxy.expose_url() {
                 record.detected_location = None;
             }
-            record.proxy =
-                proxy.with_max_websocket_connections(record.proxy.max_websocket_connections());
+            record.proxy = proxy
+                .with_max_websocket_connections(record.proxy.max_websocket_connections())
+                .with_ip_family(record.proxy.ip_family());
+        }
+        if let Some(family) = command.ip_family {
+            record.proxy = record.proxy.clone().with_ip_family(family);
         }
         if let Some(result) = command.test {
             record.detected_location = record.detected_location_after_test(&result);
@@ -955,10 +959,12 @@ async fn proxy_websocket_capacity_round_trips_and_preserves_omitted_updates() {
     let fixture = AdminTestFixture::new().await;
     fixture.insert_management_session();
     let (status, created) = request(&fixture, "/api/admin/proxies/create", Some(json!([
-        {"name":"Limited", "proxyUrl":"http://proxy.example:8080", "maxWebsocketConnections":24},
+        {"name":"Limited", "proxyUrl":"http://proxy.example:8080", "maxWebsocketConnections":24, "ipFamily":"ipv4_only"},
         {"name":"Unlimited", "proxyUrl":"http://other.example:8080"}
     ])), true).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(created["data"][0]["data"]["record"]["ipFamily"], "ipv4_only");
+    assert_eq!(created["data"][1]["data"]["record"]["ipFamily"], "auto");
     assert_eq!(
         created["data"][0]["data"]["record"]["maxWebsocketConnections"],
         24
@@ -972,9 +978,14 @@ async fn proxy_websocket_capacity_round_trips_and_preserves_omitted_updates() {
         if let Some(limit) = change {
             body["maxWebsocketConnections"] = json!(limit);
         }
+        if revision == 2 {
+            body["ipFamily"] = json!("ipv6_only");
+        }
         let (status, updated) =
             request(&fixture, "/api/admin/proxies/update", Some(body), true).await;
         assert_eq!(status, StatusCode::OK);
+        let expected_family = if revision == 1 { "ipv4_only" } else { "ipv6_only" };
+        assert_eq!(updated["data"]["record"]["ipFamily"], expected_family);
         assert_eq!(
             updated["data"]["record"]["maxWebsocketConnections"],
             expected

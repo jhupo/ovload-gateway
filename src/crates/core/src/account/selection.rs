@@ -6,8 +6,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
+use sha2::{Digest, Sha256};
+
 use crate::concurrency::{CapacityWait, ConcurrencyQueuePolicy, QueueRejection};
 use crate::identity::ProviderKind;
+use crate::lifecycle::Deadline;
+use crate::operation::Operation;
 
 use super::{
     AccountConcurrency, AccountStatus, ProviderAccount, ProviderAccountId, SmartSchedulingConfig,
@@ -141,6 +145,20 @@ impl AccountSelectionPolicy {
     #[must_use]
     pub const fn openai_affinity_concurrency_wait(self) -> Duration {
         self.openai_affinity_concurrency_wait
+    }
+
+    #[must_use]
+    pub fn preferred_account_wait(self, deadline: Deadline) -> PreferredAccountWait {
+        let timeout = if self.openai_account_affinity == AccountAffinity::Preferred {
+            self.openai_affinity_concurrency_wait
+        } else {
+            Duration::ZERO
+        };
+        PreferredAccountWait {
+            timeout,
+            deadline,
+            until: None,
+        }
     }
 
     #[must_use]
@@ -618,7 +636,111 @@ impl<'a> AccountSelection<'a> {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AccountSelector;
 
+/// Allows a busy preferred account to be retried before ordinary selection.
+pub struct PreferredAccountWait {
+    timeout: Duration,
+    deadline: Deadline,
+    until: Option<Instant>,
+}
+
+impl PreferredAccountWait {
+    pub async fn recheck(&mut self, concurrency_blocked: bool) -> bool {
+        if !concurrency_blocked || self.timeout.is_zero() {
+            return false;
+        }
+        let now = Instant::now();
+        let until = *self
+            .until
+            .get_or_insert_with(|| now + self.deadline.bounded(self.timeout));
+        if now >= until {
+            return false;
+        }
+        futures_timer::Delay::new((until - now).min(Duration::from_millis(100))).await;
+        true
+    }
+
+    #[must_use]
+    pub fn expired(&self) -> bool {
+        self.until.is_some_and(|until| Instant::now() >= until)
+    }
+}
+
+/// Stable preference for protocols that carry a client turn or explicit cache key.
+pub(crate) fn cache_affinity_account<'a>(
+    operation: &Operation,
+    client_key_id: &str,
+    accounts: impl Iterator<Item = &'a ProviderAccountId>,
+) -> Option<ProviderAccountId> {
+    let Operation::Generate(request) = operation else {
+        return None;
+    };
+    let payload = request.protocol_payload();
+    let (namespace, identity) = request
+        .client_turn()
+        .map(|turn| ("thread", turn.thread_id()))
+        .or_else(|| request.prompt_cache_key().map(|key| ("cache", key)))
+        .or_else(|| match payload.protocol() {
+            "claude" => payload
+                .body()
+                .get("metadata")?
+                .get("user_id")?
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(|id| ("claude", id)),
+            "gemini" => payload
+                .body()
+                .get("contents")?
+                .as_array()?
+                .iter()
+                .find(|turn| {
+                    turn.get("role").and_then(serde_json::Value::as_str) != Some("model")
+                })?
+                .get("parts")?
+                .as_array()?
+                .iter()
+                .find_map(|part| {
+                    part.get("text")?.as_str().filter(|text| !text.trim().is_empty())
+                })
+                .map(|text| ("gemini", &text[..text.floor_char_boundary(1024)])),
+            _ => None,
+        })?;
+    let mut prefix = Sha256::new();
+    for component in [client_key_id, namespace, identity] {
+        prefix.update((component.len() as u64).to_be_bytes());
+        prefix.update(component.as_bytes());
+    }
+    accounts
+        .max_by_key(|id| {
+            let mut score = prefix.clone();
+            score.update(id.as_str().as_bytes());
+            <[u8; 32]>::from(score.finalize())
+        })
+        .cloned()
+}
+
 impl AccountSelector {
+    #[must_use]
+    pub fn preferred_concurrency_blocked(
+        &self,
+        candidates: &[AccountCandidate],
+        context: &AccountSelectionContext,
+        selection: Option<AccountSelection<'_>>,
+    ) -> bool {
+        let Some(preferred) = context.preferred_account.as_ref().and_then(|id| {
+            candidates.iter().find(|candidate| candidate.account.id() == id)
+        }) else {
+            return false;
+        };
+        if selection.is_some_and(|selected| {
+            selected.is_policy_choice()
+                || (!context.preferred_account_overrides_weight
+                    && preferred.account.weight() < selected.candidate().account.weight())
+        }) {
+            return false;
+        }
+        self.scheduling_blocker(preferred, context) == Some(AccountSchedulingBlocker::ConcurrencyLimit)
+    }
+
     /// 策略同时约束立即选号与等待，候选保留仅因本地容量受阻的账号
     #[must_use]
     pub(crate) fn policy_candidates<'a>(

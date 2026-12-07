@@ -11,7 +11,7 @@ import {
 } from '@/api/upstream-accounts'
 import { useIdentitySession } from '@/stores/identity-session'
 import {
-  accountAccessMethods,
+  accessMethods,
   isAccountPlatform,
   accountPlatform,
   credentialProvider,
@@ -321,7 +321,7 @@ export function AccountOnboarding({
                   }}
                 >
                   <TabsList className='w-full' aria-label={tr('accessMethod')}>
-                    {accountAccessMethods(platform).map((item) => (
+                    {accessMethods.map((item) => (
                       <TabsTrigger
                         key={item.value}
                         className='flex-1'

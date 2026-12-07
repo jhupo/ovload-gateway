@@ -92,10 +92,12 @@ pub(super) fn build_account_http_client_with_timeout(
         .connect_timeout(timeout)
         .connector_layer(super::connection::ConnectionLayer);
     if let Some(proxy) = proxy {
-        builder = builder.proxy(
-            reqwest::Proxy::all(proxy.expose_url())
-                .map_err(|_| CustomCaError::ProxyConfiguration)?,
-        );
+        builder = builder
+            .local_address(proxy.ip_family().local_address())
+            .proxy(
+                reqwest::Proxy::all(proxy.expose_url())
+                    .map_err(|_| CustomCaError::ProxyConfiguration)?,
+            );
     }
     let client = build_reqwest_client_with_custom_ca(builder)?;
     let mut clients = cache
@@ -126,6 +128,10 @@ fn egress_key(account_id: &str, proxy: Option<&ovload_core::account::OutboundPro
             .map_or("direct", |proxy| proxy.expose_url())
             .as_bytes(),
     );
+    if let Some(proxy) = proxy {
+        hash.update([0]);
+        hash.update(proxy.ip_family().as_str().as_bytes());
+    }
     hex::encode(hash.finalize())
 }
 

@@ -135,8 +135,21 @@ impl BoundedGenerateContentStreamDecoder {
         if data.is_empty() || data == "[DONE]" {
             return Ok(None);
         }
+        self.decode_json_response(data.as_bytes()).map(Some)
+    }
+
+    /// Decode one native GenerateContent response and update terminal usage.
+    pub fn decode_json_response(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<DecodedGeminiChunk, ProtocolGeminiError> {
+        if bytes.len() > self.max_frame_bytes {
+            return Err(ProtocolGeminiError::FrameTooLarge {
+                max_bytes: self.max_frame_bytes,
+            });
+        }
         let mut value: Value =
-            serde_json::from_str(data).map_err(|_| ProtocolGeminiError::MalformedStreamEvent)?;
+            serde_json::from_slice(bytes).map_err(|_| ProtocolGeminiError::MalformedStreamEvent)?;
         if value.get("error").is_some() {
             return Err(ProtocolGeminiError::MalformedStreamEvent);
         }
@@ -198,7 +211,7 @@ impl BoundedGenerateContentStreamDecoder {
             }
         }
         chunk.raw_payload = Some(response);
-        Ok(Some(chunk))
+        Ok(chunk)
     }
     fn decode_part(
         &mut self,

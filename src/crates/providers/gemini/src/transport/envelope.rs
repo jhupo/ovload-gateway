@@ -31,14 +31,8 @@ pub async fn rewrite_request(
         schema::antigravity_response_schema(&mut payload)?;
     }
     let model = payload.model.clone();
-    let (signed, injected_signature_keys) =
-        signature::inject_thought_signatures(payload, signature_scope, sig_store).await;
-    let sanitized = schema::sanitize_function_schemas(signed);
-
-    let mut inner_request = serde_json::to_value(&sanitized)?;
-    if let Some(obj) = inner_request.as_object_mut() {
-        obj.remove("model");
-    }
+    let (inner_request, injected_signature_keys) =
+        encode_content(payload, signature_scope, sig_store).await?;
 
     let mut envelope = json!({
         "project": project_id,
@@ -57,6 +51,20 @@ pub async fn rewrite_request(
         body_bytes: Bytes::from(body_vec),
         injected_signature_keys,
     })
+}
+
+pub(crate) async fn encode_content(
+    payload: GenerateContentPayload,
+    signature_scope: &signature::SignatureScope,
+    sig_store: Option<&dyn ThoughtSignatureStorePort>,
+) -> Result<(serde_json::Value, Vec<ThoughtSignatureLookup>), serde_json::Error> {
+    let (signed, keys) =
+        signature::inject_thought_signatures(payload, signature_scope, sig_store).await;
+    let mut body = serde_json::to_value(schema::sanitize_function_schemas(signed))?;
+    if let Some(object) = body.as_object_mut() {
+        object.remove("model");
+    }
+    Ok((body, keys))
 }
 
 /// 仅在发包最后一刻从 `SecretString` 构造瞬态 HTTP 头，并标记 `authorization` 为敏感头

@@ -1,5 +1,9 @@
 {
   "proxyDesign": {
+    "ipFamily": "Proxy connection IP family",
+    "ipFamilyHelp": "Controls the connection from the gateway to this proxy. The proxy controls its own connection to upstream services.",
+    "saveIpFamilyFirst": "Save the IP family before testing a proxy with stored credentials.",
+    "ipFamilies": { "auto": "Automatic", "ipv4_only": "IPv4 only", "ipv6_only": "IPv6 only" },
     "total": "{{total}} records",
     "perPage": "{{count}} / page",
     "name": "Proxy name",
@@ -166,7 +170,7 @@
     "concurrencyWaitTimeoutSeconds": "Queue wait timeout · seconds",
     "maxAccountRotations": "Account rotations per request",
     "openaiAffinityConcurrencyWaitSeconds": "Preferred account wait (seconds)",
-    "openaiAffinityConcurrencyWaitHelp": "In Preferred mode, 0 skips the wait and selects another eligible account. A 1–5 second wait can improve prompt cache reuse when the primary account is busy. If the wait expires, the request returns HTTP 429.",
+    "openaiAffinityConcurrencyWaitHelp": "In Preferred mode, OpenAI, Claude, Gemini, and xAI wait for capacity on an eligible preferred account. Waiting 1–5 seconds can improve prompt cache reuse. Set 0 to try another account immediately. If capacity is still unavailable after waiting, the gateway can return HTTP 429.",
     "usageRetentionDays": "Request records · days",
     "opsEventRetentionDays": "Operations events · days",
     "auditRetentionDays": "Audit records · days",

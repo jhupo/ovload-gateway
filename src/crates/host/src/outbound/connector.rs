@@ -113,6 +113,7 @@ impl Connector {
             .map_err(|_| HttpError::invalid("proxy"))?;
         let credentials = proxy_credentials(&proxy_url)?;
         let mut http = HttpConnector::new();
+        http.set_local_address(proxy.ip_family().local_address());
         http.enforce_http(false);
         http.set_connect_timeout(Some(Duration::from_secs(10)));
         if matches!(proxy_url.scheme(), "http" | "https") {

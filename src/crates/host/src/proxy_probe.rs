@@ -89,6 +89,7 @@ impl HttpProxyProbe {
             .redirect(reqwest::redirect::Policy::none());
         if let Some(proxy) = proxy {
             builder = builder
+                .local_address(proxy.ip_family().local_address())
                 .proxy(reqwest::Proxy::all(proxy.expose_url()).map_err(|_| "代理地址不合法")?);
         }
         let client = (self.build_client)(builder)?;
@@ -292,6 +293,7 @@ impl HttpProxyProbe {
             .redirect(reqwest::redirect::Policy::none());
         if let Some(proxy) = proxy {
             builder = builder
+                .local_address(proxy.ip_family().local_address())
                 .proxy(reqwest::Proxy::all(proxy.expose_url()).map_err(|_| "代理地址不合法")?);
         }
         let client = (self.build_client)(builder)?;
@@ -426,7 +428,7 @@ impl ProxyProbe for CachedLocationProbe {
             return self.inner.test(proxy, false).await;
         }
         let key = proxy
-            .map(|value| value.expose_url().to_string())
+            .map(|value| format!("{}\0{}", value.expose_url(), value.ip_family().as_str()))
             .unwrap_or_default();
         let entry = {
             let mut entries = self.entries.lock().await;

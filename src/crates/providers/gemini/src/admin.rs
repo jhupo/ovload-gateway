@@ -9,6 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{TimeDelta, Utc};
+use futures::StreamExt;
 use ovload_admin::{
     model::{
         AdminError,
@@ -46,7 +47,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::credential::model::{GeminiChannelKind, GeminiCredentialEnvelope, GeminiQuotaProjectId};
+use crate::credential::model::{
+    DEFAULT_API_BASE_URL, GeminiChannelKind, GeminiCredentialEnvelope, GeminiQuotaProjectId,
+};
 use crate::credential::oauth::{
     GOOGLE_OAUTH_AUTH_URL, GOOGLE_OAUTH_TOKEN_URL, OAuthTokenResponse, build_refresh_form,
     resolve_oauth_client_credentials,
@@ -75,6 +78,13 @@ struct GeminiImportDocument {
     enabled: bool,
     #[serde(default)]
     channel_kind: GeminiChannelKind,
+    #[serde(default)]
+    authentication_kind: Option<String>,
+    #[serde(default)]
+    api_key: Option<String>,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
     access_token: String,
     #[serde(default)]
     refresh_token: Option<String>,
@@ -208,11 +218,10 @@ impl GeminiAdminProvider {
         let code =
             parse_gemini_callback_code(&command.callback_url, &stored.redirect_uri, &stored.state)?;
 
-        let proxy_url = mutation.outbound_proxy().map(|p| p.expose_url().to_owned());
         let client = self
             .provider
             .transport()
-            .build_account_reqwest_client(proxy_url.as_deref())
+            .build_account_reqwest_client(mutation.outbound_proxy())
             .map_err(|_| unavailable())?;
         let response = client
             .post(GOOGLE_OAUTH_TOKEN_URL)
@@ -278,6 +287,8 @@ impl GeminiAdminProvider {
         let mut envelope = GeminiCredentialEnvelope {
             schema_version: 2,
             channel_kind: stored.channel,
+            api_key: None,
+            base_url: None,
             access_token: token_resp.access_token,
             refresh_token: token_resp.refresh_token.clone(),
             cloudaicompanion_project: project,
@@ -588,6 +599,20 @@ impl ProviderAdmin for GeminiAdminProvider {
 
     async fn account_facts_changed(&self, account_ids: &[ProviderAccountId]) {
         self.provider.invalidate_account_catalogs(account_ids);
+        let refresh = futures::stream::iter(account_ids)
+            .for_each_concurrent(8, |account_id| async move {
+                let Ok(account) = self.provider.repository().get_account(account_id).await else {
+                    return;
+                };
+                if account.enabled()
+                    && account.authentication_kind() == "api_key"
+                    && let Err(error) = self.provider.account_catalog(account_id, false).await
+                {
+                    tracing::warn!(provider = "gemini", account_id = %account_id,
+                        error_kind = ?error.kind(), "Gemini API key catalog could not be initialized");
+                }
+            });
+        let _ = tokio::time::timeout(Duration::from_secs(20), refresh).await;
     }
 
     async fn connection_test_operation(
@@ -781,6 +806,14 @@ impl ProviderAdmin for GeminiAdminProvider {
             "channel_kind".to_owned(),
             Value::String(env.channel_kind.as_str().to_owned()),
         );
+        if env.channel_kind == GeminiChannelKind::ApiKey {
+            map.insert(
+                "base_url".to_owned(),
+                json!(env.base_url.as_deref().unwrap_or(DEFAULT_API_BASE_URL)),
+            );
+            map.insert("transport".to_owned(), json!("http"));
+            return Ok(Some(ProviderDocument::new(OpaqueProviderData::new(map))));
+        }
         map.insert(
             "cloudaicompanion_project".to_owned(),
             env.cloudaicompanion_project
@@ -794,6 +827,32 @@ impl ProviderAdmin for GeminiAdminProvider {
         Ok(Some(ProviderDocument::new(OpaqueProviderData::new(map))))
     }
 
+    async fn preview_import_models(
+        &self,
+        command: PrepareCredentialImport,
+    ) -> Result<ProviderModels, ProviderAdminError> {
+        let prepared = self.prepare_import(command).await?;
+        let [entry] = prepared.credentials.as_slice() else {
+            return Err(invalid());
+        };
+        if entry.authentication_kind != "api_key" {
+            return Err(admin_err(ProviderAdminErrorKind::Unsupported));
+        }
+        let env: GeminiCredentialEnvelope = serde_json::from_value(Value::Object(
+            entry
+                .provider_material
+                .expose_to_provider()
+                .expose_to_provider()
+                .clone(),
+        ))
+        .map_err(|_| invalid())?;
+        let catalog = self
+            .provider
+            .rest_catalog(&env, entry.outbound_proxy.as_ref())
+            .await?;
+        Ok(present_catalog(&catalog, Utc::now()))
+    }
+
     async fn prepare_import(
         &self,
         command: PrepareCredentialImport,
@@ -804,31 +863,47 @@ impl ProviderAdmin for GeminiAdminProvider {
         let mut credentials = Vec::with_capacity(items.len());
         let observed_at = Utc::now();
         for imported in items {
-            if imported.name.trim().is_empty()
-                || imported.access_token.trim().is_empty()
-                || imported.name.len() > 512
+            if imported.name.trim().is_empty() || imported.name.len() > 512 {
+                return Err(invalid());
+            }
+            let api_key = imported.api_key.is_some()
+                || imported.channel_kind == GeminiChannelKind::ApiKey
+                || imported.authentication_kind.as_deref() == Some("api_key");
+            let authentication_kind = if api_key { "api_key" } else { "oauth" };
+            let has_oauth_token = !imported.access_token.trim().is_empty();
+            if imported
+                .authentication_kind
+                .as_deref()
+                .is_some_and(|kind| kind != authentication_kind)
+                || api_key == has_oauth_token
             {
                 return Err(invalid());
             }
-            let has_refresh = imported
-                .refresh_token
-                .as_deref()
-                .is_some_and(|t| !t.trim().is_empty());
-            let envelope = GeminiCredentialEnvelope {
-                schema_version: 2,
-                channel_kind: imported.channel_kind,
-                access_token: imported.access_token.trim().to_owned(),
-                refresh_token: imported
-                    .refresh_token
-                    .map(|t| t.trim().to_owned())
-                    .filter(|t| !t.is_empty()),
-                cloudaicompanion_project: imported
-                    .cloudaicompanion_project
-                    .map(|p| p.trim().to_owned())
-                    .filter(|p| !p.is_empty()),
-                expires_at_ms: imported.expires_at_ms,
-                quota_project_id: imported.quota_project_id,
-                google_one_ai_credits_available: imported.google_one_ai_credits_available,
+            let envelope = if api_key {
+                GeminiCredentialEnvelope::for_api_key(
+                    imported.api_key.as_deref().ok_or_else(invalid)?,
+                    imported.base_url.as_deref().unwrap_or(DEFAULT_API_BASE_URL),
+                )
+                .map_err(|_| invalid())?
+            } else {
+                GeminiCredentialEnvelope {
+                    schema_version: 2,
+                    channel_kind: imported.channel_kind,
+                    api_key: None,
+                    base_url: None,
+                    access_token: imported.access_token.trim().to_owned(),
+                    refresh_token: imported
+                        .refresh_token
+                        .map(|t| t.trim().to_owned())
+                        .filter(|t| !t.is_empty()),
+                    cloudaicompanion_project: imported
+                        .cloudaicompanion_project
+                        .map(|p| p.trim().to_owned())
+                        .filter(|p| !p.is_empty()),
+                    expires_at_ms: imported.expires_at_ms,
+                    quota_project_id: imported.quota_project_id,
+                    google_one_ai_credits_available: imported.google_one_ai_credits_available,
+                }
             };
             let id = ProviderAccountId::new(format!("acct_{}", uuid::Uuid::now_v7().simple()))
                 .map_err(|_| invalid())?;
@@ -850,9 +925,9 @@ impl ProviderAdmin for GeminiAdminProvider {
                 plan_type: imported.plan_type.filter(|p| {
                     !p.trim().is_empty() && !matches!(p.as_str(), "antigravity" | "geminicli")
                 }),
-                authentication_kind: "oauth".to_owned(),
+                authentication_kind: authentication_kind.to_owned(),
                 provider_material: envelope_to_document(&envelope)?,
-                has_refresh_token: has_refresh,
+                has_refresh_token: envelope.refresh_token.is_some(),
                 access_token_expires_at: expires_at,
                 next_refresh_at: expires_at.map(|t| t - TimeDelta::minutes(5)),
                 enabled: imported.enabled,
@@ -893,6 +968,9 @@ impl ProviderAdmin for GeminiAdminProvider {
                     .channel_kind
             }
         };
+        if channel != GeminiChannelKind::Antigravity {
+            return Err(admin_err(ProviderAdminErrorKind::Unsupported));
+        }
         let flow_id = random_urlsafe_token()?;
         let state = random_urlsafe_token()?;
         let verifier = random_urlsafe_token()?;
@@ -1029,24 +1107,36 @@ impl ProviderAdmin for GeminiAdminProvider {
             .provider_material
             .expose_to_provider()
             .expose_to_provider();
-        if let Some(token) = raw.get("access_token").and_then(Value::as_str)
-            && !token.trim().is_empty()
-        {
-            envelope.access_token = token.trim().to_owned();
-        }
-        if let Some(refresh) = raw.get("refresh_token").and_then(Value::as_str)
-            && !refresh.trim().is_empty()
-        {
-            envelope.refresh_token = Some(refresh.trim().to_owned());
-        }
-        if let Some(proj) = raw.get("cloudaicompanion_project").and_then(Value::as_str)
-            && !proj.trim().is_empty()
-        {
-            envelope.cloudaicompanion_project = Some(proj.trim().to_owned());
-        }
-        if let Some(value) = raw.get("quota_project_id") {
-            envelope.quota_project_id =
-                serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+        if command.account.authentication_kind == "api_key" {
+            let key = match raw.get("api_key") {
+                Some(value) => value.as_str().ok_or_else(invalid)?,
+                None => envelope.api_key.as_deref().ok_or_else(invalid)?,
+            };
+            let base = match raw.get("base_url") {
+                Some(value) => value.as_str().ok_or_else(invalid)?,
+                None => envelope.base_url.as_deref().unwrap_or(DEFAULT_API_BASE_URL),
+            };
+            envelope = GeminiCredentialEnvelope::for_api_key(key, base).map_err(|_| invalid())?;
+        } else {
+            if let Some(token) = raw.get("access_token").and_then(Value::as_str)
+                && !token.trim().is_empty()
+            {
+                envelope.access_token = token.trim().to_owned();
+            }
+            if let Some(refresh) = raw.get("refresh_token").and_then(Value::as_str)
+                && !refresh.trim().is_empty()
+            {
+                envelope.refresh_token = Some(refresh.trim().to_owned());
+            }
+            if let Some(proj) = raw.get("cloudaicompanion_project").and_then(Value::as_str)
+                && !proj.trim().is_empty()
+            {
+                envelope.cloudaicompanion_project = Some(proj.trim().to_owned());
+            }
+            if let Some(value) = raw.get("quota_project_id") {
+                envelope.quota_project_id =
+                    serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+            }
         }
         Ok(PreparedCredentialRotation::new(
             PreparedCredentialRotationFacts {
@@ -1058,7 +1148,7 @@ impl ProviderAdmin for GeminiAdminProvider {
                 email: command.account.email,
                 plan_type: command.account.plan_type,
                 preserve_profile: true,
-                preserve_credential_state: true,
+                preserve_credential_state: command.account.authentication_kind != "api_key",
                 provider_material: envelope_to_document(&envelope)?,
                 has_refresh_token: envelope.refresh_token.is_some(),
                 access_token_expires_at: envelope
@@ -1074,6 +1164,9 @@ impl ProviderAdmin for GeminiAdminProvider {
         &self,
         command: PrepareCredentialRefresh,
     ) -> Result<PreparedCredentialRotation, ProviderAdminError> {
+        if command.account.authentication_kind != "oauth" {
+            return Err(admin_err(ProviderAdminErrorKind::Unsupported));
+        }
         let (client_id, client_secret) = oauth_client_credentials()?;
         let id = ProviderAccountId::new(command.account.id.clone()).map_err(|_| invalid())?;
         let revision = CredentialRevision::new(command.account.credential_revision.get())
@@ -1091,11 +1184,10 @@ impl ProviderAdmin for GeminiAdminProvider {
             .await
             .map_err(|_| admin_err(ProviderAdminErrorKind::Conflict))?;
         let refresh_secret = envelope.refresh_secret().ok_or_else(invalid)?;
-        let proxy_url = account.outbound_proxy().map(|p| p.expose_url().to_owned());
         let client = self
             .provider
             .transport()
-            .build_account_reqwest_client(proxy_url.as_deref())
+            .build_account_reqwest_client(account.outbound_proxy())
             .map_err(|_| unavailable())?;
         let form = build_refresh_form(&client_id, &client_secret, refresh_secret.expose_secret());
         let response = client
@@ -1143,17 +1235,22 @@ impl ProviderAdmin for GeminiAdminProvider {
         &self,
         request: ProviderQuotaRequest,
     ) -> Result<ProviderQuota, ProviderAdminError> {
-        if request.refresh {
-            self.provider
-                .account_catalog(&request.account_id, true)
-                .await?;
-        }
-        let account = self
+        let mut account = self
             .provider
             .repository()
             .get_account(&request.account_id)
             .await
             .map_err(|_| admin_err(ProviderAdminErrorKind::NotFound))?;
+        if account.authentication_kind() != "oauth" {
+            return Err(admin_err(ProviderAdminErrorKind::Unsupported));
+        }
+        if request.refresh {
+            self.provider
+                .account_catalog(&request.account_id, true)
+                .await?;
+            account = self.provider.repository().get_account(&request.account_id)
+                .await.map_err(|_| admin_err(ProviderAdminErrorKind::NotFound))?;
+        }
         let data = self.provider.catalog_document(&account).await?;
         let observed_at = data
             .get("model_catalog_observation")
@@ -1180,22 +1277,10 @@ impl ProviderAdmin for GeminiAdminProvider {
         refresh: bool,
     ) -> Result<ProviderModels, ProviderAdminError> {
         let observation = self.provider.account_catalog(account_id, refresh).await?;
-        let models = observation
-            .catalog
-            .public_models()
-            .into_iter()
-            .filter_map(|m| {
-                let id = UpstreamModelId::new(m.id).ok()?;
-                Some(ProviderModel {
-                    id,
-                    name: m.display_name,
-                })
-            })
-            .collect();
-        Ok(ProviderModels {
-            models,
-            observed_at: Some(observation.observed_at),
-        })
+        Ok(present_catalog(
+            &observation.catalog,
+            observation.observed_at,
+        ))
     }
 
     async fn export_credentials(
@@ -1228,6 +1313,8 @@ impl ProviderAdmin for GeminiAdminProvider {
                 "plan_type": input.account.plan_type,
                 "enabled": input.account.enabled,
                 "channel_kind": envelope.channel_kind,
+                "api_key": envelope.api_key,
+                "base_url": envelope.base_url,
                 "access_token": envelope.access_token,
                 "refresh_token": envelope.refresh_token,
                 "cloudaicompanion_project": envelope.cloudaicompanion_project,
@@ -1252,6 +1339,25 @@ impl ProviderAdmin for GeminiAdminProvider {
             account_ids,
             document: ProviderDocument::new(OpaqueProviderData::new(doc)),
         })
+    }
+}
+
+fn present_catalog(
+    catalog: &crate::transport::catalog::GeminiCatalogSnapshot,
+    observed_at: chrono::DateTime<Utc>,
+) -> ProviderModels {
+    ProviderModels {
+        models: catalog
+            .public_models()
+            .into_iter()
+            .filter_map(|model| {
+                Some(ProviderModel {
+                    id: UpstreamModelId::new(model.id).ok()?,
+                    name: model.display_name,
+                })
+            })
+            .collect(),
+        observed_at: Some(observed_at),
     }
 }
 

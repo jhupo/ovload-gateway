@@ -188,16 +188,38 @@ impl GatewayHttp2Transport {
     /// Build the HTTP client for this account's proxy and control-plane requests.
     pub fn build_account_reqwest_client(
         &self,
-        outbound_proxy_url: Option<&str>,
+        outbound_proxy: Option<&ovload_core::account::OutboundProxy>,
     ) -> Result<reqwest::Client, reqwest::Error> {
+        self.account_reqwest_client_builder(outbound_proxy)?
+            .use_preconfigured_tls((*self.tls_config).clone())
+            .build()
+    }
+
+    pub(crate) fn rest_client_builder(
+        &self,
+        outbound_proxy: Option<&ovload_core::account::OutboundProxy>,
+    ) -> Result<reqwest::ClientBuilder, reqwest::Error> {
+        let mut tls = (*self.tls_config).clone();
+        tls.alpn_protocols.push(b"http/1.1".to_vec());
+        Ok(self
+            .account_reqwest_client_builder(outbound_proxy)?
+            .use_preconfigured_tls(tls)
+            .https_only(true))
+    }
+
+    fn account_reqwest_client_builder(
+        &self,
+        outbound_proxy: Option<&ovload_core::account::OutboundProxy>,
+    ) -> Result<reqwest::ClientBuilder, reqwest::Error> {
         let mut builder = reqwest::Client::builder()
             .user_agent(crate::config::GATEWAY_USER_AGENT)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
-            .use_preconfigured_tls((*self.tls_config).clone())
             .connect_timeout(Duration::from_secs(20))
             .pool_idle_timeout(self.idle_timeout);
-        if let Some(proxy_url) = outbound_proxy_url.map(str::trim).filter(|v| !v.is_empty()) {
+        if let Some(proxy) = outbound_proxy {
+            let proxy_url = proxy.expose_url();
+            builder = builder.local_address(proxy.ip_family().local_address());
             let normalized = if let Some(rest) = proxy_url
                 .strip_prefix("socks5://")
                 .or_else(|| proxy_url.strip_prefix("SOCKS5://"))
@@ -208,6 +230,6 @@ impl GatewayHttp2Transport {
             };
             builder = builder.proxy(reqwest::Proxy::all(normalized.as_ref())?);
         }
-        builder.build()
+        Ok(builder)
     }
 }

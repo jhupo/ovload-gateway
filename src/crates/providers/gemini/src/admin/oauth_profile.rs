@@ -149,9 +149,7 @@ impl GeminiAdminProvider {
         let client = self
             .provider
             .transport()
-            .build_account_reqwest_client(
-                account.outbound_proxy().map(|proxy| proxy.expose_url()),
-            )
+            .build_account_reqwest_client(account.outbound_proxy())
             .map_err(|error| {
                 let failure = RpcFailure::transport("userinfo", error);
                 failure.warn(Some(account_id.as_str()));

@@ -46,13 +46,11 @@ function formatCompact(value: number, locale: string) {
 }
 
 function formatUsdAxis(value: number) {
-  if (!Number.isFinite(value) || value === 0) return '$0'
-  const abs = Math.abs(value)
-  if (abs >= 1_000) return `$${(value / 1_000).toFixed(1)}K`
-  if (abs < 0.0001) return `$${value.toFixed(6).replace(/0+$/, '')}`
-  if (abs < 0.001) return `$${value.toFixed(5).replace(/0+$/, '')}`
-  if (abs < 0.01) return `$${value.toFixed(3)}`
-  return `$${value.toFixed(abs < 1 ? 2 : 1)}`
+  if (!Number.isFinite(value)) return '$0.00'
+  const amount = Math.abs(value)
+  const sign = value < 0 ? '-' : ''
+  if (amount >= 1_000) return `${sign}$${(amount / 1_000).toFixed(1)}K`
+  return sign + formatUsd(amount.toFixed(10), 'en-US')
 }
 
 function formatPercent(value: number | null | undefined) {

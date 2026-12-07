@@ -41,11 +41,6 @@ export const accessMethods: { value: AccessMethod; label: string }[] = [
   { value: 'oauth', label: 'OAuth' },
   { value: 'api_key', label: 'API Key' },
 ]
-export function accountAccessMethods(platform: AccountPlatform) {
-  return platform === 'gemini'
-    ? accessMethods.filter(({ value }) => value === 'oauth')
-    : accessMethods
-}
 export function accountPlatform(provider: string): string {
   return (
     accountProviders.find(

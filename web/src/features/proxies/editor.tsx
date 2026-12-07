@@ -4,7 +4,7 @@ import { useBlocker } from '@tanstack/react-router'
 import { Eye, EyeOff, Save, Wifi } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { proxies, type ProxyRecord } from '@/api/proxies'
+import { proxies, proxyIpFamilies, type ProxyRecord } from '@/api/proxies'
 import {
   hasIdentitySession,
   useIdentitySession,
@@ -12,6 +12,13 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -40,6 +47,7 @@ export function ProxyEditor({
   const [initial] = useState(() => ({
     name: item?.name ?? '',
     url: item?.hasAuthentication ? '' : (item?.endpoint ?? ''),
+    ipFamily: item?.ipFamily ?? 'auto',
   }))
   const [draft, setDraft] = useState(initial)
   const [tab, setTab] = useState('single'),
@@ -86,6 +94,7 @@ export function ProxyEditor({
       const proxyUrl = urlValue()
       const input = {
         name: draft.name.trim(),
+        ipFamily: draft.ipFamily,
         autoLocation: true,
         location: null,
         ...(proxyUrl ? { proxyUrl } : {}),
@@ -134,7 +143,7 @@ export function ProxyEditor({
       requireOwner()
       const url = urlValue()
       let result
-      if (record && !url) {
+      if (record && !url && draft.ipFamily === initial.ipFamily) {
         const [tested] = await proxies.test(record, true)
         if (tested?.status !== 'succeeded')
           throw new Error(t('liveInfrastructure.testFailed'))
@@ -142,7 +151,11 @@ export function ProxyEditor({
         setRecord(tested.data)
         onSaved()
         result = tested.data.lastTest
-      } else result = await proxies.probe(url ?? draft.url.trim(), true)
+      } else {
+        if (record?.hasAuthentication && !url)
+          throw new Error(t('proxyDesign.saveIpFamilyFirst'))
+        result = await proxies.probe(url ?? draft.url.trim(), true, draft.ipFamily)
+      }
       if (!result?.success) throw new Error(t('liveInfrastructure.testFailed'))
       return result
     },
@@ -230,6 +243,35 @@ export function ProxyEditor({
             </Button>
           )}
         </div>
+      </div>
+      <div className='space-y-2'>
+        <Label htmlFor='proxy-ip-family'>{t('proxyDesign.ipFamily')}</Label>
+        <Select
+          value={draft.ipFamily}
+          onValueChange={(value) => {
+            const ipFamily = proxyIpFamilies.find((family) => family === value)
+            if (ipFamily) setDraft((old) => ({ ...old, ipFamily }))
+          }}
+          disabled={busy}
+        >
+          <SelectTrigger
+            id='proxy-ip-family'
+            className='w-full'
+            aria-describedby='proxy-ip-family-help'
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {proxyIpFamilies.map((family) => (
+              <SelectItem key={family} value={family}>
+                {t(`proxyDesign.ipFamilies.${family}`)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p id='proxy-ip-family-help' className='text-xs text-muted-foreground'>
+          {t('proxyDesign.ipFamilyHelp')}
+        </p>
       </div>
     </fieldset>
   )

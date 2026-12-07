@@ -10,6 +10,7 @@ pub enum GeminiChannelKind {
     #[default]
     #[serde(alias = "gemini_cli", alias = "geminicli")]
     Antigravity,
+    ApiKey,
 }
 
 impl GeminiChannelKind {
@@ -17,6 +18,7 @@ impl GeminiChannelKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Antigravity => "antigravity",
+            Self::ApiKey => "api_key",
         }
     }
 }
@@ -57,6 +59,11 @@ pub struct GeminiCredentialEnvelope {
     pub schema_version: u32,
     #[serde(default)]
     pub channel_kind: GeminiChannelKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub access_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
@@ -72,6 +79,40 @@ pub struct GeminiCredentialEnvelope {
 
 const fn default_schema_version() -> u32 {
     2
+}
+
+pub(crate) const DEFAULT_API_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
+
+pub(crate) fn parse_api_base_url(value: &str) -> Result<url::Url, &'static str> {
+    use super::super::transport::proxy_connector::is_public_routable_ip;
+
+    if value.len() > 2048 || value.trim() != value || value.chars().any(char::is_control) {
+        return Err("invalid Gemini base URL");
+    }
+    let url = url::Url::parse(value).map_err(|_| "invalid Gemini base URL")?;
+    if url.scheme() != "https"
+        || url.host().is_none()
+        || url.port_or_known_default() == Some(0)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("invalid Gemini base URL");
+    }
+    let public = match url.host() {
+        Some(url::Host::Domain(host)) => {
+            let host = host.trim_end_matches('.');
+            host != "localhost" && !host.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => is_public_routable_ip(ip.into()),
+        Some(url::Host::Ipv6(ip)) => is_public_routable_ip(ip.into()),
+        None => false,
+    };
+    if !public {
+        return Err("Gemini base URL must use a public host");
+    }
+    Ok(url)
 }
 
 impl std::fmt::Debug for GeminiCredentialEnvelope {
@@ -96,6 +137,32 @@ impl std::fmt::Debug for GeminiCredentialEnvelope {
 }
 
 impl GeminiCredentialEnvelope {
+    pub(crate) fn for_api_key(key: &str, base_url: &str) -> Result<Self, &'static str> {
+        let key = key.trim();
+        if key.is_empty() || key.len() > 16_384 || key.bytes().any(|b| !b.is_ascii_graphic()) {
+            return Err("invalid Gemini API key");
+        }
+        Ok(Self {
+            schema_version: default_schema_version(),
+            channel_kind: GeminiChannelKind::ApiKey,
+            api_key: Some(key.to_owned()),
+            base_url: Some(parse_api_base_url(base_url)?.into()),
+            access_token: String::new(),
+            refresh_token: None,
+            cloudaicompanion_project: None,
+            quota_project_id: None,
+            expires_at_ms: None,
+            google_one_ai_credits_available: false,
+        })
+    }
+
+    pub(crate) fn api_key_header(&self) -> Result<http::HeaderValue, &'static str> {
+        let key = self.api_key.as_deref().ok_or("missing Gemini API key")?;
+        let mut header = http::HeaderValue::from_str(key).map_err(|_| "invalid Gemini API key")?;
+        header.set_sensitive(true);
+        Ok(header)
+    }
+
     #[must_use]
     pub fn access_secret(&self) -> SecretString {
         SecretString::from(self.access_token.clone())

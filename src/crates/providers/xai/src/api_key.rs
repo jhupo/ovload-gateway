@@ -355,8 +355,11 @@ async fn build_account_transport(
 
     if let Some(proxy) = account.outbound_proxy() {
         let normalized = normalize_remote_dns_proxy(proxy.expose_url());
-        builder = builder.proxy(reqwest::Proxy::all(normalized.as_ref()).map_err(|_| infra_error())?);
+        builder = builder.local_address(proxy.ip_family().local_address());
+        builder =
+            builder.proxy(reqwest::Proxy::all(normalized.as_ref()).map_err(|_| infra_error())?);
         key_hasher.update(normalized.as_bytes());
+        key_hasher.update(proxy.ip_family().as_str().as_bytes());
     }
 
     type ClientPool = StdMutex<HashMap<String, (Instant, Instant, Client)>>;
@@ -1220,6 +1223,10 @@ impl XaiApiScheduler {
                 }
             }
         };
+        let preferred = context.preferred_cache_account(request.operation(), account_ids.iter());
+        let mut affinity_wait = context
+            .account_selection_policy()
+            .preferred_account_wait(context.deadline());
         'refresh: loop {
             let mut accounts = Vec::new();
             for account in self.provider.accounts(Some(&account_ids)).await? {
@@ -1292,7 +1299,7 @@ impl XaiApiScheduler {
                 now: SystemTime::now(),
                 excluded_accounts: context.excluded_accounts().clone(),
                 busy_accounts: BTreeSet::new(),
-                preferred_account: None,
+                preferred_account: preferred.clone(),
                 preferred_account_overrides_weight: false,
                 round_robin_cursor: state.round_robin_cursor(),
                 eligibility: if context.is_diagnostic_required_account() {
@@ -1329,7 +1336,21 @@ impl XaiApiScheduler {
                     }
                     Err(_) => return Err(denied_req()),
                 };
+                let preferred_busy = AccountSelector.preferred_concurrency_blocked(
+                    &candidates,
+                    &selection_context,
+                    selection,
+                );
+                if affinity_wait.recheck(preferred_busy).await {
+                    continue 'refresh;
+                }
                 let Some(selection) = selection else {
+                    if preferred_busy && affinity_wait.expired() {
+                        return Err(err(
+                            ProviderErrorKind::ConcurrencyQueueTimeout,
+                            UpstreamSendState::NotSent,
+                        ));
+                    }
                     let keys = AccountSelector.wait_candidates(&candidates, &selection_context);
                     if !context.is_diagnostic_required_account()
                         && policy.max_waiting > 0

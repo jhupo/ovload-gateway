@@ -401,6 +401,7 @@ impl OpenAiTokenClient {
         };
         let builder = Client::builder()
             .no_proxy()
+            .local_address(proxy.ip_family().local_address())
             .proxy(reqwest::Proxy::all(proxy.expose_url()).map_err(|_| TokenClientBuildError)?)
             .redirect(Policy::none())
             .connect_timeout(TOKEN_CONNECT_TIMEOUT)

@@ -315,6 +315,12 @@ impl PendingAuthorizationMutation {
                 "outbound_proxy_url".to_owned(),
                 Value::String(proxy.expose_url().to_owned()),
             );
+            if proxy.ip_family() != ovload_core::account::ProxyIpFamily::Auto {
+                document.insert(
+                    "outbound_proxy_ip_family".into(),
+                    serde_json::json!(proxy.ip_family()),
+                );
+            }
         }
         if let Some(id) = &self.outbound_proxy_id {
             document.insert("outbound_proxy_id".to_owned(), Value::String(id.clone()));
@@ -358,7 +364,8 @@ impl PendingAuthorizationMutation {
             .as_deref()
             .map(ovload_core::account::OutboundProxy::parse)
             .transpose()
-            .map_err(|_| invalid())?;
+            .map_err(|_| invalid())?
+            .map(|proxy| proxy.with_ip_family(document.outbound_proxy_ip_family));
         Ok(Self::new(
             provider_kind,
             target,
@@ -381,6 +388,8 @@ struct StoredAuthorizationMutationV1 {
     started_request_id: String,
     #[serde(default)]
     outbound_proxy_url: Option<String>,
+    #[serde(default)]
+    outbound_proxy_ip_family: ovload_core::account::ProxyIpFamily,
     #[serde(default)]
     outbound_proxy_id: Option<String>,
 }

@@ -15,6 +15,40 @@ use super::{candidate, candidate_with_concurrency, context};
 const FAILURE_RATE_HALF_LIFE: Duration = Duration::from_secs(15 * 60);
 
 #[test]
+fn only_the_locally_busy_preferred_account_can_delay_fallback() {
+    let mut context = context(RotationStrategy::Smart);
+    let mut candidates = [
+        candidate_with_concurrency("acct_preferred", 1, 1),
+        candidate_with_concurrency("acct_fallback", 0, 1),
+    ];
+    let preferred = candidates[0].account.id().clone();
+    context.preferred_account = Some(preferred.clone());
+    assert!(AccountSelector.preferred_concurrency_blocked(
+        &candidates,
+        &context,
+        AccountSelector.select(&candidates, &context),
+    ));
+
+    context.excluded_accounts.insert(preferred.clone());
+    assert!(!AccountSelector.preferred_concurrency_blocked(
+        &candidates,
+        &context,
+        AccountSelector.select(&candidates, &context),
+    ));
+    context.excluded_accounts.remove(&preferred);
+    candidates[0].signals.in_flight = 0;
+    assert_eq!(
+        AccountSelector
+            .select(&candidates, &context)
+            .unwrap()
+            .candidate()
+            .account
+            .id(),
+        &preferred,
+    );
+}
+
+#[test]
 fn unlimited_account_concurrency_preserves_overrides_and_finite_scores() {
     use ovload_core::account::{AccountConcurrency, AccountSelectionPolicy};
 

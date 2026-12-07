@@ -228,6 +228,44 @@ async fn external_continuation_should_wait_for_a_cold_websocket() {
 }
 
 #[tokio::test]
+async fn downstream_websocket_should_wait_for_a_slow_persisted_continuation() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let mut websocket = accept_codex_test_websocket(stream).await;
+        let frame = websocket.next().await.unwrap().unwrap();
+        let payload: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        assert_eq!(payload["previous_response_id"], "resp_persisted");
+        websocket
+            .send(Message::Text(
+                completed_websocket_response("resp_next", 2, 1).into(),
+            ))
+            .await
+            .unwrap();
+    });
+    let backend = CodexBackendClient::new(
+        reqwest::Client::builder().no_proxy().build().unwrap(),
+        format!("http://{addr}"),
+        test_wire_profile(),
+    );
+    let mut request = new_chain_request("conversation-slow-persisted");
+    request.downstream_websocket_connection_id = Some("ws_slow_persisted".to_owned());
+    request.set_previous_response_id(Some("resp_persisted".to_owned()));
+    request.previous_response_scope = Some(PreviousResponseScope::Persisted);
+    let reply = backend
+        .create_response(
+            &request,
+            request_context("req_slow_persisted", Some("chatgpt-account")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.transport, CodexBackendTransport::WebSocket);
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn slow_pooled_openings_should_remain_healthy_and_serve_subsequent_requests() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

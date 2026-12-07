@@ -532,6 +532,7 @@ pub(crate) fn scope_request_to_account(
         .unwrap_or_else(|| Value::Object(Map::new()));
     let scoped = match client_metadata {
         Value::Object(mut metadata) => {
+            strip_device_identity(&mut metadata);
             let scoped_turn_metadata = ["turnMetadata", "turn_metadata", "x-codex-turn-metadata"]
                 .map(|key| {
                     (
@@ -580,7 +581,10 @@ pub(crate) fn scope_request_to_account(
             }
             (!metadata.is_empty()).then_some(Value::Object(metadata))
         }
-        value => Some(value),
+        mut value => {
+            strip_device_identity_from_value(&mut value);
+            Some(value)
+        }
     };
     request.set_client_metadata(scoped);
 
@@ -616,7 +620,7 @@ pub(crate) fn scope_turn_metadata(
     let Ok(Value::Object(mut metadata)) = serde_json::from_str::<Value>(raw) else {
         return (!cross_account).then(|| raw.to_owned());
     };
-    let mut changed = false;
+    let mut changed = strip_device_identity(&mut metadata);
     if cross_account {
         for key in CROSS_ACCOUNT_IDENTITY_KEYS
             .iter()
@@ -645,6 +649,40 @@ pub(crate) fn scope_turn_metadata(
     // 改写安装 ID 后仍须保持官方 to_ascii_json_string 的编码合同；普通
     // to_string 会把中文工作区路径还原成 UTF-8，触发上游 WS metadata 后 Close 1000
     serialize_ascii_turn_metadata(&Value::Object(metadata))
+}
+
+fn strip_device_identity(metadata: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+    metadata.retain(|key, value| {
+        if [
+            "hostname",
+            "host_name",
+            "hostName",
+            "machine_id",
+            "machineId",
+            "device_id",
+            "deviceId",
+        ]
+        .iter()
+        .any(|name| key.eq_ignore_ascii_case(name))
+        {
+            changed = true;
+            return false;
+        }
+        changed |= strip_device_identity_from_value(value);
+        true
+    });
+    changed
+}
+
+fn strip_device_identity_from_value(value: &mut Value) -> bool {
+    match value {
+        Value::Object(metadata) => strip_device_identity(metadata),
+        Value::Array(entries) => entries.iter_mut().fold(false, |changed, entry| {
+            strip_device_identity_from_value(entry) || changed
+        }),
+        _ => false,
+    }
 }
 
 struct AsciiTurnMetadataFormatter;

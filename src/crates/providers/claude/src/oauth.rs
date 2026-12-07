@@ -104,6 +104,7 @@ fn oauth_client(proxy: Option<&OutboundProxy>) -> Result<reqwest::Client, Provid
     if let Some(proxy) = proxy {
         let normalized = super::network::normalize_remote_dns_proxy(proxy.expose_url());
         builder = builder
+            .local_address(proxy.ip_family().local_address())
             .proxy(reqwest::Proxy::all(normalized.as_ref()).map_err(|_| admin_invalid())?);
     }
     build_custom_ca_client(builder).map_err(|_| admin_unavailable())

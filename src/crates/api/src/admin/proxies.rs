@@ -18,6 +18,7 @@ use ovload_admin::model::{
         ProxyRecord, ProxyTestResult, TestProxy, UpdateProxy,
     },
 };
+use ovload_core::account::ProxyIpFamily;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -55,6 +56,8 @@ struct RemoveAccountRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CreateRequest {
     #[serde(default)]
+    ip_family: ProxyIpFamily,
+    #[serde(default)]
     max_websocket_connections: u32,
     #[serde(default)]
     auto_location: bool,
@@ -66,6 +69,7 @@ struct CreateRequest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateRequest {
+    ip_family: Option<ProxyIpFamily>,
     max_websocket_connections: Option<u32>,
     enabled: Option<bool>,
     auto_location: Option<bool>,
@@ -105,6 +109,8 @@ struct TestRequest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ProbeRequest {
+    #[serde(default)]
+    ip_family: ProxyIpFamily,
     #[serde(default)]
     detect_location: bool,
     proxy_url: AccountProxyUpdate,
@@ -153,6 +159,7 @@ struct ProxyAccountView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProxyView {
+    ip_family: ProxyIpFamily,
     max_websocket_connections: u32,
     enabled: bool,
     auto_location: bool,
@@ -179,6 +186,7 @@ impl From<(ProxyRecord, crate::time::TimePresenter)> for ProxyView {
         Self {
             auto_location: record.auto_location,
             max_websocket_connections: record.proxy.max_websocket_connections(),
+            ip_family: record.proxy.ip_family(),
             enabled: record.enabled,
             detected_location: record.detected_location,
             location: record.location,
@@ -425,7 +433,9 @@ where
                 test: None,
                 location: request.location,
                 name: request.name,
-                proxy: proxy.with_max_websocket_connections(request.max_websocket_connections),
+                proxy: proxy
+                    .with_max_websocket_connections(request.max_websocket_connections)
+                    .with_ip_family(request.ip_family),
             })
         })
         .collect();
@@ -487,6 +497,7 @@ where
         .update(
             UpdateProxy {
                 max_websocket_connections: request.max_websocket_connections,
+                ip_family: request.ip_family,
                 enabled: request.enabled,
                 auto_location: request.auto_location,
                 test: None,
@@ -545,7 +556,10 @@ where
     let result = state
         .admin_services()
         .proxies()
-        .probe(Some(&proxy), request.detect_location)
+        .probe(
+            Some(&proxy.with_ip_family(request.ip_family)),
+            request.detect_location,
+        )
         .await
         .map_err(map_error)?;
     Ok(AdminResponse::new(

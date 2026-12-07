@@ -12,7 +12,7 @@ pub use model_access::{
     MAX_ACCOUNT_ACCESS_MODELS,
 };
 mod proxy;
-pub use proxy::{InvalidOutboundProxy, OutboundProxy};
+pub use proxy::{InvalidOutboundProxy, OutboundProxy, ProxyIpFamily};
 pub mod scope;
 mod selection;
 mod smart_scheduling;
@@ -20,7 +20,7 @@ mod store;
 
 pub use error::CredentialError;
 pub use model::*;
-pub(crate) use selection::smart_score;
+pub(crate) use selection::{cache_affinity_account, smart_score};
 pub use selection::*;
 pub use smart_scheduling::{SmartSchedulingConfig, SmartSchedulingConfigError};
 pub use store::ProviderAccountStore;

@@ -397,11 +397,16 @@ impl CodexBackendClient {
             self.websocket_pool_key(request, context, pool_account_id, &connection_profile);
         let pool_log_context = pool_key.as_ref().map(WebSocketPoolLogContext::from_key);
         let pool = self.websocket_pool.as_deref().map(|pool| (pool, pool_key));
+        // The HTTP fast path must not cut short a WebSocket client's opening.
         let fast_path_budget = match requirement {
-            TransportRequirement::PersistedContinuation | TransportRequirement::NewChain => {
+            TransportRequirement::PersistedContinuation | TransportRequirement::NewChain
+                if request.downstream_websocket_connection_id.is_none() =>
+            {
                 Some(WEBSOCKET_FAST_PATH_BUDGET)
             }
-            TransportRequirement::ExplicitWebSocketWarmup
+            TransportRequirement::PersistedContinuation
+            | TransportRequirement::NewChain
+            | TransportRequirement::ExplicitWebSocketWarmup
             | TransportRequirement::WebSocketNewChain
             | TransportRequirement::ExactWebSocketContinuation
             | TransportRequirement::ExternalUnknown => None,

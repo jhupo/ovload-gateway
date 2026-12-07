@@ -1,5 +1,9 @@
 {
   "proxyDesign": {
+    "ipFamily": "代理连接的 IP 版本",
+    "ipFamilyHelp": "此设置控制网关连接到代理时使用的 IP 版本。代理连接上游时使用的 IP 版本由代理决定。",
+    "saveIpFamilyFirst": "请先保存 IP 版本，再使用已存凭据测试代理。",
+    "ipFamilies": { "auto": "自动", "ipv4_only": "仅 IPv4", "ipv6_only": "仅 IPv6" },
     "total": "共 {{total}} 条",
     "perPage": "{{count}} 条/页",
     "name": "代理名称",
@@ -166,7 +170,7 @@
     "concurrencyWaitTimeoutSeconds": "排队等待上限 · 秒",
     "maxAccountRotations": "单次请求换号上限",
     "openaiAffinityConcurrencyWaitSeconds": "首选账号并发等待（秒）",
-    "openaiAffinityConcurrencyWaitHelp": "在首选模式下，设为 0 会跳过等待并选择其他符合条件的账号。主账号并发已满时，等待 1–5 秒可提高提示词缓存命中率。等待超时后返回 HTTP 429。",
+    "openaiAffinityConcurrencyWaitHelp": "在首选模式下，OpenAI、Claude、Gemini 和 xAI 会等待符合条件的首选账号释放并发容量。等待 1–5 秒可提高提示词缓存的复用率。设为 0 时立即尝试其他账号。等待结束后若仍无可用容量，网关可能返回 HTTP 429。",
     "usageRetentionDays": "请求记录保留 · 天",
     "opsEventRetentionDays": "运行事件保留 · 天",
     "auditRetentionDays": "审计记录保留 · 天",

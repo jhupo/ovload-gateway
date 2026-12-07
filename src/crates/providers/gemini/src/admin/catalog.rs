@@ -190,12 +190,9 @@ impl GeminiProvider {
 
         *attempted_revision = active_account.revision();
         *channel = Some(active_env.channel_kind);
-        let proxy_url = active_account
-            .outbound_proxy()
-            .map(|p| p.expose_url().to_owned());
         let client = self
             .transport()
-            .build_account_reqwest_client(proxy_url.as_deref())
+            .build_account_reqwest_client(active_account.outbound_proxy())
             .map_err(|_| unavailable())?;
 
         match self
@@ -293,10 +290,61 @@ impl GeminiProvider {
         }
     }
 
+    pub(super) async fn rest_catalog(
+        &self,
+        envelope: &GeminiCredentialEnvelope,
+        proxy: Option<&ovload_core::account::OutboundProxy>,
+    ) -> Result<GeminiCatalogSnapshot, ProviderAdminError> {
+        let client = crate::transport::rest::account_client(self.transport(), envelope, proxy)
+            .await
+            .map_err(|error| match error.kind() {
+                ovload_core::error::ProviderErrorKind::InvalidRequest
+                | ovload_core::error::ProviderErrorKind::RequestPolicyDenied => super::invalid(),
+                _ => unavailable(),
+            })?;
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            crate::transport::rest::fetch_catalog(&client, envelope),
+        )
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(|failure| {
+            failure.warn(None);
+            match failure.decision_status() {
+                Some(401 | 403) => admin_err(ProviderAdminErrorKind::UpstreamPermissionDenied)
+                    .with_public_message("Google denied access to the Gemini API model catalog."),
+                _ => bad_gateway(),
+            }
+        })
+    }
+
     pub(crate) async fn refresh_catalog_document(
         &self,
         account: ProviderAccount,
     ) -> Result<(CredentialRevision, GeminiCatalogSnapshot), ProviderAdminError> {
+        if account.authentication_kind() == "api_key" {
+            let revision = account.revision();
+            let envelope = self
+                .repository()
+                .load_envelope(account.id(), revision)
+                .await
+                .map_err(|_| unavailable())?;
+            if envelope.channel_kind != GeminiChannelKind::ApiKey {
+                return Err(unavailable());
+            }
+            let catalog = self
+                .rest_catalog(&envelope, account.outbound_proxy())
+                .await?;
+            let current = self
+                .repository()
+                .get_account(account.id())
+                .await
+                .map_err(|_| unavailable())?;
+            if current.revision() != revision {
+                return Err(admin_err(ProviderAdminErrorKind::Conflict));
+            }
+            return Ok((revision, catalog));
+        }
         let attempted_at = SystemTime::now();
         let mut revision = account.revision();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
@@ -403,7 +451,7 @@ impl GeminiProvider {
             None => {
                 if let Ok(client) = self
                     .transport()
-                    .build_account_reqwest_client(account.outbound_proxy().map(|p| p.expose_url()))
+                    .build_account_reqwest_client(account.outbound_proxy())
                 {
                     match tokio::time::timeout(
                         Duration::from_secs(10),

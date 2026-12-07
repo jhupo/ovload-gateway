@@ -8,9 +8,9 @@ use std::time::{Duration, SystemTime};
 
 use chrono::Utc;
 use ovload_core::account::{
-    AccountCandidate, AccountCapacitySnapshot, AccountEligibilityPolicy, AccountFeedbackStats,
-    AccountSelectionContext, AccountSelector, CredentialState, ProviderAccount, ProviderAccountId,
-    QuotaAccessState, QuotaEvidence, QuotaState,
+    AccountAffinity, AccountCandidate, AccountCapacitySnapshot, AccountEligibilityPolicy,
+    AccountFeedbackStats, AccountSelectionContext, AccountSelector, CredentialState,
+    ProviderAccount, ProviderAccountId, QuotaAccessState, QuotaEvidence, QuotaState,
 };
 use ovload_core::concurrency::{CapacityWait, ConcurrencyWaitQueue};
 use ovload_core::engine::policy::AccountPolicyError;
@@ -96,6 +96,10 @@ impl GrokAccountSessionSelector {
         request: GrokSessionSelection,
     ) -> Result<SelectedGrokSession, GrokSessionSelectorError> {
         let queue_policy = request.account_selection_policy().queue_policy();
+        let mut affinity_wait = request
+            .account_selection_policy()
+            .preferred_account_wait(request.deadline());
+        let mut affinity_primary = None;
         let mut waiting = CapacityWait::new(
             &self.waiting,
             queue_policy,
@@ -206,7 +210,6 @@ impl GrokAccountSessionSelector {
             if !diagnostic {
                 self.quota.prepare_scheduling(&catalog_eligible).await;
             }
-
             let account_ids = catalog_eligible
                 .iter()
                 .map(|account| account.id().clone())
@@ -252,15 +255,25 @@ impl GrokAccountSessionSelector {
                 candidates.retain(|candidate| candidate.account.id() == required);
             }
 
-            let affinity_account = request.affinity().and_then(|affinity| {
-                candidates
-                    .iter()
-                    .filter(|candidate| {
-                        !request.excluded_accounts().contains(candidate.account.id())
-                    })
-                    .max_by_key(|candidate| affinity.score(candidate.account.id()))
-                    .map(|candidate| candidate.account.id().clone())
-            });
+            let resolve_affinity = || {
+                request.affinity().and_then(|affinity| {
+                    candidates
+                        .iter()
+                        .map(|candidate| candidate.account.id())
+                        .filter(|id| !request.excluded_accounts().contains(*id))
+                        .max_by_key(|id| affinity.score(id))
+                        .cloned()
+                })
+            };
+            let affinity_account = if request.account_selection_policy().openai_account_affinity()
+                == AccountAffinity::Preferred
+                && !diagnostic
+                && request.required_account().is_none()
+            {
+                affinity_primary.get_or_insert_with(resolve_affinity).clone()
+            } else {
+                resolve_affinity()
+            };
             let mut context = AccountSelectionContext {
                 policy: request.account_selection_policy(),
                 now: SystemTime::now(),
@@ -296,7 +309,7 @@ impl GrokAccountSessionSelector {
                     }
                     None => Ok(AccountSelector.select(&candidates, &context)),
                 };
-                let Some(selection) = (match selection {
+                let selection = match selection {
                     Ok(selection) => selection,
                     Err(AccountPolicyError::StaleCandidate) => continue 'refresh,
                     Err(AccountPolicyError::Filtered) => {
@@ -308,7 +321,20 @@ impl GrokAccountSessionSelector {
                     Err(AccountPolicyError::Fault) => {
                         return Err(GrokSessionSelectorError::PolicyUnavailable);
                     }
-                }) else {
+                };
+                let preferred_busy = request.required_account().is_none()
+                    && AccountSelector.preferred_concurrency_blocked(
+                        &candidates,
+                        &context,
+                        selection,
+                    );
+                if affinity_wait.recheck(preferred_busy).await {
+                    continue 'refresh;
+                }
+                let Some(selection) = selection else {
+                    if preferred_busy && affinity_wait.expired() {
+                        return Err(ovload_core::concurrency::QueueRejection::Timeout.into());
+                    }
                     break;
                 };
                 let capacity = AccountSelector.capacity_snapshot(&candidates, &context);

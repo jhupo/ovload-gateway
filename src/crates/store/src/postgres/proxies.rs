@@ -18,7 +18,7 @@ use ovload_admin::{
     },
 };
 use ovload_core::{
-    account::{OutboundProxy, ProviderAccountId},
+    account::{OutboundProxy, ProviderAccountId, ProxyIpFamily},
     routing::AccountGroupId,
 };
 use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row as _, Transaction, postgres::PgRow};
@@ -134,6 +134,7 @@ fn record(row: PgRow) -> StoreResult<ProxyRecord> {
                 .map_err(|source| invalid().with_source(source))?,
         )
         .map_err(|source| invalid().with_source(source))?
+        .with_ip_family(proxy_ip_family(&row, "ip_family")?)
         .with_max_websocket_connections(
             u32::try_from(
                 row.try_get::<i64, _>("max_websocket_connections")
@@ -192,6 +193,13 @@ fn record(row: PgRow) -> StoreResult<ProxyRecord> {
             .try_get("updated_at")
             .map_err(|source| invalid().with_source(source))?,
     })
+}
+
+pub(crate) fn proxy_ip_family(row: &PgRow, field: &str) -> StoreResult<ProxyIpFamily> {
+    let value = row
+        .try_get::<String, _>(field)
+        .map_err(|source| invalid().with_source(source))?;
+    ProxyIpFamily::parse(&value).ok_or_else(invalid)
 }
 
 pub(crate) fn location_from_row(
@@ -357,8 +365,8 @@ pub(crate) async fn resolve_proxy_selection(
             Ok((Some(id), Some(proxy.clone())))
         }
         AccountProxySelection::Saved(id) => {
-            let (value, enabled, limit): (String, bool, i64) = sqlx::query_as(
-                "select proxy_url, enabled, max_websocket_connections from outbound_proxies where id = $1 for share",
+            let (value, enabled, limit, family): (String, bool, i64, String) = sqlx::query_as(
+                "select proxy_url, enabled, max_websocket_connections, ip_family from outbound_proxies where id = $1 for share",
             )
             .bind(id)
             .fetch_optional(&mut **transaction)
@@ -377,6 +385,7 @@ pub(crate) async fn resolve_proxy_selection(
                 Some(
                     OutboundProxy::parse(&value)
                         .map_err(|source| invalid().with_source(source))?
+                        .with_ip_family(ProxyIpFamily::parse(&family).ok_or_else(invalid)?)
                         .with_max_websocket_connections(
                             u32::try_from(limit).map_err(|source| invalid().with_source(source))?,
                         ),
@@ -705,10 +714,11 @@ impl ProxyStore for PgProxyRepository {
         save_location(&mut transaction, &id, command.location.as_ref())
             .await
             .map_err(store_error)?;
-        sqlx::query("update outbound_proxies set auto_location = $2, max_websocket_connections = $3 where id = $1")
+        sqlx::query("update outbound_proxies set auto_location = $2, max_websocket_connections = $3, ip_family = $4 where id = $1")
             .bind(&id)
             .bind(command.auto_location)
             .bind(i64::from(command.proxy.max_websocket_connections()))
+            .bind(command.proxy.ip_family().as_str())
             .execute(&mut *transaction)
             .await
             .map_err(|source| store_error(unavailable(source)))?;
@@ -731,6 +741,7 @@ impl ProxyStore for PgProxyRepository {
                 "location",
                 "auto_location",
                 "max_websocket_connections",
+                "ip_family",
             ],
             revision,
         )
@@ -780,20 +791,21 @@ impl ProxyStore for PgProxyRepository {
         }
         let changed = sqlx::query(
             "update outbound_proxies set name = $3, proxy_url = coalesce($4, proxy_url), revision = revision + 1, updated_at = now(),
-             auto_location = coalesce($5, auto_location), enabled = coalesce($6, enabled), max_websocket_connections = coalesce($7, max_websocket_connections),
-             detected_location_json = case when ($4 is not null and $4 <> proxy_url) or ($5 is not null and $5 <> auto_location) then null else detected_location_json end,
-             last_location_detection_json = case when ($4 is not null and $4 <> proxy_url) or ($5 is not null and $5 <> auto_location) then '{\"status\":\"notRequested\"}'::jsonb else last_location_detection_json end,
-             last_test_at = case when $4 is not null and $4 <> proxy_url then null else last_test_at end,
-             last_test_success = case when $4 is not null and $4 <> proxy_url then null else last_test_success end,
-             last_test_latency_ms = case when $4 is not null and $4 <> proxy_url then null else last_test_latency_ms end,
-             last_test_ip = case when $4 is not null and $4 <> proxy_url then null else last_test_ip end,
-             last_test_ipv4 = case when $4 is not null and $4 <> proxy_url then null else last_test_ipv4 end,
-             last_test_ipv6 = case when $4 is not null and $4 <> proxy_url then null else last_test_ipv6 end,
-             last_test_message = case when $4 is not null and $4 <> proxy_url then null else last_test_message end
+             auto_location = coalesce($5, auto_location), enabled = coalesce($6, enabled), max_websocket_connections = coalesce($7, max_websocket_connections), ip_family = coalesce($8, ip_family),
+             detected_location_json = case when ($8 is not null and $8 <> ip_family) or ($4 is not null and $4 <> proxy_url) or ($5 is not null and $5 <> auto_location) then null else detected_location_json end,
+             last_location_detection_json = case when ($8 is not null and $8 <> ip_family) or ($4 is not null and $4 <> proxy_url) or ($5 is not null and $5 <> auto_location) then '{\"status\":\"notRequested\"}'::jsonb else last_location_detection_json end,
+             last_test_at = case when ($8 is not null and $8 <> ip_family) or ($4 is not null and $4 <> proxy_url) then null else last_test_at end,
+             last_test_success = case when ($8 is not null and $8 <> ip_family) or ($4 is not null and $4 <> proxy_url) then null else last_test_success end,
+             last_test_latency_ms = case when ($8 is not null and $8 <> ip_family) or ($4 is not null and $4 <> proxy_url) then null else last_test_latency_ms end,
+             last_test_ip = case when ($8 is not null and $8 <> ip_family) or ($4 is not null and $4 <> proxy_url) then null else last_test_ip end,
+             last_test_ipv4 = case when ($8 is not null and $8 <> ip_family) or ($4 is not null and $4 <> proxy_url) then null else last_test_ipv4 end,
+             last_test_ipv6 = case when ($8 is not null and $8 <> ip_family) or ($4 is not null and $4 <> proxy_url) then null else last_test_ipv6 end,
+             last_test_message = case when ($8 is not null and $8 <> ip_family) or ($4 is not null and $4 <> proxy_url) then null else last_test_message end
              where id = $1 and revision = $2")
             .bind(&command.id).bind(i64::try_from(command.revision.get()).map_err(|_| store_error(invalid()))?)
             .bind(&command.name).bind(command.proxy.as_ref().map(OutboundProxy::expose_url)).bind(command.auto_location)
             .bind(command.enabled).bind(command.max_websocket_connections.map(i64::from))
+            .bind(command.ip_family.map(ovload_core::account::ProxyIpFamily::as_str))
             .execute(&mut *transaction).await.map_err(|source| store_error(unavailable(source)))?;
         if changed.rows_affected() != 1 {
             return Err(store_error(conflict(&command.id)));
@@ -825,6 +837,7 @@ impl ProxyStore for PgProxyRepository {
                 "auto_location",
                 "enabled",
                 "max_websocket_connections",
+                "ip_family",
             ],
             revision,
         )

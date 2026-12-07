@@ -20,6 +20,7 @@ pub mod response_control;
 pub mod upstream_adapter;
 
 use crate::lifecycle::{Deadline, LeaseGuard};
+use crate::operation::Operation;
 
 pub use coordinator::{AttemptCoordinator, ResponseExecutionSession};
 
@@ -950,6 +951,25 @@ impl AttemptContext {
     #[must_use]
     pub const fn account_selection_policy(&self) -> AccountSelectionPolicy {
         self.account_selection_policy
+    }
+
+    #[must_use]
+    pub fn preferred_cache_account<'a>(
+        &self,
+        operation: &Operation,
+        accounts: impl Iterator<Item = &'a ProviderAccountId>,
+    ) -> Option<ProviderAccountId> {
+        if self.required_account().is_some()
+            || self.account_selection_policy.openai_account_affinity()
+                != crate::account::AccountAffinity::Preferred
+        {
+            return None;
+        }
+        crate::account::cache_affinity_account(
+            operation,
+            self.client_api_key_ref().as_str(),
+            accounts,
+        )
     }
 
     #[must_use]

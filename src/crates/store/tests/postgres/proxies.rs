@@ -22,7 +22,7 @@ use super::{TestDatabase, admin_account_store, provider_accounts::account};
 
 #[tokio::test]
 async fn proxy_location_is_shared_preserved_cleared_and_removed_with_binding() {
-    use ovload_core::account::{ProviderAccountStore, RequestLocation};
+    use ovload_core::account::{ProviderAccountStore, ProxyIpFamily, RequestLocation};
     let Some(database) = TestDatabase::create("proxy_location").await else {
         return;
     };
@@ -38,7 +38,9 @@ async fn proxy_location_is_shared_preserved_cleared_and_removed_with_binding() {
                 auto_location: false,
                 test: None,
                 name: "Tokyo".to_owned(),
-                proxy: OutboundProxy::parse("http://127.0.0.1:18080").unwrap(),
+                proxy: OutboundProxy::parse("http://127.0.0.1:18080")
+                    .unwrap()
+                    .with_ip_family(ProxyIpFamily::Ipv4Only),
                 location: Some(location.clone()),
             },
             &context(),
@@ -47,6 +49,7 @@ async fn proxy_location_is_shared_preserved_cleared_and_removed_with_binding() {
         .unwrap()
         .record;
     assert_eq!(saved.location.as_ref(), Some(&location));
+    assert_eq!(saved.proxy.ip_family(), ProxyIpFamily::Ipv4Only);
     proxies
         .record_test(&saved.id, saved.revision, success(), &context())
         .await
@@ -61,6 +64,7 @@ async fn proxy_location_is_shared_preserved_cleared_and_removed_with_binding() {
             .unwrap()
             .unwrap();
         assert_eq!(projected.request_location(), Some(&location));
+        assert_eq!(projected.outbound_proxy().unwrap().ip_family(), ProxyIpFamily::Ipv4Only);
     }
     let directory = accounts.list_accounts().await.unwrap();
     assert_eq!(directory.len(), 2);
@@ -73,6 +77,7 @@ async fn proxy_location_is_shared_preserved_cleared_and_removed_with_binding() {
     saved = proxies
         .update(
             UpdateProxy {
+                ip_family: None,
                 max_websocket_connections: None,
                 enabled: None,
                 auto_location: None,
@@ -94,6 +99,7 @@ async fn proxy_location_is_shared_preserved_cleared_and_removed_with_binding() {
     saved = proxies
         .update(
             UpdateProxy {
+                ip_family: None,
                 max_websocket_connections: None,
                 enabled: None,
                 auto_location: None,
@@ -124,6 +130,7 @@ async fn proxy_location_is_shared_preserved_cleared_and_removed_with_binding() {
         proxies
             .update(
                 UpdateProxy {
+                    ip_family: None,
                     max_websocket_connections: None,
                     enabled: None,
                     auto_location: None,
@@ -143,6 +150,7 @@ async fn proxy_location_is_shared_preserved_cleared_and_removed_with_binding() {
     proxies
         .update(
             UpdateProxy {
+                ip_family: None,
                 max_websocket_connections: None,
                 enabled: None,
                 auto_location: None,
@@ -246,6 +254,7 @@ async fn disabled_proxy_projects_direct_while_preserving_bindings_and_credential
         saved = proxies
             .update(
                 UpdateProxy {
+                    ip_family: None,
                     max_websocket_connections: None,
                     enabled: Some(enabled),
                     auto_location: None,
@@ -322,6 +331,7 @@ async fn disabled_proxy_projects_direct_while_preserving_bindings_and_credential
             proxies
                 .update(
                     UpdateProxy {
+                        ip_family: None,
                         max_websocket_connections: None,
                         enabled: Some(!enabled),
                         auto_location: None,
@@ -829,6 +839,7 @@ async fn stale_proxy_test_releases_lock_before_next_update() {
     let update = store
         .update(
             UpdateProxy {
+                ip_family: None,
                 max_websocket_connections: None,
                 enabled: None,
                 id: saved.id.clone(),
@@ -892,6 +903,7 @@ async fn import_reservation_blocks_proxy_mutations_until_rotated_credentials_are
         .unwrap();
     let reservation = store.reserve_import(&saved.id).await.unwrap();
     let replacement = UpdateProxy {
+        ip_family: None,
         max_websocket_connections: None,
         enabled: None,
         auto_location: None,
@@ -1086,6 +1098,7 @@ async fn managed_proxies_persist_bind_update_all_accounts_and_protect_stale_test
     let renamed = store
         .update(
             UpdateProxy {
+                ip_family: None,
                 max_websocket_connections: None,
                 enabled: None,
                 auto_location: None,
@@ -1108,6 +1121,7 @@ async fn managed_proxies_persist_bind_update_all_accounts_and_protect_stale_test
     let edited = store
         .update(
             UpdateProxy {
+                ip_family: None,
                 max_websocket_connections: None,
                 enabled: None,
                 auto_location: None,
@@ -1383,6 +1397,7 @@ async fn automatic_proxy_location_projects_to_accounts_and_guards_refresh_result
     saved = proxies
         .update(
             UpdateProxy {
+                ip_family: None,
                 max_websocket_connections: None,
                 enabled: None,
                 id: saved.id.clone(),
@@ -1403,6 +1418,7 @@ async fn automatic_proxy_location_projects_to_accounts_and_guards_refresh_result
     saved = proxies
         .update(
             UpdateProxy {
+                ip_family: None,
                 max_websocket_connections: None,
                 enabled: None,
                 id: saved.id.clone(),
@@ -1431,6 +1447,7 @@ async fn automatic_proxy_location_projects_to_accounts_and_guards_refresh_result
     saved = proxies
         .update(
             UpdateProxy {
+                ip_family: None,
                 max_websocket_connections: None,
                 enabled: None,
                 id: saved.id.clone(),
@@ -1499,6 +1516,7 @@ async fn proxy_websocket_capacity_is_shared_by_bound_accounts_and_updates_withou
         saved = proxies
             .update(
                 UpdateProxy {
+                    ip_family: None,
                     max_websocket_connections: change,
                     enabled: None,
                     auto_location: None,

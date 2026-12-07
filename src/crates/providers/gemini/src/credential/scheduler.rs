@@ -49,7 +49,9 @@ fn validate_operation(operation: &Operation) -> Result<(), ProviderError> {
             })
         }
         Operation::Generate(request) if request.protocol_payload().protocol() == "gemini" => Ok(()),
-        Operation::GenerateImage(request) => crate::provider::images::request_payload(request, "").map(drop),
+        Operation::GenerateImage(request) => {
+            crate::provider::images::request_payload(request, "").map(drop)
+        }
         _ => Err(ProviderError::new(
             ProviderErrorKind::InvalidRequest,
             UpstreamSendState::NotSent,
@@ -69,127 +71,175 @@ impl GeminiAccountScheduler {
         model: &UpstreamModelId,
         context: &AttemptContext,
     ) -> Result<SelectedGeminiAccount, ProviderError> {
-        let accounts = match context.required_account() {
-            Some(required_id) => vec![self.provider.repository().get_account(required_id).await?],
-            None => self.provider.repository().list_accounts().await?,
-        };
         let cooldowns = self.provider.ports().cooldowns();
         let leases = self.provider.ports().leases();
         let is_diagnostic = context.is_diagnostic_required_account();
         let effort = crate::provider::dispatch::extract_requested_effort(request.operation())?;
-        let mut catalog_mismatch = false;
-        let mut capacity_limited = false;
+        let preferred = context.preferred_cache_account(
+            request.operation(),
+            request
+                .candidate()
+                .account_scope()
+                .account_ids_for_model(self.provider.kind(), model.as_str()),
+        );
+        let mut affinity_wait = context
+            .account_selection_policy()
+            .preferred_account_wait(context.deadline());
 
-        for account in accounts {
-            if context
-                .required_account()
-                .is_some_and(|required| required != account.id())
+        'refresh: loop {
+            let mut accounts = match context.required_account() {
+                Some(required_id) => {
+                    vec![self.provider.repository().get_account(required_id).await?]
+                }
+                None => self.provider.repository().list_accounts().await?,
+            };
+            if let Some(preferred) = &preferred
+                && let Some(position) = accounts
+                    .iter()
+                    .position(|account| account.id() == preferred)
             {
-                continue;
+                accounts[..=position].rotate_right(1);
             }
-            if !account.enabled() && !is_diagnostic {
-                continue;
-            }
-            if !is_diagnostic
-                && (!request
-                    .candidate()
-                    .account_scope()
-                    .allows_model(account.id(), model.as_str())
-                    || !account.model_access().allows(model.as_str()))
-            {
-                continue;
-            }
-            if !is_diagnostic
-                && !matches!(
-                    account.credential_state(),
-                    CredentialState::Ready | CredentialState::Unknown
-                )
-            {
-                continue;
-            }
-            if is_diagnostic {
-                self.provider
-                    .account_catalog(account.id(), false)
-                    .await
+            let mut catalog_mismatch = false;
+            let mut capacity_limited = false;
+            let mut preferred_busy = false;
+
+            for account in accounts {
+                if context
+                    .required_account()
+                    .is_some_and(|required| required != account.id())
+                {
+                    continue;
+                }
+                if !is_diagnostic
+                    && (!account.enabled() || context.excluded_accounts().contains(account.id()))
+                {
+                    continue;
+                }
+                if !is_diagnostic
+                    && (!request
+                        .candidate()
+                        .account_scope()
+                        .allows_model(account.id(), model.as_str())
+                        || !account.model_access().allows(model.as_str()))
+                {
+                    continue;
+                }
+                if !is_diagnostic
+                    && (!matches!(
+                        account.credential_state(),
+                        CredentialState::Ready | CredentialState::Unknown
+                    ) || account.quota().is_exhausted())
+                {
+                    continue;
+                }
+                if is_diagnostic {
+                    self.provider
+                        .account_catalog(account.id(), false)
+                        .await
+                        .map_err(|_| {
+                            ProviderError::new(
+                                ProviderErrorKind::ProviderInfrastructureUnavailable,
+                                UpstreamSendState::NotSent,
+                            )
+                        })?;
+                }
+                let Some(cooldown_scope) = self.provider.catalog_cooldown_scope(
+                    &account,
+                    model,
+                    effort.as_deref(),
+                    matches!(request.operation(), Operation::GenerateImage(_)),
+                ) else {
+                    catalog_mismatch = true;
+                    continue;
+                };
+                if !is_diagnostic {
+                    let (global, scoped) = tokio::try_join!(
+                        cooldowns.read(account.id()),
+                        cooldowns.read_scoped(account.id(), &cooldown_scope),
+                    )
                     .map_err(|_| {
                         ProviderError::new(
                             ProviderErrorKind::ProviderInfrastructureUnavailable,
                             UpstreamSendState::NotSent,
                         )
                     })?;
-            }
-            let Some(cooldown_scope) =
-                self.provider
-                    .catalog_cooldown_scope(&account, model, effort.as_deref(), matches!(request.operation(), Operation::GenerateImage(_)))
-            else {
-                catalog_mismatch = true;
-                continue;
-            };
-            if !is_diagnostic {
-                let (global, scoped) = tokio::try_join!(
-                    cooldowns.read(account.id()),
-                    cooldowns.read_scoped(account.id(), &cooldown_scope),
-                )
-                .map_err(|_| {
-                    ProviderError::new(
-                        ProviderErrorKind::ProviderInfrastructureUnavailable,
-                        UpstreamSendState::NotSent,
-                    )
-                })?;
-                if global.is_some_and(|c| c.credential_revision() == account.revision())
-                    || scoped.is_some_and(|c| c.credential_revision() == account.revision())
+                    if global.is_some_and(|c| c.credential_revision() == account.revision())
+                        || scoped.is_some_and(|c| c.credential_revision() == account.revision())
+                    {
+                        capacity_limited = true;
+                        continue;
+                    }
+                }
+                let Ok(envelope) = self
+                    .provider
+                    .repository()
+                    .load_envelope(account.id(), account.revision())
+                    .await
+                else {
+                    continue;
+                };
+                let is_api_key =
+                    envelope.channel_kind == crate::credential::model::GeminiChannelKind::ApiKey;
+                if !channel_supports_model(envelope.channel_kind, model.as_str())
+                    || is_api_key != (account.authentication_kind() == "api_key")
+                    || (is_api_key && envelope.api_key_header().is_err())
                 {
-                    capacity_limited = true;
                     continue;
                 }
+                let lease_req = ProviderLeaseRequest::Scheduling(
+                    ProviderSchedulingLeaseRequest::new(
+                        self.provider.kind().clone(),
+                        account.id().clone(),
+                        account.revision(),
+                        account.effective_concurrency(
+                            context
+                                .account_selection_policy()
+                                .max_concurrent_per_account(),
+                        ),
+                        context.deadline(),
+                    )
+                    .with_concurrency_pool(ProviderConcurrencyPool::Shared)
+                    .with_cancellation(context.cancellation().clone())
+                    .with_metadata(context.lease_metadata()),
+                );
+                match leases.try_acquire(lease_req).await {
+                    Ok(ProviderLeaseAcquisition::Acquired(guard)) => {
+                        return Ok(SelectedGeminiAccount {
+                            account,
+                            cooldown_scope,
+                            _guard: guard,
+                        });
+                    }
+                    Ok(ProviderLeaseAcquisition::Busy { .. }) => {
+                        if preferred.as_ref() == Some(account.id()) {
+                            preferred_busy = true;
+                            if affinity_wait.recheck(true).await {
+                                continue 'refresh;
+                            }
+                        }
+                        capacity_limited = true;
+                    }
+                    Err(_) => {
+                        return Err(ProviderError::new(
+                            ProviderErrorKind::ProviderInfrastructureUnavailable,
+                            UpstreamSendState::NotSent,
+                        ));
+                    }
+                }
             }
-            let Ok(envelope) = self
-                .provider
-                .repository()
-                .load_envelope(account.id(), account.revision())
-                .await
-            else {
-                continue;
-            };
-            if !channel_supports_model(envelope.channel_kind, model.as_str()) {
-                continue;
-            }
-            let lease_req = ProviderLeaseRequest::Scheduling(
-                ProviderSchedulingLeaseRequest::new(
-                    self.provider.kind().clone(),
-                    account.id().clone(),
-                    account.revision(),
-                    account.effective_concurrency(
-                        context
-                            .account_selection_policy()
-                            .max_concurrent_per_account(),
-                    ),
-                    context.deadline(),
-                )
-                .with_concurrency_pool(ProviderConcurrencyPool::Shared)
-                .with_cancellation(context.cancellation().clone())
-                .with_metadata(context.lease_metadata()),
-            );
-            if let Ok(ProviderLeaseAcquisition::Acquired(guard)) =
-                leases.try_acquire(lease_req).await
-            {
-                return Ok(SelectedGeminiAccount {
-                    account,
-                    cooldown_scope,
-                    _guard: guard,
-                });
-            }
-            capacity_limited = true;
-        }
 
-        Err(ProviderError::new(
-            if catalog_mismatch && !capacity_limited {
-                ProviderErrorKind::InvalidRequest
-            } else {
-                ProviderErrorKind::AccountCapacityUnavailable
-            },
-            UpstreamSendState::NotSent,
-        ))
+            return Err(ProviderError::new(
+                if preferred_busy && affinity_wait.expired() {
+                    ProviderErrorKind::ConcurrencyQueueTimeout
+                } else if catalog_mismatch && !capacity_limited {
+                    ProviderErrorKind::InvalidRequest
+                } else {
+                    ProviderErrorKind::AccountCapacityUnavailable
+                },
+                UpstreamSendState::NotSent,
+            ));
+        }
     }
 }
 
@@ -215,7 +265,8 @@ impl AccountScheduler for GeminiAccountScheduler {
                 if context.is_diagnostic_required_account()
                     && matches!(request.operation(), Operation::GenerateImage(_))
                 {
-                    return UpstreamModelId::new(context.requested_model()?.as_str().to_owned()).ok();
+                    return UpstreamModelId::new(context.requested_model()?.as_str().to_owned())
+                        .ok();
                 }
                 None
             })
@@ -225,7 +276,12 @@ impl AccountScheduler for GeminiAccountScheduler {
                     UpstreamSendState::NotSent,
                 )
             })?;
-        let selected = self.select_account(&request, &model, &context).await?;
+        let selected = tokio::select! {
+            biased;
+            () = context.cancellation().cancelled() => return Err(ProviderError::new(ProviderErrorKind::Cancelled, UpstreamSendState::NotSent)),
+            () = context.deadline().wait() => return Err(ProviderError::new(ProviderErrorKind::Timeout, UpstreamSendState::NotSent)),
+            selected = self.select_account(&request, &model, &context) => selected?,
+        };
         let account_id = selected.account.id().clone();
         let provider = Arc::clone(&self.provider);
         let kind = provider.kind().clone();

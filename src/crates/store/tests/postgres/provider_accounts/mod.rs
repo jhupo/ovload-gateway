@@ -2302,6 +2302,7 @@ async fn authorization_import_rejects_a_saved_proxy_changed_during_oauth() {
     let edited = proxies
         .update(
             UpdateProxy {
+                ip_family: None,
                 max_websocket_connections: None,
                 enabled: None,
                 auto_location: None,

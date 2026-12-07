@@ -304,7 +304,7 @@ async fn dial_account(
     };
     let port = endpoint.port_or_known_default().ok_or_else(invalid)?;
     let Some(proxy) = connection.outbound_proxy.as_ref() else {
-        return Ok(MaybeTlsStream::Plain(connect_tcp(host, port).await?));
+        return Ok(MaybeTlsStream::Plain(connect_tcp(host, port, None).await?));
     };
     let mut proxy_url = url::Url::parse(proxy.expose_url()).map_err(|_| invalid())?;
     let tls_proxy = proxy_url.scheme() == "https";
@@ -320,7 +320,7 @@ async fn dial_account(
         Some(url::Host::Ipv6(ip)) => ip.to_string(),
         _ => config.host.clone(),
     };
-    let tcp = connect_tcp(&proxy_host, config.port).await?;
+    let tcp = connect_tcp(&proxy_host, config.port, proxy.ip_family().local_address()).await?;
     let stream = if tls_proxy {
         let tls = tls::account_proxy_tls_config().map_err(|_| invalid())?;
         let name = rustls_pki_types::ServerName::try_from(proxy_host).map_err(|_| invalid())?;
@@ -351,7 +351,11 @@ async fn dial_account(
         .map(BufWriter::into_inner)
 }
 
-async fn connect_tcp(host: &str, port: u16) -> Result<tokio::net::TcpStream, tungstenite::Error> {
+async fn connect_tcp(
+    host: &str,
+    port: u16,
+    local_address: Option<std::net::IpAddr>,
+) -> Result<tokio::net::TcpStream, tungstenite::Error> {
     use hyper_util::client::legacy::connect::HttpConnector;
     use tower_service::Service;
 
@@ -364,6 +368,7 @@ async fn connect_tcp(host: &str, port: u16) -> Result<tokio::net::TcpStream, tun
         .parse::<hyper::Uri>()
         .map_err(|_| tungstenite::Error::Io(std::io::Error::other("invalid egress endpoint")))?;
     let mut connector = HttpConnector::new();
+    connector.set_local_address(local_address);
     connector
         .call(uri)
         .await

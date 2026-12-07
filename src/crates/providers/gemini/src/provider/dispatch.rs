@@ -7,9 +7,10 @@ use std::time::{Duration, Instant, SystemTime};
 use bytes::Bytes;
 use futures::StreamExt;
 use ovload_core::{
-    account::AccountHistorySnapshot,
+    account::{AccountErrorReason, AccountHistorySnapshot, AccountStateChange, CredentialState},
     engine::{
         AttemptContext,
+        execution::ClientTransport,
         middleware::MiddlewareHeader,
         provider::{ProviderCallMetadata, ProviderStream},
     },
@@ -34,10 +35,12 @@ use crate::credential::rpc::{RpcFailure, logical_source, response_failure};
 use crate::credential::scheduler::SelectedGeminiAccount;
 use crate::transport::billing::{billing_breakdown_with_override, usage_from_metadata};
 use crate::transport::envelope::{
-    apply_quota_project_header, build_transient_send_headers_with_ua, rewrite_request,
+    apply_quota_project_header, build_transient_send_headers_with_ua, encode_content,
+    rewrite_request,
 };
 use crate::transport::error_classification::{GeminiFailureDisposition, classify_upstream_failure};
 use crate::transport::http2::{EndpointOrigin, H2PoolKey};
+use crate::transport::rest::{API_KEY_HEADER, REST_USER_AGENT, generation_url};
 use crate::transport::signature::SignatureScope;
 use secrecy::ExposeSecret;
 
@@ -137,12 +140,20 @@ pub fn stream_attempt(
         let proxy_url = active_account
             .outbound_proxy()
             .map(|p| p.expose_url().to_owned());
-        let client = provider
-            .transport()
-            .build_account_reqwest_client(proxy_url.as_deref())
-            .map_err(|_| ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent))?;
-
-        let project_id = resolve_or_onboard_project(
+        let rest = active_account.authentication_kind() == "api_key";
+        let client = if rest {
+            crate::transport::rest::account_client(
+                provider.transport(), &active_envelope, active_account.outbound_proxy(),
+            ).await?
+        } else {
+            provider.transport()
+                .build_account_reqwest_client(active_account.outbound_proxy())
+                .map_err(|_| ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent))?
+        };
+        let json_response = rest && !matches!(
+            context.client_transport(), ClientTransport::HttpSse | ClientTransport::WebSocket
+        );
+        let project_id = if rest { None } else { Some(resolve_or_onboard_project(
             &client,
             provider.config(),
             active_envelope.channel_kind,
@@ -156,9 +167,9 @@ pub fn stream_attempt(
                 ProviderErrorKind::ProviderInfrastructureUnavailable,
                 UpstreamSendState::NotSent,
             )
-        })?;
+        })?) };
 
-        if let Some(meta_port) = provider.ports().gemini_metadata() {
+        if let (Some(project_id), Some(meta_port)) = (&project_id, provider.ports().gemini_metadata()) {
             if let Err(error) = meta_port
                 .upsert_fenced(
                     GeminiAccountMetadataRecord {
@@ -191,21 +202,36 @@ pub fn stream_attempt(
         let enable_credits = provider.config().enable_google_one_ai_credits
             && active_envelope.google_one_ai_credits_available;
         let sig_port = provider.ports().thought_signatures();
-        let wire_req = rewrite_request(
-            payload,
-            &project_id,
-            context.request_id().as_str(),
-            &signature_scope,
-            active_envelope.channel_kind,
-            enable_credits,
-            sig_port.as_deref(),
-        )
-        .await
-        .map_err(|_| ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
+        let invalid_request = |_| ProviderError::new(
+            ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent,
+        );
+        let (mut final_body, injected_signature_keys, cloud_endpoint) = if let Some(project_id) = &project_id {
+            let wire = rewrite_request(
+                payload,
+                project_id,
+                context.request_id().as_str(),
+                &signature_scope,
+                active_envelope.channel_kind,
+                enable_credits,
+                sig_port.as_deref(),
+            ).await.map_err(invalid_request)?;
+            (wire.body_bytes, wire.injected_signature_keys, Some(wire.endpoint_path))
+        } else {
+            let (body, keys) = encode_content(payload, &signature_scope, sig_port.as_deref())
+                .await.map_err(invalid_request)?;
+            (Bytes::from(serde_json::to_vec(&body).map_err(invalid_request)?), keys, None)
+        };
 
         let user_agent = crate::profile::resolve_user_agent(context.request_profile());
-        let mut headers = build_transient_send_headers_with_ua(&access_secret, user_agent)
-            .map_err(|_| ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent))?;
+        let mut headers = if rest {
+            http::HeaderMap::from_iter([
+                (http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/json")),
+                (http::header::USER_AGENT, http::HeaderValue::from_static(REST_USER_AGENT)),
+            ])
+        } else {
+            build_transient_send_headers_with_ua(&access_secret, user_agent)
+                .map_err(|_| ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent))?
+        };
         for extra in &middleware_headers {
             if let (Ok(name), Ok(val)) = (
                 http::header::HeaderName::from_bytes(extra.name().as_bytes()),
@@ -213,11 +239,11 @@ pub fn stream_attempt(
             ) && name != http::header::AUTHORIZATION
                 && name != http::header::USER_AGENT
                 && name != http::header::CONTENT_TYPE
+                && name != API_KEY_HEADER
             {
                 headers.insert(name, val);
             }
         }
-        let mut final_body = wire_req.body_bytes.clone();
         if let Some(privacy) = context.privacy()
             && let Ok(mut body_json) = serde_json::from_slice::<serde_json::Value>(&final_body)
         {
@@ -231,12 +257,12 @@ pub fn stream_attempt(
             }
         }
 
-        let (status, http_version, upstream_request_id, mut body_stream) = {
+        let (status, http_version, upstream_request_id, mut body_stream) = if let (Some(project_id), Some(endpoint)) = (&project_id, cloud_endpoint) {
             let mut attempt = 0u8;
             loop {
                 context.revalidate_model_key().await?;
                 valid_scope(&provider.repository().get_account(active_account.id()).await?, active_account.revision())?;
-                apply_quota_project_header(&mut headers, &project_id, active_envelope.quota_project_id.as_ref())
+                apply_quota_project_header(&mut headers, project_id, active_envelope.quota_project_id.as_ref())
                     .map_err(|_| ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
                 let (primary, secondary) = provider.config().inference_origins(active_envelope.channel_kind);
                 let (mut st, mut ver, mut req_id, mut stream) = dispatch_single_origin(
@@ -247,7 +273,7 @@ pub fn stream_attempt(
                     proxy_url.as_deref(),
                     EndpointOrigin::Primary,
                     primary,
-                    wire_req.endpoint_path,
+                    endpoint,
                     headers.clone(),
                     final_body.clone(),
                 )
@@ -270,7 +296,7 @@ pub fn stream_attempt(
                         proxy_url.as_deref(),
                         EndpointOrigin::Failover,
                         secondary,
-                        wire_req.endpoint_path,
+                        endpoint,
                         headers.clone(),
                         final_body.clone(),
                     )
@@ -315,6 +341,28 @@ pub fn stream_attempt(
 
                 break (st, ver, req_id, stream);
             }
+        } else {
+            let url = generation_url(&active_envelope, &resolved_model, !json_response)
+                .map_err(|_| ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
+            headers.remove(http::header::AUTHORIZATION);
+            headers.remove(http::header::COOKIE);
+            headers.remove("x-goog-user-project");
+            headers.insert(API_KEY_HEADER, active_envelope.api_key_header()
+                .map_err(|_| ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent))?);
+            context.revalidate_model_key().await?;
+            valid_scope(&provider.repository().get_account(active_account.id()).await?, active_account.revision())?;
+            let response = client.post(url).headers(headers).body(final_body).send().await
+                .map_err(|error| {
+                    let state = if error.is_connect() { UpstreamSendState::NotSent } else { UpstreamSendState::Ambiguous };
+                    let failure = ProviderError::new(ProviderErrorKind::Transport, state);
+                    if image_request { failure.with_retry_prohibited() } else { failure }
+                })?;
+            (
+                response.status().as_u16(),
+                map_http_version(response.version()),
+                extract_request_id(response.headers()),
+                UpstreamBodyStream::Reqwest(Box::pin(response.bytes_stream())),
+            )
         };
 
         let headers_ms = elapsed_ms(context.timing_started_at());
@@ -338,6 +386,25 @@ pub fn stream_attempt(
             let document = serde_json::from_slice(&err_bytes).ok();
             response_failure("streamGenerateContent", status, document.as_ref())
                 .warn(Some(active_account.id().as_str()));
+            if rest && (status == 401 || invalid_api_key(document.as_ref())) {
+                if active_account.enabled() {
+                    let result = provider.ports().accounts().apply_state_change(AccountStateChange {
+                        account_id: active_account.id().clone(),
+                        expected_revision: active_account.revision(),
+                        expected_state: Some(active_account.credential_state()),
+                        credential_state: CredentialState::Invalid,
+                        observed_at: SystemTime::now(),
+                        error_reason: Some(AccountErrorReason::CredentialInvalid),
+                        message: None,
+                    }).await;
+                    if let Err(error) = result {
+                        tracing::warn!(account_id = %active_account.id(), error_kind = ?error.kind(),
+                            "Gemini API key state write failed");
+                    }
+                }
+                Err(ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent)
+                    .with_status(status))?;
+            }
             if image_request && status >= 500 {
                 Err(ProviderError::new(ProviderErrorKind::Unavailable, UpstreamSendState::Sent)
                     .with_status(status).with_retry_prohibited())?;
@@ -367,7 +434,7 @@ pub fn stream_attempt(
                 }
                 GeminiFailureDisposition::ThoughtSignatureCorrupted => {
                     if let Some(port) = sig_port.as_deref() {
-                        let _ = port.evict_corrupted_signatures(&wire_req.injected_signature_keys).await;
+                        let _ = port.evict_corrupted_signatures(&injected_signature_keys).await;
                     }
                     Err(ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
                 }
@@ -375,7 +442,7 @@ pub fn stream_attempt(
                     Err(ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent))?;
                 }
                 GeminiFailureDisposition::AccountActionRequired { verify_url } => {
-                    if let Some(meta_port) = provider.ports().gemini_metadata()
+                    if !rest && let Some(meta_port) = provider.ports().gemini_metadata()
                         && let Err(error) = meta_port
                             .record_action_required(
                                 active_account.id(),
@@ -431,6 +498,7 @@ pub fn stream_attempt(
             _ => None,
         };
 
+        let mut json_body = Vec::new();
         let terminal_usage = loop {
             let (decoded_frames, terminal) = if let Some(chunk) = body_stream.next_chunk().await {
                 let chunk = chunk.map_err(|error| if image_request { error.with_retry_prohibited() } else { error })?;
@@ -440,7 +508,17 @@ pub fn stream_attempt(
                         Err(invalid_stream())?;
                     }
                 }
+                if json_response {
+                    if json_body.len().saturating_add(chunk.len()) > ovload_protocol::gemini::MAX_SSE_EVENT_BYTES {
+                        Err(invalid_stream())?;
+                    }
+                    json_body.extend_from_slice(&chunk);
+                    continue;
+                }
                 (decoder.push(&chunk).map_err(|_| invalid_stream())?, None)
+            } else if json_response {
+                let frame = decoder.decode_json_response(&json_body).map_err(|_| invalid_stream())?;
+                (vec![frame], Some(decoder.terminal_usage().clone()))
             } else {
                 let (trailing, usage) = decoder.finish().map_err(|_| invalid_stream())?;
                 (trailing.into_iter().collect(), Some(usage))
@@ -521,6 +599,20 @@ pub fn stream_attempt(
     };
 
     Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
+}
+
+fn invalid_api_key(document: Option<&serde_json::Value>) -> bool {
+    document
+        .and_then(|doc| doc.pointer("/error/details"))
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|details| {
+            details.iter().any(|detail| {
+                detail.get("@type").and_then(serde_json::Value::as_str)
+                    == Some("type.googleapis.com/google.rpc.ErrorInfo")
+                    && detail.get("reason").and_then(serde_json::Value::as_str)
+                        == Some("API_KEY_INVALID")
+            })
+        })
 }
 
 fn explicitly_account_limited(body: &[u8]) -> bool {

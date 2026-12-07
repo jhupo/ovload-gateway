@@ -580,7 +580,10 @@ mod response {
 
     #[test]
     fn account_usage_currency_should_limit_usd_to_four_fraction_digits() {
-        assert_eq!(format_decimal_currency("0.1204956", "USD"), "$0.1205");
+        assert_eq!(format_decimal_currency("0.1204956", "USD"), "$0.12");
+        assert_eq!(format_decimal_currency("0.0014", "USD"), "$0.001");
+        assert_eq!(format_decimal_currency("0.0015", "USD"), "$0.002");
+        assert_eq!(format_decimal_currency("0.0004", "USD"), "$0.00");
         assert_eq!(format_decimal_currency("0.99996", "USD"), "$1.00");
         assert_eq!(format_decimal_currency("0.0300", "USD"), "$0.03");
         assert_eq!(format_decimal_currency("12.3456", "USD"), "$12.35");

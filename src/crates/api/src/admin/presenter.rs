@@ -43,7 +43,7 @@ pub fn format_compact_number(value: u64) -> String {
 }
 
 /// 货币展示格式化
-/// USD 常规金额保留两位，小于 1 美元时最多保留四位
+/// USD uses two decimals, with up to three for amounts below one dollar.
 #[must_use]
 pub fn format_decimal_currency(amount: &str, currency: &str) -> String {
     if currency != "USD" {
@@ -53,7 +53,7 @@ pub fn format_decimal_currency(amount: &str, currency: &str) -> String {
     const DECIMAL_SCALE: u128 = 10_000_000_000;
     let scaled = amount.parse::<Decimal>().unwrap_or_default().scaled();
     let precision = if scaled != 0 && scaled < DECIMAL_SCALE {
-        4_u32
+        3_u32
     } else {
         2_u32
     };

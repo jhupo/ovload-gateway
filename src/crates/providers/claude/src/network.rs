@@ -46,10 +46,12 @@ pub(crate) fn normalize_remote_dns_proxy(raw: &str) -> Cow<'_, str> {
 }
 
 pub(crate) fn egress_fingerprint(account: &ProviderAccount) -> String {
-    let raw = account
-        .outbound_proxy()
-        .map_or("", |proxy| proxy.expose_url());
-    sha256_hex(raw.as_bytes())
+    account.outbound_proxy().map_or_else(
+        || sha256_hex(b""),
+        |proxy| {
+            sha256_hex(format!("{}\0{}", proxy.expose_url(), proxy.ip_family().as_str()).as_bytes())
+        },
+    )
 }
 
 pub(crate) fn base_url(raw: &str) -> Result<Url, ()> {
@@ -204,6 +206,7 @@ pub(crate) async fn account_client(
 
     if let Some(proxy) = account.outbound_proxy() {
         let normalized = normalize_remote_dns_proxy(proxy.expose_url());
+        builder = builder.local_address(proxy.ip_family().local_address());
         builder = builder.proxy(reqwest::Proxy::all(normalized.as_ref()).map_err(|_| {
             err(
                 ProviderErrorKind::ProviderInfrastructureUnavailable,
@@ -211,6 +214,7 @@ pub(crate) async fn account_client(
             )
         })?);
         cache_hasher.update(normalized.as_bytes());
+        cache_hasher.update(proxy.ip_family().as_str().as_bytes());
     }
 
     type ClientPool = Mutex<HashMap<String, (Instant, Instant, Client)>>;

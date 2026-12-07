@@ -21,6 +21,7 @@ pub enum ProxyConnectorError {
 pub fn is_public_routable_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
+            let octets = v4.octets();
             !v4.is_private()
                 && !v4.is_loopback()
                 && !v4.is_link_local()
@@ -28,7 +29,9 @@ pub fn is_public_routable_ip(ip: IpAddr) -> bool {
                 && !v4.is_documentation()
                 && !v4.is_unspecified()
                 && !v4.is_multicast()
-                && !(v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+                && !(octets[0] == 100 && (octets[1] & 0b1100_0000) == 64)
+                && !(octets[0] == 198 && matches!(octets[1], 18 | 19))
+                && octets[0] < 224
         }
         IpAddr::V6(v6) => {
             if let Some(mapped) = v6.to_ipv4_mapped() {
@@ -39,30 +42,38 @@ pub fn is_public_routable_ip(ip: IpAddr) -> bool {
                 && !v6.is_multicast()
                 && (v6.segments()[0] & 0xfe00) != 0xfc00
                 && (v6.segments()[0] & 0xffc0) != 0xfe80
+                && !matches!(v6.segments(), [0x2001, 0x0db8, ..])
         }
     }
 }
 
 /// 解析目标域名并锁定已校验的公网 `SocketAddr`，杜绝二次 DNS 解析导致的 Rebinding 窗口
-pub async fn resolve_and_connect_public(
+pub(crate) async fn resolve_public(
     host: &str,
     port: u16,
-) -> Result<(TcpStream, SocketAddr), ProxyConnectorError> {
+) -> Result<Vec<SocketAddr>, ProxyConnectorError> {
     if host.is_empty() {
         return Err(ProxyConnectorError::InvalidHost);
     }
     let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
         .await
         .map_err(|_| ProxyConnectorError::DnsEmpty)?
+        .take(65)
         .collect();
     if resolved.is_empty() {
         return Err(ProxyConnectorError::DnsEmpty);
     }
-    for addr in &resolved {
-        if !is_public_routable_ip(addr.ip()) {
-            return Err(ProxyConnectorError::PrivateIpBlocked);
-        }
+    if resolved.len() > 64 || resolved.iter().any(|addr| !is_public_routable_ip(addr.ip())) {
+        return Err(ProxyConnectorError::PrivateIpBlocked);
     }
+    Ok(resolved)
+}
+
+pub async fn resolve_and_connect_public(
+    host: &str,
+    port: u16,
+) -> Result<(TcpStream, SocketAddr), ProxyConnectorError> {
+    let resolved = resolve_public(host, port).await?;
     let mut last_err = ProxyConnectorError::DialFailed;
     for addr in resolved {
         match TcpStream::connect(addr).await {
