@@ -17,6 +17,7 @@ use std::{
 };
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub(crate) struct PgContentAudit {
     pool: PgPool,
     capacity: Arc<tokio::sync::Semaphore>,
@@ -105,8 +106,20 @@ impl ContentAudit for PgContentAudit {
                 config: settings,
             };
             if plan.config["prompt"]["enabled"] == true && !input.trim().is_empty() {
-                self.evaluate(&plan, "input", &input, input.chars().count() > 1000000)
-                    .await?;
+                let overflow = input.chars().count() > 1000000;
+                let blocking = plan.config["prompt"]["mode"] == "block"
+                    || plan.config["prompt"]["failureAction"] == "block";
+                if blocking {
+                    self.evaluate(&plan, "input", &input, overflow).await?;
+                } else {
+                    let auditor = self.clone();
+                    let background_plan = plan.clone();
+                    tokio::spawn(async move {
+                        let _ = auditor
+                            .evaluate(&background_plan, "input", &input, overflow)
+                            .await;
+                    });
+                }
             }
             Ok(Some(plan))
         })
