@@ -90,8 +90,14 @@ type RefreshCadence = (typeof refreshCadences)[number]
 function UsageStatus({ record }: { record: UsageRecord }) {
   const { t } = useTranslation()
   const succeeded = record.logicalOutcome === 'succeeded'
+  const errorStatusCode =
+    record.upstreamStatusCode != null && record.upstreamStatusCode >= 400
+      ? record.upstreamStatusCode
+      : record.clientStatusCode != null && record.clientStatusCode >= 400
+        ? record.clientStatusCode
+        : null
+  const error = [errorStatusCode, record.errorCode].filter(Boolean).join(' · ')
   const statusCode = record.clientStatusCode ?? record.upstreamStatusCode
-  const error = [statusCode, record.errorCode].filter(Boolean).join(' · ')
   const title = [
     statusCode == null ? null : `HTTP ${statusCode}`,
     record.errorCode,
@@ -505,23 +511,17 @@ function UsageContent() {
     },
     {
       id: 'tokens',
-      header: () => (
-        <div className='w-[124px] pr-8 text-right'>{tr('token')}</div>
-      ),
+      header: tr('token'),
       cell: ({ row }) => <UsageTokenCell record={row.original} />,
     },
     {
       id: 'billing',
-      header: () => (
-        <div className='w-[112px] pr-8 text-right'>{tr('billing')}</div>
-      ),
+      header: tr('billing'),
       cell: ({ row }) => <UsageBillingCell record={row.original} />,
     },
     {
       id: 'latency',
-      header: () => (
-        <div className='w-[144px] pr-8 text-right'>{tr('latency')}</div>
-      ),
+      header: tr('latency'),
       cell: ({ row }) => <UsageLatencyCell record={row.original} />,
     },
     {

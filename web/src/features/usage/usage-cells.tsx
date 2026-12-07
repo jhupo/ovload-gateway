@@ -148,9 +148,7 @@ export function UsageTokenCell({
         <div className='font-mono text-xs text-muted-foreground/50'>—</div>
       </div>
     ) : (
-      <div className='w-[124px] pr-8 text-right font-mono text-xs text-muted-foreground/50'>
-        —
-      </div>
+      <span className='font-mono text-xs text-muted-foreground/50'>—</span>
     )
   }
 
@@ -195,7 +193,7 @@ export function UsageTokenCell({
       className={
         compact
           ? 'grid grid-cols-[12px_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 font-mono text-xs leading-none font-medium tabular-nums'
-          : 'grid flex-1 grid-cols-[12px_1fr] items-center gap-x-1.5 gap-y-1 font-mono text-xs leading-none font-medium tabular-nums'
+          : 'grid grid-cols-[12px_auto] items-center gap-x-1.5 gap-y-1 font-mono text-xs leading-none font-medium tabular-nums'
       }
     >
       <ArrowDown
@@ -203,11 +201,7 @@ export function UsageTokenCell({
         aria-hidden='true'
       />
       <span
-        className={
-          compact
-            ? 'text-emerald-600 dark:text-emerald-400'
-            : 'text-right text-emerald-600 dark:text-emerald-400'
-        }
+        className='text-emerald-600 dark:text-emerald-400'
         title={t('usage.input')}
       >
         {formatCompact(td.inputTokens, i18n.language)}
@@ -217,11 +211,7 @@ export function UsageTokenCell({
         aria-hidden='true'
       />
       <span
-        className={
-          compact
-            ? 'text-sky-600 dark:text-sky-400'
-            : 'text-right text-sky-600 dark:text-sky-400'
-        }
+        className='text-sky-600 dark:text-sky-400'
         title={t('usage.output')}
       >
         {formatCompact(td.outputTokens, i18n.language)}
@@ -233,11 +223,7 @@ export function UsageTokenCell({
             aria-hidden='true'
           />
           <span
-            className={
-              compact
-                ? 'text-[11px] text-muted-foreground'
-                : 'text-right text-[11px] text-muted-foreground'
-            }
+            className='text-[11px] text-muted-foreground'
             title={t('usage.cacheRead')}
           >
             {formatCompact(td.cachedInputTokens, i18n.language)}
@@ -262,7 +248,7 @@ export function UsageTokenCell({
   }
 
   return (
-    <div className='flex w-[124px] items-center justify-between gap-2'>
+    <div className='inline-flex items-center gap-1.5'>
       {grid}
       {detail}
     </div>
@@ -296,9 +282,7 @@ export function UsageBillingCell({
         <div className='font-mono text-xs text-muted-foreground/50'>—</div>
       </div>
     ) : (
-      <div className='w-[112px] pr-8 text-right font-mono text-xs text-muted-foreground/50'>
-        —
-      </div>
+      <span className='font-mono text-xs text-muted-foreground/50'>—</span>
     )
   }
 
@@ -319,13 +303,7 @@ export function UsageBillingCell({
     (parseUsdAmount(billing?.cacheWriteAmountDisplay) ?? 0) > 0
 
   const amountNode = (
-    <div
-      className={
-        compact
-          ? 'space-y-0.5 text-left font-mono leading-none tabular-nums'
-          : 'flex-1 space-y-0.5 text-right font-mono leading-none tabular-nums'
-      }
-    >
+    <div className='space-y-0.5 text-left font-mono leading-none tabular-nums'>
       <div className='text-xs font-semibold text-emerald-600 dark:text-emerald-400'>
         {hasRetail ? retailText : (billing?.totalAmountDisplay ?? retailText)}
       </div>
@@ -439,9 +417,9 @@ export function UsageBillingCell({
   }
 
   return (
-    <div className='flex w-[112px] items-center justify-between gap-2'>
+    <div className='inline-flex items-center gap-1.5'>
       {amountNode}
-      {detail ?? <span className='size-6 shrink-0' aria-hidden='true' />}
+      {detail}
     </div>
   )
 }
@@ -476,9 +454,7 @@ export function UsageLatencyCell({
         <div className='font-mono text-xs text-muted-foreground/50'>—</div>
       </div>
     ) : (
-      <div className='w-[144px] pr-8 text-right font-mono text-xs text-muted-foreground/50'>
-        —
-      </div>
+      <span className='font-mono text-xs text-muted-foreground/50'>—</span>
     )
   }
 
@@ -495,21 +471,23 @@ export function UsageLatencyCell({
       className={
         compact
           ? 'grid grid-cols-[2rem_minmax(0,1fr)] items-baseline gap-x-1 gap-y-1 font-mono text-[11px] leading-none font-medium tabular-nums'
-          : 'grid flex-1 grid-cols-[2.25rem_1fr] items-baseline gap-x-1.5 gap-y-1 font-mono text-xs leading-none font-medium tabular-nums'
+          : 'grid grid-cols-[2rem_auto] items-baseline gap-x-1.5 gap-y-1 font-mono text-xs leading-none font-medium tabular-nums'
       }
     >
       <span className='text-[10px] font-normal text-muted-foreground'>
         TTFT
       </span>
       <span
-        className={`text-right ${latencyTone(record.firstTokenLatencyMs, true)}`}
+        className={`${compact ? 'text-right ' : ''}${latencyTone(record.firstTokenLatencyMs, true)}`}
       >
         {formatDuration(record.firstTokenLatencyMs, i18n.language)}
       </span>
       <span className='text-[10px] font-normal text-muted-foreground'>
         总计
       </span>
-      <span className={`text-right ${latencyTone(record.latencyMs, false)}`}>
+      <span
+        className={`${compact ? 'text-right ' : ''}${latencyTone(record.latencyMs, false)}`}
+      >
         {formatDuration(record.latencyMs, i18n.language)}
       </span>
       {tpsDisplay && (
@@ -517,7 +495,9 @@ export function UsageLatencyCell({
           <span className='text-[10px] font-normal text-muted-foreground'>
             速率
           </span>
-          <span className='text-right text-violet-600 dark:text-violet-400'>
+          <span
+            className={`${compact ? 'text-right ' : ''}text-violet-600 dark:text-violet-400`}
+          >
             {tpsDisplay}
           </span>
         </>
@@ -620,7 +600,7 @@ export function UsageLatencyCell({
   }
 
   return (
-    <div className='flex w-[144px] items-center justify-between gap-2'>
+    <div className='inline-flex items-center gap-1.5'>
       {grid}
       {detail}
     </div>
