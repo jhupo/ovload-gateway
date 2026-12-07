@@ -15,10 +15,10 @@ pub(super) async fn list(
     let mut tx = store.begin().await?;
     authorize(&mut tx, actor, owner, false, false).await?;
     let revision = current_revision(&mut tx).await?;
-    let rows=sqlx::query("select * from client_api_keys where tenant_id=$1 and user_id=$2 and ($3::text is null or id>$3)
+    let rows=sqlx::query("select * from client_api_keys where tenant_id=$1 and user_id=$2 and revoked_at is null and ($3::text is null or id>$3)
         and ($5='' or strpos(lower(concat_ws(' ',name,key_prefix,account_group_id)),lower($5))>0)
-        and (cardinality($6::text[])=0 or (case when revoked_at is not null then 'revoked'
-            when not enabled then 'disabled' when expires_at<=now() then 'expired' else 'active' end)=any($6))
+        and (cardinality($6::text[])=0 or (case when not enabled then 'disabled'
+            when expires_at<=now() then 'expired' else 'active' end)=any($6))
         order by id limit $4")
         .bind(owner.tenant_id.as_uuid()).bind(owner.user_id.as_uuid()).bind(cursor.as_ref().map(ClientApiKeyId::as_str)).bind(i64::from(limit)+1).bind(search).bind(statuses)
         .fetch_all(&mut *tx).await.map_err(db_error)?;

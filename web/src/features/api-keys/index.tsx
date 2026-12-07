@@ -76,13 +76,10 @@ function ApiKeysContent() {
   const pendingCommand = useRef<{ signature: string; key: string } | null>(null)
   const timeZone = useSiteTimezone()
   const [filters, setFilters] = useState<ServerFilters>({ search: '', columns: [] })
-  const selectedStatuses =
+  const statuses =
     (filters.columns.find((column) => column.id === 'status')?.value as
       | string[]
-      | undefined) ?? []
-  const statuses = selectedStatuses.length
-    ? selectedStatuses.join(',')
-    : 'active,disabled,expired'
+      | undefined)?.join(',') ?? ''
   const page = cursors.length - 1
   const keys = useQuery({
     queryKey: ['model-keys', owner, cursors[page], filters.search, statuses],
@@ -162,13 +159,11 @@ function ApiKeysContent() {
         }).format(new Date(value))
       : tr('never')
   const status = (record: ModelKey) =>
-    record.revoked_at
-      ? 'revoked'
-      : !record.enabled
-        ? 'disabled'
-        : record.expires_at && Date.parse(record.expires_at) <= Date.now()
-          ? 'expired'
-          : 'active'
+    !record.enabled
+      ? 'disabled'
+      : record.expires_at && Date.parse(record.expires_at) <= Date.now()
+        ? 'expired'
+        : 'active'
   const columns: ColumnDef<ModelKey>[] = [
     {
       accessorKey: 'name',
@@ -217,16 +212,9 @@ function ApiKeysContent() {
           active: 'bg-badge-success text-badge-success-foreground',
           disabled: 'bg-badge-neutral text-badge-neutral-foreground',
           expired: 'bg-badge-warning text-badge-warning-foreground',
-          revoked: 'bg-badge-danger text-badge-danger-foreground',
         }[state]
         return (
-          <Badge
-            variant='secondary'
-            className={tone}
-            title={
-              row.original.revoked_at ? date(row.original.revoked_at) : undefined
-            }
-          >
+          <Badge variant='secondary' className={tone}>
             {tr(state)}
           </Badge>
         )
@@ -411,11 +399,7 @@ function ApiKeysContent() {
             setFilters(next)
             setCursors([undefined])
           }}
-          data={
-            selectedStatuses.includes('revoked')
-              ? keys.data.items
-              : keys.data.items.filter((item) => !item.revoked_at)
-          }
+          data={keys.data.items}
           columns={columns}
           label={tr('title')}
           searchPlaceholder={tr('search')}
@@ -426,7 +410,7 @@ function ApiKeysContent() {
             {
               columnId: 'status',
               title: tr('status'),
-              options: ['active', 'disabled', 'expired', 'revoked'].map(
+              options: ['active', 'disabled', 'expired'].map(
                 (value) => ({ value, label: tr(value) })
               ),
             },
