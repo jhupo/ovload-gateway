@@ -486,8 +486,15 @@ impl DefaultExecutionService {
             .iter()
             .map(|group| group.id().clone())
             .collect::<Vec<_>>();
+        let skip_content_audit = realtime_credential
+            || matches!(&request.operation, crate::operation::Operation::Search(_))
+            || matches!(
+                &request.operation,
+                crate::operation::Operation::ProviderHttp(endpoint)
+                    if endpoint.endpoint() == "responses-compact"
+            );
         let audit_plan = if let Some(port) = &self.content_audit
-            && !realtime_credential
+            && !skip_content_audit
         {
             let body = request.operation.middleware_body().map_err(|_| {
                 GatewayError::new(GatewayErrorKind::InvalidRequest, "audit input is invalid")

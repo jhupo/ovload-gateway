@@ -3291,6 +3291,7 @@ async fn accepted_stream_without_terminal_marks_only_the_selected_account_interr
     let error = next_provider_error(&mut stream).await;
 
     assert_eq!(error.kind(), ProviderErrorKind::Transport);
+    assert!(error.allows_pre_delivery_retry());
     assert_eq!(
         selector.feedback.lock().expect("feedback").as_slice(),
         &[GrokCredentialFailure::StreamInterrupted]

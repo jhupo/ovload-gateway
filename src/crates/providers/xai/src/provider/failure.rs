@@ -518,7 +518,16 @@ pub(super) fn map_transport_error_for_context(
 }
 
 pub(super) fn map_stream_error(error: GrokInferenceTransportError) -> ProviderError {
-    map_transport_error_with_state(error, Some(UpstreamSendState::Sent), false)
+    let mut mapped = map_transport_error_with_state(error, Some(UpstreamSendState::Sent), false);
+    if matches!(
+        mapped.kind(),
+        ProviderErrorKind::Transport
+            | ProviderErrorKind::Timeout
+            | ProviderErrorKind::Unavailable
+    ) {
+        mapped = mapped.with_pre_delivery_retry();
+    }
+    mapped
 }
 
 pub(super) fn map_transport_error_with_state(

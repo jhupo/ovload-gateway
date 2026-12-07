@@ -76,10 +76,15 @@ pub fn append_user_input_text(value: &Value, output: &mut String, maximum: usize
                 append_piece("\n", output, &mut count, maximum);
             }
             Value::Array(items) => {
-                // Skip pure tool-output continuation turns (no new user message since the tool call).
+                // Skip pure tool-output continuation turns and compaction triggers (no new user message).
                 if matches!(
                     items.last().and_then(|item| item.get("type")).and_then(Value::as_str),
-                    Some("function_call_output" | "custom_tool_call_output" | "local_shell_call_output")
+                    Some(
+                        "function_call_output"
+                            | "custom_tool_call_output"
+                            | "local_shell_call_output"
+                            | "compaction_trigger"
+                    )
                 ) {
                     return;
                 }
@@ -728,6 +733,17 @@ mod tests {
         });
         out.clear();
         append_user_input_text(&tool_only, &mut out, 1024);
+        assert!(out.trim().is_empty());
+
+        // Compaction trigger yields empty string (context compression, no new user prompt)
+        let compaction = serde_json::json!({
+            "input": [
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "older history"}]},
+                {"type": "compaction_trigger"}
+            ]
+        });
+        out.clear();
+        append_user_input_text(&compaction, &mut out, 1024);
         assert!(out.trim().is_empty());
     }
 }
