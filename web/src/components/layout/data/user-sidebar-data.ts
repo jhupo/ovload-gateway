@@ -1,4 +1,6 @@
 import {
+  ArrowRightLeft,
+  BadgeDollarSign,
   BookOpen,
   ChartNoAxesCombined,
   CreditCard,
@@ -8,12 +10,13 @@ import {
   KeyRound,
   LayoutDashboard,
   Settings,
+  UserPlus,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { workspacePathEnabled } from '@/lib/workspace-visibility'
 import { useWorkspaceVisibility } from '@/hooks/use-workspace-settings'
 import { useUserSettingsItems } from '@/features/settings/navigation'
-import type { SidebarData } from '../types'
+import type { NavItem, SidebarData } from '../types'
 
 export function useUserSidebarData(): SidebarData {
   const { t } = useTranslation()
@@ -47,7 +50,7 @@ export function useUserSidebarData(): SidebarData {
         ],
       },
       {
-        title: t('sidebar.features'),
+        title: t('sidebar.pages'),
         items: [
           {
             title: t('sidebar.channel_status'),
@@ -55,10 +58,32 @@ export function useUserSidebarData(): SidebarData {
             icon: HeartPulse,
           },
           { title: t('lottery.title'), url: '/user/lottery', icon: Gift },
+        ],
+      },
+      {
+        title: t('sidebar.features'),
+        items: [
           {
             title: t('sidebar.referrals'),
-            url: '/user/referrals',
             icon: Handshake,
+            defaultOpen: true,
+            items: [
+              {
+                title: t('personalReferrals.invitations'),
+                url: '/user/referrals/invitations',
+                icon: UserPlus,
+              },
+              {
+                title: t('personalReferrals.rebates'),
+                url: '/user/referrals/rebates',
+                icon: BadgeDollarSign,
+              },
+              {
+                title: t('personalReferrals.transfers'),
+                url: '/user/referrals/transfers',
+                icon: ArrowRightLeft,
+              },
+            ],
           },
         ],
       },
@@ -80,11 +105,18 @@ export function useUserSidebarData(): SidebarData {
     ]
       .map((group) => ({
         ...group,
-        items: group.items.filter(
-          (item) =>
-            !('url' in item) ||
-            workspacePathEnabled(item.url as string, visibility.data)
-        ),
+        items: group.items.flatMap<NavItem>((item) => {
+          if (item.items) {
+            const items = item.items.filter(
+              (child) =>
+                !child.url || workspacePathEnabled(child.url, visibility.data)
+            )
+            return items.length ? [{ ...item, items }] : []
+          }
+          return !item.url || workspacePathEnabled(item.url, visibility.data)
+            ? [item]
+            : []
+        }),
       }))
       .filter((group) => group.items.length > 0),
   }

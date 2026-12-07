@@ -47,9 +47,9 @@ import { Route as AuthenticatedGroupsIndexRouteImport } from './routes/_authenti
 import { Route as AuthenticatedAnnouncementsIndexRouteImport } from './routes/_authenticated/announcements/index'
 import { Route as AuthenticatedAccountsIndexRouteImport } from './routes/_authenticated/accounts/index'
 import { Route as AuthenticatedUserUsageRouteImport } from './routes/_authenticated/user/usage'
-import { Route as AuthenticatedUserDeveloperRouteImport } from './routes/_authenticated/user/developer'
 import { Route as AuthenticatedUserRechargeRouteImport } from './routes/_authenticated/user/recharge'
 import { Route as AuthenticatedUserLotteryRouteImport } from './routes/_authenticated/user/lottery'
+import { Route as AuthenticatedUserDeveloperRouteImport } from './routes/_authenticated/user/developer'
 import { Route as AuthenticatedUserDashboardRouteImport } from './routes/_authenticated/user/dashboard'
 import { Route as AuthenticatedUserChannelStatusRouteImport } from './routes/_authenticated/user/channel-status'
 import { Route as AuthenticatedUserApiKeysRouteImport } from './routes/_authenticated/user/api-keys'
@@ -63,9 +63,12 @@ import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenti
 import { Route as AuthenticatedChannelsPricingRouteImport } from './routes/_authenticated/channels/pricing'
 import { Route as AuthenticatedChannelsMonitoringRouteImport } from './routes/_authenticated/channels/monitoring'
 import { Route as AuthenticatedUserSettingsRouteRouteImport } from './routes/_authenticated/user/_settings/route'
+import { Route as AuthenticatedUserReferralsIndexRouteImport } from './routes/_authenticated/user/referrals/index'
+import { Route as AuthenticatedUserReferralsTransfersRouteImport } from './routes/_authenticated/user/referrals/transfers'
+import { Route as AuthenticatedUserReferralsRebatesRouteImport } from './routes/_authenticated/user/referrals/rebates'
+import { Route as AuthenticatedUserReferralsInvitationsRouteImport } from './routes/_authenticated/user/referrals/invitations'
 import { Route as AuthenticatedUserSettingsSubscriptionsRouteImport } from './routes/_authenticated/user/_settings/subscriptions'
 import { Route as AuthenticatedUserSettingsSettingsRouteImport } from './routes/_authenticated/user/_settings/settings'
-import { Route as AuthenticatedUserReferralsRouteImport } from './routes/_authenticated/user/referrals'
 import { Route as AuthenticatedUserSettingsRedeemRouteImport } from './routes/_authenticated/user/_settings/redeem'
 import { Route as AuthenticatedUserSettingsOrdersRouteImport } from './routes/_authenticated/user/_settings/orders'
 
@@ -276,11 +279,6 @@ const AuthenticatedUserUsageRoute = AuthenticatedUserUsageRouteImport.update({
   path: '/usage',
   getParentRoute: () => AuthenticatedUserRouteRoute,
 } as any)
-const AuthenticatedUserDeveloperRoute = AuthenticatedUserDeveloperRouteImport.update({
-  id: '/developer',
-  path: '/developer',
-  getParentRoute: () => AuthenticatedUserRouteRoute,
-} as any)
 const AuthenticatedUserRechargeRoute =
   AuthenticatedUserRechargeRouteImport.update({
     id: '/recharge',
@@ -291,6 +289,12 @@ const AuthenticatedUserLotteryRoute =
   AuthenticatedUserLotteryRouteImport.update({
     id: '/lottery',
     path: '/lottery',
+    getParentRoute: () => AuthenticatedUserRouteRoute,
+  } as any)
+const AuthenticatedUserDeveloperRoute =
+  AuthenticatedUserDeveloperRouteImport.update({
+    id: '/developer',
+    path: '/developer',
     getParentRoute: () => AuthenticatedUserRouteRoute,
   } as any)
 const AuthenticatedUserDashboardRoute =
@@ -370,6 +374,30 @@ const AuthenticatedUserSettingsRouteRoute =
     id: '/_settings',
     getParentRoute: () => AuthenticatedUserRouteRoute,
   } as any)
+const AuthenticatedUserReferralsIndexRoute =
+  AuthenticatedUserReferralsIndexRouteImport.update({
+    id: '/referrals/',
+    path: '/referrals/',
+    getParentRoute: () => AuthenticatedUserRouteRoute,
+  } as any)
+const AuthenticatedUserReferralsTransfersRoute =
+  AuthenticatedUserReferralsTransfersRouteImport.update({
+    id: '/referrals/transfers',
+    path: '/referrals/transfers',
+    getParentRoute: () => AuthenticatedUserRouteRoute,
+  } as any)
+const AuthenticatedUserReferralsRebatesRoute =
+  AuthenticatedUserReferralsRebatesRouteImport.update({
+    id: '/referrals/rebates',
+    path: '/referrals/rebates',
+    getParentRoute: () => AuthenticatedUserRouteRoute,
+  } as any)
+const AuthenticatedUserReferralsInvitationsRoute =
+  AuthenticatedUserReferralsInvitationsRouteImport.update({
+    id: '/referrals/invitations',
+    path: '/referrals/invitations',
+    getParentRoute: () => AuthenticatedUserRouteRoute,
+  } as any)
 const AuthenticatedUserSettingsSubscriptionsRoute =
   AuthenticatedUserSettingsSubscriptionsRouteImport.update({
     id: '/subscriptions',
@@ -381,12 +409,6 @@ const AuthenticatedUserSettingsSettingsRoute =
     id: '/settings',
     path: '/settings',
     getParentRoute: () => AuthenticatedUserSettingsRouteRoute,
-  } as any)
-const AuthenticatedUserReferralsRoute =
-  AuthenticatedUserReferralsRouteImport.update({
-    id: '/referrals',
-    path: '/referrals',
-    getParentRoute: () => AuthenticatedUserRouteRoute,
   } as any)
 const AuthenticatedUserSettingsRedeemRoute =
   AuthenticatedUserSettingsRedeemRouteImport.update({
@@ -439,10 +461,10 @@ export interface FileRoutesByFullPath {
   '/user/api-keys': typeof AuthenticatedUserApiKeysRoute
   '/user/channel-status': typeof AuthenticatedUserChannelStatusRoute
   '/user/dashboard': typeof AuthenticatedUserDashboardRoute
+  '/user/developer': typeof AuthenticatedUserDeveloperRoute
   '/user/lottery': typeof AuthenticatedUserLotteryRoute
   '/user/recharge': typeof AuthenticatedUserRechargeRoute
   '/user/usage': typeof AuthenticatedUserUsageRoute
-  '/user/developer': typeof AuthenticatedUserDeveloperRoute
   '/accounts/': typeof AuthenticatedAccountsIndexRoute
   '/announcements/': typeof AuthenticatedAnnouncementsIndexRoute
   '/groups/': typeof AuthenticatedGroupsIndexRoute
@@ -456,9 +478,12 @@ export interface FileRoutesByFullPath {
   '/users/': typeof AuthenticatedUsersIndexRoute
   '/user/orders': typeof AuthenticatedUserSettingsOrdersRoute
   '/user/redeem': typeof AuthenticatedUserSettingsRedeemRoute
-  '/user/referrals': typeof AuthenticatedUserReferralsRoute
   '/user/settings': typeof AuthenticatedUserSettingsSettingsRoute
   '/user/subscriptions': typeof AuthenticatedUserSettingsSubscriptionsRoute
+  '/user/referrals/invitations': typeof AuthenticatedUserReferralsInvitationsRoute
+  '/user/referrals/rebates': typeof AuthenticatedUserReferralsRebatesRoute
+  '/user/referrals/transfers': typeof AuthenticatedUserReferralsTransfersRoute
+  '/user/referrals/': typeof AuthenticatedUserReferralsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -497,10 +522,10 @@ export interface FileRoutesByTo {
   '/user/api-keys': typeof AuthenticatedUserApiKeysRoute
   '/user/channel-status': typeof AuthenticatedUserChannelStatusRoute
   '/user/dashboard': typeof AuthenticatedUserDashboardRoute
+  '/user/developer': typeof AuthenticatedUserDeveloperRoute
   '/user/lottery': typeof AuthenticatedUserLotteryRoute
   '/user/recharge': typeof AuthenticatedUserRechargeRoute
   '/user/usage': typeof AuthenticatedUserUsageRoute
-  '/user/developer': typeof AuthenticatedUserDeveloperRoute
   '/accounts': typeof AuthenticatedAccountsIndexRoute
   '/announcements': typeof AuthenticatedAnnouncementsIndexRoute
   '/groups': typeof AuthenticatedGroupsIndexRoute
@@ -513,9 +538,12 @@ export interface FileRoutesByTo {
   '/users': typeof AuthenticatedUsersIndexRoute
   '/user/orders': typeof AuthenticatedUserSettingsOrdersRoute
   '/user/redeem': typeof AuthenticatedUserSettingsRedeemRoute
-  '/user/referrals': typeof AuthenticatedUserReferralsRoute
   '/user/settings': typeof AuthenticatedUserSettingsSettingsRoute
   '/user/subscriptions': typeof AuthenticatedUserSettingsSubscriptionsRoute
+  '/user/referrals/invitations': typeof AuthenticatedUserReferralsInvitationsRoute
+  '/user/referrals/rebates': typeof AuthenticatedUserReferralsRebatesRoute
+  '/user/referrals/transfers': typeof AuthenticatedUserReferralsTransfersRoute
+  '/user/referrals': typeof AuthenticatedUserReferralsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -558,10 +586,10 @@ export interface FileRoutesById {
   '/_authenticated/user/api-keys': typeof AuthenticatedUserApiKeysRoute
   '/_authenticated/user/channel-status': typeof AuthenticatedUserChannelStatusRoute
   '/_authenticated/user/dashboard': typeof AuthenticatedUserDashboardRoute
+  '/_authenticated/user/developer': typeof AuthenticatedUserDeveloperRoute
   '/_authenticated/user/lottery': typeof AuthenticatedUserLotteryRoute
   '/_authenticated/user/recharge': typeof AuthenticatedUserRechargeRoute
   '/_authenticated/user/usage': typeof AuthenticatedUserUsageRoute
-  '/_authenticated/user/developer': typeof AuthenticatedUserDeveloperRoute
   '/_authenticated/accounts/': typeof AuthenticatedAccountsIndexRoute
   '/_authenticated/announcements/': typeof AuthenticatedAnnouncementsIndexRoute
   '/_authenticated/groups/': typeof AuthenticatedGroupsIndexRoute
@@ -575,9 +603,12 @@ export interface FileRoutesById {
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
   '/_authenticated/user/_settings/orders': typeof AuthenticatedUserSettingsOrdersRoute
   '/_authenticated/user/_settings/redeem': typeof AuthenticatedUserSettingsRedeemRoute
-  '/_authenticated/user/referrals': typeof AuthenticatedUserReferralsRoute
   '/_authenticated/user/_settings/settings': typeof AuthenticatedUserSettingsSettingsRoute
   '/_authenticated/user/_settings/subscriptions': typeof AuthenticatedUserSettingsSubscriptionsRoute
+  '/_authenticated/user/referrals/invitations': typeof AuthenticatedUserReferralsInvitationsRoute
+  '/_authenticated/user/referrals/rebates': typeof AuthenticatedUserReferralsRebatesRoute
+  '/_authenticated/user/referrals/transfers': typeof AuthenticatedUserReferralsTransfersRoute
+  '/_authenticated/user/referrals/': typeof AuthenticatedUserReferralsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -619,10 +650,10 @@ export interface FileRouteTypes {
     | '/user/api-keys'
     | '/user/channel-status'
     | '/user/dashboard'
+    | '/user/developer'
     | '/user/lottery'
     | '/user/recharge'
     | '/user/usage'
-    | '/user/developer'
     | '/accounts/'
     | '/announcements/'
     | '/groups/'
@@ -636,9 +667,12 @@ export interface FileRouteTypes {
     | '/users/'
     | '/user/orders'
     | '/user/redeem'
-    | '/user/referrals'
     | '/user/settings'
     | '/user/subscriptions'
+    | '/user/referrals/invitations'
+    | '/user/referrals/rebates'
+    | '/user/referrals/transfers'
+    | '/user/referrals/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -677,10 +711,10 @@ export interface FileRouteTypes {
     | '/user/api-keys'
     | '/user/channel-status'
     | '/user/dashboard'
+    | '/user/developer'
     | '/user/lottery'
     | '/user/recharge'
     | '/user/usage'
-    | '/user/developer'
     | '/accounts'
     | '/announcements'
     | '/groups'
@@ -693,9 +727,12 @@ export interface FileRouteTypes {
     | '/users'
     | '/user/orders'
     | '/user/redeem'
-    | '/user/referrals'
     | '/user/settings'
     | '/user/subscriptions'
+    | '/user/referrals/invitations'
+    | '/user/referrals/rebates'
+    | '/user/referrals/transfers'
+    | '/user/referrals'
   id:
     | '__root__'
     | '/'
@@ -737,10 +774,10 @@ export interface FileRouteTypes {
     | '/_authenticated/user/api-keys'
     | '/_authenticated/user/channel-status'
     | '/_authenticated/user/dashboard'
+    | '/_authenticated/user/developer'
     | '/_authenticated/user/lottery'
     | '/_authenticated/user/recharge'
     | '/_authenticated/user/usage'
-    | '/_authenticated/user/developer'
     | '/_authenticated/accounts/'
     | '/_authenticated/announcements/'
     | '/_authenticated/groups/'
@@ -754,9 +791,12 @@ export interface FileRouteTypes {
     | '/_authenticated/users/'
     | '/_authenticated/user/_settings/orders'
     | '/_authenticated/user/_settings/redeem'
-    | '/_authenticated/user/referrals'
     | '/_authenticated/user/_settings/settings'
     | '/_authenticated/user/_settings/subscriptions'
+    | '/_authenticated/user/referrals/invitations'
+    | '/_authenticated/user/referrals/rebates'
+    | '/_authenticated/user/referrals/transfers'
+    | '/_authenticated/user/referrals/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1041,13 +1081,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUserUsageRouteImport
       parentRoute: typeof AuthenticatedUserRouteRoute
     }
-    '/_authenticated/user/developer': {
-      id: '/_authenticated/user/developer'
-      path: '/developer'
-      fullPath: '/user/developer'
-      preLoaderRoute: typeof AuthenticatedUserDeveloperRouteImport
-      parentRoute: typeof AuthenticatedUserRouteRoute
-    }
     '/_authenticated/user/recharge': {
       id: '/_authenticated/user/recharge'
       path: '/recharge'
@@ -1060,6 +1093,13 @@ declare module '@tanstack/react-router' {
       path: '/lottery'
       fullPath: '/user/lottery'
       preLoaderRoute: typeof AuthenticatedUserLotteryRouteImport
+      parentRoute: typeof AuthenticatedUserRouteRoute
+    }
+    '/_authenticated/user/developer': {
+      id: '/_authenticated/user/developer'
+      path: '/developer'
+      fullPath: '/user/developer'
+      preLoaderRoute: typeof AuthenticatedUserDeveloperRouteImport
       parentRoute: typeof AuthenticatedUserRouteRoute
     }
     '/_authenticated/user/dashboard': {
@@ -1153,6 +1193,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUserSettingsRouteRouteImport
       parentRoute: typeof AuthenticatedUserRouteRoute
     }
+    '/_authenticated/user/referrals/': {
+      id: '/_authenticated/user/referrals/'
+      path: '/referrals'
+      fullPath: '/user/referrals/'
+      preLoaderRoute: typeof AuthenticatedUserReferralsIndexRouteImport
+      parentRoute: typeof AuthenticatedUserRouteRoute
+    }
+    '/_authenticated/user/referrals/transfers': {
+      id: '/_authenticated/user/referrals/transfers'
+      path: '/referrals/transfers'
+      fullPath: '/user/referrals/transfers'
+      preLoaderRoute: typeof AuthenticatedUserReferralsTransfersRouteImport
+      parentRoute: typeof AuthenticatedUserRouteRoute
+    }
+    '/_authenticated/user/referrals/rebates': {
+      id: '/_authenticated/user/referrals/rebates'
+      path: '/referrals/rebates'
+      fullPath: '/user/referrals/rebates'
+      preLoaderRoute: typeof AuthenticatedUserReferralsRebatesRouteImport
+      parentRoute: typeof AuthenticatedUserRouteRoute
+    }
+    '/_authenticated/user/referrals/invitations': {
+      id: '/_authenticated/user/referrals/invitations'
+      path: '/referrals/invitations'
+      fullPath: '/user/referrals/invitations'
+      preLoaderRoute: typeof AuthenticatedUserReferralsInvitationsRouteImport
+      parentRoute: typeof AuthenticatedUserRouteRoute
+    }
     '/_authenticated/user/_settings/subscriptions': {
       id: '/_authenticated/user/_settings/subscriptions'
       path: '/subscriptions'
@@ -1166,13 +1234,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/user/settings'
       preLoaderRoute: typeof AuthenticatedUserSettingsSettingsRouteImport
       parentRoute: typeof AuthenticatedUserSettingsRouteRoute
-    }
-    '/_authenticated/user/referrals': {
-      id: '/_authenticated/user/referrals'
-      path: '/referrals'
-      fullPath: '/user/referrals'
-      preLoaderRoute: typeof AuthenticatedUserReferralsRouteImport
-      parentRoute: typeof AuthenticatedUserRouteRoute
     }
     '/_authenticated/user/_settings/redeem': {
       id: '/_authenticated/user/_settings/redeem'
@@ -1232,12 +1293,15 @@ interface AuthenticatedUserRouteRouteChildren {
   AuthenticatedUserApiKeysRoute: typeof AuthenticatedUserApiKeysRoute
   AuthenticatedUserChannelStatusRoute: typeof AuthenticatedUserChannelStatusRoute
   AuthenticatedUserDashboardRoute: typeof AuthenticatedUserDashboardRoute
+  AuthenticatedUserDeveloperRoute: typeof AuthenticatedUserDeveloperRoute
   AuthenticatedUserLotteryRoute: typeof AuthenticatedUserLotteryRoute
   AuthenticatedUserRechargeRoute: typeof AuthenticatedUserRechargeRoute
-  AuthenticatedUserReferralsRoute: typeof AuthenticatedUserReferralsRoute
   AuthenticatedUserUsageRoute: typeof AuthenticatedUserUsageRoute
-  AuthenticatedUserDeveloperRoute: typeof AuthenticatedUserDeveloperRoute
   AuthenticatedUserIndexRoute: typeof AuthenticatedUserIndexRoute
+  AuthenticatedUserReferralsInvitationsRoute: typeof AuthenticatedUserReferralsInvitationsRoute
+  AuthenticatedUserReferralsRebatesRoute: typeof AuthenticatedUserReferralsRebatesRoute
+  AuthenticatedUserReferralsTransfersRoute: typeof AuthenticatedUserReferralsTransfersRoute
+  AuthenticatedUserReferralsIndexRoute: typeof AuthenticatedUserReferralsIndexRoute
 }
 
 const AuthenticatedUserRouteRouteChildren: AuthenticatedUserRouteRouteChildren =
@@ -1247,12 +1311,18 @@ const AuthenticatedUserRouteRouteChildren: AuthenticatedUserRouteRouteChildren =
     AuthenticatedUserApiKeysRoute: AuthenticatedUserApiKeysRoute,
     AuthenticatedUserChannelStatusRoute: AuthenticatedUserChannelStatusRoute,
     AuthenticatedUserDashboardRoute: AuthenticatedUserDashboardRoute,
+    AuthenticatedUserDeveloperRoute: AuthenticatedUserDeveloperRoute,
     AuthenticatedUserLotteryRoute: AuthenticatedUserLotteryRoute,
     AuthenticatedUserRechargeRoute: AuthenticatedUserRechargeRoute,
-    AuthenticatedUserReferralsRoute: AuthenticatedUserReferralsRoute,
     AuthenticatedUserUsageRoute: AuthenticatedUserUsageRoute,
-    AuthenticatedUserDeveloperRoute: AuthenticatedUserDeveloperRoute,
     AuthenticatedUserIndexRoute: AuthenticatedUserIndexRoute,
+    AuthenticatedUserReferralsInvitationsRoute:
+      AuthenticatedUserReferralsInvitationsRoute,
+    AuthenticatedUserReferralsRebatesRoute:
+      AuthenticatedUserReferralsRebatesRoute,
+    AuthenticatedUserReferralsTransfersRoute:
+      AuthenticatedUserReferralsTransfersRoute,
+    AuthenticatedUserReferralsIndexRoute: AuthenticatedUserReferralsIndexRoute,
   }
 
 const AuthenticatedUserRouteRouteWithChildren =

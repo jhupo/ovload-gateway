@@ -9,7 +9,11 @@ export function workspacePathEnabled(
   if (path === '/lottery' || path === '/user/lottery')
     return flags?.lottery === true
   if (path === '/security-audit') return flags?.securityAudit === true
-  if (path.startsWith('/referrals/') || path === '/user/referrals')
+  if (
+    path.startsWith('/referrals/') ||
+    path === '/user/referrals' ||
+    path.startsWith('/user/referrals/')
+  )
     return flags?.referral === true
   return true
 }
