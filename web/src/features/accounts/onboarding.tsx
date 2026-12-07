@@ -152,7 +152,7 @@ export function AccountOnboarding({
           provider,
           flow!.flowId,
           callbackUrl.trim(),
-          settings
+          account ? undefined : settings
         )
         if (!currentOwner()) return
         // Record completion before any model request, so retry cannot redeem the callback twice.

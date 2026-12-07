@@ -490,11 +490,16 @@ export const upstreamAccounts = {
     provider: UpstreamProvider,
     flowId: string,
     callbackUrl: string,
-    settings: AccountSettings
+    settings?: AccountSettings
   ) =>
     platformRequest<{ accountId: string }>('/accounts/oauth/complete', {
       method: 'POST',
       timeoutMs: 120_000,
-      body: { provider, flowId, callbackUrl, settings },
+      body: {
+        provider,
+        flowId,
+        callbackUrl,
+        ...(settings ? { settings } : {}),
+      },
     }),
 }
