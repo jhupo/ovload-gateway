@@ -11,7 +11,7 @@ export function DataTableToolbarLayout({
   return (
     <div
       data-slot='table-toolbar'
-      className='flex min-w-0 shrink-0 flex-wrap items-center gap-2'
+      className='flex min-w-0 shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center'
     >
       <div
         data-slot='table-filters'
@@ -22,7 +22,7 @@ export function DataTableToolbarLayout({
       {actions && (
         <div
           data-slot='table-actions'
-          className='ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2'
+          className='flex w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:ms-auto sm:w-auto'
         >
           {actions}
         </div>

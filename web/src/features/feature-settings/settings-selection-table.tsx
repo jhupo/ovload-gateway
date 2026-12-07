@@ -259,6 +259,7 @@ export function SettingsSelectionTable({
                   <Button
                     ref={addRef}
                     type='button'
+                    variant='outline'
                     size='sm'
                     className='h-8'
                     disabled={!available.length}

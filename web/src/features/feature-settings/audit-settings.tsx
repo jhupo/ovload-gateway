@@ -429,7 +429,7 @@ function EndpointPool({
                   id: crypto.randomUUID(),
                   name: '',
                   baseUrl: 'https://api.typesafe.ai',
-                  model: '',
+                  model: 'jev-latest',
                   timeoutMs: '3000',
                   stateCharLimit: '16000',
                   proxyId: 'direct',
@@ -602,7 +602,7 @@ function EndpointPool({
         }}
       >
         <DialogContent
-          className='max-h-[85dvh] overflow-y-auto sm:max-w-xl'
+          className='flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl'
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             ;(restoreRef.current?.isConnected
@@ -611,7 +611,7 @@ function EndpointPool({
             )?.focus()
           }}
         >
-          <DialogHeader>
+          <DialogHeader className='shrink-0 border-b px-6 py-4'>
             <DialogTitle>
               {editor && value.some((item) => item.id === editor.id)
                 ? tr('editNode')
@@ -624,7 +624,7 @@ function EndpointPool({
           {editor && (
             <form
               ref={dialogRef}
-              className='@container/audit grid gap-4'
+              className='@container/audit flex min-h-0 flex-1 flex-col overflow-hidden'
               noValidate
               onSubmit={(event) => {
                 event.preventDefault()
@@ -632,6 +632,7 @@ function EndpointPool({
                 apply()
               }}
             >
+              <div className='min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 py-4'>
               {(
                 [
                   'name',
@@ -706,7 +707,8 @@ function EndpointPool({
                   </Button>
                 )}
               </div>
-              <DialogFooter>
+              </div>
+              <DialogFooter className='shrink-0 border-t px-6 py-4'>
                 <Button
                   type='button'
                   variant='outline'
@@ -967,20 +969,20 @@ function AuditRules({
         }}
       >
         <DialogContent
-          className='max-h-[85dvh] overflow-y-auto overscroll-contain sm:max-w-xl'
+          className='flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl'
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             restoreRef.current?.focus()
           }}
         >
-          <DialogHeader>
+          <DialogHeader className='shrink-0 border-b px-6 py-4'>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription className='sr-only'>{title}</DialogDescription>
           </DialogHeader>
           {editor && (
             <form
               ref={formRef}
-              className='@container/audit space-y-4'
+              className='@container/audit flex min-h-0 flex-1 flex-col overflow-hidden'
               noValidate
               onSubmit={(event) => {
                 event.preventDefault()
@@ -988,6 +990,7 @@ function AuditRules({
                 apply()
               }}
             >
+              <div className='min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 py-4'>
               {editing ? (
                 <Badge variant='secondary'>
                   {tr(editor.stage === 'prompt' ? 'input' : 'output')}
@@ -1062,7 +1065,8 @@ function AuditRules({
                   </div>
                 ))}
               </div>
-              <DialogFooter>
+              </div>
+              <DialogFooter className='shrink-0 border-t px-6 py-4'>
                 <Button
                   type='button'
                   variant='outline'
@@ -1310,7 +1314,7 @@ function AuditOptionsDialog({
         type='button'
         variant='outline'
         size='sm'
-        className='px-2 has-[>svg]:px-2'
+        className='w-full justify-center px-2 has-[>svg]:px-2 sm:w-auto'
         onClick={() => updateOpen(true)}
         data-audit-field={kind}
         aria-invalid={!!pageError}
@@ -1326,27 +1330,30 @@ function AuditOptionsDialog({
       )}
       <Dialog open={open} onOpenChange={updateOpen}>
         <DialogContent
-          ref={contentRef}
-          className='max-h-[85dvh] overflow-y-auto overscroll-contain sm:max-w-xl'
+          className='flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl'
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             trigger.current?.focus()
           }}
         >
-          <DialogHeader>
+          <DialogHeader className='shrink-0 border-b px-6 py-4'>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription className='sr-only'>{title}</DialogDescription>
           </DialogHeader>
           <form
             ref={ref}
             noValidate
-            className='@container/audit space-y-4'
+            className='@container/audit flex min-h-0 flex-1 flex-col overflow-hidden'
             onSubmit={(event) => {
               event.preventDefault()
               event.stopPropagation()
               apply()
             }}
           >
+            <div
+              ref={contentRef}
+              className='min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 py-4'
+            >
             {kind === 'policy' ? (
               <Tabs
                 value={stage}
@@ -1488,7 +1495,8 @@ function AuditOptionsDialog({
                 />
               </>
             )}
-            <DialogFooter>
+            </div>
+            <DialogFooter className='shrink-0 border-t px-6 py-4'>
               <Button
                 type='button'
                 variant='outline'
@@ -1541,7 +1549,7 @@ export function AuditSettings({
       <ConfigurationSection
         title={tr('controls')}
         action={
-          <div className='flex flex-wrap gap-1.5'>
+          <div className='grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-1.5'>
             {(['policy', 'detection', 'retention'] as const).map((kind) => (
               <AuditOptionsDialog
                 key={kind}

@@ -504,7 +504,12 @@ impl DefaultExecutionService {
                         .map(|id| id.as_str().to_owned())
                         .collect(),
                     endpoint: request.metadata.endpoint.clone(),
-                    model: value["model"].as_str().unwrap_or_default().to_owned(),
+                    model: value["model"]
+                        .as_str()
+                        .filter(|model| !model.is_empty())
+                        .or_else(|| request.target.public_model().map(PublicModelId::as_str))
+                        .unwrap_or_default()
+                        .to_owned(),
                     key_name: request
                         .client
                         .policy

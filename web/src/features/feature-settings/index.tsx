@@ -110,7 +110,7 @@ function FeatureSettingsContent() {
       <Header fixed className='bg-background'>
         <ProfileDropdown />
       </Header>
-      <Main id='content' fixed>
+      <Main id='content' fixed className='pb-24 md:pb-6'>
         <div
           data-slot='page-heading'
           className='flex flex-wrap items-center gap-3'

@@ -76,6 +76,11 @@ fn append_text_counted(value: &Value, output: &mut String, count: &mut usize, ma
                     "input",
                     "instructions",
                     "content",
+                    "contents",
+                    "parts",
+                    "candidates",
+                    "systemInstruction",
+                    "system_instruction",
                     "text",
                     "output_text",
                     "delta",
@@ -477,5 +482,32 @@ mod tests {
             assert_eq!(audit.seen.lock().unwrap().len(), 1);
             assert!(s.is_finalized());
         });
+    }
+    #[test]
+    fn gemini_native_request_and_response_text_are_extracted_without_inline_media() {
+        let request = serde_json::json!({
+            "systemInstruction": {"parts": [{"text": "be safe"}]},
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {"text": "check this prompt"},
+                    {"inlineData": {"mimeType": "audio/wav", "data": "UklGRg=="}}
+                ]
+            }]
+        });
+        let mut req_text = String::new();
+        append_text(&request, &mut req_text, 1024);
+        assert!(req_text.contains("be safe"));
+        assert!(req_text.contains("check this prompt"));
+        assert!(!req_text.contains("UklGRg=="));
+
+        let response = serde_json::json!({
+            "candidates": [{
+                "content": {"role": "model", "parts": [{"text": "safe reply"}]}
+            }]
+        });
+        let mut resp_text = String::new();
+        append_text(&response, &mut resp_text, 1024);
+        assert!(resp_text.contains("safe reply"));
     }
 }

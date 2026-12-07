@@ -533,8 +533,8 @@ export function SecurityAudit() {
                           key={header.id}
                           style={{ width: header.getSize() }}
                           className={
-                            header.column.id === 'preview'
-                              ? 'sticky right-0 z-20 bg-card px-2 text-end'
+                            header.column.id === 'operations'
+                              ? 'sticky right-0 z-20 border-l bg-card px-2 text-end'
                               : 'bg-card px-4'
                           }
                         >
@@ -557,8 +557,8 @@ export function SecurityAudit() {
                         <TableCell
                           key={cell.id}
                           className={
-                            cell.column.id === 'preview'
-                              ? 'sticky right-0 z-10 bg-card px-2 py-2.5 text-end transition-colors group-hover/row:bg-muted/50'
+                            cell.column.id === 'operations'
+                              ? 'sticky right-0 z-10 border-l bg-card px-2 py-2.5 text-end transition-colors group-hover/row:bg-muted/50'
                               : 'bg-card px-4 py-2.5 transition-colors group-hover/row:bg-muted/50'
                           }
                         >
