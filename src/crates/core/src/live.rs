@@ -283,20 +283,54 @@ impl std::error::Error for LiveGatewayError {}
 /// 会话 TTL（官方 FramelessBidi 客户端会在传输中断后重连同一 call）；
 /// 确认结束（挂断成功、上游报告通话不存在）才删除绑定。
 pub trait LiveGateway: Send + Sync {
+    fn open_realtime<'a>(
+        &'a self,
+        _request: DirectRealtimeRequest<'a>,
+    ) -> BoxFuture<'a, Result<LiveRelay, LiveGatewayError>> {
+        Box::pin(async { Err(unsupported_live_capability()) })
+    }
+
     /// 为已建立的 call 建立账号级上游 sideband 中继。
     ///
     /// 返回的 [`LiveRelay`] 携带本次占用的 guard；中继结束即释放占用，
     /// 协议 adapter 无需另行通知会话结束。
     fn open_sideband<'a>(
         &'a self,
-        request: LiveSidebandRequest<'a>,
-    ) -> BoxFuture<'a, Result<LiveRelay, LiveGatewayError>>;
+        _request: LiveSidebandRequest<'a>,
+    ) -> BoxFuture<'a, Result<LiveRelay, LiveGatewayError>> {
+        Box::pin(async { Err(unsupported_live_capability()) })
+    }
 
     /// 以钉住账号转发一次性调用（当前仅 hangup）。
     fn hangup<'a>(
         &'a self,
-        request: LiveHangupRequest<'a>,
-    ) -> BoxFuture<'a, Result<LiveCallOutcome, LiveGatewayError>>;
+        _request: LiveHangupRequest<'a>,
+    ) -> BoxFuture<'a, Result<LiveCallOutcome, LiveGatewayError>> {
+        Box::pin(async { Err(unsupported_live_capability()) })
+    }
+}
+
+fn unsupported_live_capability() -> LiveGatewayError {
+    LiveGatewayError::new(
+        LiveGatewayErrorKind::Unsupported,
+        "The upstream does not support this realtime capability",
+    )
+}
+
+/// Authenticated request to open a public API Realtime WebSocket.
+pub struct DirectRealtimeRequest<'a> {
+    pub model: &'a crate::routing::UpstreamModelId,
+    pub account_scope: &'a FrozenAccountScope,
+    pub model_key_execution_guard: ModelKeyExecutionGuard,
+    pub account_concurrency: crate::account::AccountConcurrency,
+    pub query: Vec<(String, String)>,
+    pub openai_beta: Option<Bytes>,
+    pub subprotocols: Vec<String>,
+}
+
+#[must_use]
+pub fn is_realtime_subprotocol(value: &str) -> bool {
+    matches!(value, "realtime" | "openai-beta.realtime-v1")
 }
 
 /// call id 形态校验；与上游 `Location` 的可解析范围一致。

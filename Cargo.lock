@@ -3084,6 +3084,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ovload-realtime"
+version = "0.1.2"
+dependencies = [
+ "futures",
+ "ovload-core",
+ "reqwest",
+ "tokio",
+ "tokio-tungstenite 0.29.0",
+]
+
+[[package]]
 name = "ovload-store"
 version = "0.1.2"
 dependencies = [
@@ -3523,6 +3534,7 @@ dependencies = [
  "ovload-admin",
  "ovload-core",
  "ovload-protocol",
+ "ovload-realtime",
  "regex",
  "reqwest",
  "roxmltree",
@@ -3570,6 +3582,7 @@ dependencies = [
  "ovload-admin",
  "ovload-core",
  "ovload-protocol",
+ "ovload-realtime",
  "p256",
  "reqwest",
  "semver",

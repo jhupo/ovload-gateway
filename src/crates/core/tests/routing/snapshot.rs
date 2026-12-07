@@ -2391,6 +2391,120 @@ fn model_pricing_gate_freezes_only_the_matching_success_fee() {
 }
 
 #[test]
+fn codex_realtime_uses_zero_only_when_its_session_fee_is_missing() {
+    use ovload_core::{
+        metering::PricingOverrides,
+        operation::{Operation, ProviderHttpMethod, ProviderHttpRequest, RawHttpPayload},
+        routing::RuntimeSnapshot,
+        validation::RoutingError,
+    };
+
+    let provider = ProviderKind::new("openai").unwrap();
+    let snapshot = RuntimeSnapshot::new(
+        ConfigRevision::new(1).unwrap(),
+        super::settings(),
+        vec![provider.clone()],
+        vec![],
+        vec![],
+    )
+    .unwrap()
+    .with_account_directory(super::account_directory());
+    let realtime = UpstreamModelId::new("gpt-live-1-codex").unwrap();
+    let operation = Operation::ProviderHttp(
+        ProviderHttpRequest::new(
+            "realtime-calls",
+            ProviderHttpMethod::Post,
+            None,
+            Vec::new(),
+            RawHttpPayload::new("openai", bytes::Bytes::new()).unwrap(),
+        )
+        .unwrap(),
+    );
+    let plan = |model: &UpstreamModelId| {
+        snapshot
+            .plan_provider_endpoint(
+                &provider,
+                Some(model),
+                &operation,
+                snapshot.all_account_scope(),
+                &Default::default(),
+            )
+            .unwrap()
+    };
+    let defaults: PricingOverrides =
+        serde_json::from_value(serde_json::json!({"openai":{"gpt-live-1-codex":{
+            "multiplierBps":10000, "realtimeSessionUsd":"0.2"
+        }}}))
+        .unwrap();
+    for (defaults, expected) in [(PricingOverrides::new(), "0"), (defaults, "0.2")] {
+        let resolved = plan(&realtime)
+            .require_model_pricing(&operation, &defaults)
+            .unwrap();
+        let fee = resolved.pricing()["openai"][realtime.as_str()]
+            .realtime_session_usd
+            .unwrap();
+        assert_eq!(String::from(fee), expected);
+    }
+    let other = UpstreamModelId::new("gpt-5.5").unwrap();
+    assert!(matches!(
+        plan(&other).require_model_pricing(&operation, &PricingOverrides::new()),
+        Err(RoutingError::ModelPricingUnavailable)
+    ));
+}
+
+#[test]
+fn openai_realtime_credentials_do_not_require_a_text_model_tariff() {
+    use ovload_core::{
+        account::ProviderAccountId,
+        metering::PricingOverrides,
+        operation::{Operation, ProviderHttpMethod, ProviderHttpRequest, RawHttpPayload},
+        routing::{RuntimeAccount, RuntimeAccountDirectory, RuntimeSnapshot},
+    };
+    use std::collections::BTreeSet;
+
+    let provider = ProviderKind::new("openai_api").unwrap();
+    let snapshot = RuntimeSnapshot::new(
+        ConfigRevision::new(1).unwrap(),
+        super::settings(),
+        vec![provider.clone()],
+        vec![],
+        vec![],
+    )
+    .unwrap()
+    .with_account_directory(Arc::new(RuntimeAccountDirectory::new(BTreeMap::from([(
+        ProviderAccountId::new("acct_openai_api").unwrap(),
+        RuntimeAccount::new(provider.clone(), BTreeSet::new()),
+    )]))));
+    let model = UpstreamModelId::new("gpt-realtime-without-a-tariff").unwrap();
+    for endpoint in ["realtime-sessions", "realtime-client-secrets"] {
+        let operation = Operation::ProviderHttp(
+            ProviderHttpRequest::new(
+                endpoint,
+                ProviderHttpMethod::Post,
+                None,
+                vec![],
+                RawHttpPayload::new("openai", bytes::Bytes::from_static(b"{}")).unwrap(),
+            )
+            .unwrap(),
+        );
+        for model in [None, Some(&model)] {
+            let plan = snapshot
+                .plan_provider_endpoint(
+                    &provider,
+                    model,
+                    &operation,
+                    snapshot.all_account_scope(),
+                    &Default::default(),
+                )
+                .unwrap()
+                .require_model_pricing(&operation, &PricingOverrides::new())
+                .unwrap();
+            assert_eq!(plan.candidates()[0].upstream_model(), model);
+        }
+    }
+}
+
+#[test]
 fn group_mappings_do_not_hide_unmapped_account_models() {
     let snapshot = super::snapshot();
     let scope = (*snapshot.all_account_scope())

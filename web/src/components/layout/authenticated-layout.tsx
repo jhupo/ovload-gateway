@@ -27,13 +27,13 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
               // Set content container, so we can use container queries
               '@container/content',
 
-              // If layout is fixed, set the height
-              // to 100svh to prevent overflow
-              'has-data-[layout=fixed]:h-svh',
+              // If layout is fixed, set the height to 100svh on desktop viewports;
+              // on mobile (< lg) allow full-page scrolling so stacked cards/tables are never clipped.
+              'lg:has-data-[layout=fixed]:h-svh',
 
               // If layout is fixed and sidebar is inset,
-              // set the height to 100svh - spacing (total margins) to prevent overflow
-              'peer-data-[variant=inset]:has-data-[layout=fixed]:h-[calc(100svh-(var(--spacing)*4))]'
+              // set the height to 100svh - spacing (total margins) on desktop viewports.
+              'lg:peer-data-[variant=inset]:has-data-[layout=fixed]:h-[calc(100svh-(var(--spacing)*4))]'
             )}
           >
             <div

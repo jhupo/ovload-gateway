@@ -754,6 +754,14 @@ fn provider_event_to_middleware_frame(
                 .map_or_else(|| encode_sse_wire_event(wire), Ok)?,
             MiddlewareFraming::SseEvent,
         ),
+        ClientTransport::HttpJson
+            if wire.protocol() == "audio" && wire.raw_http_body_bytes().is_some() =>
+        {
+            (
+                wire.raw_http_body_bytes().cloned().unwrap_or_default(),
+                MiddlewareFraming::RawBytes,
+            )
+        }
         ClientTransport::HttpJson => (
             wire.raw_json_body()
                 .or_else(|| wire.raw_http_body_bytes())
@@ -1393,6 +1401,11 @@ pub trait Provider: Send + Sync {
 
     /// The coordinator invokes this scheduler once per attempt. No legacy dispatch path exists.
     fn account_scheduler(self: Arc<Self>) -> Arc<dyn AccountScheduler>;
+
+    /// Return the public API Realtime WebSocket capability for this provider.
+    fn realtime_gateway(self: Arc<Self>) -> Option<Arc<dyn crate::live::LiveGateway>> {
+        None
+    }
 
     /// 返回 Provider 的 Live sideband 能力；不支持的 Provider 返回 `None`。
     /// 实现必须只暴露已钉住账号的受限拨号，不得泄露凭据或放宽账号范围。

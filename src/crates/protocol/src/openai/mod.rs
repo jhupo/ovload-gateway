@@ -10,6 +10,7 @@ pub const WS_REQUEST_HEADER_RESPONSES_LITE_CLIENT_METADATA_KEY: &str =
 pub const X_OPENAI_MEMGEN_REQUEST_HEADER: &str = "x-openai-memgen-request";
 
 /// Explicit Chat Completions to Responses conversion.
+pub mod audio;
 pub mod chat;
 /// OpenAI Responses 请求中携带的 Codex 专属语义
 pub mod codex;

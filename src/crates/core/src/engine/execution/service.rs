@@ -448,8 +448,13 @@ impl DefaultExecutionService {
             authorization.deadline_at,
         )
         .await?;
+        let realtime_credential = matches!(
+            &request.operation,
+            Operation::ProviderHttp(http) if http.is_realtime_credential()
+        );
         if !authorization.account_scope.allows_live()
-            && matches!(&request.operation, Operation::ProviderHttp(http) if http.endpoint()=="realtime-calls")
+            && (realtime_credential
+                || matches!(&request.operation, Operation::ProviderHttp(http) if http.endpoint() == "realtime-calls"))
         {
             return Err(GatewayError::new(
                 GatewayErrorKind::PolicyDenied,
@@ -481,7 +486,9 @@ impl DefaultExecutionService {
             .iter()
             .map(|group| group.id().clone())
             .collect::<Vec<_>>();
-        let audit_plan = if let Some(port) = &self.content_audit {
+        let audit_plan = if let Some(port) = &self.content_audit
+            && !realtime_credential
+        {
             let body = request.operation.middleware_body().map_err(|_| {
                 GatewayError::new(GatewayErrorKind::InvalidRequest, "audit input is invalid")
             })?;
@@ -516,9 +523,11 @@ impl DefaultExecutionService {
             .snapshot
             .extensions()
             .and_then(|set| self.execution_extensions.as_ref()?.upstream_adapters(set));
+        // Session bootstrap responses contain ephemeral upstream credentials.
         let middleware = self
             .execution_extensions
             .as_ref()
+            .filter(|_| !realtime_credential)
             .and_then(|execution_extensions| {
                 let generation = request.client.snapshot.extensions()?.clone();
                 execution_extensions.middleware(&generation)
@@ -1914,6 +1923,13 @@ impl ExecutionService for DefaultExecutionService {
         request: StartProviderExecution,
     ) -> BoxFuture<'_, Result<StartedExecution, GatewayError>> {
         Box::pin(async move { self.start_provider_endpoint_inner(request).await })
+    }
+
+    fn realtime_gateway(
+        &self,
+        provider: &ProviderKind,
+    ) -> Option<Arc<dyn crate::live::LiveGateway>> {
+        Arc::clone(self.providers.get(provider)?).realtime_gateway()
     }
 
     fn live_gateway(&self) -> Option<Arc<dyn crate::live::LiveGateway>> {

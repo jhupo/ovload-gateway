@@ -19,6 +19,7 @@ futures = "0.3.32"
 ovload-admin = { path = "../../admin" }
 ovload-core = { path = "../../core" }
 ovload-protocol = { path = "../../protocol" }
+ovload-realtime = { path = "../realtime" }
 getrandom = "0.4.3"
 jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["aws_lc_rs"] }
 # 与官方 Grok CLI 1.0.104 一致：reqwest 启用 gzip/brotli/zstd/deflate，发送 accept-encoding: gzip, br, zstd, deflate。

@@ -25,8 +25,8 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::api_router;
-use super::authenticated_client;
 use super::models::ModelsExecution;
+use super::{authenticated_client, authenticated_client_for_provider};
 
 const LIVE_KEY: &str = "sk_live_test";
 
@@ -35,6 +35,9 @@ const LIVE_KEY: &str = "sk_live_test";
 struct LiveCapture {
     captured: Arc<Mutex<Option<StartProviderExecution>>>,
     gateway: Option<Arc<dyn ovload_core::live::LiveGateway>>,
+    realtime_provider: Option<&'static str>,
+    realtime_gateway: Option<Arc<dyn ovload_core::live::LiveGateway>>,
+    response_body: Option<Bytes>,
     response_headers: Option<Vec<ProviderResponseHeader>>,
 }
 
@@ -50,6 +53,14 @@ impl LiveCapture {
 }
 
 impl ExecutionService for LiveCapture {
+    fn realtime_gateway(
+        &self,
+        provider: &ovload_core::routing::ProviderKind,
+    ) -> Option<Arc<dyn ovload_core::live::LiveGateway>> {
+        assert_eq!(Some(provider.as_str()), self.realtime_provider);
+        self.realtime_gateway.clone()
+    }
+
     fn live_gateway(&self) -> Option<Arc<dyn ovload_core::live::LiveGateway>> {
         self.gateway.clone()
     }
@@ -65,7 +76,10 @@ impl ExecutionService for LiveCapture {
                 .ok_or(ClientAuthenticationError::InvalidKey)?;
 
             if plaintext == LIVE_KEY {
-                Ok(authenticated_client(LIVE_KEY))
+                Ok(self.realtime_provider.map_or_else(
+                    || authenticated_client(LIVE_KEY),
+                    |provider| authenticated_client_for_provider(LIVE_KEY, provider),
+                ))
             } else {
                 Err(ClientAuthenticationError::InvalidKey)
             }
@@ -110,6 +124,10 @@ impl ExecutionService for LiveCapture {
                     stream: false,
                     session: Box::new(LiveSession {
                         headers: headers.clone(),
+                        body: self
+                            .response_body
+                            .clone()
+                            .unwrap_or_else(|| Bytes::from_static(b"v=0\r\n")),
                         finalized: AtomicBool::new(false),
                     }),
                 });
@@ -123,6 +141,7 @@ impl ExecutionService for LiveCapture {
 }
 
 struct LiveSession {
+    body: Bytes,
     headers: Vec<ProviderResponseHeader>,
     finalized: AtomicBool,
 }
@@ -135,7 +154,7 @@ impl ExecutionSession for LiveSession {
     fn collect_uncommitted(&mut self) -> BoxFuture<'_, Result<Vec<ProviderEvent>, EngineError>> {
         Box::pin(async {
             Ok(vec![ProviderEvent::wire(
-                ProtocolWireEvent::raw_http_body("openai", Bytes::from_static(b"v=0\r\n")).unwrap(),
+                ProtocolWireEvent::raw_http_body("openai", self.body.clone()).unwrap(),
             )])
         })
     }
@@ -480,7 +499,7 @@ async fn sideband_requires_a_websocket_upgrade() {
 }
 
 #[tokio::test]
-async fn realtime_capability_stubs_return_501() {
+async fn codex_realtime_http_capability_limits_return_501() {
     let router = api_router(ModelsExecution::new()).await;
     for prefix in ["/v1/realtime", "/realtime"] {
         for suffix in [
@@ -517,21 +536,6 @@ async fn realtime_capability_stubs_return_501() {
             );
         }
     }
-}
-
-#[tokio::test]
-async fn direct_realtime_websocket_is_reported_unsupported() {
-    let response = api_router(ModelsExecution::new())
-        .await
-        .oneshot(
-            Request::get("/v1/realtime?model=gpt-realtime")
-                .header(AUTHORIZATION, "Bearer sk_models_test")
-                .body(Body::empty())
-                .expect("build realtime request"),
-        )
-        .await
-        .expect("route realtime request");
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
 }
 
 #[tokio::test]
@@ -629,4 +633,86 @@ async fn live_should_preserve_business_headers_without_downstream_identity_or_tr
         .map(|header| header.value())
         .collect();
     assert_eq!(values, [b"first".as_slice(), b"\x80second".as_slice()]);
+}
+
+#[tokio::test]
+async fn realtime_credential_routes_authenticate_before_reading_the_body() {
+    let router = api_router(LiveCapture::new()).await;
+    for path in ["/v1/realtime/sessions", "/realtime/client_secrets"] {
+        let response = router
+            .clone()
+            .oneshot(Request::post(path).body(Body::from("malformed")).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn realtime_credentials_bind_openai_api_and_forward_json() {
+    let credentials = Bytes::from_static(br#"{"value":"ephemeral-fixture"}"#);
+    let capture = Arc::new(LiveCapture {
+        realtime_provider: Some("openai_api"),
+        response_headers: Some(Vec::new()),
+        response_body: Some(credentials.clone()),
+        ..LiveCapture::default()
+    });
+    let router = api_router(capture.clone()).await;
+    for prefix in ["/v1/realtime", "/realtime"] {
+        for (suffix, endpoint, body, model) in [
+            (
+                "sessions",
+                "realtime-sessions",
+                r#"{"model":"gpt-realtime-test","voice":"alloy"}"#,
+                Some("gpt-realtime-test"),
+            ),
+            (
+                "client_secrets",
+                "realtime-client-secrets",
+                r#"{"session":{"type":"realtime","model":"gpt-realtime-test"}}"#,
+                Some("gpt-realtime-test"),
+            ),
+            ("client_secrets", "realtime-client-secrets", "{}", None),
+        ] {
+            let path = format!("{prefix}/{suffix}");
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::post(path.as_str())
+                        .header(AUTHORIZATION, format!("Bearer {LIVE_KEY}"))
+                        .header("content-type", "application/json")
+                        .header("cookie", "gateway-test=cookie")
+                        .header("x-api-key", "gateway-test-fallback")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::CREATED, "{path}");
+            assert_eq!(response.headers()["content-type"], "application/json");
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            assert_eq!(
+                to_bytes(response.into_body(), 4096).await.unwrap(),
+                credentials
+            );
+
+            let captured = capture.captured.lock().unwrap().take().unwrap();
+            assert_eq!(captured.provider.as_str(), "openai_api");
+            assert_eq!(
+                captured.upstream_model.as_ref().map(|model| model.as_str()),
+                model
+            );
+            let Operation::ProviderHttp(request) = captured.operation else {
+                panic!("expected a provider HTTP request");
+            };
+            assert_eq!(request.endpoint(), endpoint);
+            assert_eq!(
+                request.method(),
+                ovload_core::operation::ProviderHttpMethod::Post
+            );
+            assert_eq!(request.payload().body().as_ref(), body.as_bytes());
+            assert_eq!(request.headers().len(), 1);
+            assert_eq!(request.headers()[0].name(), "content-type");
+        }
+    }
 }

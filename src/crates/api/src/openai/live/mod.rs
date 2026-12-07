@@ -69,11 +69,11 @@ pub(crate) fn router() -> Router<crate::ApiState> {
             )
             .route(
                 &format!("{prefix}/client_secrets"),
-                post(client_secrets_unsupported),
+                post(http::realtime_credentials),
             )
             .route(
                 &format!("{prefix}/sessions"),
-                post(legacy_sessions_unsupported),
+                post(http::realtime_credentials),
             )
             .route(
                 &format!("{prefix}/calls/{{call_id}}/accept"),
@@ -131,14 +131,6 @@ async fn translation_unsupported() -> Response {
 
 async fn transcription_unsupported() -> Response {
     realtime_unsupported_response("Realtime transcription-only sessions")
-}
-
-async fn client_secrets_unsupported() -> Response {
-    realtime_unsupported_response("Realtime client secrets")
-}
-
-async fn legacy_sessions_unsupported() -> Response {
-    realtime_unsupported_response("Legacy realtime session credentials")
 }
 
 async fn sip_unsupported() -> Response {

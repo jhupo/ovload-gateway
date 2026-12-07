@@ -23,6 +23,7 @@ flate2 = "1.1.9"
 ovload-admin = { path = "../../admin" }
 ovload-core = { path = "../../core" }
 ovload-protocol = { path = "../../protocol" }
+ovload-realtime = { path = "../realtime" }
 getrandom = "0.4.3"
 hex = "0.4.3"
 # TLS 依赖以官方 Core 锁文件为基线，安全补丁经握手特征核验后精确固定

@@ -99,7 +99,7 @@ pub(super) async fn read(
         .bind(provider.as_deref().map(provider_filter_kinds)).bind(&group).bind(&account_waits).fetch_all(&mut *tx).await.map_err(db_error)?;
     let mut active = Vec::new();
     for row in rows {
-        active.push(json!({"id":row.try_get::<String,_>("user_id").map_err(db_error)?,"user":row.try_get::<String,_>("display_name").map_err(db_error)?,"provider":row.try_get::<Option<String>,_>("provider_kind").map_err(db_error)?,"concurrent":row.try_get::<i64,_>("concurrent").map_err(db_error)?,"limit":row.try_get::<i32,_>("max_concurrency").map_err(db_error)?,"status":row.try_get::<String,_>("wait_state").map_err(db_error)?}));
+        active.push(json!({"id":row.try_get::<String,_>("user_id").map_err(db_error)?,"user":row.try_get::<String,_>("display_name").map_err(db_error)?,"provider":row.try_get::<Option<String>,_>("provider_kind").map_err(db_error)?,"concurrent":row.try_get::<i64,_>("concurrent").map_err(db_error)?,"limit":row.try_get::<i64,_>("max_concurrency").map_err(db_error)?,"status":row.try_get::<String,_>("wait_state").map_err(db_error)?}));
     }
     // Key admission waits precede model_requests insertion and must be joined by owner.
     if provider.is_none() {
@@ -121,7 +121,7 @@ pub(super) async fn read(
                 .bind(counts.keys().cloned().collect::<Vec<_>>()).fetch_all(&mut *tx).await.map_err(db_error)?;
             for row in users {
                 let id: String = row.try_get("id").map_err(db_error)?;
-                active.push(json!({"id":id,"user":row.try_get::<String,_>("display_name").map_err(db_error)?,"provider":null,"concurrent":counts[&id],"limit":row.try_get::<i32,_>("max_concurrency").map_err(db_error)?,"status":"queued"}));
+                active.push(json!({"id":id,"user":row.try_get::<String,_>("display_name").map_err(db_error)?,"provider":null,"concurrent":counts[&id],"limit":row.try_get::<i64,_>("max_concurrency").map_err(db_error)?,"status":"queued"}));
             }
         }
     }

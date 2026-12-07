@@ -309,6 +309,16 @@ fn content_part(part: &Value, role: &str) -> Result<Value, ConversionError> {
             keys(part, &["type", "text"])?;
             Ok(json!({"type":"input_text","text":string_allow_empty(part.get("text"))?}))
         }
+        "input_audio" if role == "user" => {
+            keys(part, &["type", "input_audio"])?;
+            let audio = part
+                .get("input_audio")
+                .ok_or(ConversionError::InvalidRequest)?;
+            keys(object(audio)?, &["data", "format"])?;
+            let (data, format) =
+                crate::openai::audio::input_audio(audio).ok_or(ConversionError::InvalidRequest)?;
+            Ok(json!({"type":"input_audio","input_audio":{"data":data,"format":format}}))
+        }
         "image_url" if role == "user" => {
             keys(part, &["type", "image_url"])?;
             let image = part

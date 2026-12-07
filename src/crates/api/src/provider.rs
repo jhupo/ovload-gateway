@@ -204,6 +204,14 @@ async fn provider_http(
 enum ResponseBodyKind {
     Json,
     Opaque,
+    Audio(Option<crate::openai::audio::TranscriptFormat>),
+}
+
+pub(crate) async fn collect_audio_response(
+    started: StartedExecution,
+    transcript_format: Option<crate::openai::audio::TranscriptFormat>,
+) -> Response {
+    collect_provider_response(started, ResponseBodyKind::Audio(transcript_format)).await
 }
 
 async fn collect_provider_response(started: StartedExecution, kind: ResponseBodyKind) -> Response {
@@ -220,11 +228,21 @@ async fn collect_provider_session(
     let Some(session) = execution.session_mut() else {
         return invalid_upstream_response();
     };
-    let events = match session.collect_uncommitted().await {
+    let audio = matches!(kind, ResponseBodyKind::Audio(_));
+    let events = if audio {
+        session.collect_uncommitted_bounded(kind.body_limit()).await
+    } else {
+        session.collect_uncommitted().await
+    };
+    let events = match events {
         Ok(events) => events,
         Err(error) => {
             let response = sanitize_response_headers(engine_error_response(&error));
-            return execution.record_response_status(response).await;
+            let response = execution.record_response_status(response).await;
+            if audio {
+                execution.cancel_and_finalize().await;
+            }
+            return response;
         }
     };
     let Some(body) = response_body(events, kind) else {
@@ -248,7 +266,24 @@ async fn collect_provider_session(
         },
     };
     let response_headers = session.response_headers().to_vec();
-    let response = body_response(body, status, &response_headers, kind);
+    let response = if let ResponseBodyKind::Audio(Some(format)) = kind {
+        let transcript = serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|mut body| body.get_mut("text").map(serde_json::Value::take))
+            .and_then(|text| text.as_str().map(str::to_owned));
+        let Some(transcript) = transcript else {
+            let response = execution
+                .record_response_status(invalid_upstream_response())
+                .await;
+            execution.cancel_and_finalize().await;
+            return response;
+        };
+        let mut response = format.response(transcript);
+        *response.status_mut() = status;
+        response
+    } else {
+        body_response(body, status, &response_headers, kind)
+    };
     let Some(session) = execution.session_mut() else {
         return invalid_upstream_response();
     };
@@ -269,6 +304,7 @@ fn response_body(events: Vec<ProviderEvent>, kind: ResponseBodyKind) -> Option<B
     let expected_protocol = match kind {
         ResponseBodyKind::Json => TOKEN_COUNT_PROTOCOL,
         ResponseBodyKind::Opaque => PROVIDER_HTTP_PROTOCOL,
+        ResponseBodyKind::Audio(_) => "audio",
     };
     let mut body = BytesMut::new();
     let mut raw_body_events = 0usize;
@@ -280,17 +316,17 @@ fn response_body(events: Vec<ProviderEvent>, kind: ResponseBodyKind) -> Option<B
         };
         let raw = match kind {
             ResponseBodyKind::Json => wire.into_raw_json_body(),
-            ResponseBodyKind::Opaque => wire.into_raw_http_body(),
+            ResponseBodyKind::Opaque | ResponseBodyKind::Audio(_) => wire.into_raw_http_body(),
         }?;
         raw_body_events = raw_body_events.checked_add(1)?;
         if matches!(kind, ResponseBodyKind::Json) && raw_body_events > 1 {
             return None;
         }
-        if matches!(kind, ResponseBodyKind::Opaque) && raw.len() > MAXIMUM_RAW_BODY_CHUNK_BYTES {
+        if !matches!(kind, ResponseBodyKind::Json) && raw.len() > MAXIMUM_RAW_BODY_CHUNK_BYTES {
             return None;
         }
         let total = body.len().checked_add(raw.len())?;
-        if total > MAXIMUM_BODY_BYTES
+        if total > kind.body_limit()
             || empty_body_event
             || (raw.is_empty() && (raw_body_events > 1 || !body.is_empty()))
         {
@@ -311,6 +347,15 @@ fn response_body(events: Vec<ProviderEvent>, kind: ResponseBodyKind) -> Option<B
         return None;
     }
     Some(body)
+}
+
+impl ResponseBodyKind {
+    fn body_limit(self) -> usize {
+        match self {
+            Self::Audio(_) => 32 * 1024 * 1024,
+            Self::Json | Self::Opaque => MAXIMUM_BODY_BYTES,
+        }
+    }
 }
 
 fn body_response(
@@ -334,7 +379,9 @@ fn body_response(
             HeaderValue::from_static("application/octet-stream"),
         );
     }
-    if let Ok(length) = HeaderValue::from_str(&length.to_string()) {
+    if !(matches!(kind, ResponseBodyKind::Audio(_)) && status == StatusCode::NO_CONTENT)
+        && let Ok(length) = HeaderValue::from_str(&length.to_string())
+    {
         response
             .headers_mut()
             .insert(header::CONTENT_LENGTH, length);

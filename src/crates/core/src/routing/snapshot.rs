@@ -708,6 +708,14 @@ pub struct RuntimeSnapshot {
 }
 
 impl RuntimeSnapshot {
+    /// Default concurrency limit for upstream accounts.
+    #[must_use]
+    pub fn account_concurrency(&self) -> crate::account::AccountConcurrency {
+        self.settings
+            .account_selection_policy
+            .max_concurrent_per_account()
+    }
+
     /// 设置事实与编译结果共享快照寿命，读取时不从执行策略反向拼装
     #[must_use]
     pub fn settings(&self) -> &SettingsValues {
@@ -1986,41 +1994,55 @@ impl RuntimeSnapshot {
         } else {
             true
         };
-        let model_capable = upstream_model.is_none_or(|model| {
-            match self
-                .provider_models
-                .get(provider)
-                .and_then(|models| models.get(model))
-            {
-                Some(capabilities) => capabilities
-                    .match_requirements(&operation.capability_requirements())
-                    .is_some(),
-                None => !self.exhaustive_provider_catalogs.contains(provider),
-            }
-        });
+        let realtime_credential = matches!(
+            operation,
+            Operation::ProviderHttp(request) if request.is_realtime_credential()
+        );
+        if realtime_credential && provider.as_str() != "openai_api" {
+            return Err(RoutingError::UnsupportedProviderEndpoint {
+                provider: provider.as_str().to_owned(),
+                operation: operation.kind().as_str(),
+            });
+        }
+        let model_capable = realtime_credential
+            || matches!(operation, Operation::ProviderHttp(request) if request.is_audio())
+            || upstream_model.is_none_or(|model| {
+                match self
+                    .provider_models
+                    .get(provider)
+                    .and_then(|models| models.get(model))
+                {
+                    Some(capabilities) => capabilities
+                        .match_requirements(&operation.capability_requirements())
+                        .is_some(),
+                    None => !self.exhaustive_provider_catalogs.contains(provider),
+                }
+            });
         if !model_binding_valid || !model_capable {
             return Err(RoutingError::UnsupportedProviderEndpoint {
                 provider: provider.as_str().to_owned(),
                 operation: operation.kind().as_str(),
             });
         }
-        if upstream_model.is_some_and(|model| {
-            self.settings
-                .values
-                .pricing
-                .get(canonical_pricing_provider(provider.as_str()))
-                .and_then(|models| models.get(model.as_str()))
-                .is_some_and(|price| price.deleted)
-        }) {
+        if !realtime_credential
+            && upstream_model.is_some_and(|model| {
+                self.settings
+                    .values
+                    .pricing
+                    .get(canonical_pricing_provider(provider.as_str()))
+                    .and_then(|models| models.get(model.as_str()))
+                    .is_some_and(|price| price.deleted)
+            })
+        {
             return Err(RoutingError::ModelPricingUnavailable);
         }
         let candidate_scope = match upstream_model {
-            Some(model) => self
+            Some(model) if !realtime_credential => self
                 .catalog_candidate_scope(&account_scope, provider, model, std::iter::empty())
                 .ok_or_else(|| RoutingError::NoCapableProviderEndpoint {
                     provider: provider.as_str().to_owned(),
                 })?,
-            None => Arc::clone(&account_scope),
+            _ => Arc::clone(&account_scope),
         };
         let candidate = ProviderCandidate {
             provider: provider.clone(),

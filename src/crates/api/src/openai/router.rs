@@ -73,12 +73,17 @@ pub(crate) fn router() -> Router<ApiState> {
         .route("/models", get(models))
         .route("/backend-api/codex/models", get(models))
         // 官方 OpenAI 模型详情合同使用 path ID；它不属于 Admin API 约束
-        .route(MODEL_DETAIL_PATH, get(model_detail))
+        // Gemini model actions use the same single path segment as OpenAI model details.
+        .route(
+            MODEL_DETAIL_PATH,
+            get(model_detail).post(crate::gemini::routes::handle_model_action),
+        )
         .route("/models/{model_id}", get(model_detail))
         .route("/backend-api/codex/models/{model_id}", get(model_detail))
         // 注意：`/usage` 是前端 SPA 页面路由，不能在根路径添加别名，仅保留 `/v1/usage`
         .merge(usage::router())
         .merge(live::router())
+        .merge(super::audio::router())
         // OpenAI 数据面正文属于客户端/上游协议；代理不能用私有大小上限提前拒绝
         // 上游本可接受的未来 payload
         .layer(DefaultBodyLimit::disable())

@@ -794,6 +794,8 @@ impl fmt::Debug for TokenCountRequest {
 pub enum ProviderHttpMethod {
     Get,
     Post,
+    Patch,
+    Delete,
 }
 
 impl ProviderHttpMethod {
@@ -802,6 +804,8 @@ impl ProviderHttpMethod {
         match self {
             Self::Get => "GET",
             Self::Post => "POST",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
         }
     }
 }
@@ -910,6 +914,31 @@ impl ProviderHttpRequest {
     #[must_use]
     pub fn endpoint(&self) -> &str {
         &self.endpoint
+    }
+
+    /// Identify the OpenAI public API endpoints that mint ephemeral Realtime credentials.
+    #[must_use]
+    pub fn is_realtime_credential(&self) -> bool {
+        self.payload.protocol() == "openai"
+            && matches!(
+                self.endpoint(),
+                "realtime-sessions" | "realtime-client-secrets"
+            )
+    }
+
+    /// Native audio endpoints use upstream audio tariffs, independent of text-model pricing.
+    #[must_use]
+    pub fn is_audio(&self) -> bool {
+        self.payload.protocol() == "audio"
+            && matches!(
+                self.endpoint(),
+                "audio-transcriptions"
+                    | "audio-translations"
+                    | "audio-speech"
+                    | "xai-tts"
+                    | "xai-stt"
+                    | "xai-custom-voices"
+            )
     }
 
     #[must_use]

@@ -720,7 +720,7 @@ async fn models_should_authenticate_old_cli_requests() {
 }
 
 #[tokio::test]
-async fn cherry_studio_gemini_query_key_authenticates_only_native_routes() {
+async fn gemini_model_lists_accept_query_keys_on_both_versions() {
     let router = api_router(ModelsExecution::new()).await;
     for (uri, expected) in [
         (
@@ -729,7 +729,10 @@ async fn cherry_studio_gemini_query_key_authenticates_only_native_routes() {
         ),
         ("/v1beta/models?key=wrong", StatusCode::UNAUTHORIZED),
         ("/v1beta/models?key=a&key=b", StatusCode::BAD_REQUEST),
-        ("/v1/models?key=sk_models_test", StatusCode::UNAUTHORIZED),
+        ("/v1/models?key=sk_models_test", StatusCode::OK),
+        ("/v1/models?key=wrong", StatusCode::UNAUTHORIZED),
+        ("/v1/models?key=a&key=b", StatusCode::BAD_REQUEST),
+        ("/models?key=sk_models_test", StatusCode::UNAUTHORIZED),
     ] {
         let response = router
             .clone()
@@ -746,5 +749,56 @@ async fn cherry_studio_gemini_query_key_authenticates_only_native_routes() {
             assert_eq!(doc["models"][0]["supportedGenerationMethods"],
                 serde_json::json!(["generateContent", "streamGenerateContent"]));
         }
+    }
+}
+
+#[tokio::test]
+async fn shared_v1_model_list_selects_the_credential_protocol() {
+    let router = api_router(ModelsExecution::new()).await;
+    for (header, token, field) in [
+        ("x-goog-api-key", "sk_models_test", "models"),
+        ("authorization", "Bearer sk_models_test", "data"),
+        ("x-api-key", "sk_models_test", "data"),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::get("/v1/models")
+                    .header(header, token)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(doc[field].is_array());
+    }
+}
+
+#[tokio::test]
+async fn v1_gemini_post_actions_authenticate_and_validate_the_generate_content_body() {
+    let router = api_router(ModelsExecution::new()).await;
+    for action in ["generateContent", "streamGenerateContent"] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::post(format!(
+                    "/v1/models/gemini-2.5-pro:{action}?alt=sse&key=sk_models_test"
+                ))
+                .body(Body::from("{}"))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(doc["error"]["status"], "INVALID_ARGUMENT");
+        assert_eq!(
+            doc["error"]["message"],
+            "invalid GenerateContent JSON request body"
+        );
     }
 }

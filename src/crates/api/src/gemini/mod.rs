@@ -15,7 +15,13 @@ pub(crate) struct QueryKey(pub(crate) SecretString);
 /// Remove the Google API system parameter before request tracing and middleware capture.
 pub(crate) fn take_query_key<B>(request: &mut Request<B>) -> Result<(), Response> {
     let uri = request.uri();
-    if uri.path() != "/v1beta/models" && !uri.path().starts_with("/v1beta/models/") {
+    if !["/v1beta/models", "/v1/models"].iter().any(|&prefix| {
+        uri.path() == prefix
+            || uri
+                .path()
+                .strip_prefix(prefix)
+                .is_some_and(|tail| tail.starts_with('/'))
+    }) {
         return Ok(());
     }
     let Some(query) = uri.query() else {

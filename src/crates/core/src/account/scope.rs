@@ -466,12 +466,18 @@ impl FrozenAccountScope {
         provider: &'a ProviderKind,
         upstream_model: &'a str,
     ) -> impl Iterator<Item = &'a ProviderAccountId> {
+        self.account_ids_for_provider(provider)
+            .filter(move |id| self.allows_model(id, upstream_model))
+    }
+
+    pub fn account_ids_for_provider<'a>(
+        &'a self,
+        provider: &'a ProviderKind,
+    ) -> impl Iterator<Item = &'a ProviderAccountId> {
         self.directory
             .accounts
             .iter()
-            .filter(move |(id, account)| {
-                account.provider_kind() == provider && self.allows_model(id, upstream_model)
-            })
+            .filter(move |(id, account)| account.provider_kind() == provider && self.allows(id))
             .map(|(id, _)| id)
     }
 

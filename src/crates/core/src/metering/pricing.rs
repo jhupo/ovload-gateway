@@ -58,6 +58,10 @@ pub struct TokenPriceOverride {
 #[serde(try_from = "String", into = "String")]
 pub struct OperationFee(Decimal);
 
+impl OperationFee {
+    pub(crate) const ZERO: Self = Self(Decimal::ZERO);
+}
+
 impl TryFrom<String> for OperationFee {
     type Error = &'static str;
 

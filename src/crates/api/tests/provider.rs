@@ -23,7 +23,7 @@ use ovload_core::{
     },
     engine::{CoordinatedEvent, EngineError, ModelRequestId},
     error::{GatewayError, GatewayErrorKind},
-    event::{ProtocolWireEvent, ProviderEvent, ProviderResponseHeader},
+    event::{GatewayEvent, ProtocolWireEvent, ProviderEvent, ProviderResponseHeader, TextDelta},
     operation::{Operation, ProviderHttpMethod},
     routing::{ProviderKind, PublicModelId, UpstreamModelId},
 };
@@ -47,6 +47,10 @@ enum CapturedOperation {
         route: String,
         headers: Vec<(String, Bytes)>,
         body: Bytes,
+    },
+    Generate {
+        model: String,
+        body: serde_json::Value,
     },
 }
 
@@ -104,6 +108,26 @@ impl ExecutionService for ProviderExecution {
         &self,
         request: StartExecution,
     ) -> BoxFuture<'_, Result<StartedExecution, GatewayError>> {
+        if let Operation::Generate(generate) = &request.operation {
+            let model = request.public_model.as_str().to_owned();
+            let body = serde_json::Value::Object(generate.protocol_payload().body().clone());
+            self.captured
+                .lock()
+                .unwrap()
+                .push(CapturedOperation::Generate { model, body });
+            return Box::pin(async move {
+                Ok(StartedExecution {
+                    request_id: ModelRequestId::new("req_gemini_test").unwrap(),
+                    created_at: SystemTime::now(),
+                    stream: false,
+                    session: Box::new(ProviderSession {
+                        response: Some(SessionResponse::Gemini),
+                        status: StatusCode::OK.as_u16(),
+                        finalized: AtomicBool::new(false),
+                    }),
+                })
+            });
+        }
         if request.public_model.as_str() != "compat-model" {
             return Box::pin(async {
                 Err(GatewayError::new(
@@ -177,6 +201,12 @@ impl ExecutionService for ProviderExecution {
                             body: http.payload().body().clone(),
                         },
                         match http.endpoint() {
+                            "audio-speech" | "xai-custom-voices" if http.is_audio() => {
+                                SessionResponse::Audio(Bytes::from_static(b"audio\0bytes"))
+                            }
+                            "audio-transcriptions" if http.is_audio() => {
+                                SessionResponse::Audio(Bytes::from_static(br#"{"text":"speech"}"#))
+                            }
                             "responses-compact" => SessionResponse::Json(
                                 "openai",
                                 Bytes::from_static(br#"{"output":[]}"#),
@@ -228,6 +258,8 @@ impl ExecutionService for ProviderExecution {
 enum SessionResponse {
     Json(&'static str, Bytes),
     Opaque(Vec<Bytes>),
+    Audio(Bytes),
+    Gemini,
 }
 
 struct ProviderSession {
@@ -244,6 +276,18 @@ impl ExecutionSession for ProviderSession {
     fn collect_uncommitted(&mut self) -> BoxFuture<'_, Result<Vec<ProviderEvent>, EngineError>> {
         Box::pin(async move {
             match self.response.take().expect("single response") {
+                SessionResponse::Gemini => Ok(vec![
+                    ProviderEvent::canonical(GatewayEvent::TextDelta(TextDelta {
+                        content_index: 1, text: "speech".to_owned(),
+                    })),
+                    ProviderEvent::wire(ProtocolWireEvent::json(
+                        "gemini", None,
+                        serde_json::json!({"candidates":[{"content":{"parts":[{"text":"speech"}]}}]}),
+                    ).unwrap()),
+                ]),
+                SessionResponse::Audio(body) => Ok(vec![ProviderEvent::wire(
+                    ProtocolWireEvent::raw_http_body("audio", body).unwrap(),
+                )]),
                 SessionResponse::Json(protocol, body) => Ok(vec![ProviderEvent::wire(
                     ProtocolWireEvent::raw_json(protocol, body).expect("JSON protocol"),
                 )]),
@@ -310,6 +354,119 @@ impl ExecutionSession for ProviderSession {
             self.finalized.store(true, Ordering::Release);
         })
     }
+}
+
+#[tokio::test]
+async fn audio_routes_preserve_openai_payloads_and_xai_voice_methods() {
+    let execution = ProviderExecution::new();
+    let app = crate::openai::api_router(execution.clone()).await;
+    let speech = br#"{"model":"tts-1","input":"hello","voice":"alloy"}"#;
+    let voice = br#"{"name":"updated"}"#;
+    for (method, path, body, provider, endpoint, provider_method) in [
+        (
+            Method::POST,
+            "/audio/speech",
+            speech.as_slice(),
+            "openai_api",
+            "audio-speech",
+            ProviderHttpMethod::Post,
+        ),
+        (
+            Method::PATCH,
+            "/v1/custom-voices/sample_id",
+            voice.as_slice(),
+            "xai_api",
+            "xai-custom-voices",
+            ProviderHttpMethod::Patch,
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header(AUTHORIZATION, "Bearer sk_provider_operation_test")
+                    .header("content-type", "application/json")
+                    .body(Body::from(Bytes::from_static(body)))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-type"], "application/x-provider");
+        assert_eq!(
+            to_bytes(response.into_body(), 4096).await.unwrap().as_ref(),
+            b"audio\0bytes"
+        );
+        assert!(
+            matches!(execution.captured().last(), Some(CapturedOperation::Http {
+            provider: actual_provider, endpoint_id, method, body: forwarded, headers, ..
+        }) if actual_provider == provider && endpoint_id == endpoint && *method == provider_method
+            && forwarded.as_ref() == body
+            && headers == &vec![("content-type".to_owned(), Bytes::from_static(b"application/json"))])
+        );
+    }
+}
+
+#[tokio::test]
+async fn gemini_audio_transcription_and_v1_content_dispatch_native_generation() {
+    let execution = ProviderExecution::new();
+    let app = crate::openai::api_router(execution.clone()).await;
+    let multipart = concat!(
+        "--wave\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ngemini-2.5-pro\r\n",
+        "--wave\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n",
+        "--wave\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.wav\"\r\n",
+        "Content-Type: audio/wav\r\n\r\naudio bytes\r\n--wave--\r\n",
+    );
+    let transcribed = app
+        .clone()
+        .oneshot(
+            Request::post("/v1/audio/transcriptions")
+                .header(AUTHORIZATION, "Bearer sk_provider_operation_test")
+                .header("content-type", "multipart/form-data; boundary=wave")
+                .body(Body::from(multipart))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(transcribed.status(), StatusCode::OK);
+    assert_eq!(
+        transcribed.headers()["content-type"],
+        "text/plain; charset=utf-8"
+    );
+    assert_eq!(
+        to_bytes(transcribed.into_body(), 4096)
+            .await
+            .unwrap()
+            .as_ref(),
+        b"speech"
+    );
+    assert!(
+        matches!(execution.captured().last(), Some(CapturedOperation::Generate { model, body })
+        if model == "gemini-2.5-pro"
+            && body["contents"][0]["parts"][0]["inlineData"]["mimeType"] == "audio/wav"
+            && body["contents"][0]["parts"][0]["inlineData"]["data"] == "YXVkaW8gYnl0ZXM=")
+    );
+
+    let generated = app
+        .oneshot(
+            Request::post(
+                "/v1/models/gemini-2.5-pro:generateContent?key=sk_provider_operation_test",
+            )
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"contents":[{"parts":[{"text":"hello"}]}]}"#))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(generated.status(), StatusCode::OK);
+    let body = to_bytes(generated.into_body(), 4096).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        body["candidates"][0]["content"]["parts"][0]["text"],
+        "speech"
+    );
 }
 
 #[tokio::test]

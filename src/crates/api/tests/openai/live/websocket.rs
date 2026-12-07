@@ -13,8 +13,9 @@ use ovload_core::lifecycle::{
     CancellationToken, ConnectionDraining, ConnectionGuard, ConnectionLifecycle,
 };
 use ovload_core::live::{
-    LiveCallOutcome, LiveClose, LiveFrame, LiveGateway, LiveGatewayError, LiveHangupRequest,
-    LiveRelay, LiveRelayGuard, LiveRelaySink, LiveRelayStream, LiveSidebandRequest,
+    DirectRealtimeRequest, LiveCallOutcome, LiveClose, LiveFrame, LiveGateway, LiveGatewayError,
+    LiveHangupRequest, LiveRelay, LiveRelayGuard, LiveRelaySink, LiveRelayStream,
+    LiveSidebandRequest,
 };
 use tokio::sync::Notify;
 use tokio_tungstenite::{
@@ -243,4 +244,153 @@ async fn live_close_deadline_releases_both_guards_without_shutdown() {
     tokio::time::advance(Duration::from_secs(6)).await;
     assert_released(&trace).await;
     server.abort();
+}
+
+struct DirectGateway {
+    trace: Arc<Trace>,
+    model: &'static str,
+    xai: bool,
+}
+
+impl LiveGateway for DirectGateway {
+    fn open_realtime<'a>(
+        &'a self,
+        request: DirectRealtimeRequest<'a>,
+    ) -> BoxFuture<'a, Result<LiveRelay, LiveGatewayError>> {
+        Box::pin(async move {
+            assert_eq!(request.model.as_str(), self.model);
+            assert_eq!(request.subprotocols, ["realtime"]);
+            assert!(
+                request.account_scope.allows(
+                    &ovload_core::account::ProviderAccountId::new("acct_api_test").unwrap()
+                )
+            );
+            if self.xai {
+                assert_eq!(request.query, [("voice".to_owned(), "Ara".to_owned())]);
+                assert!(request.openai_beta.is_none());
+            } else {
+                assert!(request.query.is_empty());
+                assert_eq!(
+                    request.openai_beta.as_deref(),
+                    Some(b"realtime=v1".as_slice())
+                );
+            }
+            self.trace.claims.fetch_add(1, Ordering::SeqCst);
+            let mut relay = LiveRelay::new(
+                Some("realtime".to_owned()),
+                Box::new(PendingStream),
+                Box::new(PendingSink(self.trace.clone())),
+                request.model_key_execution_guard,
+            );
+            relay.with_guard(Box::new(Claim(self.trace.clone())));
+            Ok(relay)
+        })
+    }
+}
+
+#[tokio::test]
+async fn realtime_websocket_dispatches_to_the_scoped_public_api() {
+    for (provider, model, query, xai) in [
+        (
+            "openai_api",
+            "gpt-realtime",
+            "/v1/realtime?model=gpt-realtime&key=fixture",
+            false,
+        ),
+        (
+            "xai_api",
+            "grok-voice",
+            "/realtime?model=grok-voice&voice=Ara&api_key=fixture",
+            true,
+        ),
+        ("xai_api", "grok-voice", "/realtime?voice=Ara", true),
+    ] {
+        let trace = Arc::new(Trace::default());
+        let router = super::api_router(Arc::new(LiveCapture {
+            realtime_provider: Some(provider),
+            realtime_gateway: Some(Arc::new(DirectGateway {
+                trace: trace.clone(),
+                model,
+                xai,
+            })),
+            ..LiveCapture::default()
+        }))
+        .await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let mut request = format!("ws://{address}{query}")
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("openai-beta", "realtime=v1".parse().unwrap());
+        request
+            .headers_mut()
+            .insert("cookie", "private=fixture".parse().unwrap());
+        request.headers_mut().insert(
+            "sec-websocket-protocol",
+            format!("realtime, openai-insecure-api-key.{LIVE_KEY}")
+                .parse()
+                .unwrap(),
+        );
+        let (mut socket, response) = connect_async(request).await.unwrap();
+        assert_eq!(response.headers()["sec-websocket-protocol"], "realtime");
+        socket.send(Message::Text("test".into())).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), trace.entered.notified())
+            .await
+            .unwrap();
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn realtime_websocket_rejects_codex_oauth_and_requires_a_model_on_openai_api() {
+    for (provider, path, status, code) in [
+        (
+            None,
+            "/v1/realtime?model=gpt-realtime",
+            501,
+            "realtime_capability_not_supported",
+        ),
+        (
+            Some("openai_api"),
+            "/v1/realtime",
+            400,
+            "invalid_request_error",
+        ),
+    ] {
+        let router = super::api_router(Arc::new(LiveCapture {
+            realtime_provider: provider,
+            realtime_gateway: provider.map(|_| {
+                Arc::new(DirectGateway {
+                    trace: Arc::new(Trace::default()),
+                    model: "gpt-realtime",
+                    xai: false,
+                }) as Arc<dyn LiveGateway>
+            }),
+            ..LiveCapture::default()
+        }))
+        .await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let mut request = format!("ws://{address}{path}")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            "authorization",
+            format!("Bearer {LIVE_KEY}").parse().unwrap(),
+        );
+        let Err(tokio_tungstenite::tungstenite::Error::Http(response)) =
+            connect_async(request).await
+        else {
+            panic!("expected an HTTP error before the WebSocket upgrade");
+        };
+        assert_eq!(response.status().as_u16(), status);
+        let body: serde_json::Value =
+            serde_json::from_slice(response.body().as_deref().unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], code);
+        server.abort();
+    }
 }

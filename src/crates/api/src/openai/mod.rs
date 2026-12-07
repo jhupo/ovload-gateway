@@ -2,6 +2,7 @@
 
 //! OpenAI 客户端协议 adapter
 
+pub(crate) mod audio;
 pub mod auth;
 mod chat;
 mod compat;

@@ -269,6 +269,18 @@ fn message_parts(content: &Value, role: &str) -> Result<Vec<GeminiPart>, Protoco
             Some("input_text" | "output_text" | "text") => {
                 part["text"].as_str().map(text_part).ok_or_else(invalid)
             }
+            Some("input_audio") if role == "user" => {
+                let (data, format) =
+                    crate::openai::audio::input_audio(&part["input_audio"]).ok_or_else(invalid)?;
+                let mime = crate::openai::audio::audio_mime(format).ok_or_else(invalid)?;
+                Ok(GeminiPart {
+                    inline_data: Some(super::GeminiInlineData {
+                        mime_type: mime.to_owned(),
+                        data: data.to_owned(),
+                    }),
+                    ..Default::default()
+                })
+            }
             Some("input_image" | "input_file") if role == "user" => {
                 let image = part["type"] == "input_image";
                 let uri = part[if image { "image_url" } else { "file_data" }]
@@ -340,6 +352,34 @@ fn convert_tools(
 #[cfg(test)]
 mod search_tests {
     use super::*;
+
+    #[test]
+    fn chat_audio_is_preserved_in_responses_and_encoded_as_gemini_inline_data() {
+        for (format, mime) in [
+            ("wav", "audio/wav"),
+            ("mp3", "audio/mp3"),
+            ("ogg", "audio/ogg"),
+            ("webm", "audio/webm"),
+            ("flac", "audio/flac"),
+            ("aac", "audio/aac"),
+            ("m4a", "audio/mp4"),
+        ] {
+            let part = json!({"type":"input_audio","input_audio":{"data":"YQ==","format":format}});
+            let chat =
+                json!({"model":"gemini-2.5-pro","messages":[{"role":"user","content":[part]}]});
+            let converted =
+                crate::openai::chat::convert_request(&serde_json::to_vec(&chat).unwrap()).unwrap();
+            assert_eq!(converted.responses["input"][0]["content"][0], part);
+            let gemini = request_to_generate_content(&converted.responses).unwrap();
+            let wire = serde_json::to_value(gemini).unwrap();
+            assert_eq!(
+                wire["contents"][0]["parts"][0]["inlineData"],
+                json!({
+                    "mimeType": mime, "data": "YQ=="
+                })
+            );
+        }
+    }
 
     #[test]
     fn forwards_structured_outputs_and_keeps_function_results_as_objects() {

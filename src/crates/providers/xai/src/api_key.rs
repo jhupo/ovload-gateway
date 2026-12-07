@@ -51,11 +51,15 @@ use ovload_core::engine::AttemptContext;
 use ovload_core::error::{ProviderError, ProviderErrorKind};
 use ovload_core::event::{
     ContentItem, ContentKind, FinishReason, GatewayEvent, ProtocolWireEvent, ProviderEvent,
-    ProviderResponseObservation, ProviderResponseTimings, ReasoningDelta, ResponseMeta, TextDelta,
-    ToolCallDelta, UpstreamHttpVersion,
+    ProviderResponseHeader, ProviderResponseObservation, ProviderResponseTimings, ReasoningDelta,
+    ResponseMeta, TextDelta, ToolCallDelta, UpstreamHttpVersion,
 };
+use ovload_core::live::{DirectRealtimeRequest, LiveGateway, LiveGatewayError, LiveRelay};
 use ovload_core::metering::{CalculatedCost, CalculatedCostBreakdown, ModelPriceOverride, Usage};
-use ovload_core::operation::{GenerateRequest, Operation, OperationKind, ProtocolPayload};
+use ovload_core::operation::{
+    GenerateRequest, Operation, OperationKind, ProtocolPayload, ProviderHttpMethod,
+    ProviderHttpRequest,
+};
 use ovload_core::provider_ports::{
     ProviderConcurrencyPool, ProviderCooldown, ProviderLeaseAcquisition, ProviderLeaseGuard,
     ProviderLeaseRequest, ProviderSchedulingLeaseRequest, ProviderStorePorts,
@@ -287,9 +291,18 @@ async fn build_account_client(
     account: &ProviderAccount,
     url: &Url,
 ) -> Result<Client, ProviderError> {
+    build_account_transport(account, url, false).await
+}
+
+async fn build_account_transport(
+    account: &ProviderAccount,
+    url: &Url,
+    websocket: bool,
+) -> Result<Client, ProviderError> {
     let host = url.host_str().ok_or_else(invalid_req)?;
     let port = url.port_or_known_default().ok_or_else(invalid_req)?;
     let mut key_hasher = Sha256::new();
+    key_hasher.update([u8::from(websocket)]);
     key_hasher.update(account.id().as_str().as_bytes());
     key_hasher.update(b"|");
     key_hasher.update(host.as_bytes());
@@ -349,6 +362,9 @@ async fn build_account_client(
     type ClientPool = StdMutex<HashMap<String, (Instant, Instant, Client)>>;
     static CLIENTS: OnceLock<ClientPool> = OnceLock::new();
     let pool = CLIENTS.get_or_init(|| StdMutex::new(HashMap::new()));
+    if websocket {
+        builder = builder.http1_only();
+    }
     let key = sha256_hex(&key_hasher.finalize());
     let now = Instant::now();
     {
@@ -986,6 +1002,72 @@ struct XaiApiScheduler {
     provider: Arc<XaiApiProvider>,
 }
 
+enum NativeApiRequest {
+    Responses(Map<String, Value>),
+    Audio(ProviderHttpRequest),
+}
+
+fn xai_audio_path(request: &ProviderHttpRequest) -> Result<String, ProviderError> {
+    use ProviderHttpMethod::{Delete, Get, Patch, Post};
+    if !request.is_audio() {
+        return Err(unsupported_req());
+    }
+    let method = request.method();
+    match (request.endpoint(), method) {
+        ("xai-tts" | "audio-speech", Post) => Ok("tts".to_owned()),
+        ("xai-stt" | "audio-transcriptions", Post) => Ok("stt".to_owned()),
+        ("xai-custom-voices", _) => {
+            let context = request.payload().context();
+            let voice = context.get("voice_id").and_then(Value::as_str);
+            let reference_audio = context
+                .get("reference_audio")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            match (voice, reference_audio, method) {
+                (None, false, Get | Post) => Ok("custom-voices".to_owned()),
+                (Some(id), false, Get | Patch | Delete) if valid_voice_id(id) => {
+                    Ok(format!("custom-voices/{id}"))
+                }
+                (Some(id), true, Get) if valid_voice_id(id) => {
+                    Ok(format!("custom-voices/{id}/audio"))
+                }
+                _ => Err(invalid_req()),
+            }
+        }
+        _ => Err(unsupported_req()),
+    }
+}
+
+fn valid_voice_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+}
+
+fn uses_custom_voice(operation: &Operation) -> bool {
+    let Operation::ProviderHttp(request) = operation else {
+        return false;
+    };
+    match request.endpoint() {
+        "xai-custom-voices" => true,
+        "xai-tts" | "audio-speech" => {
+            #[derive(Deserialize)]
+            struct Voice {
+                voice_id: String,
+            }
+            serde_json::from_slice::<Voice>(request.payload().body()).is_ok_and(|voice| {
+                !matches!(
+                    voice.voice_id.to_ascii_lowercase().as_str(),
+                    "ara" | "eve" | "leo" | "rex" | "sal"
+                )
+            })
+        }
+        _ => false,
+    }
+}
+
 #[async_trait]
 impl AccountScheduler for XaiApiScheduler {
     async fn schedule(
@@ -993,31 +1075,42 @@ impl AccountScheduler for XaiApiScheduler {
         request: ProviderRequest,
         context: AttemptContext,
     ) -> Result<ScheduledProviderAttempt, ProviderError> {
-        if request.candidate().provider() != &self.provider.kind
-            || !matches!(request.operation(), Operation::Generate(_))
-        {
+        if request.candidate().provider() != &self.provider.kind {
             return Err(denied_req());
         }
-        let model = request
-            .candidate()
-            .upstream_model()
-            .cloned()
-            .ok_or_else(denied_req)?;
-        if matches!(
-            context.upstream_adapter(&self.provider.kind, &model)?,
-            UpstreamAdapterSelection::Native
-        ) {
-            encode_xai_api_request(&request)?;
+        let model = request.candidate().upstream_model().cloned();
+        let generate = matches!(request.operation(), Operation::Generate(_));
+        match request.operation() {
+            Operation::Generate(_) => {
+                let model = model.as_ref().ok_or_else(denied_req)?;
+                if matches!(
+                    context.upstream_adapter(&self.provider.kind, model)?,
+                    UpstreamAdapterSelection::Native
+                ) {
+                    encode_xai_api_request(&request)?;
+                }
+            }
+            Operation::ProviderHttp(http) => {
+                xai_audio_path(http)?;
+            }
+            _ => return Err(unsupported_req()),
         }
         let selected = tokio::select! {
             biased;
             _ = context.cancellation().cancelled() => return Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::NotSent)),
             _ = context.deadline().wait() => return Err(err(ProviderErrorKind::Timeout, UpstreamSendState::NotSent)),
-            selected = self.select(&request, &context, &model) => selected?,
+            selected = self.select(&request, &context, model.as_ref()) => selected?,
         };
         let account_id = selected.account.id().clone();
-        let adapter =
-            context.upstream_adapter_for_account(&self.provider.kind, &model, &account_id)?;
+        let adapter = if generate {
+            context.upstream_adapter_for_account(
+                &self.provider.kind,
+                model.as_ref().ok_or_else(denied_req)?,
+                &account_id,
+            )?
+        } else {
+            None
+        };
         let selected = Arc::new(selected);
         let provider = Arc::clone(&self.provider);
         let kind = provider.kind.clone();
@@ -1025,7 +1118,7 @@ impl AccountScheduler for XaiApiScheduler {
         let candidate = request.candidate().clone();
         let requirements = operation.capability_requirements();
         let terminal_context = context.clone();
-        let middleware_model = model.as_str().to_owned();
+        let middleware_model = model.as_ref().map(|model| model.as_str().to_owned());
         Ok(ScheduledProviderAttempt::new(
             kind.clone(),
             account_id.clone(),
@@ -1034,7 +1127,7 @@ impl AccountScheduler for XaiApiScheduler {
                     .execute_middleware(
                         operation,
                         kind,
-                        Some(middleware_model),
+                        middleware_model,
                         account_id,
                         Box::new(move |operation, headers| {
                             Box::pin(async move {
@@ -1045,7 +1138,7 @@ impl AccountScheduler for XaiApiScheduler {
                                     return run_managed_adapter(
                                         provider,
                                         selected,
-                                        model,
+                                        model.ok_or_else(denied_req)?,
                                         terminal_context,
                                         operation,
                                         headers,
@@ -1053,17 +1146,27 @@ impl AccountScheduler for XaiApiScheduler {
                                     );
                                 }
                                 let request = ProviderRequest::new(operation, candidate);
-                                let body = encode_xai_api_request(&request)?;
+                                let native = match request.operation() {
+                                    Operation::Generate(_) if generate => {
+                                        NativeApiRequest::Responses(encode_xai_api_request(
+                                            &request,
+                                        )?)
+                                    }
+                                    Operation::ProviderHttp(http) if !generate => {
+                                        NativeApiRequest::Audio(http.clone())
+                                    }
+                                    _ => return Err(denied_req()),
+                                };
                                 let stream = run_native_stream(
                                     provider,
                                     selected,
                                     model,
                                     terminal_context,
-                                    body,
+                                    native,
                                     headers,
                                 )?;
                                 let Operation::Generate(generate) = request.operation() else {
-                                    return Err(unsupported_req());
+                                    return Ok(stream);
                                 };
                                 let payload = generate.protocol_payload();
                                 Ok(if payload.protocol() == "claude" {
@@ -1091,7 +1194,7 @@ impl XaiApiScheduler {
         &self,
         request: &ProviderRequest,
         context: &AttemptContext,
-        model: &UpstreamModelId,
+        model: Option<&UpstreamModelId>,
     ) -> Result<SelectedAccount, ProviderError> {
         let policy = context.account_selection_policy().queue_policy();
         let mut waiting = CapacityWait::new(
@@ -1102,12 +1205,20 @@ impl XaiApiScheduler {
         );
         let account_ids = match context.required_account() {
             Some(account) => vec![account.clone()],
-            None => request
-                .candidate()
-                .account_scope()
-                .account_ids_for_model(&self.provider.kind, model.as_str())
-                .cloned()
-                .collect(),
+            None => {
+                let scope = request.candidate().account_scope();
+                let ids = scope.account_ids_for_provider(&self.provider.kind);
+                if uses_custom_voice(request.operation()) {
+                    // Voice resources are scoped to the upstream account's team.
+                    ids.take(1).cloned().collect()
+                } else {
+                    ids.filter(|id| {
+                        model.is_none_or(|model| scope.allows_model(id, model.as_str()))
+                    })
+                    .cloned()
+                    .collect()
+                }
+            }
         };
         'refresh: loop {
             let mut accounts = Vec::new();
@@ -1116,11 +1227,15 @@ impl XaiApiScheduler {
                     .required_account()
                     .is_some_and(|req_id| req_id != account.id())
                     || (!context.is_diagnostic_required_account()
-                        && !request
-                            .candidate()
-                            .account_scope()
-                            .allows_model(account.id(), model.as_str()))
-                    || !account.model_access().allows(model.as_str())
+                        && !request.candidate().account_scope().allows(account.id()))
+                    || model.is_some_and(|model| {
+                        (!context.is_diagnostic_required_account()
+                            && !request
+                                .candidate()
+                                .account_scope()
+                                .allows_model(account.id(), model.as_str()))
+                            || !account.model_access().allows(model.as_str())
+                    })
                 {
                     continue;
                 }
@@ -1199,7 +1314,7 @@ impl XaiApiScheduler {
                 let selection = match context
                     .select_account(
                         &self.provider.kind,
-                        Some(model.as_str()),
+                        model.map(UpstreamModelId::as_str),
                         &candidates,
                         &mut selection_context,
                     )
@@ -1281,18 +1396,26 @@ impl XaiApiScheduler {
 fn run_native_stream(
     provider: Arc<XaiApiProvider>,
     selected: Arc<SelectedAccount>,
-    model: UpstreamModelId,
+    model: Option<UpstreamModelId>,
     context: AttemptContext,
-    body: Map<String, Value>,
+    request: NativeApiRequest,
     headers: Vec<MiddlewareHeader>,
 ) -> Result<ProviderStream, ProviderError> {
-    let metadata = ProviderCallMetadata::new(
-        provider.kind.clone(),
-        model.clone(),
-        selected.account.id().clone(),
-        UpstreamTransport::new("http")
-            .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?,
-    )
+    let transport = UpstreamTransport::new("http")
+        .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?;
+    let metadata = match model.clone() {
+        Some(model) => ProviderCallMetadata::new(
+            provider.kind.clone(),
+            model,
+            selected.account.id().clone(),
+            transport,
+        ),
+        None => ProviderCallMetadata::for_provider_endpoint(
+            provider.kind.clone(),
+            selected.account.id().clone(),
+            transport,
+        ),
+    }
     .with_account_snapshot(Some(AccountHistorySnapshot::from_account(
         &selected.account,
     )));
@@ -1302,7 +1425,7 @@ fn run_native_stream(
         let _capacity = provider.network_capacity.clone().try_acquire_owned().map_err(|_| {
             err(ProviderErrorKind::AccountCapacityUnavailable, UpstreamSendState::NotSent)
         })?;
-        let endpoint = endpoint_url(&selected.credential, "responses")?;
+        let audio = matches!(&request, NativeApiRequest::Audio(_));
         let mut outgoing_headers = HeaderMap::new();
         outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("text/event-stream"));
         outgoing_headers.insert(reqwest::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -1315,14 +1438,28 @@ fn run_native_stream(
             let value = HeaderValue::from_bytes(header.value()).map_err(|_| invalid_req())?;
             outgoing_headers.insert(name, value);
         }
-        let requested_service_tier = body
-            .get("service_tier")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let bytes = serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid_req())?;
+        let (endpoint, method, bytes, requested_service_tier) = match request {
+            NativeApiRequest::Responses(body) => {
+                let tier = body.get("service_tier").and_then(Value::as_str).map(str::to_owned);
+                let bytes = serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid_req())?;
+                (endpoint_url(&selected.credential, "responses")?, reqwest::Method::POST, bytes, tier)
+            }
+            NativeApiRequest::Audio(http) => {
+                let mut endpoint = endpoint_url(&selected.credential, &xai_audio_path(&http)?)?;
+                endpoint.set_query(http.query());
+                outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("*/*"));
+                outgoing_headers.remove(reqwest::header::CONTENT_TYPE);
+                if let Some(content_type) = http.headers().iter().find(|header| header.name() == "content-type") {
+                    outgoing_headers.insert(reqwest::header::CONTENT_TYPE,
+                        HeaderValue::from_bytes(content_type.value()).map_err(|_| invalid_req())?);
+                }
+                let method = reqwest::Method::from_bytes(http.method().as_str().as_bytes()).map_err(|_| invalid_req())?;
+                (endpoint, method, http.payload().body().clone(), None)
+            }
+        };
         let mut prepared = OutboundRequest {
             target: OutboundTarget::Http {
-                method: reqwest::Method::POST,
+                method,
                 uri: endpoint.as_str().parse().map_err(|_| invalid_req())?,
             },
             headers: outgoing_headers
@@ -1333,7 +1470,7 @@ fn run_native_stream(
         };
         if let Some(pipeline) = context.outbound_middleware(
             provider.kind.clone(),
-            Some(model.as_str().to_owned()),
+            model.as_ref().map(|model| model.as_str().to_owned()),
             selected.account.id().clone(),
         ) {
             prepared = pipeline.prepare(prepared).await?;
@@ -1369,6 +1506,19 @@ fn run_native_stream(
             elapsed_ms(context.timing_started_at()),
             requested_service_tier.as_deref(),
         )?;
+        if audio {
+            observation = observation.with_client_headers(
+                [reqwest::header::CONTENT_TYPE, reqwest::header::CONTENT_DISPOSITION]
+                    .into_iter()
+                    .filter_map(|name| {
+                        let value = response.headers().get(&name)?;
+                        Some(ProviderResponseHeader::new(
+                            name.as_str(), Bytes::copy_from_slice(value.as_bytes()),
+                        ))
+                    })
+                    .collect(),
+            );
+        }
         yield ProviderEvent::observation(observation.clone());
         if !response.status().is_success() {
             let mut failure = status_error(response.status());
@@ -1378,6 +1528,30 @@ fn run_native_stream(
             provider.record_failure(&selected.account, &failure).await;
             Err(failure)?;
         }
+        if audio {
+            let bytes = Bytes::from(tokio::select! {
+                biased;
+                _ = context.cancellation().cancelled() => Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::Sent)),
+                _ = context.deadline().wait() => Err(err(ProviderErrorKind::Timeout, UpstreamSendState::Sent)),
+                bytes = bounded_body(response, 32 * 1024 * 1024) => bytes,
+            }?);
+            let meta = ResponseMeta::for_provider_endpoint(context.request_id().as_str());
+            yield ProviderEvent::canonical(GatewayEvent::Started(meta.clone()));
+            if bytes.is_empty() {
+                yield ProviderEvent::wire(ProtocolWireEvent::raw_http_body("audio", bytes)
+                    .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?);
+            } else {
+                for start in (0..bytes.len()).step_by(64 * 1024) {
+                    let chunk = bytes.slice(start..(start + 64 * 1024).min(bytes.len()));
+                    yield ProviderEvent::wire(ProtocolWireEvent::raw_http_body("audio", chunk)
+                        .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?);
+                }
+            }
+            provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+            yield ProviderEvent::canonical(GatewayEvent::Completed(meta));
+            return;
+        }
+        let model = model.ok_or_else(denied_req)?;
         let mut projector = ResponsesSseProjector::new(model.as_str());
         let mut stream = response.bytes_stream();
         let explicit_pricing = context
@@ -1619,8 +1793,35 @@ fn run_managed_adapter(
     Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
 }
 
+impl LiveGateway for XaiApiProvider {
+    fn open_realtime<'a>(
+        &'a self,
+        request: DirectRealtimeRequest<'a>,
+    ) -> BoxFuture<'a, Result<LiveRelay, LiveGatewayError>> {
+        Box::pin(async move {
+            let (loaded, lease) =
+                ovload_realtime::select_account(&self.ports, &self.kind, &request, "grok-voice")
+                    .await?;
+            let credential = ApiKeyCredential::decode(loaded.credential.expose_to_provider())
+                .map_err(|_| ovload_realtime::credential_unavailable())?;
+            let base = parse_base_url(&credential.base_url)
+                .map_err(|_| ovload_realtime::credential_unavailable())?;
+            let url = ovload_realtime::websocket_url(base.clone(), None, &request.query)?;
+            let client = build_account_transport(&loaded.account, &base, true)
+                .await
+                .map_err(|_| ovload_realtime::credential_unavailable())?;
+
+            ovload_realtime::connect(client, url, &credential.api_key, None, request, lease).await
+        })
+    }
+}
+
 #[async_trait]
 impl Provider for XaiApiProvider {
+    fn realtime_gateway(self: Arc<Self>) -> Option<Arc<dyn LiveGateway>> {
+        Some(self)
+    }
+
     fn name(&self) -> &str {
         self.kind.as_str()
     }

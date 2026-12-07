@@ -5,16 +5,21 @@
 use std::net::SocketAddr;
 
 use axum::{
-    body::Bytes,
+    body::{Bytes, to_bytes},
     extract::{ConnectInfo, Extension, FromRequest, Multipart, Request, State},
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
 use bytes::{BytesMut, buf::BufMut};
-use ovload_core::engine::execution::StartedExecution;
+use ovload_core::engine::execution::{
+    ClientTransport, ExecutionRequestMetadata, StartProviderExecution, StartedExecution,
+};
 use ovload_core::event::ProviderEvent;
 use ovload_core::live::LiveHangupRequest;
-use ovload_core::operation::Operation;
+use ovload_core::operation::{
+    Operation, ProviderHttpHeader, ProviderHttpMethod, ProviderHttpRequest, RawHttpPayload,
+};
+use ovload_core::routing::{ProviderKind, UpstreamModelId};
 use serde_json::Value;
 
 use super::{
@@ -115,7 +120,137 @@ pub(crate) async fn live_call(
         Ok(started) => started,
         Err(error) => return gateway_error_response(&error),
     };
-    collect_live_call_response(started, uri.path().to_owned()).await
+    collect_live_response(started, Some(uri.path())).await
+}
+
+pub(crate) async fn realtime_credentials(
+    State(state): State<ApiState>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    request: Request,
+) -> Response {
+    let service = state.openai();
+    let client = match authenticate_client(service, request.headers()).await {
+        Ok(client) => client,
+        Err(error) => return client_access_error_response(error),
+    };
+    let scope = client.policy().account_scope();
+    if !scope.allows_live() {
+        return live_error_response(
+            LiveErrorShape::Realtime,
+            StatusCode::FORBIDDEN,
+            "Live calls are disabled for this group",
+            "live_disabled",
+        );
+    }
+    let provider = ProviderKind::new("openai_api").expect("static provider identifier");
+    if !scope.provider_kinds().contains(&provider) {
+        return super::realtime_unsupported_response("Realtime session credentials");
+    }
+
+    let (parts, body) = request.into_parts();
+    let body = match to_bytes(body, MAX_LIVE_BODY_BYTES).await {
+        Ok(body) => body,
+        Err(error) => {
+            let status = if std::error::Error::source(&error)
+                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>())
+            {
+                StatusCode::PAYLOAD_TOO_LARGE
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            return live_error_response(
+                LiveErrorShape::Realtime,
+                status,
+                "Invalid Realtime JSON body",
+                "invalid_request_error",
+            );
+        }
+    };
+    #[derive(serde::Deserialize)]
+    struct ModelField {
+        model: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct CredentialsBody {
+        model: Option<String>,
+        session: Option<ModelField>,
+    }
+    let invalid = || {
+        live_error_response(
+            LiveErrorShape::Realtime,
+            StatusCode::BAD_REQUEST,
+            "Expected a Realtime JSON object with a valid model if supplied",
+            "invalid_request_error",
+        )
+    };
+    let Ok(document) = serde_json::from_slice::<CredentialsBody>(&body) else {
+        return invalid();
+    };
+    // A struct can also deserialize a JSON sequence. The upstream accepts objects only.
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return invalid();
+    }
+    let legacy = parts.uri.path().ends_with("/sessions");
+    let endpoint = if legacy {
+        "realtime-sessions"
+    } else {
+        "realtime-client-secrets"
+    };
+    let model = if legacy {
+        document.model
+    } else {
+        document.session.and_then(|session| session.model)
+    };
+    let Ok(upstream_model) = model.map(UpstreamModelId::new).transpose() else {
+        return invalid();
+    };
+    let (client_ip, user_agent) = request_client_context(
+        &parts.headers,
+        connect_info.map(|Extension(ConnectInfo(address))| address),
+    );
+    let mut headers = vec![ProviderHttpHeader::new(
+        "content-type",
+        Bytes::from_static(b"application/json"),
+    )];
+    if let Some(value) = parts.headers.get("openai-beta") {
+        headers.push(ProviderHttpHeader::new(
+            "openai-beta",
+            Bytes::copy_from_slice(value.as_bytes()),
+        ));
+    }
+    let payload = RawHttpPayload::new(LIVE_PROTOCOL, body).expect("static protocol identifier");
+    let Ok(operation) =
+        ProviderHttpRequest::new(endpoint, ProviderHttpMethod::Post, None, headers, payload)
+    else {
+        return live_error_response(
+            LiveErrorShape::Realtime,
+            StatusCode::BAD_REQUEST,
+            "Invalid Realtime request headers",
+            "invalid_request_error",
+        );
+    };
+    let started = match service
+        .start_bound_provider_endpoint(StartProviderExecution {
+            client,
+            provider,
+            upstream_model,
+            operation: Operation::ProviderHttp(operation),
+            metadata: ExecutionRequestMetadata {
+                protocol: LIVE_PROTOCOL.to_owned(),
+                endpoint: parts.uri.path().to_owned(),
+                transport: ClientTransport::HttpJson,
+                stream: false,
+                client_ip,
+                user_agent,
+                previous_response_id: None,
+            },
+        })
+        .await
+    {
+        Ok(started) => started,
+        Err(error) => return gateway_error_response(&error),
+    };
+    collect_live_response(started, None).await
 }
 
 pub(crate) async fn hangup(
@@ -268,7 +403,7 @@ async fn read_call_body(
 }
 
 /// 汇集引导响应；普通响应头与正文按字节透传
-async fn collect_live_call_response(started: StartedExecution, path: String) -> Response {
+async fn collect_live_response(started: StartedExecution, call_path: Option<&str>) -> Response {
     let request_id = started.request_id;
     let mut execution = PendingExecution::new(started.session);
     let Some(session) = execution.session_mut() else {
@@ -310,7 +445,18 @@ async fn collect_live_call_response(started: StartedExecution, path: String) -> 
             response.headers_mut().append(name, value);
         }
     }
-    rewrite_realtime_location(&mut response, &path);
+    if let Some(path) = call_path {
+        rewrite_realtime_location(&mut response, path);
+    } else {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("application/json"),
+        );
+    }
     let Some(session) = execution.session_mut() else {
         return invalid_upstream_response();
     };

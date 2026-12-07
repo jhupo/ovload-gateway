@@ -488,6 +488,14 @@ pub trait ExecutionService: Send + Sync {
         request: StartProviderExecution,
     ) -> BoxFuture<'_, Result<StartedExecution, GatewayError>>;
 
+    /// Look up Realtime WebSocket support for the requested public API provider.
+    fn realtime_gateway(
+        &self,
+        _provider: &ProviderKind,
+    ) -> Option<Arc<dyn crate::live::LiveGateway>> {
+        None
+    }
+
     /// 返回 Provider 注册表中首个声明 Live sideband 能力的网关。
     /// `None` 表示当前组合不含语音 sideband；协议 adapter 据此回退到稳定 501。
     fn live_gateway(&self) -> Option<Arc<dyn crate::live::LiveGateway>> {

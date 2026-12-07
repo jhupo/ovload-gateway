@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
     metering::{
-        ModelPriceOverride, PricingOverrides, canonical_pricing_provider,
+        ModelPriceOverride, OperationFee, PricingOverrides, canonical_pricing_provider,
         merge_model_price_override, pricing_model_for_provider,
     },
     operation::Operation,
@@ -52,10 +52,12 @@ impl RoutingPlan {
         let operation_fee = match operation {
             Operation::Search(_) => Some("search"),
             Operation::ProviderHttp(request) if request.endpoint() == "realtime-calls" => {
-                Some("realtime")
+                Some("realtime-calls")
             }
             _ => None,
         };
+        let required = required
+            && !matches!(operation, Operation::ProviderHttp(request) if request.is_audio() || request.is_realtime_credential());
         // Images keep their model in the JSON body. Skip embedded image data when reading it.
         #[derive(serde::Deserialize)]
         struct EndpointModel {
@@ -166,6 +168,12 @@ impl<'a> ProviderTariffs<'a> {
         upstream_model: &str,
         operation_fee: Option<&str>,
     ) -> Option<ModelPriceOverride> {
+        let realtime_calls = operation_fee == Some("realtime-calls");
+        let operation_fee = if realtime_calls {
+            Some("realtime")
+        } else {
+            operation_fee
+        };
         let exact_override =
             pricing_model_for_provider(self.configured, self.provider, upstream_model);
         if exact_override.is_some_and(|entry| entry.deleted) {
@@ -180,6 +188,16 @@ impl<'a> ProviderTariffs<'a> {
         let exact_default = pricing_model_for_provider(self.defaults, self.provider, upstream_model);
         let default = merge_model_price_override(inherited, exact_default);
         let mut resolved = merge_model_price_override(default, exact_override);
+        if realtime_calls && self.provider == "openai" && upstream_model == "gpt-live-1-codex" {
+            let price = resolved.get_or_insert_with(|| ModelPriceOverride {
+                deleted: false,
+                multiplier_bps: 10_000,
+                search_call_usd: None,
+                realtime_session_usd: None,
+                bands: BTreeMap::new(),
+            });
+            price.realtime_session_usd.get_or_insert(OperationFee::ZERO);
+        }
         if let Some((multiplier, group)) = scope.group_pricing() {
             let patches = [
                 parent.map(String::as_str),

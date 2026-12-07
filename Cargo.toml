@@ -13,6 +13,7 @@ members = [
     "src/crates/providers/claude",
     "src/crates/providers/gemini",
     "src/crates/providers/openai",
+    "src/crates/providers/realtime",
     "src/crates/providers/xai",
 ]
 default-members = ["src/apps"]

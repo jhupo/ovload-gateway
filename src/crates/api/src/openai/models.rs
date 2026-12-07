@@ -4,8 +4,8 @@
 
 use axum::{
     Json,
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    extract::{Extension, Path, Query, State},
+    http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
 use ovload_core::{
@@ -39,8 +39,15 @@ pub(crate) struct ModelsQuery {
 pub(crate) async fn models(
     State(state): State<ApiState>,
     Query(query): Query<ModelsQuery>,
+    uri: Uri,
+    query_key: Option<Extension<crate::gemini::QueryKey>>,
     headers: HeaderMap,
 ) -> Response {
+    if uri.path() == super::router::MODELS_PATH
+        && (headers.contains_key("x-goog-api-key") || query_key.is_some())
+    {
+        return crate::gemini::routes::list_models(State(state), headers, query_key).await;
+    }
     let service = state.openai();
     let client = match authenticate_client(service, &headers).await {
         Ok(client) => client,

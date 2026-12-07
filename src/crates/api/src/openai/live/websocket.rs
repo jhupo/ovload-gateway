@@ -18,7 +18,13 @@ use axum::{
 };
 use bytes::Bytes;
 use ovload_core::lifecycle::{CancellationToken, ConnectionGuard};
-use ovload_core::live::{LiveClose, LiveFrame, LiveRelay, LiveSidebandRequest, LiveSidebandStyle};
+use ovload_core::{
+    live::{
+        DirectRealtimeRequest, LiveClose, LiveFrame, LiveRelay, LiveSidebandRequest,
+        LiveSidebandStyle, is_realtime_subprotocol,
+    },
+    routing::{ProviderKind, UpstreamModelId},
+};
 
 use super::LiveErrorShape;
 use crate::{
@@ -52,8 +58,7 @@ pub(crate) async fn sideband(
     open_sideband(state, call_id, style, headers, upgrade).await
 }
 
-/// `GET /v1/realtime`：携带 `call_id` 时加入既有通话；标准 realtime
-/// WebSocket（`?model=…`）在本网关的 Codex OAuth 上游上不可用，返回 501。
+/// Open an existing call sideband or a public API Realtime WebSocket.
 pub(crate) async fn realtime_get(
     State(state): State<ApiState>,
     uri: Uri,
@@ -79,8 +84,151 @@ pub(crate) async fn realtime_get(
             )
             .await
         }
-        None => realtime_unsupported_response("Direct Realtime WebSocket"),
+        None => open_realtime(state, uri, headers, upgrade).await,
     }
+}
+
+async fn open_realtime(
+    state: ApiState,
+    uri: Uri,
+    mut headers: HeaderMap,
+    upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Response {
+    let service = state.openai();
+    let mut subprotocols = offered_subprotocols(&headers);
+    if !headers.contains_key(header::AUTHORIZATION)
+        && !headers.contains_key("x-api-key")
+        && let Some(key) = subprotocols
+            .iter()
+            .find_map(|value| value.strip_prefix("openai-insecure-api-key."))
+        && let Ok(mut authorization) = header::HeaderValue::from_str(&format!("Bearer {key}"))
+    {
+        authorization.set_sensitive(true);
+        headers.insert(header::AUTHORIZATION, authorization);
+    }
+    subprotocols.retain(|value| is_realtime_subprotocol(value));
+    let client = match authenticate_client(service, &headers).await {
+        Ok(client) => client,
+        Err(error) => return client_access_error_response(error),
+    };
+    let identity = client.identity();
+    let scope = client
+        .policy()
+        .account_scope()
+        .for_user(identity.tenant_id, identity.user_id);
+    if !scope.allows_live() {
+        return live_error_response(
+            LiveErrorShape::Realtime,
+            StatusCode::FORBIDDEN,
+            "Live calls are disabled for this group",
+            "live_disabled",
+        );
+    }
+    let mut query =
+        url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()).collect::<Vec<_>>();
+    let model = query
+        .iter()
+        .find(|(name, _)| name == "model")
+        .map(|(_, value)| value.as_ref());
+    let openai = ProviderKind::new("openai_api").expect("static provider identifier");
+    let xai = ProviderKind::new("xai_api").expect("static provider identifier");
+    let xai_model = model.is_some_and(|model| {
+        model.starts_with("grok-") || model.starts_with("xai-") || model.starts_with("xai/")
+    });
+    let use_xai = xai_model
+        || (model.is_none()
+            && !scope.provider_kinds().contains(&openai)
+            && scope.provider_kinds().contains(&xai));
+    let provider = if use_xai { &xai } else { &openai };
+    let Some(gateway) = scope
+        .provider_kinds()
+        .contains(provider)
+        .then(|| service.execution().realtime_gateway(provider))
+        .flatten()
+    else {
+        return realtime_unsupported_response("Direct Realtime WebSocket connections");
+    };
+    let Ok(model) = UpstreamModelId::new(
+        model
+            .unwrap_or(if use_xai { "grok-voice" } else { "" })
+            .trim(),
+    ) else {
+        return live_error_response(
+            LiveErrorShape::Realtime,
+            StatusCode::BAD_REQUEST,
+            "A valid Realtime model is required",
+            "invalid_request_error",
+        );
+    };
+    if !scope.allows_public_model(model.as_str())
+        || !scope.allows_provider_model(provider, model.as_str())
+        || scope
+            .model_target(model.as_str())
+            .is_some_and(|target| target != model.as_str())
+    {
+        return live_error_response(
+            LiveErrorShape::Realtime,
+            StatusCode::FORBIDDEN,
+            "The Realtime model is outside the account scope",
+            "realtime_model_scope_mismatch",
+        );
+    }
+    let Ok(upgrade) = upgrade else {
+        return upgrade_required_response();
+    };
+    let connection_guard = match service.try_register_connection() {
+        Ok(guard) => guard,
+        Err(_) => return runtime_unavailable_response().into_response(),
+    };
+    // Forward only supported routing options. Inbound URL parameters may contain credentials.
+    query.retain(|(name, _)| {
+        use_xai
+            && matches!(
+                name.as_ref(),
+                "voice" | "language" | "sample_rate" | "audio_format"
+            )
+    });
+    let cancellation = service.lifecycle().cancellation();
+    let opening = gateway.open_realtime(DirectRealtimeRequest {
+        model: &model,
+        account_scope: &scope,
+        model_key_execution_guard: client.model_key_execution_guard(),
+        account_concurrency: client.snapshot().account_concurrency(),
+        query: query
+            .into_iter()
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect(),
+        openai_beta: (!use_xai)
+            .then(|| {
+                headers
+                    .get("openai-beta")
+                    .map(|value| Bytes::copy_from_slice(value.as_bytes()))
+            })
+            .flatten(),
+        subprotocols: subprotocols.clone(),
+    });
+    let mut relay = match tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return runtime_unavailable_response().into_response(),
+        result = tokio::time::timeout(Duration::from_secs(30), opening) => result,
+    } {
+        Ok(Ok(relay)) => relay,
+        Ok(Err(error)) => {
+            return super::http::live_gateway_error_response(LiveErrorShape::Realtime, &error);
+        }
+        Err(_) => {
+            return live_error_response(
+                LiveErrorShape::Realtime,
+                StatusCode::GATEWAY_TIMEOUT,
+                "Realtime WebSocket upstream timed out",
+                "realtime_upstream_timeout",
+            );
+        }
+    };
+    relay.subprotocol = relay
+        .subprotocol
+        .filter(|value| subprotocols.contains(value));
+    serve_sideband(upgrade, relay, connection_guard, cancellation)
 }
 
 fn percent_decode(value: &str) -> String {

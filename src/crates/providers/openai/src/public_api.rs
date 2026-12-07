@@ -54,12 +54,14 @@ use ovload_core::engine::upstream_adapter::{
 use ovload_core::engine::AttemptContext;
 use ovload_core::error::{ProviderError, ProviderErrorKind};
 use ovload_core::event::{
-    GatewayEvent, ProtocolWireEvent, ProviderEvent, ProviderResponseObservation,
-    ProviderResponseTimings, ResponseMeta, UpstreamHttpVersion,
+    GatewayEvent, ProtocolWireEvent, ProviderEvent, ProviderResponseHeader,
+    ProviderResponseObservation, ProviderResponseTimings, ResponseMeta, UpstreamHttpVersion,
 };
+use ovload_core::live::{DirectRealtimeRequest, LiveGateway, LiveGatewayError, LiveRelay};
 use ovload_core::metering::{CalculatedCost, CalculatedCostBreakdown, ModelPriceOverride, Usage};
 use ovload_core::operation::{
     GenerateRequest, Operation, OperationKind, ProtocolPayload, ProviderHttpMethod,
+    ProviderHttpRequest,
 };
 use ovload_core::provider_ports::{
     ProviderConcurrencyPool, ProviderCooldown, ProviderLeaseAcquisition, ProviderLeaseGuard,
@@ -313,9 +315,18 @@ async fn build_account_client(
     account: &ProviderAccount,
     url: &Url,
 ) -> Result<Client, ProviderError> {
+    build_account_transport(account, url, false).await
+}
+
+async fn build_account_transport(
+    account: &ProviderAccount,
+    url: &Url,
+    websocket: bool,
+) -> Result<Client, ProviderError> {
     let host = url.host_str().ok_or_else(invalid_req)?;
     let port = url.port_or_known_default().ok_or_else(invalid_req)?;
     let mut key_hasher = Sha256::new();
+    key_hasher.update([u8::from(websocket)]);
     key_hasher.update(account.id().as_str().as_bytes());
     key_hasher.update(b"|");
     key_hasher.update(host.as_bytes());
@@ -375,6 +386,9 @@ async fn build_account_client(
     type ClientPool = StdMutex<HashMap<String, (Instant, Instant, Client)>>;
     static CLIENTS: OnceLock<ClientPool> = OnceLock::new();
     let pool = CLIENTS.get_or_init(|| StdMutex::new(HashMap::new()));
+    if websocket {
+        builder = builder.http1_only();
+    }
     let key = sha256_hex(&key_hasher.finalize());
     let now = Instant::now();
     {
@@ -495,11 +509,63 @@ async fn fetch_models(
 
 struct NativeApiRequest {
     path: &'static str,
-    body: Map<String, Value>,
+    body: NativeApiBody,
+}
+
+enum NativeApiBody {
+    Json(Map<String, Value>),
+    Audio(ProviderHttpRequest),
+    RealtimeCredential(ProviderHttpRequest),
+}
+
+fn realtime_credential_path(endpoint: &str) -> Option<&'static str> {
+    match endpoint {
+        "realtime-sessions" => Some("realtime/sessions"),
+        "realtime-client-secrets" => Some("realtime/client_secrets"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn realtime_credentials_use_public_api_paths() {
+    assert_eq!(
+        realtime_credential_path("realtime-sessions"),
+        Some("realtime/sessions")
+    );
+    assert_eq!(
+        realtime_credential_path("realtime-client-secrets"),
+        Some("realtime/client_secrets")
+    );
+    assert_eq!(realtime_credential_path("realtime-calls"), None);
 }
 
 fn encode_openai_api_request(request: &ProviderRequest) -> Result<NativeApiRequest, ProviderError> {
     let (path, mut body) = match request.operation() {
+        Operation::ProviderHttp(http)
+            if http.is_audio() && http.method() == ProviderHttpMethod::Post =>
+        {
+            let path = match http.endpoint() {
+                "audio-transcriptions" => "audio/transcriptions",
+                "audio-translations" => "audio/translations",
+                "audio-speech" => "audio/speech",
+                _ => return Err(unsupported_req()),
+            };
+            return Ok(NativeApiRequest {
+                path,
+                body: NativeApiBody::Audio(http.clone()),
+            });
+        }
+        Operation::ProviderHttp(http)
+            if http.is_realtime_credential()
+                && http.method() == ProviderHttpMethod::Post
+                && http.query().is_none() =>
+        {
+            return Ok(NativeApiRequest {
+                path: realtime_credential_path(http.endpoint()).ok_or_else(unsupported_req)?,
+                body: NativeApiBody::RealtimeCredential(http.clone()),
+            });
+        }
         Operation::Generate(generate) => {
             let payload = generate.protocol_payload();
             let mut body = match payload.protocol() {
@@ -541,7 +607,10 @@ fn encode_openai_api_request(request: &ProviderRequest) -> Result<NativeApiReque
     if path != "responses" {
         body.remove("stream");
     }
-    Ok(NativeApiRequest { path, body })
+    Ok(NativeApiRequest {
+        path,
+        body: NativeApiBody::Json(body),
+    })
 }
 
 fn validate_openai_api_body(body: &Map<String, Value>) -> Result<(), ProviderError> {
@@ -890,15 +959,19 @@ impl AccountScheduler for OpenAiApiScheduler {
         if request.candidate().provider() != &self.provider.kind {
             return Err(denied_req());
         }
-        let model = request
-            .candidate()
-            .upstream_model()
-            .cloned()
-            .ok_or_else(denied_req)?;
+        let model = request.candidate().upstream_model().cloned();
         let generate = matches!(request.operation(), Operation::Generate(_));
+        let realtime_credential = matches!(request.operation(),
+            Operation::ProviderHttp(http) if http.is_realtime_credential());
+        if model.is_none() && !realtime_credential {
+            return Err(denied_req());
+        }
         if !generate
             || matches!(
-                context.upstream_adapter(&self.provider.kind, &model)?,
+                context.upstream_adapter(
+                    &self.provider.kind,
+                    model.as_ref().ok_or_else(denied_req)?
+                )?,
                 UpstreamAdapterSelection::Native
             )
         {
@@ -908,11 +981,15 @@ impl AccountScheduler for OpenAiApiScheduler {
             biased;
             _ = context.cancellation().cancelled() => return Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::NotSent)),
             _ = context.deadline().wait() => return Err(err(ProviderErrorKind::Timeout, UpstreamSendState::NotSent)),
-            selected = self.select(&request, &context, &model) => selected?,
+            selected = self.select(&request, &context, model.as_ref()) => selected?,
         };
         let account_id = selected.account.id().clone();
         let adapter = if generate {
-            context.upstream_adapter_for_account(&self.provider.kind, &model, &account_id)?
+            context.upstream_adapter_for_account(
+                &self.provider.kind,
+                model.as_ref().ok_or_else(denied_req)?,
+                &account_id,
+            )?
         } else {
             None
         };
@@ -923,7 +1000,7 @@ impl AccountScheduler for OpenAiApiScheduler {
         let candidate = request.candidate().clone();
         let requirements = operation.capability_requirements();
         let terminal_context = context.clone();
-        let middleware_model = model.as_str().to_owned();
+        let middleware_model = model.as_ref().map(|value| value.as_str().to_owned());
         Ok(ScheduledProviderAttempt::new(
             kind.clone(),
             account_id.clone(),
@@ -932,7 +1009,7 @@ impl AccountScheduler for OpenAiApiScheduler {
                     .execute_middleware(
                         operation,
                         kind,
-                        Some(middleware_model),
+                        middleware_model,
                         account_id,
                         Box::new(move |operation, headers| {
                             Box::pin(async move {
@@ -943,7 +1020,7 @@ impl AccountScheduler for OpenAiApiScheduler {
                                     return run_managed_adapter(
                                         provider,
                                         selected,
-                                        model,
+                                        model.ok_or_else(denied_req)?,
                                         terminal_context,
                                         operation,
                                         headers,
@@ -989,7 +1066,7 @@ impl OpenAiApiScheduler {
         &self,
         request: &ProviderRequest,
         context: &AttemptContext,
-        model: &UpstreamModelId,
+        model: Option<&UpstreamModelId>,
     ) -> Result<SelectedAccount, ProviderError> {
         let policy = context.account_selection_policy().queue_policy();
         let mut waiting = CapacityWait::new(
@@ -1000,12 +1077,14 @@ impl OpenAiApiScheduler {
         );
         let account_ids = match context.required_account() {
             Some(account) => vec![account.clone()],
-            None => request
-                .candidate()
-                .account_scope()
-                .account_ids_for_model(&self.provider.kind, model.as_str())
-                .cloned()
-                .collect(),
+            None => {
+                let scope = request.candidate().account_scope();
+                scope
+                    .account_ids_for_provider(&self.provider.kind)
+                    .filter(|id| model.is_none_or(|model| scope.allows_model(id, model.as_str())))
+                    .cloned()
+                    .collect()
+            }
         };
         'refresh: loop {
             let mut accounts = Vec::new();
@@ -1014,11 +1093,21 @@ impl OpenAiApiScheduler {
                     .required_account()
                     .is_some_and(|req_id| req_id != account.id())
                     || (!context.is_diagnostic_required_account()
-                        && !request
+                        && !request.candidate().account_scope().allows(account.id()))
+                    || model.is_some_and(|model| {
+                        (!context.is_diagnostic_required_account()
+                            && !request
+                                .candidate()
+                                .account_scope()
+                                .allows_model(account.id(), model.as_str()))
+                            || !account.model_access().allows(model.as_str())
+                    })
+                    || (model.is_none()
+                        && (!request
                             .candidate()
                             .account_scope()
-                            .allows_model(account.id(), model.as_str()))
-                    || !account.model_access().allows(model.as_str())
+                            .allows_model(account.id(), "gpt-realtime")
+                            || !account.model_access().allows("gpt-realtime")))
                 {
                     continue;
                 }
@@ -1097,7 +1186,7 @@ impl OpenAiApiScheduler {
                 let selection = match context
                     .select_account(
                         &self.provider.kind,
-                        Some(model.as_str()),
+                        model.map(|value| value.as_str()),
                         &candidates,
                         &mut selection_context,
                     )
@@ -1179,18 +1268,26 @@ impl OpenAiApiScheduler {
 fn run_native_stream(
     provider: Arc<OpenAiApiProvider>,
     selected: Arc<SelectedAccount>,
-    model: UpstreamModelId,
+    model: Option<UpstreamModelId>,
     context: AttemptContext,
     request: NativeApiRequest,
     headers: Vec<MiddlewareHeader>,
 ) -> Result<ProviderStream, ProviderError> {
-    let metadata = ProviderCallMetadata::new(
-        provider.kind.clone(),
-        model.clone(),
-        selected.account.id().clone(),
-        UpstreamTransport::new("http")
-            .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?,
-    )
+    let transport = UpstreamTransport::new("http")
+        .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?;
+    let metadata = match model.clone() {
+        Some(model) => ProviderCallMetadata::new(
+            provider.kind.clone(),
+            model,
+            selected.account.id().clone(),
+            transport,
+        ),
+        None => ProviderCallMetadata::for_provider_endpoint(
+            provider.kind.clone(),
+            selected.account.id().clone(),
+            transport,
+        ),
+    }
     .with_account_snapshot(Some(AccountHistorySnapshot::from_account(
         &selected.account,
     )));
@@ -1200,8 +1297,10 @@ fn run_native_stream(
         let _capacity = provider.network_capacity.clone().try_acquire_owned().map_err(|_| {
             err(ProviderErrorKind::AccountCapacityUnavailable, UpstreamSendState::NotSent)
         })?;
-        let endpoint = endpoint_url(&selected.credential, request.path)?;
+        let mut endpoint = endpoint_url(&selected.credential, request.path)?;
         let streaming = request.path == "responses";
+        let audio = matches!(&request.body, NativeApiBody::Audio(_));
+        let realtime_credential = matches!(&request.body, NativeApiBody::RealtimeCredential(_));
         let mut outgoing_headers = HeaderMap::new();
         outgoing_headers.insert(reqwest::header::ACCEPT, if streaming {
             HeaderValue::from_static("text/event-stream")
@@ -1218,19 +1317,40 @@ fn run_native_stream(
             let value = HeaderValue::from_bytes(header.value()).map_err(|_| invalid_req())?;
             outgoing_headers.insert(name, value);
         }
-        let mut body_val = Value::Object(request.body);
-        if let Some(privacy_policy) = context.privacy() {
-            privacy_policy
-                .apply(&mut body_val, &mut outgoing_headers, &mut None, &|| {
-                    context.cancellation().is_cancelled() || context.deadline().is_elapsed()
-                })
-                .map_err(|_| invalid_req())?;
-        }
-        let requested_service_tier = body_val
-            .get("service_tier")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let bytes = serde_json::to_vec(&body_val).map(Bytes::from).map_err(|_| invalid_req())?;
+        let (bytes, requested_service_tier) = match request.body {
+            NativeApiBody::Json(body) => {
+                let mut body = Value::Object(body);
+                if let Some(privacy_policy) = context.privacy() {
+                    privacy_policy
+                        .apply(&mut body, &mut outgoing_headers, &mut None, &|| {
+                            context.cancellation().is_cancelled() || context.deadline().is_elapsed()
+                        })
+                        .map_err(|_| invalid_req())?;
+                }
+                let tier = body.get("service_tier").and_then(Value::as_str).map(str::to_owned);
+                (serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid_req())?, tier)
+            }
+            NativeApiBody::RealtimeCredential(http) => {
+                let beta = http.headers().iter().find(|header| header.name() == "openai-beta");
+                if let Some(beta) = beta {
+                    outgoing_headers.insert("openai-beta",
+                        HeaderValue::from_bytes(beta.value()).map_err(|_| invalid_req())?);
+                } else if request.path == "realtime/sessions" {
+                    outgoing_headers.insert("openai-beta", HeaderValue::from_static("realtime=v1"));
+                }
+                (http.payload().body().clone(), None)
+            }
+            NativeApiBody::Audio(http) => {
+                endpoint.set_query(http.query());
+                let content_type = http.headers().iter()
+                    .find(|header| header.name() == "content-type")
+                    .ok_or_else(invalid_req)?;
+                outgoing_headers.insert(reqwest::header::CONTENT_TYPE,
+                    HeaderValue::from_bytes(content_type.value()).map_err(|_| invalid_req())?);
+                outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("*/*"));
+                (http.payload().body().clone(), None)
+            }
+        };
         let mut prepared = OutboundRequest {
             target: OutboundTarget::Http {
                 method: reqwest::Method::POST,
@@ -1244,12 +1364,15 @@ fn run_native_stream(
         };
         if let Some(pipeline) = context.outbound_middleware(
             provider.kind.clone(),
-            Some(model.as_str().to_owned()),
+            model.as_ref().map(|model| model.as_str().to_owned()),
             selected.account.id().clone(),
         ) {
             prepared = pipeline.prepare(prepared).await?;
         }
-        let final_headers = prepared.header_map()?;
+        let mut final_headers = prepared.header_map()?;
+        if let Some(authorization) = final_headers.get_mut(reqwest::header::AUTHORIZATION) {
+            authorization.set_sensitive(true);
+        }
         let OutboundTarget::Http { method, uri } = prepared.target else {
             Err(invalid_req())?;
             unreachable!();
@@ -1280,6 +1403,19 @@ fn run_native_stream(
             elapsed_ms(context.timing_started_at()),
             requested_service_tier.as_deref(),
         )?;
+        if audio {
+            observation = observation.with_client_headers(
+                [reqwest::header::CONTENT_TYPE, reqwest::header::CONTENT_DISPOSITION]
+                    .into_iter()
+                    .filter_map(|name| {
+                        let value = response.headers().get(&name)?;
+                        Some(ProviderResponseHeader::new(
+                            name.as_str(), Bytes::copy_from_slice(value.as_bytes()),
+                        ))
+                    })
+                    .collect(),
+            );
+        }
         yield ProviderEvent::observation(observation.clone());
         if !response.status().is_success() {
             let mut failure = status_error(response.status());
@@ -1290,12 +1426,60 @@ fn run_native_stream(
             Err(failure)?;
         }
         if !streaming {
+            let limit = if realtime_credential {
+                16 * 1024 * 1024
+            } else if audio {
+                32 * 1024 * 1024
+            } else {
+                64 * 1024 * 1024
+            };
             let bytes = tokio::select! {
                 biased;
                 _ = context.cancellation().cancelled() => Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::Sent)),
                 _ = context.deadline().wait() => Err(err(ProviderErrorKind::Timeout, UpstreamSendState::Sent)),
-                bytes = bounded_body(response, 64 * 1024 * 1024) => bytes,
+                bytes = bounded_body(response, limit) => bytes,
             }?;
+            if realtime_credential {
+                if !serde_json::from_slice::<Value>(&bytes).is_ok_and(|body| body.is_object()) {
+                    Err(err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
+                }
+                provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+                let meta = ResponseMeta::for_provider_endpoint(context.request_id().as_str());
+                yield ProviderEvent::canonical(GatewayEvent::Started(meta.clone()));
+                let wire = ProtocolWireEvent::raw_http_body("openai", Bytes::from(bytes))
+                    .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
+                yield ProviderEvent::wire(wire);
+                yield ProviderEvent::canonical(GatewayEvent::Completed(meta));
+                return;
+            }
+            let model = model.ok_or_else(denied_req)?;
+            if audio {
+            let bytes = Bytes::from(bytes);
+            let meta = ResponseMeta::for_provider_endpoint(context.request_id().as_str());
+            yield ProviderEvent::canonical(GatewayEvent::Started(meta.clone()));
+            if request.path != "audio/speech"
+                && let Some(usage) = serde_json::from_slice::<Value>(&bytes)
+                .ok().as_ref().and_then(auxiliary_usage)
+            {
+                yield project_cost(
+                    ProviderEvent::canonical(GatewayEvent::Usage(usage)),
+                    model.as_str(), None, context.model_pricing(&provider.kind, model.as_str()),
+                );
+            }
+            if bytes.is_empty() {
+                yield ProviderEvent::wire(ProtocolWireEvent::raw_http_body("audio", bytes)
+                    .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?);
+            } else {
+                for start in (0..bytes.len()).step_by(64 * 1024) {
+                    let chunk = bytes.slice(start..(start + 64 * 1024).min(bytes.len()));
+                    yield ProviderEvent::wire(ProtocolWireEvent::raw_http_body("audio", chunk)
+                        .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?);
+                }
+            }
+            provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+            yield ProviderEvent::canonical(GatewayEvent::Completed(meta));
+            return;
+            }
             let response: Value = serde_json::from_slice(&bytes)
                 .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
             let valid = match request.path {
@@ -1326,6 +1510,7 @@ fn run_native_stream(
             yield ProviderEvent::canonical(GatewayEvent::Completed(meta));
             return;
         }
+        let model = model.ok_or_else(denied_req)?;
         let mut decoder = CodexCanonicalDecoder::new(model.as_str()).with_raw_sse_passthrough();
         let mut stream = response.bytes_stream();
         let explicit_pricing = context
@@ -1613,8 +1798,54 @@ fn run_managed_adapter(
     Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
 }
 
+impl LiveGateway for OpenAiApiProvider {
+    fn open_realtime<'a>(
+        &'a self,
+        request: DirectRealtimeRequest<'a>,
+    ) -> BoxFuture<'a, Result<LiveRelay, LiveGatewayError>> {
+        Box::pin(async move {
+            let (loaded, lease) = ovload_realtime::select_account(
+                &self.ports,
+                &self.kind,
+                &request,
+                request.model.as_str(),
+            )
+            .await?;
+            let credential = OpenAiApiCredential::decode(loaded.credential.expose_to_provider())
+                .map_err(|_| ovload_realtime::credential_unavailable())?;
+            let base = parse_base_url(&credential.base_url)
+                .map_err(|_| ovload_realtime::credential_unavailable())?;
+            let url =
+                ovload_realtime::websocket_url(base.clone(), Some(request.model.as_str()), &[])?;
+            let client = build_account_transport(&loaded.account, &base, true)
+                .await
+                .map_err(|_| ovload_realtime::credential_unavailable())?;
+            let beta = request.openai_beta.clone().or_else(|| {
+                request
+                    .model
+                    .as_str()
+                    .starts_with("gpt-4o-realtime-preview")
+                    .then(|| Bytes::from_static(b"realtime=v1"))
+            });
+            ovload_realtime::connect(
+                client,
+                url,
+                &credential.api_key,
+                beta.as_deref(),
+                request,
+                lease,
+            )
+            .await
+        })
+    }
+}
+
 #[async_trait]
 impl Provider for OpenAiApiProvider {
+    fn realtime_gateway(self: Arc<Self>) -> Option<Arc<dyn LiveGateway>> {
+        Some(self)
+    }
+
     fn compile_privacy_policy(
         &self,
         policy: &CodexPrivacyPolicy,

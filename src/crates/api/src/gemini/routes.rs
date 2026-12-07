@@ -6,8 +6,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::{Body, Bytes};
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, State};
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -129,7 +129,7 @@ fn client_auth_error(error: ClientApiKeyAuthError) -> Response {
     }
 }
 
-async fn list_models(
+pub(crate) async fn list_models(
     State(state): State<ApiState>,
     headers: HeaderMap,
     query_key: Option<Extension<super::QueryKey>>,
@@ -188,31 +188,44 @@ fn catalog_display_label(
     ))
 }
 
-async fn handle_model_action(
+pub(crate) async fn handle_model_action(
     State(state): State<ApiState>,
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Path(model_action): Path<String>,
     query_key: Option<Extension<super::QueryKey>>,
-    headers: HeaderMap,
-    body: Bytes,
+    request: Request,
 ) -> Response {
-    let client = match authenticate_gemini_client(&state, &headers, query_key).await {
+    let client = match authenticate_gemini_client(&state, request.headers(), query_key).await {
         Ok(client) => client,
         Err(response) => return response,
     };
-    if body.len() > MAX_GEMINI_BODY_BYTES {
-        return google_rpc_error(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "INVALID_ARGUMENT",
-            "Request body exceeds 32 MiB limit",
-        );
-    }
+    let (parts, body) = request.into_parts();
+    let body = match to_bytes(body, MAX_GEMINI_BODY_BYTES).await {
+        Ok(body) => body,
+        Err(error)
+            if std::error::Error::source(&error)
+                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>()) =>
+        {
+            return google_rpc_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "INVALID_ARGUMENT",
+                "Request body exceeds 32 MiB limit",
+            );
+        }
+        Err(_) => {
+            return google_rpc_error(
+                StatusCode::BAD_REQUEST,
+                "INVALID_ARGUMENT",
+                "could not read GenerateContent request body",
+            );
+        }
+    };
 
     let Ok((model, action)) = parse_native_model_action(&model_action) else {
         return google_rpc_error(
             StatusCode::BAD_REQUEST,
             "INVALID_ARGUMENT",
-            "expected /v1beta/models/{model}:generateContent or :streamGenerateContent",
+            "expected a model followed by :generateContent or :streamGenerateContent",
         );
     };
     let Ok(decoded) = decode_native_request(&model, &body) else {
@@ -246,7 +259,7 @@ async fn handle_model_action(
 
     let stream = matches!(action, GeminiNativeAction::StreamGenerateContent);
     let (client_ip, user_agent) = request_client_context(
-        &headers,
+        &parts.headers,
         connect_info.map(|Extension(ConnectInfo(addr))| addr),
     );
     let execution = state.openai().execution();
@@ -265,11 +278,19 @@ async fn handle_model_action(
                 operation: Operation::Generate(GenerateRequest::from_protocol_payload(payload)),
                 metadata: ExecutionRequestMetadata {
                     protocol: GEMINI_PROTOCOL.to_owned(),
-                    endpoint: if stream {
-                        "/v1beta/models/{model}:streamGenerateContent".to_owned()
-                    } else {
-                        "/v1beta/models/{model}:generateContent".to_owned()
-                    },
+                    endpoint: format!(
+                        "{}/models/{{model}}:{}",
+                        if parts.uri.path().starts_with("/v1/") {
+                            "/v1"
+                        } else {
+                            "/v1beta"
+                        },
+                        if stream {
+                            "streamGenerateContent"
+                        } else {
+                            "generateContent"
+                        },
+                    ),
                     transport: if stream {
                         ClientTransport::HttpSse
                     } else {
