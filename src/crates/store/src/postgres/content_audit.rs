@@ -44,6 +44,15 @@ fn unavailable(_: impl std::fmt::Debug) -> GatewayError {
 fn number(v: &Value, default: f64) -> f64 {
     v.as_str().and_then(|s| s.parse().ok()).unwrap_or(default)
 }
+fn truncate_audit_content(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    let mut chars = trimmed.chars();
+    let mut out: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out
+}
 fn denied(settings: &Value) -> GatewayError {
     GatewayError::new(
         GatewayErrorKind::PolicyDenied,
@@ -273,7 +282,8 @@ impl ContentAudit for PgContentAudit {
             let user=sqlx::query("select display_name,email from identity_users where id=$1").bind(plan.context.identity.user_id.as_uuid()).fetch_one(&mut *tx).await.map_err(unavailable)?;
             let id=Uuid::now_v7();
             let result=if block {"blocked"} else if failed {"error"} else if hit||flag {"flagged"} else {"pass"};
-            let record=json!({"id":id,"at":chrono::Utc::now(),"stage":stage,"groupId":plan.context.groups.first(),"user":user.get::<String,_>("display_name"),"email":user.get::<String,_>("email"),"keyId":plan.context.identity.key_id.as_str(),"keyName":plan.context.key_name,"endpoint":plan.context.endpoint,"model":plan.context.model,"result":result,"action":if block {"blocked"} else if failed {"failed"} else {"recorded"},"latencyMs":start.elapsed().as_millis() as u64,"summary":summary,"risks":risks});
+            let content=truncate_audit_content(text, 4000);
+            let record=json!({"id":id,"at":chrono::Utc::now(),"stage":stage,"groupId":plan.context.groups.first(),"user":user.get::<String,_>("display_name"),"email":user.get::<String,_>("email"),"keyId":plan.context.identity.key_id.as_str(),"keyName":plan.context.key_name,"endpoint":plan.context.endpoint,"model":plan.context.model,"result":result,"action":if block {"blocked"} else if failed {"failed"} else {"recorded"},"latencyMs":start.elapsed().as_millis() as u64,"summary":summary,"content":content,"risks":risks});
             let days=number(&shared[if hit||flag||failed {"hitRetentionDays"} else {"nonHitRetentionDays"}],1.) as i32;
             let stored:Option<Uuid>=sqlx::query_scalar("insert into content_audit_records(id,request_id,user_id,stage,hit,record,expires_at) values($1,$2,$3,$4,$5,$6,clock_timestamp()+make_interval(days=>$7)) on conflict(request_id,stage) do nothing returning id")
                 .bind(id).bind(&plan.context.request_id).bind(plan.context.identity.user_id.as_uuid()).bind(stage).bind(hit).bind(record).bind(days).fetch_optional(&mut *tx).await.map_err(unavailable)?;

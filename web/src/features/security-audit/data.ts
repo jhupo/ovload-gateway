@@ -13,6 +13,7 @@ export type AuditRecord = {
   action: 'none' | 'recorded' | 'blocked' | 'failed'
   latencyMs: number
   summary: string
+  content?: string
   risks: {
     category: 'jailbreak' | 'pii' | 'violence' | 'keyword' | 'custom'
     name?: string
@@ -37,6 +38,7 @@ export function filterAuditRecords(
         record.email,
         record.keyName,
         record.summary,
+        record.content ?? '',
       ].some((value) => value.toLowerCase().includes(query))
   )
 }

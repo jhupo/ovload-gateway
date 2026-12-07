@@ -48,6 +48,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -73,22 +74,32 @@ function Metric({
   value,
   status,
   icon,
+  loading,
 }: {
   label: string
   value: ReactNode
   status: ReactNode
   icon: ReactNode
+  loading?: boolean
 }) {
   return (
-    <Card className='flex-row items-center gap-3 rounded-lg px-4 py-4 shadow-none'>
-      <div className='flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground'>
+    <Card className='flex-row items-center gap-3 rounded-lg px-3.5 py-3 shadow-none sm:px-4 sm:py-4'>
+      <div className='flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground sm:size-9'>
         {icon}
       </div>
-      <div className='min-w-0 space-y-1'>
-        <h2 className='text-xs text-muted-foreground'>{label}</h2>
+      <div className='min-w-0 space-y-0.5 sm:space-y-1'>
+        <h2 className='truncate text-xs text-muted-foreground'>{label}</h2>
         <div className='flex flex-wrap items-baseline gap-x-2 gap-y-1'>
-          <span className='text-xl font-semibold tabular-nums'>{value}</span>
-          <span className='text-xs text-muted-foreground'>{status}</span>
+          {loading ? (
+            <Skeleton className='h-6 w-12' />
+          ) : (
+            <span className='text-lg font-semibold tabular-nums sm:text-xl'>
+              {value}
+            </span>
+          )}
+          {status ? (
+            <span className='text-xs text-muted-foreground'>{status}</span>
+          ) : null}
         </div>
       </div>
     </Card>
@@ -103,6 +114,7 @@ const highest = (record: AuditRecord) =>
 export function SecurityAudit() {
   const state = useEngagement<AuditRecord[]>('audit')
   const records = state.data ?? []
+  const isInitialLoading = state.isPending && !state.data
   const groups = useSettingsGroups()
   const groupName = useCallback(
     (id: string) => groups.find((group) => group.id === id)?.name ?? '—',
@@ -124,6 +136,7 @@ export function SecurityAudit() {
   const [sorting, setSorting] = useState<SortingState>([])
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({
     stage: false,
+    group: false,
   })
   const [selected, setSelected] = useState<AuditRecord | null>(null)
   const [removing, setRemoving] = useState<AuditRecord | null>(null)
@@ -182,7 +195,7 @@ export function SecurityAudit() {
     () => [
       {
         id: 'time',
-        size: 200,
+        size: 160,
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={tr('time')} />
         ),
@@ -196,13 +209,13 @@ export function SecurityAudit() {
             <div className='min-w-0 text-xs'>
               <Button
                 variant='link'
-                className='h-auto justify-start p-0 text-xs font-normal'
+                className='h-auto justify-start p-0 font-mono text-xs font-normal tabular-nums'
                 onClick={(event) => open(record, event.currentTarget)}
                 aria-label={tr('view') + ' ' + record.id}
               >
                 {date(record.at)}
               </Button>
-              <div className='mt-1 text-xs text-muted-foreground'>
+              <div className='mt-0.5 text-xs text-muted-foreground'>
                 {tr('stages.' + record.stage)}
               </div>
             </div>
@@ -210,24 +223,8 @@ export function SecurityAudit() {
         },
       },
       {
-        id: 'group',
-        size: 140,
-        header: tr('group'),
-        meta: { label: tr('group') },
-        enableSorting: false,
-        accessorFn: (record) => record.groupId,
-        filterFn: (row, id, values: string[]) =>
-          values.includes(row.getValue(id)),
-        cell: ({ row }) => {
-          const record = row.original
-          return (
-            <div className='min-w-0 text-xs'>{groupName(record.groupId)}</div>
-          )
-        },
-      },
-      {
         id: 'identity',
-        size: 190,
+        size: 175,
         header: tr('identity'),
         meta: { label: tr('identity') },
         enableSorting: false,
@@ -235,8 +232,8 @@ export function SecurityAudit() {
         cell: ({ row }) => {
           const record = row.original
           return (
-            <div className='min-w-0 space-y-1 text-xs'>
-              <div className='font-medium'>{record.user}</div>
+            <div className='min-w-0 space-y-0.5 text-xs'>
+              <div className='truncate font-medium'>{record.user}</div>
               <div className='truncate text-muted-foreground'>
                 {record.email}
               </div>
@@ -249,26 +246,52 @@ export function SecurityAudit() {
       },
       {
         id: 'endpoint',
-        size: 180,
+        size: 185,
         header: tr('endpoint'),
         meta: { label: tr('endpoint') },
         enableSorting: false,
         accessorFn: (record) => record.endpoint,
         cell: ({ row }) => {
           const record = row.original
+          const group = groupName(record.groupId)
           return (
-            <div className='min-w-0 text-xs'>
-              <div className='font-medium'>{record.endpoint}</div>
-              <div className='mt-1 truncate text-muted-foreground'>
-                {record.model}
+            <div className='min-w-0 space-y-0.5 text-xs'>
+              <div className='truncate font-medium'>
+                {record.model || '—'}
               </div>
+              <div className='truncate font-mono text-muted-foreground'>
+                {record.endpoint}
+              </div>
+              <div className='truncate text-muted-foreground'>{group}</div>
             </div>
           )
         },
       },
       {
+        id: 'preview',
+        size: 240,
+        header: tr('preview'),
+        meta: { label: tr('preview') },
+        enableSorting: false,
+        accessorFn: (record) => record.content || record.summary,
+        cell: ({ row }) => {
+          const record = row.original
+          const text = record.content?.trim() || record.summary
+          return (
+            <button
+              type='button'
+              className='block w-full min-w-0 cursor-pointer truncate text-left text-xs text-foreground transition-colors hover:text-primary'
+              title={text}
+              onClick={(event) => open(record, event.currentTarget)}
+            >
+              {text || '—'}
+            </button>
+          )
+        },
+      },
+      {
         id: 'result',
-        size: 100,
+        size: 105,
         header: tr('result'),
         meta: { label: tr('result') },
         enableSorting: false,
@@ -277,12 +300,19 @@ export function SecurityAudit() {
           values.includes(row.getValue(id)),
         cell: ({ row }) => {
           const record = row.original
-          return <div className='min-w-0 text-xs'>{resultBadge(record)}</div>
+          return (
+            <div className='min-w-0 space-y-1 text-xs'>
+              <div>{resultBadge(record)}</div>
+              <div className='truncate text-muted-foreground'>
+                {tr('actions.' + record.action)}
+              </div>
+            </div>
+          )
         },
       },
       {
         id: 'highestScore',
-        size: 130,
+        size: 110,
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={tr('highestScore')} />
         ),
@@ -291,97 +321,67 @@ export function SecurityAudit() {
         accessorFn: (record) => highest(record),
         cell: ({ row }) => {
           const record = row.original
+          const peak = highest(record)
           return (
-            <div className='min-w-0 text-xs'>
-              {highest(record) === null ? '—' : score(highest(record)!)}
+            <div className='min-w-0 space-y-0.5 text-xs tabular-nums'>
+              <div className='font-medium'>
+                {peak === null ? '—' : score(peak)}
+              </div>
+              <div className='text-muted-foreground'>{record.latencyMs}ms</div>
             </div>
           )
-        },
-      },
-      {
-        id: 'action',
-        size: 110,
-        header: tr('action'),
-        meta: { label: tr('action') },
-        enableSorting: false,
-        accessorFn: (record) => record.action,
-        cell: ({ row }) => {
-          const record = row.original
-          return (
-            <div className='min-w-0 text-xs'>
-              {tr('actions.' + record.action)}
-            </div>
-          )
-        },
-      },
-      {
-        id: 'latency',
-        size: 140,
-        header: ({ column }) => (
-          <DataTableColumnHeader column={column} title={tr('latency')} />
-        ),
-        meta: { label: tr('latency') },
-        enableSorting: true,
-        accessorFn: (record) => record.latencyMs,
-        cell: ({ row }) => {
-          const record = row.original
-          return <div className='min-w-0 text-xs'>{record.latencyMs}ms</div>
-        },
-      },
-      {
-        id: 'preview',
-        size: 180,
-        header: tr('preview'),
-        meta: { label: tr('preview') },
-        enableSorting: false,
-        accessorFn: (record) => record.summary,
-        cell: ({ row }) => {
-          const record = row.original
-          return <div className='min-w-0 text-xs'>{record.summary}</div>
         },
       },
       {
         id: 'operations',
-        size: 170,
-        header: tr('operations'),
+        size: 120,
+        header: () => <div className='text-end'>{tr('operations')}</div>,
         meta: { label: tr('operations') },
         enableSorting: false,
         enableHiding: false,
         cell: ({ row }) => {
           const record = row.original
           return (
-            <div className='min-w-0 text-xs'>
-              <div className='flex gap-1'>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={(event) => open(record, event.currentTarget)}
-                  aria-label={tr('details') + ' ' + record.id}
-                >
-                  {tr('view')}
-                </Button>
-                <Button
-                  variant='ghost'
-                  size='sm'
-                  className='text-muted-foreground'
-                  onClick={(event) => {
-                    returnFocus.current = event.currentTarget
-                    setRemoving(record)
-                  }}
-                  aria-label={tr('delete') + ' ' + record.id}
-                >
-                  {tr('delete')}
-                </Button>
-              </div>
+            <div className='flex items-center justify-end gap-1 text-xs'>
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={(event) => open(record, event.currentTarget)}
+                aria-label={tr('details') + ' ' + record.id}
+              >
+                {tr('view')}
+              </Button>
+              <Button
+                variant='ghost'
+                size='sm'
+                className='text-muted-foreground hover:text-destructive'
+                onClick={(event) => {
+                  returnFocus.current = event.currentTarget
+                  setRemoving(record)
+                }}
+                aria-label={tr('delete') + ' ' + record.id}
+              >
+                {tr('delete')}
+              </Button>
             </div>
           )
         },
       },
       {
+        id: 'stage',
         accessorKey: 'stage',
         header: tr('stage'),
         enableHiding: false,
         enableSorting: false,
+        filterFn: (row, id, values: string[]) =>
+          values.includes(row.getValue(id)),
+      },
+      {
+        id: 'group',
+        header: tr('group'),
+        enableHiding: false,
+        enableSorting: false,
+        accessorFn: (record) => record.groupId,
         filterFn: (row, id, values: string[]) =>
           values.includes(row.getValue(id)),
       },
@@ -413,6 +413,9 @@ export function SecurityAudit() {
     getPaginationRowModel: getPaginationRowModel(),
   })
   const { pageIndex, pageSize } = table.getState().pagination
+  const rows = table.getRowModel().rows
+  const visibleColumns = table.getVisibleLeafColumns()
+  const hasStickyOperations = rows.length > 0
   useEffect(() => {
     tableViewport.current
       ?.querySelector('[data-slot="table-container"]')
@@ -436,8 +439,8 @@ export function SecurityAudit() {
             {t('sidebar.security_audit')}
           </h1>
         </div>
-        <div className='flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto lg:overflow-hidden'>
-          <div className='grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4'>
+        <div className='flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto sm:gap-5 lg:overflow-hidden'>
+          <div className='grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4'>
             <Metric
               label={tr('runtime')}
               value={
@@ -446,12 +449,14 @@ export function SecurityAudit() {
                   : '—'
               }
               status=''
+              loading={!visibility.data}
               icon={<ShieldCheck className='size-4' aria-hidden='true' />}
             />
             <Metric
               label='API Key'
               value={new Set(records.map((r) => r.keyId ?? r.keyName)).size}
               status=''
+              loading={isInitialLoading}
               icon={<KeyRound className='size-4' aria-hidden='true' />}
             />
             <Metric
@@ -462,18 +467,20 @@ export function SecurityAudit() {
                   : '—'
               }
               status=''
+              loading={!settings.ready}
               icon={<UsersRound className='size-4' aria-hidden='true' />}
             />
             <Metric
               label={tr('records')}
               value={records.length}
               status=''
+              loading={isInitialLoading}
               icon={<FileText className='size-4' aria-hidden='true' />}
             />
           </div>
           <section
             aria-labelledby='audit-records-title'
-            className='flex min-h-0 flex-1 flex-col gap-4'
+            className='flex min-h-0 flex-1 flex-col gap-3 sm:gap-4'
           >
             <h2
               id='audit-records-title'
@@ -520,22 +527,25 @@ export function SecurityAudit() {
                 aria-label={tr('records')}
                 className='table-fixed border-separate border-spacing-0'
                 style={{
-                  minWidth: table
-                    .getVisibleLeafColumns()
-                    .reduce((sum, column) => sum + column.getSize(), 0),
+                  minWidth: visibleColumns.reduce(
+                    (sum, column) => sum + column.getSize(),
+                    0
+                  ),
                 }}
               >
                 <TableHeader className='sticky top-0 z-10 bg-card'>
                   {table.getHeaderGroups().map((group) => (
-                    <TableRow key={group.id} className='group/row'>
+                    <TableRow key={group.id} className='group/row border-0'>
                       {group.headers.map((header) => (
                         <TableHead
                           key={header.id}
                           style={{ width: header.getSize() }}
                           className={
                             header.column.id === 'operations'
-                              ? 'sticky right-0 z-20 border-l bg-card px-2 text-end'
-                              : 'bg-card px-4'
+                              ? hasStickyOperations
+                                ? 'border-b border-border/70 bg-card px-3 text-end md:sticky md:right-0 md:z-20 md:border-l md:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.06)]'
+                                : 'border-b border-border/70 bg-card px-3 text-end'
+                              : 'border-b border-border/70 bg-card px-3.5'
                           }
                         >
                           {flexRender(
@@ -548,33 +558,57 @@ export function SecurityAudit() {
                   ))}
                 </TableHeader>
                 <TableBody>
-                  {table.getRowModel().rows.map((row) => (
-                    <TableRow
-                      key={row.id}
-                      className='group/row border-border/60 transition-[background-color] hover:bg-muted/50'
-                    >
-                      {row.getVisibleCells().map((cell) => (
-                        <TableCell
-                          key={cell.id}
-                          className={
-                            cell.column.id === 'operations'
-                              ? 'sticky right-0 z-10 border-l bg-card px-2 py-2.5 text-end transition-colors group-hover/row:bg-muted/50'
-                              : 'bg-card px-4 py-2.5 transition-colors group-hover/row:bg-muted/50'
-                          }
-                        >
-                          {flexRender(
-                            cell.column.columnDef.cell,
-                            cell.getContext()
-                          )}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ))}
-                  {!table.getRowModel().rows.length && (
-                    <TableRow>
+                  {isInitialLoading ? (
+                    Array.from({ length: 5 }).map((_, rowIndex) => (
+                      <TableRow key={`skeleton-${rowIndex}`} className='border-0'>
+                        {visibleColumns.map((column) => (
+                          <TableCell
+                            key={column.id}
+                            className='border-b border-border/60 bg-card px-3.5 py-3'
+                          >
+                            <Skeleton
+                              className={
+                                column.id === 'operations'
+                                  ? 'ms-auto h-7 w-20'
+                                  : column.id === 'preview'
+                                    ? 'h-4 w-44'
+                                    : column.id === 'result'
+                                      ? 'h-5 w-14'
+                                      : 'h-4 w-24'
+                              }
+                            />
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    ))
+                  ) : rows.length > 0 ? (
+                    rows.map((row) => (
+                      <TableRow
+                        key={row.id}
+                        className='group/row border-0 transition-colors hover:bg-muted'
+                      >
+                        {row.getVisibleCells().map((cell) => (
+                          <TableCell
+                            key={cell.id}
+                            className={
+                              cell.column.id === 'operations'
+                                ? 'border-b border-border/60 bg-card px-3 py-2.5 text-end transition-colors group-hover/row:bg-muted md:sticky md:right-0 md:z-10 md:border-l md:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.06)]'
+                                : 'border-b border-border/60 bg-card px-3.5 py-2.5 transition-colors group-hover/row:bg-muted'
+                            }
+                          >
+                            {flexRender(
+                              cell.column.columnDef.cell,
+                              cell.getContext()
+                            )}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow className='border-0'>
                       <TableCell
-                        colSpan={table.getVisibleLeafColumns().length}
-                        className='p-0'
+                        colSpan={visibleColumns.length}
+                        className='border-0 p-0'
                       >
                         <div className='sticky left-0 flex h-24 w-[100cqw] max-w-full items-center justify-center text-muted-foreground'>
                           {t('data_table.no_results')}
@@ -618,7 +652,7 @@ export function SecurityAudit() {
                   {selected.id}
                 </span>
               </div>
-              <dl className='grid grid-cols-1 gap-4 text-sm sm:grid-cols-2'>
+              <dl className='grid grid-cols-2 gap-x-4 gap-y-3 text-sm'>
                 {(
                   [
                     ['time', date(selected.at)],
@@ -628,17 +662,36 @@ export function SecurityAudit() {
                     ['keyName', selected.keyName],
                     ['group', groupName(selected.groupId)],
                     ['endpoint', selected.endpoint],
-                    ['model', selected.model],
+                    ['model', selected.model || '—'],
                     ['action', tr('actions.' + selected.action)],
                     ['latency', selected.latencyMs + 'ms'],
                   ] as const
                 ).map(([key, value]) => (
                   <div key={key} className='min-w-0'>
                     <dt className='text-xs text-muted-foreground'>{tr(key)}</dt>
-                    <dd className='mt-1 break-words'>{value}</dd>
+                    <dd className='mt-0.5 text-xs break-words sm:text-sm'>
+                      {value}
+                    </dd>
                   </div>
                 ))}
               </dl>
+              <section
+                className='space-y-2'
+                aria-labelledby='audit-content-detail'
+              >
+                <h3 id='audit-content-detail' className='text-sm font-semibold'>
+                  {tr('content')}
+                </h3>
+                {selected.content?.trim() ? (
+                  <pre className='max-h-64 overflow-y-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs break-words whitespace-pre-wrap'>
+                    {selected.content}
+                  </pre>
+                ) : (
+                  <div className='rounded-lg border border-dashed bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground'>
+                    {tr('noContent')}
+                  </div>
+                )}
+              </section>
               <section
                 className='space-y-3'
                 aria-labelledby='audit-risk-detail'
@@ -687,14 +740,14 @@ export function SecurityAudit() {
                 </div>
               </section>
               <section
-                className='space-y-3'
+                className='space-y-2'
                 aria-labelledby='audit-payload-detail'
               >
                 <h3 id='audit-payload-detail' className='text-sm font-semibold'>
                   {tr('payload')}
                 </h3>
-                <pre className='rounded-lg border bg-muted/30 p-3 font-mono text-xs break-all whitespace-pre-wrap'>
-                  {selected?.summary}
+                <pre className='rounded-lg border bg-muted/30 p-3 font-mono text-xs break-words whitespace-pre-wrap'>
+                  {selected.summary}
                 </pre>
               </section>
             </div>
