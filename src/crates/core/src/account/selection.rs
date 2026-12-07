@@ -57,8 +57,8 @@ pub const MAX_SESSION_AFFINITY_TTL_HOURS: u32 = 720;
 #[serde(rename_all = "snake_case")]
 pub enum AccountAffinity {
     Relaxed,
-    Preferred,
     #[default]
+    Preferred,
     Strict,
 }
 
@@ -92,6 +92,7 @@ pub struct AccountSelectionPolicy {
     queue_policy: ConcurrencyQueuePolicy,
     openai_guardian_reserved_concurrency: u32,
     openai_account_affinity: AccountAffinity,
+    openai_affinity_concurrency_wait: Duration,
     max_account_rotations: u32,
     openai_session_affinity_ttl: Duration,
 }
@@ -108,6 +109,9 @@ impl AccountSelectionPolicy {
             max_concurrent_per_account: max_concurrent_per_account.into(),
             openai_guardian_reserved_concurrency: 0,
             openai_account_affinity: AccountAffinity::default(),
+            openai_affinity_concurrency_wait: Duration::from_secs(u64::from(
+                crate::settings::default_openai_affinity_concurrency_wait_seconds(),
+            )),
             max_account_rotations: 3,
             openai_session_affinity_ttl: Duration::from_secs(24 * 3600),
             queue_policy: ConcurrencyQueuePolicy {
@@ -126,6 +130,17 @@ impl AccountSelectionPolicy {
     #[must_use]
     pub const fn openai_account_affinity(self) -> AccountAffinity {
         self.openai_account_affinity
+    }
+
+    #[must_use]
+    pub const fn with_openai_affinity_concurrency_wait(mut self, wait: Duration) -> Self {
+        self.openai_affinity_concurrency_wait = wait;
+        self
+    }
+
+    #[must_use]
+    pub const fn openai_affinity_concurrency_wait(self) -> Duration {
+        self.openai_affinity_concurrency_wait
     }
 
     #[must_use]

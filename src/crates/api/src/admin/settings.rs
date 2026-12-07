@@ -49,6 +49,8 @@ pub struct RuntimeSettingsFields {
     pub concurrency_wait_timeout_seconds: u32,
     pub openai_guardian_reserved_concurrency: u32,
     pub openai_account_affinity: ovload_core::account::AccountAffinity,
+    #[serde(default = "ovload_core::settings::default_openai_affinity_concurrency_wait_seconds")]
+    pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
@@ -727,6 +729,7 @@ impl RuntimeSettingsFields {
             concurrency_wait_timeout_seconds: self.concurrency_wait_timeout_seconds,
             openai_guardian_reserved_concurrency: self.openai_guardian_reserved_concurrency,
             openai_account_affinity: self.openai_account_affinity,
+            openai_affinity_concurrency_wait_seconds: self.openai_affinity_concurrency_wait_seconds,
             max_account_rotations: self.max_account_rotations,
             openai_session_affinity_ttl_hours: self.openai_session_affinity_ttl_hours,
             responses_max_decompressed_body_bytes: self.responses_max_decompressed_body_bytes,
@@ -773,6 +776,8 @@ impl From<ovload_admin::model::settings::RuntimeSettingsValues> for RuntimeSetti
             concurrency_wait_timeout_seconds: settings.concurrency_wait_timeout_seconds,
             openai_guardian_reserved_concurrency: settings.openai_guardian_reserved_concurrency,
             openai_account_affinity: settings.openai_account_affinity,
+            openai_affinity_concurrency_wait_seconds: settings
+                .openai_affinity_concurrency_wait_seconds,
             max_account_rotations: settings.max_account_rotations,
             openai_session_affinity_ttl_hours: settings.openai_session_affinity_ttl_hours,
             responses_max_decompressed_body_bytes: settings.responses_max_decompressed_body_bytes,
@@ -823,6 +828,7 @@ fn settings_validation_error(field: &'static str) -> WireValidationError {
         "min_codex_cli_version" => "minCodexCliVersion",
         "min_codex_desktop_version" => "minCodexDesktopVersion",
         "openai_account_affinity" => "openaiAccountAffinity",
+        "openai_affinity_concurrency_wait_seconds" => "openaiAffinityConcurrencyWaitSeconds",
         "openai_guardian_reserved_concurrency" => "openaiGuardianReservedConcurrency",
         "openai_session_affinity_ttl_hours" => "openaiSessionAffinityTtlHours",
         "ops_event_retention_days" => "opsEventRetentionDays",

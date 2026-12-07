@@ -58,6 +58,7 @@ export const gatewaySettingsSchema = z.object({
   concurrencyWaitTimeoutSeconds: u32.min(1).max(120),
   openaiGuardianReservedConcurrency: u32,
   openaiAccountAffinity: z.enum(['relaxed', 'preferred', 'strict']),
+  openaiAffinityConcurrencyWaitSeconds: u32.max(10).default(3),
   maxAccountRotations: u32.max(31),
   openaiSessionAffinityTtlHours: u32.min(1).max(720),
   responsesMaxDecompressedBodyBytes: uint.positive(),

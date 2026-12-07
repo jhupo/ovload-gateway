@@ -36,6 +36,7 @@ const snapshot: GatewaySettingsSnapshot = {
   concurrencyWaitTimeoutSeconds: 15,
   openaiGuardianReservedConcurrency: 1,
   openaiAccountAffinity: 'strict',
+  openaiAffinityConcurrencyWaitSeconds: 3,
   maxAccountRotations: 3,
   openaiSessionAffinityTtlHours: 24,
   responsesMaxDecompressedBodyBytes: 67_108_864,
@@ -119,6 +120,28 @@ test('real bounds reject unsafe integers and invalid retention periods', () => {
       configRevision: Number.MAX_SAFE_INTEGER + 1,
     }).success
   ).toBe(false)
+})
+
+test('Preferred account wait defaults to three seconds and accepts 0 through 10', () => {
+  const loaded = gatewaySettingsSchema.parse({
+    ...snapshot,
+    openaiAffinityConcurrencyWaitSeconds: undefined,
+  })
+  const draft = gatewayDraft(loaded)
+  expect(draft.openaiAffinityConcurrencyWaitSeconds).toBe('3')
+  for (const value of ['0', '10']) {
+    draft.openaiAffinityConcurrencyWaitSeconds = value
+    expect(gatewayErrors(draft)).toEqual({})
+    expect(gatewayReplacement(draft).openaiAffinityConcurrencyWaitSeconds).toBe(
+      Number(value)
+    )
+  }
+  for (const value of ['', '-1', '11', '1.5']) {
+    draft.openaiAffinityConcurrencyWaitSeconds = value
+    expect(gatewayErrors(draft).openaiAffinityConcurrencyWaitSeconds).toBe(
+      'numberError'
+    )
+  }
 })
 
 test('probe models validate against the real fields', () => {

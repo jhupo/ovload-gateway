@@ -1923,6 +1923,7 @@ fn queued_attempt(timeout: Duration) -> AttemptContext {
         NonZeroU32::new(1).unwrap(),
         SystemTime::now() + Duration::from_secs(5),
         AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+            .with_openai_account_affinity(ovload_core::account::AccountAffinity::Strict)
             .with_queue(ovload_core::concurrency::ConcurrencyQueuePolicy {
                 max_waiting: 1,
                 timeout,

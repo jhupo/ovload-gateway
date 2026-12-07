@@ -59,6 +59,10 @@ impl CompiledSettings {
             settings.openai_session_affinity_ttl_hours,
         )
         .map_err(|_| InvalidSettings)?;
+        super::validate_openai_affinity_concurrency_wait(
+            settings.openai_affinity_concurrency_wait_seconds,
+        )
+        .map_err(|_| InvalidSettings)?;
         let responses_max_decompressed_body_bytes =
             super::response_body_limit(settings.responses_max_decompressed_body_bytes)
                 .map_err(|_| InvalidSettings)?;
@@ -80,6 +84,9 @@ impl CompiledSettings {
                 settings.openai_guardian_reserved_concurrency,
             )
             .with_openai_account_affinity(settings.openai_account_affinity)
+            .with_openai_affinity_concurrency_wait(Duration::from_secs(u64::from(
+                settings.openai_affinity_concurrency_wait_seconds,
+            )))
             .with_max_account_rotations(settings.max_account_rotations)
             .with_openai_session_affinity_ttl(Duration::from_secs(
                 u64::from(settings.openai_session_affinity_ttl_hours) * 3600,

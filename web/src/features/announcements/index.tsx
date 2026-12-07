@@ -328,18 +328,17 @@ export function Announcements() {
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'
-          className='flex shrink-0 items-center justify-between gap-3'
+          className='flex shrink-0 flex-wrap items-center justify-between gap-3'
         >
           <div className='flex flex-wrap items-center gap-2'>
             <h1 className='text-2xl font-semibold tracking-tight'>
               {t('announcements.title')}
             </h1>
           </div>
-          <div className='flex items-center gap-2'>
+          <div className='ms-auto flex shrink-0 flex-wrap items-center gap-2'>
             <Button
               variant='outline'
-              size='icon'
-              className='size-9'
+              size='icon-sm'
               aria-label={t('announcements.refresh')}
               onClick={() => void refresh()}
             >
@@ -347,6 +346,7 @@ export function Announcements() {
             </Button>
             <Button
               ref={create}
+              size='sm'
               onClick={(e) => {
                 trigger.current = e.currentTarget
                 setEditor({})
@@ -362,7 +362,7 @@ export function Announcements() {
             actions={<DataTableViewOptions table={table} />}
           >
             <Input
-              className='h-8 w-44 sm:w-56'
+              className='h-8 w-full sm:w-56'
               placeholder={t('announcements.search')}
               aria-label={t('announcements.search')}
               maxLength={200}

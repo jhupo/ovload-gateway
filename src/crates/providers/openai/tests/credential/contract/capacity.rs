@@ -3,7 +3,7 @@
 //! 验证 OpenAI 选号容量、亲和排队与硬性不可用后的切换
 
 use futures::{FutureExt, future::BoxFuture};
-use ovload_core::account::AccountRuntimeSignals;
+use ovload_core::account::{AccountAffinity, AccountConcurrency, AccountRuntimeSignals};
 use ovload_core::concurrency::{ConcurrencyQueuePolicy, QueueRejection};
 use ovload_core::engine::policy::{
     AccountScheduleDecision, AccountScheduleInput, ModelRouteDecision, ModelRouteInput,
@@ -51,7 +51,7 @@ fn capacity_attempt(
         .with_request_policy(request_policy),
         NonZeroU32::new(1).unwrap(),
         SystemTime::now() + Duration::from_secs(5),
-        policy.with_openai_account_affinity(ovload_core::account::AccountAffinity::Strict),
+        policy,
         AccountAttemptContext::new(BTreeSet::new(), None, None)
             .with_account_scope(contract_account_scope()),
         None,
@@ -150,6 +150,7 @@ async fn affinity_queue_waits_for_the_original_account_for_local_capacity_blocke
         let selector = selector_with_affinity(&store, leases.clone(), affinity.clone());
         let request_attempt = capacity_attempt(
             AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+                .with_openai_account_affinity(AccountAffinity::Strict)
                 .with_queue(ConcurrencyQueuePolicy {
                     max_waiting: 1,
                     timeout: Duration::from_secs(2),
@@ -293,6 +294,123 @@ async fn affinity_queue_rechecks_hard_unavailability_before_switching_accounts()
         let selected = pending.await.unwrap();
         assert_eq!(selected.account_id().as_str(), "acct_second");
         assert!(selected.account_switch());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn preferred_wait_uses_only_primary_capacity_and_rechecks_eligibility() {
+    for scenario in [
+        "capacity",
+        "lease",
+        "expires_during_wait",
+        "already_expired",
+        "timeout",
+        "request_deadline",
+        "cancelled",
+        "disabled_wait",
+    ] {
+        let store = Arc::new(MemoryAccountStore::default());
+        create_account(&store, "acct_first", "test-first");
+        create_account(&store, "acct_second", "test-second");
+        store.set_scheduling(
+            "acct_first",
+            Some(AccountConcurrencyLimit::new(1).unwrap()),
+            AccountWeight::new(100).unwrap(),
+        );
+        let first = ProviderAccountId::new("acct_first").unwrap();
+        let second = ProviderAccountId::new("acct_second").unwrap();
+        let leases = Arc::new(TestLeaseCoordinator::default());
+        if scenario == "lease" {
+            leases.busy_accounts.lock().unwrap().insert(first.clone());
+        } else {
+            leases
+                .signals
+                .lock()
+                .unwrap()
+                .insert(first.clone(), busy_signal(1));
+        }
+        let affinity = Arc::new(MemorySessionAffinity::default());
+        let key = bind_first(&affinity).await;
+        let selector = selector_with_affinity(&store, leases.clone(), affinity);
+        let mut policy =
+            AccountSelectionPolicy::new(RotationStrategy::Smart, AccountConcurrency::Unlimited);
+        let wait = match scenario {
+            "disabled_wait" => Duration::ZERO,
+            "request_deadline" => Duration::from_secs(10),
+            _ => policy.openai_affinity_concurrency_wait(),
+        };
+        policy = policy.with_openai_affinity_concurrency_wait(wait);
+        if scenario == "already_expired" {
+            let account = store.get_account(&first).await.unwrap().unwrap();
+            persist_credential_state(&store, &account, CredentialState::Expired);
+        }
+        let attempt = capacity_attempt(policy, None);
+        let url = Url::parse(OFFICIAL_CODEX_BASE_URL).unwrap();
+        let request = SelectCodexCredential {
+            upstream_model: "gpt-5.4",
+            request_url: &url,
+            attempt: &attempt,
+            session_affinity_key: Some(&key),
+        };
+        let mut pending = Box::pin(selector.select(&request));
+        if matches!(scenario, "disabled_wait" | "already_expired") {
+            let selected = pending
+                .as_mut()
+                .now_or_never()
+                .expect("select the fallback immediately")
+                .unwrap();
+            assert_eq!(selected.account_id(), &second);
+            continue;
+        }
+        assert!(pending.as_mut().now_or_never().is_none(), "{scenario}");
+        match scenario {
+            "capacity" | "lease" => {
+                leases.signals.lock().unwrap().clear();
+                leases.busy_accounts.lock().unwrap().clear();
+                let selected = pending.await.unwrap();
+                assert_eq!(selected.account_id(), &first);
+                assert!(selected.affinity_hit());
+            }
+            "expires_during_wait" => {
+                let account = store.get_account(&first).await.unwrap().unwrap();
+                persist_credential_state(&store, &account, CredentialState::Expired);
+                let selected = pending.await.unwrap();
+                assert_eq!(selected.account_id(), &second);
+            }
+            "cancelled" => {
+                attempt.cancellation().cancel();
+                assert!(matches!(
+                    pending.await,
+                    Err(CredentialSelectionError::Cancelled)
+                ));
+            }
+            "timeout" => {
+                let started = tokio::time::Instant::now();
+                let selected = pending.await.unwrap();
+                assert_eq!(selected.account_id(), &second);
+                assert!(
+                    started.elapsed().abs_diff(Duration::from_secs(3))
+                        < Duration::from_millis(150),
+                    "{scenario}: {:?}",
+                    started.elapsed(),
+                );
+            }
+            "request_deadline" => {
+                let started = tokio::time::Instant::now();
+                assert!(matches!(
+                    pending.await.unwrap_err(),
+                    CredentialSelectionError::QueueRejected(QueueRejection::Timeout)
+                ));
+                assert!(
+                    started.elapsed().abs_diff(Duration::from_secs(5))
+                        < Duration::from_millis(150),
+                    "{scenario}: {:?}",
+                    started.elapsed(),
+                );
+                assert!(leases.requests.lock().unwrap().is_empty());
+            }
+            _ => unreachable!(),
+        }
     }
 }
 

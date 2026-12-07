@@ -91,7 +91,8 @@ export function DataTableToolbar<TData>({
             table.resetColumnFilters()
             table.setGlobalFilter('')
           }}
-          className='h-8 px-2 lg:px-3'
+          size='sm'
+          className='px-2 lg:px-3'
         >
           {t('data_table.reset')}
           <Cross2Icon className='ms-2 h-4 w-4' />

@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, fmt};
 use chrono::{DateTime, Utc};
 
 use ovload_core::routing::{ProviderKind, PublicModelId, UpstreamModelId};
+use ovload_core::settings::default_openai_affinity_concurrency_wait_seconds;
 
 use super::Revision;
 
@@ -57,6 +58,8 @@ pub struct RuntimeSettingsValues {
     pub concurrency_wait_timeout_seconds: u32,
     pub openai_guardian_reserved_concurrency: u32,
     pub openai_account_affinity: ovload_core::account::AccountAffinity,
+    #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
+    pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
@@ -210,6 +213,9 @@ impl RuntimeSettingsValues {
             self.concurrency_wait_timeout_seconds,
             self.max_account_rotations,
             self.openai_session_affinity_ttl_hours,
+        )?;
+        ovload_core::settings::validate_openai_affinity_concurrency_wait(
+            self.openai_affinity_concurrency_wait_seconds,
         )?;
         ovload_core::settings::response_body_limit(self.responses_max_decompressed_body_bytes)?;
         ovload_core::settings::client_min_versions(

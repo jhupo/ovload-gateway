@@ -21,6 +21,7 @@ const snapshot: GatewaySettingsSnapshot = {
   concurrencyWaitTimeoutSeconds: 30,
   openaiGuardianReservedConcurrency: 1,
   openaiAccountAffinity: 'strict',
+  openaiAffinityConcurrencyWaitSeconds: 3,
   maxAccountRotations: 3,
   openaiSessionAffinityTtlHours: 24,
   responsesMaxDecompressedBodyBytes: 67_108_864,

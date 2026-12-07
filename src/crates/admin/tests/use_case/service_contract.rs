@@ -212,6 +212,20 @@ fn service_operations(
 #[test]
 fn sdk_settings_contract_matches_host_declarations() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let affinity_wait_default = source(root, "../core/src/settings/values.rs")
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            Item::Fn(item)
+                if item.sig.ident == "default_openai_affinity_concurrency_wait_seconds" =>
+            {
+                let signature = item.sig;
+                let body = item.block;
+                Some(quote!(#signature #body))
+            }
+            _ => None,
+        })
+        .expect("affinity concurrency wait default");
     let mut types = Vec::new();
     let mut replacement_fields = Vec::new();
     for (path, names) in [
@@ -348,6 +362,7 @@ fn sdk_settings_contract_matches_host_declarations() {
         pub type Revision = NonZeroU64;
         pub type RotationStrategy = String;
         pub type AccountAffinity = String;
+        #affinity_wait_default
         pub type PricingOverrides = BTreeMap<String, BTreeMap<String, ModelPriceOverride>>;
         #(#types)*
         #(#operations)*

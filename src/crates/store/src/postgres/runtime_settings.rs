@@ -19,6 +19,15 @@ use ovload_admin::model::settings::RuntimeSettingsValues;
 
 use crate::{Revision, StoreError, StoreResult, postgres_unavailable};
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct StoredSchedulingSettings {
+    #[serde(flatten)]
+    pub(super) weights: ovload_core::account::SmartSchedulingConfig,
+    #[serde(default = "ovload_core::settings::default_openai_affinity_concurrency_wait_seconds")]
+    pub(super) openai_affinity_concurrency_wait_seconds: u32,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct RuntimeSettings {
     pub values: RuntimeSettingsValues,
@@ -465,7 +474,10 @@ pub(crate) async fn update_runtime_settings_in_transaction(
     .bind(update.values.account_warmup_enabled)
     .bind(&update.values.account_warmup_schedule_time)
     .bind(update.values.account_warmup_model.as_deref())
-    .bind(sqlx::types::Json(update.values.smart_scheduling))
+    .bind(sqlx::types::Json(StoredSchedulingSettings {
+        weights: update.values.smart_scheduling,
+        openai_affinity_concurrency_wait_seconds: update.values.openai_affinity_concurrency_wait_seconds,
+    }))
     .bind(i64::from(update.values.openai_guardian_reserved_concurrency))
     .bind(update.values.openai_account_affinity.as_str())
     .bind(i64::from(update.values.max_account_rotations))
@@ -544,7 +556,7 @@ struct RuntimeSettingsRow {
     refresh_margin_seconds: i64,
     refresh_concurrency: i64,
     max_concurrent_per_account: i64,
-    smart_scheduling_json: sqlx::types::Json<ovload_core::account::SmartSchedulingConfig>,
+    smart_scheduling_json: sqlx::types::Json<StoredSchedulingSettings>,
     rotation_strategy: String,
     codex_privacy_policy_json:
         sqlx::types::Json<ovload_core::settings::privacy::CodexPrivacyPolicy>,
@@ -604,7 +616,7 @@ fn runtime_settings_from_row(row: RuntimeSettingsRow) -> StoreResult<RuntimeSett
             refresh_margin_seconds: to_u64(row.refresh_margin_seconds)?,
             refresh_concurrency: to_u32(row.refresh_concurrency)?,
             max_concurrent_per_account: to_u32(row.max_concurrent_per_account)?,
-            smart_scheduling: row.smart_scheduling_json.0,
+            smart_scheduling: row.smart_scheduling_json.0.weights,
             codex_privacy_policy: row.codex_privacy_policy_json.0,
             request_location_enabled: row.request_location_enabled,
             request_location: row
@@ -629,6 +641,10 @@ fn runtime_settings_from_row(row: RuntimeSettingsRow) -> StoreResult<RuntimeSett
                 message: "invalid account affinity".to_owned(),
                 source: None,
             })?,
+            openai_affinity_concurrency_wait_seconds: row
+                .smart_scheduling_json
+                .0
+                .openai_affinity_concurrency_wait_seconds,
             max_account_rotations: to_u32(row.max_account_rotations)?,
             openai_session_affinity_ttl_hours: to_u32(row.openai_session_affinity_ttl_hours)?,
             responses_max_decompressed_body_bytes: to_u64(

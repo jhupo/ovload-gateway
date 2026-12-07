@@ -630,7 +630,11 @@ function UsageContent() {
                 resetPage()
               }}
             >
-              <SelectTrigger aria-label={tr('time')} className='h-8 w-32 sm:w-36'>
+              <SelectTrigger
+                size='sm'
+                aria-label={tr('time')}
+                className='w-32 sm:w-36'
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -650,8 +654,9 @@ function UsageContent() {
               onValueChange={(value: RefreshCadence) => setCadence(value)}
             >
               <SelectTrigger
+                size='sm'
                 aria-label={t('adminObservability.refreshCadence')}
-                className='h-8 w-32'
+                className='w-32'
               >
                 <SelectValue />
               </SelectTrigger>
@@ -668,9 +673,8 @@ function UsageContent() {
               </SelectContent>
             </Select>
             <Button
-              size='icon'
+              size='icon-sm'
               variant='outline'
-              className='size-8'
               aria-label={t('adminObservability.refresh')}
               disabled={
                 !canRead || invalid || records.isFetching || summary.isFetching
@@ -681,6 +685,7 @@ function UsageContent() {
             </Button>
             <Button
               variant='outline'
+              size='sm'
               disabled={
                 !canRead ||
                 invalid ||
@@ -801,7 +806,7 @@ function UsageContent() {
                             setRankingUser(null)
                             resetPage()
                           }}
-                          className='h-8 w-44 sm:w-56'
+                          className='h-8 w-full sm:w-56'
                         />
                         <DataTableSingleFilter
                           title={tr('group')}

@@ -165,6 +165,8 @@
     "maxWaitingPerAccount": "Queued requests per account · 0 = disabled",
     "concurrencyWaitTimeoutSeconds": "Queue wait timeout · seconds",
     "maxAccountRotations": "Account rotations per request",
+    "openaiAffinityConcurrencyWaitSeconds": "Preferred account wait (seconds)",
+    "openaiAffinityConcurrencyWaitHelp": "In Preferred mode, 0 skips the wait and selects another eligible account. A 1–5 second wait can improve prompt cache reuse when the primary account is busy. If the wait expires, the request returns HTTP 429.",
     "usageRetentionDays": "Request records · days",
     "opsEventRetentionDays": "Operations events · days",
     "auditRetentionDays": "Audit records · days",

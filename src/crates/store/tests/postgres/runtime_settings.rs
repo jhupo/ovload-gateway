@@ -31,6 +31,7 @@ pub(super) fn settings_with_margin(refresh_margin_seconds: u64) -> RuntimeSettin
             concurrency_wait_timeout_seconds: 30,
             openai_guardian_reserved_concurrency: 0,
             openai_account_affinity: ovload_core::account::AccountAffinity::Relaxed,
+            openai_affinity_concurrency_wait_seconds: 3,
             max_account_rotations: 3,
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
@@ -1109,19 +1110,21 @@ async fn account_affinity_defaults_and_updates_reach_the_snapshot() {
     let before = repository.load_runtime_settings().await.unwrap();
     assert_eq!(
         before.values.openai_account_affinity,
-        AccountAffinity::Strict
+        AccountAffinity::Preferred
     );
+    assert_eq!(before.values.openai_affinity_concurrency_wait_seconds, 3);
     assert_eq!(before.values.max_account_rotations, 3);
     assert_eq!(before.values.openai_session_affinity_ttl_hours, 24);
-    for (mode, budget, ttl) in [
-        (AccountAffinity::Preferred, 3, 24),
-        (AccountAffinity::Strict, 31, 168),
-        (AccountAffinity::Relaxed, 0, 720),
+    for (mode, budget, ttl, wait) in [
+        (AccountAffinity::Preferred, 3, 24, 3),
+        (AccountAffinity::Strict, 31, 168, 10),
+        (AccountAffinity::Relaxed, 0, 720, 0),
     ] {
         let mut update = settings_with_margin(3600);
         update.values.openai_account_affinity = mode;
         update.values.max_account_rotations = budget;
         update.values.openai_session_affinity_ttl_hours = ttl;
+        update.values.openai_affinity_concurrency_wait_seconds = wait;
         repository.update_runtime_settings(update).await.unwrap();
         let loaded = repository.load_runtime_settings().await.unwrap();
         assert_eq!(
@@ -1149,6 +1152,11 @@ async fn account_affinity_defaults_and_updates_reach_the_snapshot() {
         assert!(snapshot.config_revision > before.config_revision);
         assert_eq!(loaded.values.openai_session_affinity_ttl_hours, ttl);
         assert_eq!(snapshot_values["openai_session_affinity_ttl_hours"], ttl);
+        assert_eq!(loaded.values.openai_affinity_concurrency_wait_seconds, wait);
+        assert_eq!(
+            snapshot_values["openai_affinity_concurrency_wait_seconds"],
+            wait
+        );
     }
     let mut invalid = settings_with_margin(3600);
     invalid.values.max_account_rotations = 32;

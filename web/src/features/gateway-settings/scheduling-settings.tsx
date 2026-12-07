@@ -70,6 +70,18 @@ export function SchedulingSettings({
             />
           </div>
           {numbers(['maxAccountRotations'])}
+          <fieldset
+            aria-describedby='affinity-concurrency-wait-description'
+            className='min-w-0 space-y-2'
+          >
+            {numbers(['openaiAffinityConcurrencyWaitSeconds'])}
+            <p
+              id='affinity-concurrency-wait-description'
+              className='text-sm text-muted-foreground'
+            >
+              {tr('openaiAffinityConcurrencyWaitHelp')}
+            </p>
+          </fieldset>
         </div>
       </ConfigurationSection>
       <ConfigurationSection

@@ -272,8 +272,7 @@ function ApiKeysContent() {
     <div className='flex items-center justify-end gap-2'>
       <Button
         variant='outline'
-        size='icon'
-        className='size-8'
+        size='icon-sm'
         aria-label={tr('previous')}
         title={tr('previous')}
         disabled={page === 0 || keys.isFetching}
@@ -286,8 +285,7 @@ function ApiKeysContent() {
       </span>
       <Button
         variant='outline'
-        size='icon'
-        className='size-8'
+        size='icon-sm'
         aria-label={tr('next')}
         title={tr('next')}
         disabled={
@@ -308,11 +306,10 @@ function ApiKeysContent() {
         className='flex flex-wrap items-center justify-between gap-3'
       >
         <h1 className='text-2xl font-bold'>{tr('title')}</h1>
-        <div className='flex items-center gap-2'>
+        <div className='ms-auto flex shrink-0 flex-wrap items-center gap-2'>
           <Button
             variant='outline'
-            size='icon'
-            className='size-8'
+            size='icon-sm'
             title={tr('refresh')}
             aria-label={tr('refresh')}
             disabled={keys.isFetching}
@@ -326,7 +323,6 @@ function ApiKeysContent() {
             />
           </Button>
           <Button
-            className='h-8'
             size='sm'
             disabled={!groups.data?.length || groups.isError}
             onClick={() => setEditor({})}

@@ -19,6 +19,8 @@ pub struct SettingsValues {
     pub(crate) concurrency_wait_timeout_seconds: u32,
     pub(crate) openai_guardian_reserved_concurrency: u32,
     pub(crate) openai_account_affinity: crate::account::AccountAffinity,
+    #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
+    pub(crate) openai_affinity_concurrency_wait_seconds: u32,
     pub(crate) max_account_rotations: u32,
     pub(crate) openai_session_affinity_ttl_hours: u32,
     pub(crate) responses_max_decompressed_body_bytes: u64,
@@ -48,6 +50,12 @@ impl SettingsValues {
         affinity: crate::account::AccountAffinity,
     ) -> Self {
         self.openai_account_affinity = affinity;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_openai_affinity_concurrency_wait_seconds(mut self, seconds: u32) -> Self {
+        self.openai_affinity_concurrency_wait_seconds = seconds;
         self
     }
 
@@ -146,6 +154,8 @@ impl SettingsValues {
             concurrency_wait_timeout_seconds: 30,
             openai_guardian_reserved_concurrency: 0,
             openai_account_affinity: crate::account::AccountAffinity::default(),
+            openai_affinity_concurrency_wait_seconds:
+                default_openai_affinity_concurrency_wait_seconds(),
             max_account_rotations: 3,
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
@@ -203,6 +213,17 @@ pub fn validate_request_limits(
         }
     }
     Ok(())
+}
+
+#[must_use]
+pub const fn default_openai_affinity_concurrency_wait_seconds() -> u32 {
+    3
+}
+
+pub fn validate_openai_affinity_concurrency_wait(seconds: u32) -> Result<(), &'static str> {
+    (seconds <= 10)
+        .then_some(())
+        .ok_or("openai_affinity_concurrency_wait_seconds")
 }
 
 /// 解压上限必须能作为非零缓冲区长度使用

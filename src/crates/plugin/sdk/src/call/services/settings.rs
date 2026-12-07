@@ -19,6 +19,10 @@ pub type ModelMappings = BTreeMap<String, String>;
 pub type Revision = NonZeroU64;
 pub type RotationStrategy = String;
 pub type AccountAffinity = String;
+
+const fn default_openai_affinity_concurrency_wait_seconds() -> u32 {
+    3
+}
 pub type PricingOverrides = BTreeMap<String, BTreeMap<String, ModelPriceOverride>>;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -110,6 +114,8 @@ pub struct RuntimeSettings {
     pub concurrency_wait_timeout_seconds: u32,
     pub openai_guardian_reserved_concurrency: u32,
     pub openai_account_affinity: AccountAffinity,
+    #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
+    pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
@@ -151,6 +157,8 @@ pub struct ReplaceRuntimeSettings {
     pub concurrency_wait_timeout_seconds: u32,
     pub openai_guardian_reserved_concurrency: u32,
     pub openai_account_affinity: AccountAffinity,
+    #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
+    pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
@@ -363,6 +371,8 @@ impl From<RuntimeSettings> for ReplaceRuntimeSettings {
             openai_guardian_reserved_concurrency: settings
                 .openai_guardian_reserved_concurrency,
             openai_account_affinity: settings.openai_account_affinity,
+            openai_affinity_concurrency_wait_seconds: settings
+                .openai_affinity_concurrency_wait_seconds,
             max_account_rotations: settings.max_account_rotations,
             openai_session_affinity_ttl_hours: settings
                 .openai_session_affinity_ttl_hours,

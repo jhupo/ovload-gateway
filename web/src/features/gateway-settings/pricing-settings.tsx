@@ -644,7 +644,7 @@ export function PricingSettings({
                     key={header.id}
                     className={
                       header.column.id === 'actions'
-                        ? 'sticky right-0 z-30 border-l bg-card'
+                        ? 'bg-card md:sticky md:right-0 md:z-30 md:border-l'
                         : 'bg-card'
                     }
                   >
@@ -668,7 +668,7 @@ export function PricingSettings({
                       key={cell.id}
                       className={
                         cell.column.id === 'actions'
-                          ? 'sticky right-0 z-10 border-l bg-card'
+                          ? 'bg-card transition-colors group-hover/row:bg-muted md:sticky md:right-0 md:z-10 md:border-l'
                           : undefined
                       }
                     >

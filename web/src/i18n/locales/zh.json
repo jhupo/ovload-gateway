@@ -165,6 +165,8 @@
     "maxWaitingPerAccount": "单账号排队数 · 0 为不排队",
     "concurrencyWaitTimeoutSeconds": "排队等待上限 · 秒",
     "maxAccountRotations": "单次请求换号上限",
+    "openaiAffinityConcurrencyWaitSeconds": "首选账号并发等待（秒）",
+    "openaiAffinityConcurrencyWaitHelp": "在首选模式下，设为 0 会跳过等待并选择其他符合条件的账号。主账号并发已满时，等待 1–5 秒可提高提示词缓存命中率。等待超时后返回 HTTP 429。",
     "usageRetentionDays": "请求记录保留 · 天",
     "opsEventRetentionDays": "运行事件保留 · 天",
     "auditRetentionDays": "审计记录保留 · 天",

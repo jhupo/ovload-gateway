@@ -399,6 +399,7 @@ fn settings_response_should_cover_the_full_runtime_settings_contract() {
             concurrency_wait_timeout_seconds: 30,
             openai_guardian_reserved_concurrency: 0,
             openai_account_affinity: ovload_core::account::AccountAffinity::Relaxed,
+            openai_affinity_concurrency_wait_seconds: 3,
             max_account_rotations: 3,
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
@@ -447,6 +448,7 @@ fn settings_response_should_cover_the_full_runtime_settings_contract() {
             "maxWaitingPerAccount": 0,
             "openaiGuardianReservedConcurrency": 0,
             "openaiAccountAffinity": "relaxed",
+            "openaiAffinityConcurrencyWaitSeconds": 3,
             "maxAccountRotations": 3,
             "openaiSessionAffinityTtlHours": 24,
             "concurrencyWaitTimeoutSeconds": 30,
@@ -1409,10 +1411,15 @@ async fn account_affinity_and_rotation_budget_round_trip_and_reject_invalid_valu
     let fixture = AdminTestFixture::new().await;
     fixture.insert_management_session();
     let mut body = update_body();
-    for (mode, rotations, ttl) in [("relaxed", 0, 1), ("preferred", 3, 24), ("strict", 31, 720)] {
+    for (mode, rotations, ttl, wait) in [
+        ("relaxed", 0, 1, 0),
+        ("preferred", 3, 24, 3),
+        ("strict", 31, 720, 10),
+    ] {
         body["openaiAccountAffinity"] = json!(mode);
         body["maxAccountRotations"] = json!(rotations);
         body["openaiSessionAffinityTtlHours"] = json!(ttl);
+        body["openaiAffinityConcurrencyWaitSeconds"] = json!(wait);
         let response = app(fixture.state())
             .oneshot(request(
                 Method::POST,
@@ -1426,6 +1433,10 @@ async fn account_affinity_and_rotation_budget_round_trip_and_reject_invalid_valu
         assert_eq!(response["data"]["openaiAccountAffinity"], mode);
         assert_eq!(response["data"]["maxAccountRotations"], rotations);
         assert_eq!(response["data"]["openaiSessionAffinityTtlHours"], ttl);
+        assert_eq!(
+            response["data"]["openaiAffinityConcurrencyWaitSeconds"],
+            wait
+        );
         body["configRevision"] = response["data"]["configRevision"].clone();
     }
     let saved = fixture.settings.settings.lock().unwrap().clone();
@@ -1442,6 +1453,16 @@ async fn account_affinity_and_rotation_budget_round_trip_and_reject_invalid_valu
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         ("maxAccountRotations", json!(32), StatusCode::BAD_REQUEST),
+        (
+            "openaiAffinityConcurrencyWaitSeconds",
+            json!(11),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "openaiAffinityConcurrencyWaitSeconds",
+            json!(1.5),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
         (
             "maxAccountRotations",
             json!(1.5),

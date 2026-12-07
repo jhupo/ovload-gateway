@@ -28,6 +28,7 @@ use ovload_core::provider_ports::{
 use ovload_core::routing::ProviderKind;
 use secrecy::ExposeSecret;
 use thiserror::Error;
+use tokio::time::Instant;
 use url::Url;
 
 use super::affinity::CodexSessionAffinity;
@@ -40,6 +41,7 @@ use super::types::{
     CODEX_AUTHENTICATION_KIND_OAUTH, CodexCookie, CodexCookieCaptureOutcome, RuntimeCodexCookie,
 };
 
+const AFFINITY_CAPACITY_RECHECK_INTERVAL: Duration = Duration::from_millis(100);
 const CLOUDFLARE_RECOVERY_STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 const CLOUDFLARE_CHALLENGE_BACKOFF: [Duration; 4] = [
     Duration::from_secs(10),
@@ -521,11 +523,14 @@ impl CodexCredentialSelector {
         };
         let diagnostic = request.attempt.is_diagnostic_required_account();
         let binding_key = request.session_affinity_key.filter(|_| !diagnostic);
-        let affinity_mode = request
-            .attempt
-            .account_selection_policy()
-            .openai_account_affinity();
-        let mut queue_policy = request.attempt.account_selection_policy().queue_policy();
+        let policy = request.attempt.account_selection_policy();
+        let affinity_mode = policy.openai_account_affinity();
+        let affinity_concurrency_wait = if affinity_mode == AccountAffinity::Preferred {
+            policy.openai_affinity_concurrency_wait()
+        } else {
+            Duration::ZERO
+        };
+        let mut queue_policy = policy.queue_policy();
         if follow_only {
             // 关闭普通账号排队不能放开后代线程换号，沿用队列时间设置并保留有界人数
             queue_policy.max_waiting = if queue_policy.max_waiting == 0 {
@@ -538,10 +543,7 @@ impl CodexCredentialSelector {
             }
         }
         // 审批使用独立容量与等待队列，任一池饱和都不能阻塞另一池取得空闲名额
-        let reserve = request
-            .attempt
-            .account_selection_policy()
-            .openai_guardian_reserved_concurrency();
+        let reserve = policy.openai_guardian_reserved_concurrency();
         let prioritized = request.guardian && reserve > 0;
         let reserved_concurrency = if prioritized { reserve } else { 0 };
         let concurrency_pool = if prioritized {
@@ -591,6 +593,7 @@ impl CodexCredentialSelector {
             return Err(CredentialSelectionError::NoEligibleCredential);
         }
         let pinned_account = required_account.or_else(|| continuation_account.clone());
+        let mut affinity_wait_deadline = None;
         let mut snapshot_retries = 0;
         'capacity: loop {
             let binding = if let Some(key) = binding_key {
@@ -796,7 +799,6 @@ impl CodexCredentialSelector {
             }
             let mut shortest_retry = None;
             let mut busy_accounts = std::collections::BTreeSet::new();
-            let policy = request.attempt.account_selection_policy();
 
             loop {
                 let preferred = pinned_account
@@ -886,6 +888,44 @@ impl CodexCredentialSelector {
                             .map(|candidate| candidate.account.id().clone()),
                     );
                     let preferred_selection = AccountSelector.select(&candidates, &follow_context);
+                    if !affinity_concurrency_wait.is_zero()
+                        && preferred.is_some_and(|account| wait_candidates.contains(account))
+                        && preferred_selection.is_none()
+                    {
+                        let (deadline, capped_by_request_deadline) =
+                            *affinity_wait_deadline.get_or_insert_with(|| {
+                                let bounded = request
+                                    .attempt
+                                    .deadline()
+                                    .bounded(affinity_concurrency_wait);
+                                (Instant::now() + bounded, bounded < affinity_concurrency_wait)
+                            });
+                        if Instant::now() < deadline {
+                            // Recheck account eligibility between lease attempts. This wait
+                            // consumes no position in the general account queue.
+                            tokio::time::sleep_until(
+                                deadline.min(Instant::now() + AFFINITY_CAPACITY_RECHECK_INTERVAL),
+                            )
+                            .await;
+                            if Instant::now() < deadline {
+                                continue 'capacity;
+                            }
+                            if capped_by_request_deadline
+                                || request.attempt.deadline().is_elapsed()
+                            {
+                                return Err(CredentialSelectionError::QueueRejected(
+                                    QueueRejection::Timeout,
+                                ));
+                            }
+                            // Wait window elapsed: re-check primary once more, then overflow to another free account.
+                            continue 'capacity;
+                        }
+                        if capped_by_request_deadline || request.attempt.deadline().is_elapsed() {
+                            return Err(CredentialSelectionError::QueueRejected(
+                                QueueRejection::Timeout,
+                            ));
+                        }
+                    }
                     if follow_only {
                         preferred_selection
                     } else {
@@ -1029,7 +1069,10 @@ impl CodexCredentialSelector {
                     .await?
                 {
                     ProviderLeaseAcquisition::Busy { retry_after } => {
-                        if preferred_wait != Some(account.id()) {
+                        let can_wait_for_affinity = !affinity_concurrency_wait.is_zero()
+                            && !selection.is_policy_choice()
+                            && affinity.preferred_account() == Some(account.id());
+                        if !can_wait_for_affinity && preferred_wait != Some(account.id()) {
                             affinity.observe_lease_busy(account.id());
                         }
                         shortest_retry = minimum_duration(shortest_retry, retry_after);

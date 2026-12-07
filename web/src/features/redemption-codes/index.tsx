@@ -399,6 +399,7 @@ export function RedemptionCodes() {
           </div>
           <Button
             ref={create}
+            size='sm'
             disabled={busy}
             onClick={(e) => {
               trigger.current = e.currentTarget
@@ -430,7 +431,7 @@ export function RedemptionCodes() {
           }
         >
           <Input
-            className='h-8 w-44 sm:w-56'
+            className='h-8 w-full sm:w-56'
             aria-label={tr('search')}
             placeholder={tr('search')}
             value={query}
@@ -441,21 +442,19 @@ export function RedemptionCodes() {
               setSelection({})
             }}
           />
-          <div className='flex flex-wrap gap-2'>
-            {filter(type, setType, 'type', [
-              'balance',
-              'concurrency',
-              'subscription',
-              'invitation',
-            ])}
-            {filter(status, setStatus, 'status', [
-              'unused',
-              'partial',
-              'exhausted',
-              'expired',
-              'disabled',
-            ])}
-          </div>
+          {filter(type, setType, 'type', [
+            'balance',
+            'concurrency',
+            'subscription',
+            'invitation',
+          ])}
+          {filter(status, setStatus, 'status', [
+            'unused',
+            'partial',
+            'exhausted',
+            'expired',
+            'disabled',
+          ])}
         </DataTableToolbarLayout>
         <div className='relative min-h-0 flex-1'>
           <div className='h-full overflow-auto rounded-md border bg-card'>

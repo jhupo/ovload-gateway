@@ -348,6 +348,7 @@ async fn settings_should_reject_zero_refresh_margin_before_store_call() {
                     concurrency_wait_timeout_seconds: 30,
                     openai_guardian_reserved_concurrency: 0,
                     openai_account_affinity: ovload_core::account::AccountAffinity::Relaxed,
+                    openai_affinity_concurrency_wait_seconds: 3,
                     max_account_rotations: 3,
                     openai_session_affinity_ttl_hours: 24,
                     responses_max_decompressed_body_bytes: 64 * 1024 * 1024,

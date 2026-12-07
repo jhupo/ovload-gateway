@@ -169,7 +169,7 @@ function MonitoringContent() {
               {t('monitoring.title')}
             </h1>
           </div>
-          <div className='flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center'>
+          <div className='ms-auto flex min-w-0 flex-wrap items-center gap-2'>
             <MonitoringFilters
               provider={provider}
               group={group}
@@ -187,14 +187,15 @@ function MonitoringContent() {
                 setWindow(value)
               }}
             />
-            <div className='flex items-center gap-2'>
+            <div className='ms-auto flex shrink-0 items-center gap-2'>
               <Select
                 value={cadence}
                 onValueChange={(value: RefreshCadence) => setCadence(value)}
               >
                 <SelectTrigger
+                  size='sm'
                   aria-label={t('adminObservability.refreshCadence')}
-                  className='h-9 flex-1 bg-card text-xs sm:w-28 sm:flex-none'
+                  className='w-28 bg-card text-xs'
                 >
                   <span className='flex items-center gap-1.5 truncate'>
                     {cadence === 'off' ? (
@@ -224,9 +225,8 @@ function MonitoringContent() {
                 </SelectContent>
               </Select>
               <Button
-                size='icon'
+                size='icon-sm'
                 variant='outline'
-                className='shrink-0'
                 aria-label={t('adminObservability.refresh')}
                 disabled={!canRead || summary.isFetching || usage.isFetching}
                 onClick={handleManualRefresh}

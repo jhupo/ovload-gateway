@@ -18,7 +18,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::{Revision, StoreError, StoreResult, postgres_unavailable};
 
-use super::ClientApiKeySnapshot;
+use super::{ClientApiKeySnapshot, runtime_settings::StoredSchedulingSettings};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeSnapshotData {
@@ -225,7 +225,7 @@ struct SnapshotSettingsRow {
     pricing_overrides_json: sqlx::types::Json<ovload_core::metering::PricingOverrides>,
     config_revision: i64,
     max_concurrent_per_account: i64,
-    smart_scheduling_json: sqlx::types::Json<ovload_core::account::SmartSchedulingConfig>,
+    smart_scheduling_json: sqlx::types::Json<StoredSchedulingSettings>,
     rotation_strategy: String,
     model_mappings_json: sqlx::types::Json<BTreeMap<String, String>>,
     min_codex_desktop_version: Option<String>,
@@ -281,7 +281,12 @@ async fn load_settings(
         )
         .with_max_account_rotations(to_u32(row.max_account_rotations)?)
         .with_openai_session_affinity_ttl_hours(to_u32(row.openai_session_affinity_ttl_hours)?)
-        .with_smart_scheduling(row.smart_scheduling_json.0)
+        .with_openai_affinity_concurrency_wait_seconds(
+            row.smart_scheduling_json
+                .0
+                .openai_affinity_concurrency_wait_seconds,
+        )
+        .with_smart_scheduling(row.smart_scheduling_json.0.weights)
         .with_request_profiles(decode_request_profiles(
             row.provider_request_profiles_json.0,
         )?)

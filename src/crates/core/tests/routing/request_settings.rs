@@ -203,7 +203,15 @@ fn affinity_and_rotation_settings_are_validated_without_mutating_the_snapshot() 
     use ovload_core::account::AccountAffinity;
     let original = snapshot(1, "host");
     let facts = serde_json::to_value(original.settings()).unwrap();
-    assert_eq!(facts["openai_account_affinity"], "strict");
+    assert_eq!(facts["openai_account_affinity"], "preferred");
+    assert_eq!(facts["openai_affinity_concurrency_wait_seconds"], 3);
+    let mut legacy = facts.clone();
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("openai_affinity_concurrency_wait_seconds");
+    let legacy: SettingsValues = serde_json::from_value(legacy).unwrap();
+    assert_eq!(serde_json::to_value(legacy).unwrap(), facts);
     assert_eq!(facts["max_account_rotations"], 3);
     for (mode, rotations) in [
         (AccountAffinity::Relaxed, 0),
@@ -226,6 +234,16 @@ fn affinity_and_rotation_settings_are_validated_without_mutating_the_snapshot() 
     assert!(
         original
             .with_settings(&original.settings().clone().with_max_account_rotations(32))
+            .is_err()
+    );
+    assert!(
+        original
+            .with_settings(
+                &original
+                    .settings()
+                    .clone()
+                    .with_openai_affinity_concurrency_wait_seconds(11),
+            )
             .is_err()
     );
     assert_eq!(serde_json::to_value(original.settings()).unwrap(), facts);

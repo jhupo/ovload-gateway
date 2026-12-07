@@ -1194,6 +1194,7 @@ fn preferred_context_with_ttl(
         scope,
         account_policy()
             .with_openai_account_affinity(ovload_core::account::AccountAffinity::Preferred)
+            .with_openai_affinity_concurrency_wait(Duration::ZERO)
             .with_openai_session_affinity_ttl(ttl),
     )
 }
@@ -1244,6 +1245,7 @@ async fn relaxed_and_preferred_session_requests_apply_distinct_scheduling_polici
         );
         let policy = account_policy()
             .with_openai_account_affinity(mode)
+            .with_openai_affinity_concurrency_wait(Duration::ZERO)
             .with_smart_scheduling(SmartSchedulingConfig::new([1.0; 6]).unwrap())
             .with_queue(ConcurrencyQueuePolicy {
                 max_waiting,
@@ -1737,6 +1739,7 @@ async fn preferred_unavailable_primary_can_recover_without_losing_its_binding() 
     );
     let policy = AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
         .with_openai_account_affinity(AccountAffinity::Preferred)
+        .with_openai_affinity_concurrency_wait(Duration::ZERO)
         .with_queue(ConcurrencyQueuePolicy {
             max_waiting: 10,
             timeout: Duration::from_secs(1),
