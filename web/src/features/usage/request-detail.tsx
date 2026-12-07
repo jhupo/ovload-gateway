@@ -9,7 +9,11 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, Copy, Download } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { observability, type UsageDetail } from '@/api/observability'
+import {
+  observability,
+  type UsageDetail,
+  type UsageRecord,
+} from '@/api/observability'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import { accountProviderLabel as providerLabel } from '@/lib/upstream-platforms'
 import { formatUsd } from '@/lib/usd'
@@ -225,7 +229,17 @@ function DiagnosticDownload({ id, owner }: { id: string; owner: string }) {
   )
 }
 
-function DetailBody({ record: r }: { record: UsageDetail }) {
+type RequestSummary = Pick<UsageRecord, 'id' | 'errorCode' | 'errorMessage'>
+
+function DetailBody({
+  record: r,
+  request,
+  owner,
+}: {
+  record: UsageDetail
+  request: RequestSummary
+  owner: string | undefined
+}) {
   const { t, i18n } = useTranslation()
   const tr = (key: string) => t(`usage.${key}`)
   const dash = '—'
@@ -240,6 +254,40 @@ function DetailBody({ record: r }: { record: UsageDetail }) {
   const upstreamAttempt = r.attempts
     .slice()
     .sort((a, b) => b.attemptIndex - a.attemptIndex)[0]
+  const startedAt = Date.parse(r.createdAt)
+  const requestError = useQuery({
+    queryKey: ['admin-observability', owner, 'request-error', request.id],
+    queryFn: async ({ signal }) => {
+      const errors = await observability.errors(
+        new URLSearchParams({
+          requestId: request.id,
+          startTime: new Date(startedAt).toISOString(),
+          endTime: new Date(startedAt + 86_400_000).toISOString(),
+          pageSize: '20',
+        }),
+        signal
+      )
+      return (
+        errors.items.find((item) => item.metadata.source === 'model_request') ??
+        null
+      )
+    },
+    enabled:
+      !!owner && r.logicalOutcome !== 'succeeded' && Number.isFinite(startedAt),
+    retry: false,
+  })
+  const errorCode =
+    upstreamAttempt?.providerErrorCode ??
+    upstreamAttempt?.failureClass ??
+    request.errorCode ??
+    requestError.data?.failureClass
+  const errorMessage =
+    request.errorMessage ??
+    requestError.data?.message ??
+    (r.logicalOutcome !== 'succeeded' && r.message !== r.logicalOutcome
+      ? r.message
+      : null)
+  const errorDetails = requestError.data?.errorDetails
   const number = (value: number | null | undefined) =>
     value == null ? dash : new Intl.NumberFormat(i18n.language).format(value)
   const milliseconds = (value: number | null | undefined) =>
@@ -386,16 +434,16 @@ function DetailBody({ record: r }: { record: UsageDetail }) {
     ...(upstreamAttempt?.sendState
       ? ([['send-state', upstreamAttempt.sendState]] as [string, ReactNode, string?][])
       : []),
-    ...(upstreamAttempt?.providerErrorCode || upstreamAttempt?.failureClass
-      ? ([
-          [
-            'error-code',
-            upstreamAttempt.providerErrorCode ?? upstreamAttempt.failureClass ?? dash,
-            upstreamAttempt.providerErrorCode ?? upstreamAttempt.failureClass ?? undefined,
-          ],
-        ] as [string, ReactNode, string?][])
-      : []),
   ]
+  if (errorCode) upstreamHeaders.push(['error-code', errorCode, errorCode])
+  if (errorMessage)
+    upstreamHeaders.push(['error-message', errorMessage, errorMessage])
+  if (errorDetails)
+    upstreamHeaders.push([
+      'error-details',
+      <span className='whitespace-pre-wrap'>{errorDetails}</span>,
+      errorDetails,
+    ])
 
   const upstreamTimingRows: [string, ReactNode, string?][] = [
     ...(r.latencyDetails.wsConnectMs !== undefined
@@ -657,19 +705,20 @@ function DetailBody({ record: r }: { record: UsageDetail }) {
 }
 
 export function RequestDetail({
-  id,
+  request,
   owner,
   canRead,
   onClose,
   returnFocus,
 }: {
-  id: string | null
+  request: RequestSummary | null
   owner: string | undefined
   canRead: boolean
   onClose: () => void
   returnFocus: RefObject<HTMLButtonElement | null>
 }) {
   const { t } = useTranslation()
+  const id = request?.id ?? null
   const detail = useQuery({
     queryKey: ['admin-observability', owner, 'detail', id],
     queryFn: ({ signal }) => observability.detail(id!, signal),
@@ -762,8 +811,13 @@ export function RequestDetail({
             />
             <QueryState error={detail.error} retry={detail.refetch} />
           </>
-        ) : detail.data && canRead ? (
-          <DetailBody key={detail.data.id} record={detail.data} />
+        ) : detail.data && request && canRead ? (
+          <DetailBody
+            key={detail.data.id}
+            record={detail.data}
+            request={request}
+            owner={owner}
+          />
         ) : (
           <p role='status' className='p-5 text-sm'>
             {t('adminObservability.loading')}

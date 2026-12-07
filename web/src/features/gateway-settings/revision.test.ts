@@ -60,7 +60,7 @@ test('a price revision preserves unsaved gateway changes without mutating its ba
   const saved = gatewayDraft(snapshot)
   const draft = {
     ...saved,
-    maxConcurrentPerAccount: '',
+    refreshConcurrency: '',
     modelMappings: { 'local-model': 'local-upstream' },
   }
   const result = reconcileGatewayRevision(saved, draft, {
@@ -81,7 +81,7 @@ test('external gateway changes prevent advancing the local revision', () => {
     reconcileGatewayRevision(saved, saved, {
       ...snapshot,
       configRevision: 18,
-      maxConcurrentPerAccount: 7,
+      refreshConcurrency: 7,
     })
   ).toBeNull()
   expect(

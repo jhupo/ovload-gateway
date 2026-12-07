@@ -1494,6 +1494,10 @@
   "adminObservability": {
     "loading": "加载中",
     "refresh": "刷新",
+    "refreshCadence": "自动刷新频率",
+    "refreshEvery": "自动 {{seconds}}s",
+    "liveRefreshEvery": "实时 {{seconds}}s",
+    "refreshOff": "暂停刷新",
     "retry": "重试",
     "forbidden": "没有访问权限",
     "unknown": "未知",

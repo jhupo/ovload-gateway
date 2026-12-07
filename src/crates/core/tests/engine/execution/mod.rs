@@ -13,7 +13,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 use ovload_core::engine::authentication::ClientIdentityPort;
@@ -4149,8 +4149,7 @@ impl Provider for QueuedAccountProvider {
 }
 
 #[test]
-fn account_wait_inherits_the_budget_spent_during_client_admission() {
-    use futures::FutureExt;
+fn account_scheduler_receives_a_disabled_queue_policy() {
     block_on(async {
         let admissions = Arc::new(BoundedAdmissions::default());
         let snapshot = start_snapshot_with_policy(
@@ -4162,7 +4161,7 @@ fn account_wait_inherits_the_budget_spent_during_client_admission() {
             },
             FastMode::Default,
         );
-        let settings = snapshot.settings().clone().with_concurrency_queues(1, 0, 1);
+        let settings = snapshot.settings().clone().with_concurrency_queues(1, 1, 1);
         let snapshot = snapshot.with_settings(&settings).unwrap();
         let service = DefaultExecutionService::new(
             crate::execution_prices::catalog(),
@@ -4188,16 +4187,10 @@ fn account_wait_inherits_the_budget_spent_during_client_admission() {
             Arc::new(UnusedContinuation),
             Arc::new(crate::RecordingDiagnostics::default()),
         );
-        let running = service
+        let mut started = service
             .start(request(&service, ClientTransport::HttpSse))
             .await
             .unwrap();
-        let started_at = Instant::now();
-        let mut queued = service.start(request(&service, ClientTransport::HttpSse));
-        assert!(queued.as_mut().now_or_never().is_none());
-        futures_timer::Delay::new(Duration::from_millis(200)).await;
-        drop(running);
-        let mut started = queued.await.unwrap();
         let error = started.session.collect_uncommitted().await.unwrap_err();
         assert!(
             matches!(
@@ -4206,11 +4199,6 @@ fn account_wait_inherits_the_budget_spent_during_client_admission() {
                     if error.kind() == ProviderErrorKind::ConcurrencyQueueTimeout
             ),
             "{error:?}"
-        );
-        assert!(
-            started_at.elapsed() < Duration::from_secs(3),
-            "账号层不能重新获得自己的 5 秒预算，实际耗时 {:?}",
-            started_at.elapsed()
         );
         assert!(admissions.active.lock().unwrap().is_empty());
     });
@@ -4318,7 +4306,7 @@ fn queue_service(
 }
 
 #[test]
-fn client_queue_allows_five_running_five_waiting_and_rejects_the_eleventh() {
+fn legacy_client_queue_settings_do_not_delay_rate_limit_rejections() {
     use futures::FutureExt;
     block_on(async {
         let (service, admissions) = queue_service(5, 5, Duration::from_secs(2));
@@ -4331,76 +4319,63 @@ fn client_queue_allows_five_running_five_waiting_and_rejects_the_eleventh() {
                     .unwrap(),
             );
         }
-        let mut waiting = Vec::new();
-        for _ in 0..5 {
-            let mut future = service.start(request(&service, ClientTransport::HttpSse));
-            assert!(future.as_mut().now_or_never().is_none());
-            waiting.push(future);
-        }
         let rejected = service
             .start(request(&service, ClientTransport::HttpSse))
-            .await
+            .now_or_never()
+            .expect("a saturated key is rejected without waiting")
             .err()
             .unwrap();
-        assert_eq!(rejected.kind(), GatewayErrorKind::ConcurrencyQueueFull);
+        assert_eq!(rejected.kind(), GatewayErrorKind::RateLimited);
         assert_eq!(
             admissions.granted.load(Ordering::SeqCst),
             5,
-            "waiting must not consume admission/RPM"
+            "rejected requests must not consume admission"
         );
         drop(running.remove(0));
-        let first = waiting.remove(0).await.unwrap();
+        let next = service
+            .start(request(&service, ClientTransport::HttpSse))
+            .await
+            .unwrap();
         assert_eq!(admissions.active.lock().unwrap().len(), 5);
         assert_eq!(admissions.granted.load(Ordering::SeqCst), 6);
-        assert!(waiting[0].as_mut().now_or_never().is_none());
-        drop((first, waiting, running));
+        drop((next, running));
         assert!(admissions.active.lock().unwrap().is_empty());
     });
 }
 
 #[test]
-fn cancelled_waiter_releases_its_place_and_new_requests_do_not_overtake_fifo() {
-    use futures::FutureExt;
+fn websocket_admission_rejects_at_capacity_and_accepts_after_release() {
     block_on(async {
         let (service, admissions) = queue_service(1, 2, Duration::from_secs(2));
         let running = service
             .start(request(&service, ClientTransport::WebSocket))
             .await
             .unwrap();
-        let mut first = service.start(request(&service, ClientTransport::WebSocket));
-        let mut cancelled = service.start(request(&service, ClientTransport::WebSocket));
-        assert!(first.as_mut().now_or_never().is_none());
-        assert!(cancelled.as_mut().now_or_never().is_none());
-        drop(cancelled);
+        let rejected = service
+            .start(request(&service, ClientTransport::WebSocket))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(rejected.kind(), GatewayErrorKind::RateLimited);
         drop(running);
-        let mut later = service.start(request(&service, ClientTransport::WebSocket));
-        assert!(
-            later.as_mut().now_or_never().is_none(),
-            "a newly freed slot belongs to the existing queue head"
-        );
-        let first = first.await.unwrap();
+        let later = service
+            .start(request(&service, ClientTransport::WebSocket))
+            .await
+            .unwrap();
         assert_eq!(admissions.granted.load(Ordering::SeqCst), 2);
-        drop(first);
-        let later = later.await.unwrap();
         drop(later);
         assert!(admissions.active.lock().unwrap().is_empty());
     });
 }
 
 #[test]
-fn queue_timeout_and_rpm_rejection_leave_no_new_admission() {
+fn rpm_rejection_leaves_no_new_admission_when_queues_are_disabled() {
     block_on(async {
-        let (service, admissions) = queue_service(1, 1, Duration::from_secs(1));
+        let (service, admissions) = queue_service(2, 1, Duration::from_secs(1));
         let running = service
             .start(request(&service, ClientTransport::HttpJson))
             .await
             .unwrap();
-        let timeout = service
-            .start(request(&service, ClientTransport::HttpJson))
-            .await
-            .err()
-            .unwrap();
-        assert_eq!(timeout.kind(), GatewayErrorKind::ConcurrencyQueueTimeout);
         admissions.rpm_exhausted.store(true, Ordering::SeqCst);
         let limited = service
             .start(request(&service, ClientTransport::HttpJson))
@@ -5679,13 +5654,16 @@ impl ovload_core::engine::provider::AccountScheduler for QueuedAccountProvider {
         _: ProviderRequest,
         context: AttemptContext,
     ) -> Result<ovload_core::engine::provider::ScheduledProviderAttempt, ProviderError> {
+        let policy = context.account_selection_policy();
+        assert_eq!(
+            policy.max_concurrent_per_account(),
+            ovload_core::account::AccountConcurrency::Unlimited
+        );
+        assert_eq!(policy.queue_policy(), Default::default());
         let result: Result<ProviderStream, ProviderError> = async move {
             let mut waiting = ovload_core::concurrency::CapacityWait::new(
                 &self.waiting,
-                ovload_core::concurrency::ConcurrencyQueuePolicy {
-                    max_waiting: 1,
-                    timeout: Duration::from_secs(5),
-                },
+                policy.queue_policy(),
                 context.deadline().at(),
                 context.concurrency_wait_budget(),
             );

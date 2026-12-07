@@ -31,9 +31,9 @@ const snapshot: GatewaySettingsSnapshot = {
   refreshMarginSeconds: 300,
   refreshConcurrency: 2,
   maxConcurrentPerAccount: 5,
-  maxWaitingPerKey: 0,
-  maxWaitingPerAccount: 0,
-  concurrencyWaitTimeoutSeconds: 30,
+  maxWaitingPerKey: 8,
+  maxWaitingPerAccount: 4,
+  concurrencyWaitTimeoutSeconds: 15,
   openaiGuardianReservedConcurrency: 1,
   openaiAccountAffinity: 'strict',
   maxAccountRotations: 3,
@@ -82,17 +82,21 @@ test('replacement retains loaded revision and unedited policy fields without GET
     updatedAt: 'fixture',
   })
   const draft = gatewayDraft(loaded)
-  draft.maxConcurrentPerAccount = '0'
   const replacement = gatewayReplacement(draft, gatewayDraft(loaded))
   const { providerRequestProfiles: _profiles, ...runtime } = snapshot
-  expect(replacement).toEqual({ ...runtime, maxConcurrentPerAccount: 0 })
+  expect(replacement).toEqual({
+    ...runtime,
+    maxConcurrentPerAccount: 0,
+    maxWaitingPerKey: 0,
+    maxWaitingPerAccount: 0,
+    concurrencyWaitTimeoutSeconds: 30,
+  })
   expect(replacement).not.toHaveProperty('providerRequestProfiles')
   expect(replacement).not.toHaveProperty('openaiClientProfile')
 })
 
-test('real bounds reject unsafe integers and preserve zero queue and unlimited concurrency', () => {
+test('real bounds reject unsafe integers and invalid retention periods', () => {
   const draft = gatewayDraft(snapshot)
-  draft.maxConcurrentPerAccount = '0'
   expect(gatewayErrors(draft)).toEqual({})
   draft.usageRetentionDays = '365'
   expect(gatewayErrors(draft)).toEqual({})
@@ -102,10 +106,8 @@ test('real bounds reject unsafe integers and preserve zero queue and unlimited c
       .success
   ).toBe(true)
   draft.usageRetentionDays = '366'
-  draft.maxWaitingPerKey = '1001'
   expect(gatewayErrors(draft)).toEqual({
     usageRetentionDays: 'numberError',
-    maxWaitingPerKey: 'numberError',
   })
   expect(
     gatewaySettingsSchema.safeParse({ ...snapshot, usageRetentionDays: 366 })
@@ -270,7 +272,7 @@ test('provider updates are scoped to changed providers and preserve unknown conf
     },
   })
   const draft = structuredClone(saved)
-  draft.maxConcurrentPerAccount = '9'
+  draft.refreshConcurrency = '9'
   expect(gatewayReplacement(draft, saved)).not.toHaveProperty(
     'providerRequestProfiles'
   )
@@ -301,12 +303,16 @@ test('saving editable fields preserves enabled warmup and other runtime settings
     resetCreditMaxWeeklyRemainingPercent: 0,
   })
   const saved = gatewayDraft(loaded)
-  const draft = { ...saved, maxWaitingPerKey: '4' }
+  const draft = { ...saved, refreshConcurrency: '4' }
   expect(gatewayErrors(draft, saved)).toEqual({})
   const { providerRequestProfiles: _profiles, ...runtime } = loaded
   expect(gatewayReplacement(draft, saved)).toEqual({
     ...runtime,
-    maxWaitingPerKey: 4,
+    refreshConcurrency: 4,
+    maxConcurrentPerAccount: 0,
+    maxWaitingPerKey: 0,
+    maxWaitingPerAccount: 0,
+    concurrencyWaitTimeoutSeconds: 30,
   })
   draft.smartScheduling = {
     loadWeight: 0,

@@ -10,13 +10,15 @@ import { platformIds, type AccountPlatform } from '@/lib/upstream-platforms'
 import { openaiPreset, requestProfileErrors } from './profile-draft'
 
 const u32Max = 4_294_967_295
+const disabledConcurrencySettings = {
+  maxConcurrentPerAccount: 0,
+  maxWaitingPerKey: 0,
+  maxWaitingPerAccount: 0,
+  concurrencyWaitTimeoutSeconds: 30,
+}
 export const numericFields = {
   refreshMarginSeconds: { min: 1, max: Number.MAX_SAFE_INTEGER },
   refreshConcurrency: { min: 0, max: u32Max },
-  maxConcurrentPerAccount: { min: 0, max: u32Max },
-  maxWaitingPerKey: { min: 0, max: 1000 },
-  maxWaitingPerAccount: { min: 0, max: 1000 },
-  concurrencyWaitTimeoutSeconds: { min: 1, max: 120 },
   maxAccountRotations: { min: 0, max: 31 },
   usageRetentionDays: usageRetentionDaysLimits,
   opsEventRetentionDays: { min: 1, max: u32Max },
@@ -43,14 +45,9 @@ export type GatewayDraft = Omit<
 export function gatewayDraft(snapshot: GatewaySettingsSnapshot): GatewayDraft {
   return {
     ...snapshot,
+    ...disabledConcurrencySettings,
     refreshMarginSeconds: String(snapshot.refreshMarginSeconds),
     refreshConcurrency: String(snapshot.refreshConcurrency),
-    maxConcurrentPerAccount: String(snapshot.maxConcurrentPerAccount),
-    maxWaitingPerKey: String(snapshot.maxWaitingPerKey),
-    maxWaitingPerAccount: String(snapshot.maxWaitingPerAccount),
-    concurrencyWaitTimeoutSeconds: String(
-      snapshot.concurrencyWaitTimeoutSeconds
-    ),
     maxAccountRotations: String(snapshot.maxAccountRotations),
     usageRetentionDays: String(snapshot.usageRetentionDays),
     opsEventRetentionDays: String(snapshot.opsEventRetentionDays),
@@ -152,10 +149,7 @@ export function gatewayReplacement(
       : {}),
     refreshMarginSeconds: Number(draft.refreshMarginSeconds),
     refreshConcurrency: Number(draft.refreshConcurrency),
-    maxConcurrentPerAccount: Number(draft.maxConcurrentPerAccount),
-    maxWaitingPerKey: Number(draft.maxWaitingPerKey),
-    maxWaitingPerAccount: Number(draft.maxWaitingPerAccount),
-    concurrencyWaitTimeoutSeconds: Number(draft.concurrencyWaitTimeoutSeconds),
+    ...disabledConcurrencySettings,
     maxAccountRotations: Number(draft.maxAccountRotations),
     usageRetentionDays: Number(draft.usageRetentionDays),
     opsEventRetentionDays: Number(draft.opsEventRetentionDays),

@@ -28,7 +28,8 @@ import { RequestOverview } from './components/request-overview'
 import { SystemLogs } from './components/system-logs'
 import { SystemStatus } from './components/system-status'
 
-type RefreshCadence = '5000' | '10000' | '30000' | 'off'
+const refreshCadences = ['1000', '2000', '5000', '10000', '30000', 'off'] as const
+type RefreshCadence = (typeof refreshCadences)[number]
 
 const windowSeconds: Record<MonitoringWindow, number> = {
   '1h': 3600,
@@ -56,7 +57,7 @@ function MonitoringContent() {
   useIdentitySession((state) => state.grants)
   const canRead = session?.audience === 'management' && allows('usage.read')
   const [window, setWindow] = useState<MonitoringWindow>('1h')
-  const [cadence, setCadence] = useState<RefreshCadence>('5000')
+  const [cadence, setCadence] = useState<RefreshCadence>('2000')
   const [logAnchorMs, setLogAnchorMs] = useState(() => Date.now())
   const [provider, setProvider] = useState('all')
   const [group, setGroup] = useState('all')
@@ -192,7 +193,7 @@ function MonitoringContent() {
                 onValueChange={(value: RefreshCadence) => setCadence(value)}
               >
                 <SelectTrigger
-                  aria-label='自动刷新频率'
+                  aria-label={t('adminObservability.refreshCadence')}
                   className='h-9 flex-1 bg-card text-xs sm:w-28 sm:flex-none'
                 >
                   <span className='flex items-center gap-1.5 truncate'>
@@ -208,10 +209,18 @@ function MonitoringContent() {
                   </span>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value='5000'>实时 5s</SelectItem>
-                  <SelectItem value='10000'>自动 10s</SelectItem>
-                  <SelectItem value='30000'>自动 30s</SelectItem>
-                  <SelectItem value='off'>暂停刷新</SelectItem>
+                  {refreshCadences.map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {value === 'off'
+                        ? t('adminObservability.refreshOff')
+                        : t(
+                            Number(value) <= 5000
+                              ? 'adminObservability.liveRefreshEvery'
+                              : 'adminObservability.refreshEvery',
+                            { seconds: Number(value) / 1000 }
+                          )}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
               <Button

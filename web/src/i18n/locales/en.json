@@ -1495,6 +1495,10 @@
   "adminObservability": {
     "loading": "Loading",
     "refresh": "Refresh",
+    "refreshCadence": "Auto-refresh interval",
+    "refreshEvery": "Auto {{seconds}}s",
+    "liveRefreshEvery": "Live {{seconds}}s",
+    "refreshOff": "Pause refresh",
     "retry": "Retry",
     "forbidden": "Permission denied",
     "unknown": "Unknown",

@@ -59,8 +59,6 @@ impl CompiledSettings {
             settings.openai_session_affinity_ttl_hours,
         )
         .map_err(|_| InvalidSettings)?;
-        let queue_timeout =
-            Duration::from_secs(u64::from(settings.concurrency_wait_timeout_seconds));
         let responses_max_decompressed_body_bytes =
             super::response_body_limit(settings.responses_max_decompressed_body_bytes)
                 .map_err(|_| InvalidSettings)?;
@@ -71,25 +69,23 @@ impl CompiledSettings {
         .map_err(|_| InvalidSettings)?;
         let strategy =
             RotationStrategy::parse(&settings.rotation_strategy).ok_or(InvalidSettings)?;
-        let account_selection_policy = AccountSelectionPolicy::new(
-            strategy,
-            AccountConcurrency::new(settings.max_concurrent_per_account),
-        )
-        .with_openai_guardian_reserved_concurrency(settings.openai_guardian_reserved_concurrency)
-        .with_openai_account_affinity(settings.openai_account_affinity)
-        .with_max_account_rotations(settings.max_account_rotations)
-        .with_openai_session_affinity_ttl(Duration::from_secs(
-            u64::from(settings.openai_session_affinity_ttl_hours) * 3600,
-        ))
-        .with_smart_scheduling(settings.smart_scheduling)
-        .with_queue(ConcurrencyQueuePolicy {
-            max_waiting: settings.max_waiting_per_account,
-            timeout: queue_timeout,
-        });
+        // Retain validation for stored settings while disabling runtime queues.
         let client_queue_policy = ConcurrencyQueuePolicy {
-            max_waiting: settings.max_waiting_per_key,
-            timeout: queue_timeout,
+            max_waiting: 0,
+            timeout: Duration::ZERO,
         };
+        let account_concurrency = AccountConcurrency::new(0);
+        let account_selection_policy = AccountSelectionPolicy::new(strategy, account_concurrency)
+            .with_openai_guardian_reserved_concurrency(
+                settings.openai_guardian_reserved_concurrency,
+            )
+            .with_openai_account_affinity(settings.openai_account_affinity)
+            .with_max_account_rotations(settings.max_account_rotations)
+            .with_openai_session_affinity_ttl(Duration::from_secs(
+                u64::from(settings.openai_session_affinity_ttl_hours) * 3600,
+            ))
+            .with_smart_scheduling(settings.smart_scheduling)
+            .with_queue(client_queue_policy);
         let request_location = settings
             .request_location_enabled
             .then(|| settings.request_location.clone().normalized())

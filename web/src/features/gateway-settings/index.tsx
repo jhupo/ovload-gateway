@@ -487,14 +487,6 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                         update={update}
                         disabled={controlsDisabled}
                       />
-                      <ConfigurationSection title={real('queues')}>
-                        {numbers(
-                          'maxConcurrentPerAccount',
-                          'maxWaitingPerKey',
-                          'maxWaitingPerAccount',
-                          'concurrencyWaitTimeoutSeconds'
-                        )}
-                      </ConfigurationSection>
                       <AccountProtectionSettings
                         draft={draft}
                         errors={errors}

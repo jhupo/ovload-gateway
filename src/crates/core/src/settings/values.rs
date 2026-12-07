@@ -125,9 +125,10 @@ impl SettingsValues {
         self
     }
 
+    /// The legacy concurrency argument is retained for existing settings callers.
     #[must_use]
     pub fn new(
-        max_concurrent_per_account: u32,
+        _max_concurrent_per_account: u32,
         rotation_strategy: impl Into<String>,
         model_mappings: BTreeMap<String, String>,
         min_codex_desktop_version: Option<String>,
@@ -139,7 +140,7 @@ impl SettingsValues {
             codex_privacy_policy: Default::default(),
             request_location_enabled: false,
             request_location: crate::account::RequestLocation::default(),
-            max_concurrent_per_account,
+            max_concurrent_per_account: 0,
             max_waiting_per_key: 0,
             max_waiting_per_account: 0,
             concurrency_wait_timeout_seconds: 30,

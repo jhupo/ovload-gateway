@@ -1,5 +1,10 @@
-import { useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import {
   type ColumnDef,
   type ColumnFiltersState,
@@ -79,6 +84,41 @@ import { UsageSummaryCards } from './usage-summary-cards'
 import { UserRanking, type RankingRow } from './user-ranking'
 
 const providerOptions = usageProviders
+const refreshCadences = ['10000', '30000', 'off'] as const
+type RefreshCadence = (typeof refreshCadences)[number]
+
+function UsageStatus({ record }: { record: UsageRecord }) {
+  const { t } = useTranslation()
+  const succeeded = record.logicalOutcome === 'succeeded'
+  const statusCode = record.clientStatusCode ?? record.upstreamStatusCode
+  const error = [statusCode, record.errorCode].filter(Boolean).join(' · ')
+  const title = [
+    statusCode == null ? null : `HTTP ${statusCode}`,
+    record.errorCode,
+    record.errorMessage,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  return (
+    <div
+      className='flex min-w-0 flex-col items-start gap-1'
+      title={title || undefined}
+    >
+      <Badge
+        variant={succeeded ? 'success' : 'destructive'}
+        className='h-5 shrink-0 px-2 text-[11px]'
+      >
+        {succeeded ? t('usage.success') : t('adminObservability.outcomes.failed')}
+      </Badge>
+      {!succeeded && error && (
+        <span className='max-w-[180px] truncate self-stretch font-mono text-[11px] text-destructive'>
+          {error}
+        </span>
+      )}
+    </div>
+  )
+}
 
 export function UsageStatistics() {
   const owner = useIdentitySession((state) => state.session?.id)
@@ -95,6 +135,7 @@ function UsageContent() {
   const canRead = session?.audience === 'management' && allows('usage.read')
   const [range, setRange] = useState<ObservationRange | 'custom'>('7d')
   const [asOf, setAsOf] = useState(Date.now)
+  const [cadence, setCadence] = useState<RefreshCadence>('10000')
   const [from, setFrom] = useState(() => calendarDate(Date.now(), timeZone))
   const [to, setTo] = useState(from)
   const [search, setSearch] = useState('')
@@ -113,7 +154,7 @@ function UsageContent() {
     pageIndex: 0,
     pageSize: 10,
   })
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<UsageRecord | null>(null)
   const [tab, setTab] = useState('requests')
   const [dimension, setDimension] = useState<DiagnosticDimension>('model')
   const [rankingUser, setRankingUser] = useState<RankingRow | null>(null)
@@ -190,16 +231,24 @@ function UsageContent() {
     params.set('userId', rankingUser.user_id)
     params.set('tenantId', rankingUser.tenant_id)
   }
+  const recordScope = new URLSearchParams(params)
+  if (range !== 'custom') {
+    for (const name of time.keys()) recordScope.delete(name)
+  }
+  const recordScopeKey = `${range}:${recordScope}`
   const records = useQuery({
     queryKey: [
       'admin-observability',
       session?.id,
       'records',
+      recordScopeKey,
       params.toString(),
     ],
     queryFn: ({ signal }) => observability.records(params, signal),
     enabled: canRead && !invalid && tab !== 'ranking',
     retry: false,
+    placeholderData: (previous, query) =>
+      query?.queryKey[3] === recordScopeKey ? previous : undefined,
   })
   const summary = useQuery({
     queryKey: [
@@ -211,6 +260,7 @@ function UsageContent() {
     queryFn: ({ signal }) => observability.summary(summaryParams, signal),
     enabled: canRead && !invalid,
     retry: false,
+    placeholderData: keepPreviousData,
   })
   const insightsOverview = useQuery({
     queryKey: [
@@ -223,6 +273,7 @@ function UsageContent() {
       observability.insightsOverview(summaryParams, signal),
     enabled: canRead && !invalid,
     retry: false,
+    placeholderData: keepPreviousData,
   })
   const diagParams = new URLSearchParams(time)
   if (provider) diagParams.set('provider', provider)
@@ -238,7 +289,33 @@ function UsageContent() {
       observability.insightsDiagnostics(diagParams, signal),
     enabled: canRead && !invalid,
     retry: false,
+    placeholderData: keepPreviousData,
   })
+  const refresh = () => {
+    if (range !== 'custom') {
+      setAsOf(Date.now())
+      return
+    }
+    if (tab === 'ranking') {
+      void queryClient.invalidateQueries(
+        { queryKey: ['user-usage-ranking', session?.id] },
+        { cancelRefetch: false }
+      )
+    } else {
+      void records.refetch({ cancelRefetch: false })
+    }
+    void summary.refetch({ cancelRefetch: false })
+    void insightsOverview.refetch({ cancelRefetch: false })
+    void insightsDiagnostics.refetch({ cancelRefetch: false })
+  }
+  const refreshWhileVisible = useEffectEvent(() => {
+    if (document.visibilityState === 'visible') refresh()
+  })
+  useEffect(() => {
+    if (!canRead || invalid || cadence === 'off') return
+    const timer = window.setInterval(() => refreshWhileVisible(), Number(cadence))
+    return () => window.clearInterval(timer)
+  }, [canRead, invalid, cadence])
   const exportRecords = useMutation({
     mutationFn: async () => {
       const owner = session?.id
@@ -456,27 +533,7 @@ function UsageContent() {
       id: 'status',
       accessorKey: 'logicalOutcome',
       header: tr('status'),
-      cell: ({ row }) => {
-        const r = row.original
-        const isSuccess = r.logicalOutcome === 'succeeded'
-        const code = r.clientStatusCode ?? r.upstreamStatusCode ?? null
-        const detailTitle = [
-          code != null ? `HTTP ${code}` : null,
-          r.errorCode,
-          r.errorMessage,
-        ]
-          .filter(Boolean)
-          .join(' · ')
-        return (
-          <Badge
-            variant={isSuccess ? 'success' : 'destructive'}
-            className='h-5 px-2 text-[11px]'
-            title={detailTitle || undefined}
-          >
-            {isSuccess ? tr('success') : t('adminObservability.outcomes.failed')}
-          </Badge>
-        )
-      },
+      cell: ({ row }) => <UsageStatus record={row.original} />,
     },
     {
       id: 'time',
@@ -504,7 +561,7 @@ function UsageContent() {
           data-request-id={row.id}
           onClick={(event) => {
             returnFocus.current = event.currentTarget
-            setSelected(row.id)
+            setSelected(row.original)
           }}
         >
           <Eye className='size-4' />
@@ -588,6 +645,28 @@ function UsageContent() {
                 )}
               </SelectContent>
             </Select>
+            <Select
+              value={cadence}
+              onValueChange={(value: RefreshCadence) => setCadence(value)}
+            >
+              <SelectTrigger
+                aria-label={t('adminObservability.refreshCadence')}
+                className='h-8 w-32'
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {refreshCadences.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {value === 'off'
+                      ? t('adminObservability.refreshOff')
+                      : t('adminObservability.refreshEvery', {
+                          seconds: Number(value) / 1000,
+                        })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Button
               size='icon'
               variant='outline'
@@ -596,16 +675,7 @@ function UsageContent() {
               disabled={
                 !canRead || invalid || records.isFetching || summary.isFetching
               }
-              onClick={() => {
-                if (range === 'custom') {
-                  if (tab === 'ranking')
-                    void queryClient.invalidateQueries({
-                      queryKey: ['user-usage-ranking', session?.id],
-                    })
-                  else void records.refetch()
-                  void summary.refetch()
-                } else setAsOf(Date.now())
-              }}
+              onClick={refresh}
             >
               <RefreshCw className='size-4' />
             </Button>
@@ -840,8 +910,6 @@ function UsageContent() {
                             aria-busy={records.isFetching}
                           >
                             {records.data?.items.map((record) => {
-                              const isSuccess =
-                                record.logicalOutcome === 'succeeded'
                               return (
                                 <article
                                   key={record.id}
@@ -862,16 +930,7 @@ function UsageContent() {
                                           .join(' · ')}
                                       </p>
                                     </div>
-                                    <Badge
-                                      variant={
-                                        isSuccess ? 'success' : 'destructive'
-                                      }
-                                      className='h-5 shrink-0 px-2 text-[11px]'
-                                    >
-                                      {isSuccess
-                                        ? tr('success')
-                                        : t('adminObservability.outcomes.failed')}
-                                    </Badge>
+                                    <UsageStatus record={record} />
                                   </div>
                                   <div className='grid grid-cols-[minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.35fr)] divide-x divide-border/60 rounded-lg border border-border/50 bg-muted/20'>
                                     <div className='min-w-0 px-2.5 py-2'>
@@ -903,7 +962,7 @@ function UsageContent() {
                                       onClick={(event) => {
                                         returnFocus.current =
                                           event.currentTarget
-                                        setSelected(record.id)
+                                        setSelected(record)
                                       }}
                                     >
                                       <Eye className='size-4' />
@@ -934,7 +993,7 @@ function UsageContent() {
           </>
         )}
         <RequestDetail
-          id={selected}
+          request={selected}
           owner={session?.id}
           canRead={canRead}
           onClose={() => setSelected(null)}
