@@ -1825,7 +1825,10 @@ where
             {
                 Some((
                     AttemptTransport::Fallback,
-                    error.retry_after().unwrap_or_default(),
+                    error
+                        .retry_after()
+                        .unwrap_or_default()
+                        .min(MAX_IN_REQUEST_RETRY_AFTER),
                 ))
             }
             _ => None,
@@ -1865,13 +1868,18 @@ where
                 jitter,
                 ..
             }) if ordinary_retry && !suppress_transient_retry => {
+                // 上游给出的超长 Retry-After（例如 300s+ 容量冷却）不能在当前请求/SSE 内死等，
+                // 跳过同账号退避以便立即轮换其他账号或快速返回上游错误
+                let retry_after_exceeds_budget = error
+                    .retry_after()
+                    .is_some_and(|delay| delay > max_delay.max(MAX_IN_REQUEST_RETRY_AFTER));
                 let retries = self
                     .transient_retry_counts
                     .entry(current.metadata.provider_account_id().clone())
                     .or_default();
-                if *retries < max_retries.get() {
+                if !retry_after_exceeds_budget && *retries < max_retries.get() {
                     let multiplier = 1_u32.checked_shl(*retries).unwrap_or(u32::MAX);
-                    // 服务器建议优先于本地退避，不截断、不放大，也不叠加随机等待
+                    // 短暂的服务器建议优先于本地退避，不放大也不叠加随机等待
                     let delay = error.retry_after().unwrap_or_else(|| {
                         initial_delay
                             .saturating_mul(multiplier)
@@ -2803,6 +2811,10 @@ where
         self.last_observed_provider = Some(provider_kind);
     }
 }
+
+/// 请求内同账号瞬时重试允许等待的上游 Retry-After 上限；超过则直接轮换账号或返回错误，
+/// 避免在已建立的 SSE 连接内长时间静默休眠导致客户端 idle timeout。
+const MAX_IN_REQUEST_RETRY_AFTER: Duration = Duration::from_secs(15);
 
 fn is_return_error_retry(error: &ProviderError) -> bool {
     matches!(

@@ -4529,6 +4529,57 @@ fn server_retry_advice_should_override_local_backoff_and_transport_fallback() {
 }
 
 #[test]
+fn long_server_retry_after_should_skip_same_account_wait_and_rotate_immediately() {
+    let operation = generate_operation();
+    let route_plan = plan(&operation);
+    let rejection = transient_rejection()
+        .with_transient_retry(
+            NonZeroU32::new(3).unwrap(),
+            Duration::from_millis(500),
+            Duration::from_secs(8),
+            Duration::ZERO,
+            TransientRetryPolicy::RetryThenRotateAccount,
+        )
+        .with_retry_after(Duration::from_secs(319));
+    let (coordinator, _, provider) = coordinator(vec![
+        Script::Stream {
+            account_id: "acct_first",
+            items: vec![Err(rejection)],
+        },
+        Script::Stream {
+            account_id: "acct_second",
+            items: complete_stream(None),
+        },
+    ]);
+    let started = std::time::Instant::now();
+    let mut session = block_on(
+        coordinator.start(
+            ovload_core::engine::coordinator::AuthorizedModelRequest::new(
+                model_request(&operation, SystemTime::now() + Duration::from_secs(30)),
+                crate::model_keys::guard("key_client_1"),
+            )
+            .unwrap(),
+            operation,
+            route_plan,
+            None,
+            None,
+            CancellationToken::new(),
+        ),
+    )
+    .unwrap();
+    block_on(session.collect_uncommitted()).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    let contexts = provider.contexts.lock().unwrap();
+    assert_eq!(contexts.len(), 2);
+    assert_eq!(contexts[1].required_account(), None);
+    assert!(
+        contexts[1]
+            .excluded_accounts()
+            .contains(&ProviderAccountId::new("acct_first").unwrap())
+    );
+}
+
+#[test]
 fn zero_server_retry_advice_should_override_nonzero_local_backoff() {
     for policy in [
         TransientRetryPolicy::RetryThenRotateAccount,
