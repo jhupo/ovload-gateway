@@ -1374,7 +1374,10 @@ where
                                 | ProviderErrorKind::ConcurrencyQueueTimeout
                         )
                         && error.send_state() == UpstreamSendState::NotSent
-                        && self.current_send_state() == UpstreamSendState::NotSent
+                        && !self.replay_barrier_reached
+                        && !self.delivery_pending
+                        && !self.execution_effect_observed()
+                        && self.current_send_state() != UpstreamSendState::Ambiguous
                         && matches!(
                             self.continuation_attempt,
                             ContinuationAttempt::None | ContinuationAttempt::ReplayAny
