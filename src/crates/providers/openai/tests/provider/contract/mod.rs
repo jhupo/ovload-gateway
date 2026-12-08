@@ -8868,9 +8868,9 @@ async fn capacity_http_and_websocket_opening_rejections_use_bounded_business_ret
                     max_delay,
                     jitter,
                     policy: ovload_core::error::TransientRetryPolicy::RetryThenRotateAccount,
-                }) if max_retries.get() == 3
+                }) if max_retries.get() == 1
                     && initial_delay == Duration::from_millis(500)
-                    && max_delay == Duration::from_secs(8)
+                    && max_delay == Duration::from_secs(2)
                     && jitter.is_zero())
             );
             assert!(provider_openai::openai_failure_affects_account_score(

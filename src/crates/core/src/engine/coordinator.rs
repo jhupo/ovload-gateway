@@ -2812,9 +2812,9 @@ where
     }
 }
 
-/// 请求内同账号瞬时重试允许等待的上游 Retry-After 上限；超过则直接轮换账号或返回错误，
-/// 避免在已建立的 SSE 连接内长时间静默休眠导致客户端 idle timeout。
-const MAX_IN_REQUEST_RETRY_AFTER: Duration = Duration::from_secs(15);
+/// 请求内同账号瞬时重试允许等待的上游 Retry-After 上限（小于 15s SSE 首帧保活阈值）；
+/// 超过则直接轮换账号或返回真实 HTTP 错误，避免在 SSE 连接内静默休眠导致客户端 idle timeout。
+const MAX_IN_REQUEST_RETRY_AFTER: Duration = Duration::from_secs(8);
 
 fn is_return_error_retry(error: &ProviderError) -> bool {
     matches!(

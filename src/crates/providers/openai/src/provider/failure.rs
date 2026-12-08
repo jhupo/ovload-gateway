@@ -1436,8 +1436,9 @@ pub(super) fn map_upstream_failure(
         && error.replay_is_safe()
     {
         let (max_retries, max_delay, jitter) = match policy {
+            // 容量不足最多同账号快试 1 次（500ms），其余立即轮换其他账号，避免在繁忙账号上反复空等
             TransientRetryPolicy::RetryThenRotateAccount => {
-                (3, Duration::from_secs(8), Duration::ZERO)
+                (1, Duration::from_secs(2), Duration::ZERO)
             }
             // 服务故障只在原账号恢复，以较短的等待上限控制总延迟，并逐次采样分散重试
             TransientRetryPolicy::RetryThenReturnError => (
@@ -1573,12 +1574,18 @@ pub(super) fn account_failure(
         CodexFailureCategory::CloudflarePathBlocked => {
             Some(CodexAccountFailure::CloudflarePathBlocked)
         }
+        // 容量不足且上游明确要求长冷却（>8s）时，写入账号级冷却（封顶 15 分钟），
+        // 让后续请求直接绕开该繁忙账号，而当前请求立即换号或快速返回错误
+        CodexFailureCategory::CapacityUnavailable => retry_after_seconds
+            .filter(|seconds| *seconds > 8)
+            .map(|seconds| CodexAccountFailure::RateLimited {
+                retry_after: Some(Duration::from_secs(seconds.min(900))),
+            }),
         CodexFailureCategory::ModelUnsupported
         | CodexFailureCategory::TurnRateLimited
         | CodexFailureCategory::InvalidRequest
         | CodexFailureCategory::PermissionDenied
         | CodexFailureCategory::Timeout
-        | CodexFailureCategory::CapacityUnavailable
         | CodexFailureCategory::FlexUnavailable
         | CodexFailureCategory::Unavailable
         | CodexFailureCategory::Transport => None,
