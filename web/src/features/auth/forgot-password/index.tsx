@@ -13,22 +13,29 @@ import { ForgotPasswordForm } from './components/forgot-password-form'
 export function ForgotPassword() {
   const { t } = useTranslation()
   return (
-    <AuthLayout>
-      <Card className='auth-card shadow-sm'>
-        <CardHeader className='space-y-1.5'>
-          <CardTitle className='text-lg'>
-            {t('identity.resetPasswordConfirm')}
+    <AuthLayout
+      footer={
+        <>
+          {t('auth.remember_password')}{' '}
+          <Link
+            to='/sign-in'
+            className='font-medium text-blue-600 underline-offset-4 hover:underline dark:text-blue-400'
+          >
+            {t('auth.sign_in_btn')}
+          </Link>
+        </>
+      }
+    >
+      <Card className='auth-card gap-6 rounded-2xl py-7'>
+        <CardHeader className='space-y-1 px-7 text-center'>
+          <CardTitle className='text-xl font-bold tracking-tight'>
+            {t('auth.reset_password_title')}
           </CardTitle>
-          <CardDescription>
-            <Link
-              to='/sign-in'
-              className='font-medium whitespace-nowrap text-foreground underline underline-offset-4 hover:text-primary'
-            >
-              {t('auth.sign_in_title')}
-            </Link>
+          <CardDescription className='text-xs'>
+            {t('auth.reset_password_subtitle')}
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className='px-7'>
           <ForgotPasswordForm />
         </CardContent>
       </Card>

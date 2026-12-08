@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as LegalSlugRouteImport } from './routes/legal/$slug'
 import { Route as AuthenticatedUsageRouteImport } from './routes/_authenticated/usage'
 import { Route as AuthenticatedSecurityAuthenticationRouteImport } from './routes/_authenticated/security-authentication'
 import { Route as AuthenticatedRedemptionCodesRouteImport } from './routes/_authenticated/redemption-codes'
@@ -79,6 +80,11 @@ const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LegalSlugRoute = LegalSlugRouteImport.update({
+  id: '/legal/$slug',
+  path: '/legal/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedUsageRoute = AuthenticatedUsageRouteImport.update({
@@ -449,6 +455,7 @@ export interface FileRoutesByFullPath {
   '/redemption-codes': typeof AuthenticatedRedemptionCodesRoute
   '/security-authentication': typeof AuthenticatedSecurityAuthenticationRoute
   '/usage': typeof AuthenticatedUsageRoute
+  '/legal/$slug': typeof LegalSlugRoute
   '/channels/monitoring': typeof AuthenticatedChannelsMonitoringRoute
   '/channels/pricing': typeof AuthenticatedChannelsPricingRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
@@ -509,6 +516,7 @@ export interface FileRoutesByTo {
   '/redemption-codes': typeof AuthenticatedRedemptionCodesRoute
   '/security-authentication': typeof AuthenticatedSecurityAuthenticationRoute
   '/usage': typeof AuthenticatedUsageRoute
+  '/legal/$slug': typeof LegalSlugRoute
   '/user': typeof AuthenticatedUserIndexRoute
   '/channels/monitoring': typeof AuthenticatedChannelsMonitoringRoute
   '/channels/pricing': typeof AuthenticatedChannelsPricingRoute
@@ -573,6 +581,7 @@ export interface FileRoutesById {
   '/_authenticated/redemption-codes': typeof AuthenticatedRedemptionCodesRoute
   '/_authenticated/security-authentication': typeof AuthenticatedSecurityAuthenticationRoute
   '/_authenticated/usage': typeof AuthenticatedUsageRoute
+  '/legal/$slug': typeof LegalSlugRoute
   '/_authenticated/user/_settings': typeof AuthenticatedUserSettingsRouteRouteWithChildren
   '/_authenticated/channels/monitoring': typeof AuthenticatedChannelsMonitoringRoute
   '/_authenticated/channels/pricing': typeof AuthenticatedChannelsPricingRoute
@@ -638,6 +647,7 @@ export interface FileRouteTypes {
     | '/redemption-codes'
     | '/security-authentication'
     | '/usage'
+    | '/legal/$slug'
     | '/channels/monitoring'
     | '/channels/pricing'
     | '/errors/$error'
@@ -698,6 +708,7 @@ export interface FileRouteTypes {
     | '/redemption-codes'
     | '/security-authentication'
     | '/usage'
+    | '/legal/$slug'
     | '/user'
     | '/channels/monitoring'
     | '/channels/pricing'
@@ -761,6 +772,7 @@ export interface FileRouteTypes {
     | '/_authenticated/redemption-codes'
     | '/_authenticated/security-authentication'
     | '/_authenticated/usage'
+    | '/legal/$slug'
     | '/_authenticated/user/_settings'
     | '/_authenticated/channels/monitoring'
     | '/_authenticated/channels/pricing'
@@ -811,6 +823,7 @@ export interface RootRouteChildren {
   errors404Route: typeof errors404Route
   errors500Route: typeof errors500Route
   errors503Route: typeof errors503Route
+  LegalSlugRoute: typeof LegalSlugRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -827,6 +840,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/legal/$slug': {
+      id: '/legal/$slug'
+      path: '/legal/$slug'
+      fullPath: '/legal/$slug'
+      preLoaderRoute: typeof LegalSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/usage': {
@@ -1421,6 +1441,7 @@ const rootRouteChildren: RootRouteChildren = {
   errors404Route: errors404Route,
   errors500Route: errors500Route,
   errors503Route: errors503Route,
+  LegalSlugRoute: LegalSlugRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

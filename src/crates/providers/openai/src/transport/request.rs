@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::transport::downstream::{is_non_codex_request_header, normalize_codex_compatible_body};
 use crate::transport::headers::is_managed_identity_header;
-use crate::transport::profile::CodexRequestLocation;
+use crate::transport::profile::{CodexRequestLocation, CodexWireProfile};
 use crate::transport::protocol::responses::{
     CodexResponsesRequest, X_CODEX_TURN_STATE_CLIENT_METADATA_KEY,
 };
@@ -147,15 +147,19 @@ fn align_time_context(item: &mut Value, timezone: &str) {
     let Some(item) = item.as_object_mut() else {
         return;
     };
-    // Desktop 将客户端时间放入独立 developer 上下文，不能只覆盖执行环境的 user 消息
-    let (context_tag, content_kind) = match item.get("role").and_then(Value::as_str) {
-        Some("user") => ("environment_context", ENVIRONMENT_CONTEXT_CONTENT_KIND),
-        Some("developer") => (
+    if !matches!(
+        item.get("role").and_then(Value::as_str),
+        Some("user" | "developer")
+    ) {
+        return;
+    }
+    let candidates = [
+        ("environment_context", ENVIRONMENT_CONTEXT_CONTENT_KIND),
+        (
             "codex_apps_client_time_context",
             DESKTOP_TIME_CONTEXT_CONTENT_KIND,
         ),
-        _ => return,
-    };
+    ];
     let content_kinds = item
         .get("internal_chat_message_metadata_passthrough")
         .and_then(Value::as_object)
@@ -171,13 +175,6 @@ fn align_time_context(item: &mut Value, timezone: &str) {
         return;
     };
     for (index, part) in content.iter_mut().enumerate() {
-        // 官方自定义 Provider 会移除内容分类，缺省时仍按角色与完整上下文识别
-        // 已有分类保持权威，不能覆盖显式标为普通文本或其他上下文的内容
-        if let Some(kinds) = &content_kinds
-            && kinds.get(index).and_then(Option::as_deref) != Some(content_kind)
-        {
-            continue;
-        }
         let Some(part) = part.as_object_mut() else {
             continue;
         };
@@ -187,8 +184,17 @@ fn align_time_context(item: &mut Value, timezone: &str) {
         let Some(Value::String(text)) = part.get_mut("text") else {
             continue;
         };
-        if let Some(aligned) = aligned_time_context(text, context_tag, timezone) {
-            *text = aligned;
+        for (context_tag, content_kind) in candidates {
+            // 已有分类保持权威，不能覆盖显式标为普通文本或其他上下文的内容
+            if let Some(kinds) = &content_kinds
+                && kinds.get(index).and_then(Option::as_deref) != Some(content_kind)
+            {
+                continue;
+            }
+            if let Some(aligned) = aligned_time_context(text, context_tag, timezone) {
+                *text = aligned;
+                break;
+            }
         }
     }
 }
@@ -590,6 +596,67 @@ pub(crate) fn scope_request_to_account(
 
     request.turn_state = turn_state;
     request.turn_metadata = turn_metadata;
+}
+
+pub(crate) fn normalize_client_metadata_profile(
+    request: &mut CodexResponsesRequest,
+    profile: &CodexWireProfile,
+) {
+    let Some(mut client_metadata) = request.client_metadata().cloned() else {
+        return;
+    };
+    if align_metadata_profile_value(&mut client_metadata, profile) {
+        request.set_client_metadata(Some(client_metadata));
+    }
+}
+
+fn align_metadata_profile_value(value: &mut Value, profile: &CodexWireProfile) -> bool {
+    match value {
+        Value::Object(map) => {
+            let mut changed = false;
+            for (key, entry) in map.iter_mut() {
+                let replacement = if key.eq_ignore_ascii_case("os")
+                    || key.eq_ignore_ascii_case("os_type")
+                    || key.eq_ignore_ascii_case("osType")
+                    || key.eq_ignore_ascii_case("platform")
+                {
+                    Some(profile.os_type.as_str())
+                } else if key.eq_ignore_ascii_case("os_version")
+                    || key.eq_ignore_ascii_case("osVersion")
+                {
+                    Some(profile.os_version.as_str())
+                } else if key.eq_ignore_ascii_case("arch")
+                    || key.eq_ignore_ascii_case("architecture")
+                {
+                    Some(profile.arch.as_str())
+                } else if key.eq_ignore_ascii_case("client_version")
+                    || key.eq_ignore_ascii_case("clientVersion")
+                    || key.eq_ignore_ascii_case("version")
+                {
+                    Some(profile.codex_version.as_str())
+                } else if key.eq_ignore_ascii_case("originator") {
+                    Some(profile.originator.as_str())
+                } else {
+                    None
+                };
+                if let Some(target) = replacement
+                    && entry.is_string()
+                {
+                    if entry.as_str() != Some(target) {
+                        *entry = Value::String(target.to_owned());
+                        changed = true;
+                    }
+                    continue;
+                }
+                changed |= align_metadata_profile_value(entry, profile);
+            }
+            changed
+        }
+        Value::Array(items) => items.iter_mut().fold(false, |changed, item| {
+            align_metadata_profile_value(item, profile) || changed
+        }),
+        _ => false,
+    }
 }
 
 fn metadata_string(request: &CodexResponsesRequest, key: &str) -> Option<String> {

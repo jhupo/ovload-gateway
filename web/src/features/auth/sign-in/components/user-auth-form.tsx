@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { KeyRound, Loader2, LogIn, UserRound } from 'lucide-react'
+import { Loader2, Lock, LogIn, Mail } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { apiRequest } from '@/api/client'
@@ -11,8 +11,8 @@ import type { IdentitySession } from '@/api/types'
 import { useIdentitySession } from '@/stores/identity-session'
 import { managementHomePath } from '@/lib/route-authority'
 import { Button } from '@/components/ui/button'
-import { FloatingLabelField } from '@/components/shadcn-space/label/label-06'
 import { HumanVerification } from '@/features/auth/human-verification'
+import { AuthField } from '../../auth-field'
 import '../../auth.css'
 import { Consent } from '../../consent'
 import { OAuthButtons } from '../../oauth-buttons'
@@ -139,52 +139,46 @@ export function UserAuthForm() {
         event.preventDefault()
         submitForm(event.currentTarget)
       }}
-      className='grid gap-6'
+      className='auth-step grid gap-4'
     >
+      <AuthField
+        label={t('auth.email')}
+        icon={Mail}
+        type='text'
+        placeholder={t('auth.email_placeholder')}
+        autoComplete='username'
+        error={fieldErrors.login}
+        {...loginField}
+      />
       <div className='space-y-1.5'>
-        <FloatingLabelField
-          label={t('auth.login')}
-          icon={UserRound}
-          type='text'
-          autoComplete='username'
-          aria-invalid={!!fieldErrors.login}
-          {...loginField}
-        />
-        {fieldErrors.login && (
-          <p role='alert' className='text-xs text-destructive'>
-            {fieldErrors.login}
-          </p>
-        )}
-      </div>
-      <div className='space-y-1.5'>
-        <FloatingLabelField
+        <AuthField
           label={t('auth.password')}
-          icon={KeyRound}
+          icon={Lock}
           type='password'
+          placeholder={t('auth.password_placeholder')}
           autoComplete='current-password'
-          aria-invalid={!!fieldErrors.password}
+          error={fieldErrors.password}
           {...passwordField}
         />
-        {fieldErrors.password && (
-          <p role='alert' className='text-xs text-destructive'>
-            {fieldErrors.password}
-          </p>
-        )}
+        <div className='flex justify-end'>
+          <Link
+            to='/forgot-password'
+            className='text-xs font-medium text-blue-600 underline-offset-4 hover:underline dark:text-blue-400'
+          >
+            {t('auth.forgot_password_link')}
+          </Link>
+        </div>
       </div>
-      <Link
-        to='/forgot-password'
-        className='justify-self-end text-sm text-muted-foreground transition-colors hover:text-foreground hover:underline hover:underline-offset-4'
-      >
-        {t('auth.forgot_password_link')}
-      </Link>
-      <Consent revision={consent} onChange={setConsent} />
-      <OAuthButtons consent={consent} />
       <HumanVerification />
       <Button
         type='submit'
-        className='auth-submit mt-2 h-11 w-full'
-        disabled={isSubmitting}
-        data-invalid={Boolean(fieldErrors.login || fieldErrors.password)}
+        className='h-10 w-full rounded-lg bg-blue-600 text-sm font-medium text-white shadow-xs hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500'
+        disabled={
+          isSubmitting ||
+          Boolean(
+            policy.data?.agreement?.enabled && consent !== policy.data.revision
+          )
+        }
       >
         {isSubmitting ? (
           <Loader2 className='size-4 animate-spin' aria-hidden='true' />
@@ -193,6 +187,8 @@ export function UserAuthForm() {
         )}
         {t('auth.sign_in_btn')}
       </Button>
+      <Consent revision={consent} onChange={setConsent} />
+      <OAuthButtons consent={consent} />
     </form>
   )
 }

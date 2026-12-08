@@ -89,7 +89,8 @@ use crate::transport::protocol::responses::{
 use crate::transport::protocol::websocket::websocket_response_create_payload_len;
 use crate::transport::request::{
     CodexRequestEncodeError, RequestAccountScope, align_structured_location_fields,
-    clear_request_turn_state, encode_generate_request, scope_request_to_account,
+    clear_request_turn_state, encode_generate_request, normalize_client_metadata_profile,
+    scope_request_to_account,
 };
 use crate::transport::session::CodexSessionIdentity;
 use crate::transport::usage::normalize_service_tier;
@@ -930,17 +931,20 @@ impl CodexProvider {
             AttemptTransport::Retry(retry_index) => retry_index.get(),
             AttemptTransport::Default | AttemptTransport::Fallback => 0,
         };
+        let backend_client = self
+            .client_for_request(&context)?
+            .for_account(lease.account())
+            .map_err(|error| map_client_error(error, UpstreamSendState::NotSent, false).error)?
+            .with_responses_api_base_url(lease.authentication().responses_api_base_url())
+            .with_connection_budget(context.connection_budget().clone())
+            .with_response_control(context.response_control().cloned())
+            .with_middleware_headers(middleware_headers)
+            .with_outbound_middleware(outbound_middleware)
+            .with_privacy(context.privacy(), context.cancellation().clone());
+        let wire_profile = backend_client.profile_state().snapshot();
+        normalize_client_metadata_profile(&mut upstream_request, &wire_profile);
         let events = cold_response_stream(ColdResponse {
-            client: self
-                .client_for_request(&context)?
-                .for_account(lease.account())
-                .map_err(|error| map_client_error(error, UpstreamSendState::NotSent, false).error)?
-                .with_responses_api_base_url(lease.authentication().responses_api_base_url())
-                .with_connection_budget(context.connection_budget().clone())
-                .with_response_control(context.response_control().cloned())
-                .with_middleware_headers(middleware_headers)
-                .with_outbound_middleware(outbound_middleware)
-                .with_privacy(context.privacy(), context.cancellation().clone()),
+            client: backend_client,
             response_origin: self.responses_url.clone(),
             request: upstream_request,
             upstream_model,

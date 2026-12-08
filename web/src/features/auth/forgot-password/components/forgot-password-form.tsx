@@ -1,14 +1,14 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { KeyRound, Loader2, Mail, ShieldCheck } from 'lucide-react'
+import { Loader2, Lock, Mail, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { apiRequest } from '@/api/client'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { RequestErrorToast } from '@/components/request-error-toast'
-import { FloatingLabelField } from '@/components/shadcn-space/label/label-06'
 import { HumanVerification } from '@/features/auth/human-verification'
+import { AuthField } from '../../auth-field'
 import '../../auth.css'
 import { useAuthPolicy } from '../../use-auth-policy'
 
@@ -64,7 +64,7 @@ export function ForgotPasswordForm({
   return (
     <form
       onSubmit={submit}
-      className={cn('auth-step grid gap-6', className)}
+      className={cn('auth-step grid gap-4', className)}
       {...props}
     >
       {policy.isError ? (
@@ -81,10 +81,11 @@ export function ForgotPasswordForm({
         </div>
       ) : null}
       {!confirming ? (
-        <FloatingLabelField
+        <AuthField
           id='recovery-email'
           name='email'
           label={t('auth.email')}
+          placeholder={t('auth.email_placeholder')}
           icon={Mail}
           type='email'
           autoComplete='email'
@@ -93,7 +94,7 @@ export function ForgotPasswordForm({
         />
       ) : (
         <>
-          <FloatingLabelField
+          <AuthField
             id='recovery-token'
             name='token'
             label={t('identity.token')}
@@ -109,11 +110,13 @@ export function ForgotPasswordForm({
             pattern='[A-Za-z0-9_\-]{43}'
             autoComplete='off'
           />
-          <FloatingLabelField
+          <AuthField
             id='recovery-password'
             name='new_password'
             label={t('identity.newPassword')}
-            icon={KeyRound}
+            placeholder={t('auth.create_password_placeholder')}
+            hint={t('auth.password_min_hint')}
+            icon={Lock}
             type='password'
             disabled={recoveryDisabled}
             required
@@ -126,11 +129,17 @@ export function ForgotPasswordForm({
       <HumanVerification />
       <Button
         type='submit'
-        className='auth-submit mt-2 h-11 w-full'
+        className='h-10 w-full rounded-lg bg-blue-600 text-sm font-medium text-white shadow-xs hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500'
         disabled={pending || !policy.data?.recovery_enabled}
       >
-        {pending && <Loader2 className='size-4 animate-spin' aria-hidden='true' />}
-        {t('identity.resetPasswordConfirm')}
+        {pending ? (
+          <Loader2 className='size-4 animate-spin' aria-hidden='true' />
+        ) : (
+          <Mail className='size-4' aria-hidden='true' />
+        )}
+        {confirming
+          ? t('identity.resetPasswordConfirm')
+          : t('auth.send_reset_link')}
       </Button>
     </form>
   )

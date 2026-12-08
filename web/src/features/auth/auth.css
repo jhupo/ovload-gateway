@@ -7,123 +7,74 @@
   align-items: center;
   justify-content: center;
   min-height: 100svh;
-  padding: 64px 24px 40px;
-  background: var(--background);
+  padding: 56px 20px 36px;
+  background-color: #f8fafc;
+  background-image:
+    radial-gradient(640px 440px at 96% 4%, rgb(59 130 246 / 0.14), transparent 70%),
+    radial-gradient(560px 420px at 4% 96%, rgb(59 130 246 / 0.12), transparent 70%),
+    linear-gradient(to right, rgb(148 163 184 / 0.12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(148 163 184 / 0.12) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
 }
+
+.dark .auth-page {
+  background-color: #090d16;
+  background-image:
+    radial-gradient(640px 440px at 96% 4%, rgb(37 99 235 / 0.18), transparent 70%),
+    radial-gradient(560px 420px at 4% 96%, rgb(37 99 235 / 0.14), transparent 70%),
+    linear-gradient(to right, rgb(148 163 184 / 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(148 163 184 / 0.06) 1px, transparent 1px);
+}
+
 .auth-surface {
-  width: min(100%, 384px);
-  display: grid;
+  width: min(100%, 420px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: 20px;
 }
+
 .auth-brand {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
 }
+
 .auth-card {
-  --field-background: var(--card);
-  border-color: color-mix(in oklab, var(--border) 65%, transparent);
-  background: var(--field-background);
-  gap: 24px;
-  padding-block: 24px;
+  border-color: rgb(226 232 240 / 0.85);
+  background: rgb(255 255 255 / 0.96);
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.04),
+    0 12px 32px -4px rgb(15 23 42 / 0.07);
 }
-.auth-card > [data-slot='card-header'],
-.auth-card > [data-slot='card-content'] {
-  padding-inline: 24px;
-}
-@media (min-width: 640px) {
-  .auth-card {
-    padding-block: 24px;
-  }
-}
+
 .dark .auth-card {
-  --field-background: color-mix(in oklab, var(--card) 97%, var(--foreground));
+  border-color: color-mix(in oklab, var(--border) 75%, transparent);
+  background: color-mix(in oklab, var(--card) 94%, transparent);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.25),
+    0 16px 36px -6px rgb(0 0 0 / 0.48);
 }
+
 .auth-step {
-  animation: auth-enter 220ms ease-out both;
+  animation: auth-enter 200ms ease-out both;
 }
-.auth-submit {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-}
-.auth-submit::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--auth-error, var(--destructive));
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 380ms ease;
-}
-.auth-submit[data-invalid='true'] {
-  color: white;
-}
-.auth-submit[data-invalid='true']::before {
-  transform: scaleX(1);
-}
-.floating-field {
-  position: relative;
-  border-bottom: 1px solid
-    color-mix(in oklab, var(--border) 80%, var(--muted-foreground));
-}
-.floating-field::after,
-.floating-field::before {
-  content: '';
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 2px;
-  background: var(--primary);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition:
-    transform 380ms ease,
-    background-color 200ms ease;
-}
-.floating-field:focus-within::after {
-  transform: scaleX(1);
-}
-.floating-field::before {
-  z-index: 1;
-  background: var(--auth-error, var(--destructive));
-}
-.floating-field[data-invalid='true']::before {
-  transform: scaleX(1);
-}
-.floating-input:autofill {
-  /* Native autofill backgrounds cannot be replaced with background-color. */
-  box-shadow: 0 0 0 100px var(--field-background, var(--background)) inset;
-  -webkit-text-fill-color: var(--foreground);
-  caret-color: var(--foreground);
-  transition: none;
-}
-.floating-input:focus + label,
-.floating-input:not(:placeholder-shown) + label,
-.floating-input:autofill + label {
-  transform: translateY(-19px) scale(0.78);
-  color: var(--foreground);
-}
-.floating-field[data-invalid='true'] label {
-  color: var(--auth-error, var(--destructive));
-}
+
 @keyframes auth-enter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
     transform: none;
   }
 }
+
 @media (prefers-reduced-motion: reduce) {
   .auth-step {
     animation: none;
-  }
-  .auth-submit::before,
-  .floating-field::after,
-  .floating-field::before,
-  .floating-field label {
-    transition: none;
   }
 }

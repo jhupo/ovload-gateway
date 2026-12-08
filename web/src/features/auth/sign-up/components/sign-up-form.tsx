@@ -2,14 +2,14 @@ import { useState } from 'react'
 import { z } from 'zod'
 import { useForm, useWatch, type FieldErrors } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { KeyRound, Mail, UserRound, UserPlus } from 'lucide-react'
+import { KeyRound, Loader2, Lock, Mail, UserPlus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { apiRequest } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { RequestErrorToast } from '@/components/request-error-toast'
-import { FloatingLabelField } from '@/components/shadcn-space/label/label-06'
 import { HumanVerification } from '@/features/auth/human-verification'
+import { AuthField } from '../../auth-field'
 import '../../auth.css'
 import { Consent } from '../../consent'
 import { OAuthButtons } from '../../oauth-buttons'
@@ -18,9 +18,12 @@ import { EmailVerification } from './email-verification'
 
 type Registration = {
   email: string
-  display_name: string
   password: string
-  confirmPassword: string
+}
+
+function deriveDisplayName(email: string) {
+  const local = email.trim().split('@')[0]?.trim() || 'user'
+  return local.slice(0, 160)
 }
 
 export function SignUpForm() {
@@ -33,22 +36,13 @@ export function SignUpForm() {
     () => new URLSearchParams(window.location.search).get('ref') ?? ''
   )
   const [consent, setConsent] = useState<number | null>(null)
-  const schema = z
-    .object({
-      email: z.email(t('auth.email_invalid')),
-      display_name: z.string().trim().min(1).max(160),
-      password: z
-        .string()
-        .min(12, t('identity.passwordLength'))
-        .max(256, t('identity.passwordLength')),
-      confirmPassword: z
-        .string()
-        .min(1, t('validation.confirm_password_required')),
-    })
-    .refine((data) => data.password === data.confirmPassword, {
-      message: t('validation.passwords_not_match'),
-      path: ['confirmPassword'],
-    })
+  const schema = z.object({
+    email: z.email(t('auth.email_invalid')),
+    password: z
+      .string()
+      .min(12, t('identity.passwordLength'))
+      .max(256, t('identity.passwordLength')),
+  })
   const {
     register,
     control,
@@ -60,22 +54,21 @@ export function SignUpForm() {
     resolver: zodResolver(schema),
     defaultValues: {
       email: '',
-      display_name: '',
       password: '',
-      confirmPassword: '',
     },
   })
   const oauthEmail = useWatch({ control, name: 'email' })
-  const oauthDisplayName = useWatch({ control, name: 'display_name' })
-  function onInvalid(errors: FieldErrors<Registration>) {
+
+  function onInvalid(fieldErrors: FieldErrors<Registration>) {
     toast.error(
-      Object.values(errors)
+      Object.values(fieldErrors)
         .map((error) => error?.message)
         .filter(Boolean)
         .join(' · '),
       { id: 'sign-up-error' }
     )
   }
+
   async function submit(data: Registration) {
     try {
       await apiRequest('customer', '/auth/registrations', {
@@ -83,7 +76,7 @@ export function SignUpForm() {
         public: true,
         body: {
           email: data.email,
-          display_name: data.display_name,
+          display_name: deriveDisplayName(data.email),
           password: data.password,
           invitation_code: invitation.trim() || undefined,
           ...(policy.data?.supports_consent
@@ -92,7 +85,6 @@ export function SignUpForm() {
         },
       })
       resetField('password')
-      resetField('confirmPassword')
       toast.success(t('identity.requestAccepted'))
       if (policy.data?.verification_required) setVerifying(true)
     } catch (error) {
@@ -101,18 +93,21 @@ export function SignUpForm() {
       })
     }
   }
-  if (verifying)
+
+  if (verifying) {
     return (
       <EmailVerification
         email={getValues('email')}
         onBack={() => setVerifying(false)}
       />
     )
+  }
+
   return (
     <form
       noValidate
       onSubmit={handleSubmit(submit, onInvalid)}
-      className='auth-step grid gap-6'
+      className='auth-step grid gap-4'
     >
       {policy.isError ? (
         <RequestErrorToast
@@ -127,69 +122,64 @@ export function SignUpForm() {
           {t('identity.registrationDisabled')}
         </div>
       ) : null}
-      <FloatingLabelField
-        label={t('identity.displayName')}
-        icon={UserRound}
-        type='text'
-        autoComplete='nickname'
-        aria-invalid={!!errors.display_name}
-        {...register('display_name')}
-      />
-      <FloatingLabelField
+
+      <AuthField
         label={t('auth.email')}
         icon={Mail}
         type='email'
+        placeholder={t('auth.email_placeholder')}
         autoComplete='username'
-        aria-invalid={!!errors.email}
+        error={errors.email?.message}
         {...register('email')}
       />
-      <FloatingLabelField
+      <AuthField
         label={t('auth.password')}
-        icon={KeyRound}
+        icon={Lock}
         type='password'
+        placeholder={t('auth.create_password_placeholder')}
+        hint={t('auth.password_min_hint')}
         autoComplete='new-password'
-        aria-invalid={!!errors.password}
+        error={errors.password?.message}
         {...register('password')}
       />
-      <FloatingLabelField
-        label={t('auth.confirm_password')}
-        icon={KeyRound}
-        type='password'
-        autoComplete='new-password'
-        aria-invalid={!!errors.confirmPassword}
-        {...register('confirmPassword')}
-      />
-      <FloatingLabelField
+      <AuthField
         label={t('commerce.invitationCode')}
+        optionalLabel={t('auth.optional')}
         icon={KeyRound}
         type='text'
+        placeholder={t('auth.invitation_placeholder')}
         autoComplete='off'
         maxLength={32}
         value={invitation}
         onChange={(event) => setInvitation(event.target.value)}
       />
       <Consent revision={consent} onChange={setConsent} />
+      <HumanVerification />
+      <Button
+        type='submit'
+        className='h-10 w-full rounded-lg bg-blue-600 text-sm font-medium text-white shadow-xs hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500'
+        disabled={
+          isSubmitting ||
+          (!policy.data?.registration_enabled && !invitation.trim()) ||
+          Boolean(
+            policy.data?.agreement?.enabled && consent !== policy.data.revision
+          )
+        }
+      >
+        {isSubmitting ? (
+          <Loader2 className='size-4 animate-spin' aria-hidden='true' />
+        ) : (
+          <UserPlus className='size-4' aria-hidden='true' />
+        )}
+        {t('auth.continue')}
+      </Button>
       {policy.data?.registration_enabled && (
         <OAuthButtons
           consent={consent}
           email={oauthEmail}
-          displayName={oauthDisplayName}
+          displayName={oauthEmail ? deriveDisplayName(oauthEmail) : undefined}
         />
       )}
-      <HumanVerification />
-      <Button
-        type='submit'
-        className='auth-submit mt-2 h-11 w-full'
-        disabled={
-          isSubmitting ||
-          (!policy.data?.registration_enabled && !invitation.trim()) ||
-          (policy.data?.agreement?.enabled && consent !== policy.data.revision)
-        }
-        data-invalid={Object.keys(errors).length > 0}
-      >
-        <UserPlus className='size-4' aria-hidden='true' />
-        {t('auth.register_btn')}
-      </Button>
     </form>
   )
 }

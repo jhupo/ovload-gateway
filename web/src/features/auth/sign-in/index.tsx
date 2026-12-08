@@ -13,24 +13,29 @@ import { UserAuthForm } from './components/user-auth-form'
 export function SignIn() {
   const { t } = useTranslation()
   return (
-    <AuthLayout>
-      <Card className='auth-card shadow-sm'>
-        <CardHeader className='space-y-1.5'>
-          <CardTitle className='text-lg'>{t('auth.sign_in_title')}</CardTitle>
-          <CardDescription className='space-y-1'>
-            <span className='block'>{t('auth.sign_in_desc')}</span>
-            <span className='block'>
-              {t('auth.no_account')}{' '}
-              <Link
-                to='/sign-up'
-                className='font-medium whitespace-nowrap text-foreground underline underline-offset-4 hover:text-primary'
-              >
-                {t('auth.sign_up_title')}
-              </Link>
-            </span>
+    <AuthLayout
+      footer={
+        <>
+          {t('auth.no_account')}{' '}
+          <Link
+            to='/sign-up'
+            className='font-medium text-blue-600 underline-offset-4 hover:underline dark:text-blue-400'
+          >
+            {t('auth.register_btn')}
+          </Link>
+        </>
+      }
+    >
+      <Card className='auth-card gap-6 rounded-2xl py-7'>
+        <CardHeader className='space-y-1 px-7 text-center'>
+          <CardTitle className='text-xl font-bold tracking-tight'>
+            {t('auth.welcome_title')}
+          </CardTitle>
+          <CardDescription className='text-xs'>
+            {t('auth.welcome_subtitle')}
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className='px-7'>
           <UserAuthForm />
         </CardContent>
       </Card>

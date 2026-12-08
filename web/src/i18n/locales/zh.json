@@ -3,7 +3,11 @@
     "ipFamily": "代理连接的 IP 版本",
     "ipFamilyHelp": "此设置控制网关连接到代理时使用的 IP 版本。代理连接上游时使用的 IP 版本由代理决定。",
     "saveIpFamilyFirst": "请先保存 IP 版本，再使用已存凭据测试代理。",
-    "ipFamilies": { "auto": "自动", "ipv4_only": "仅 IPv4", "ipv6_only": "仅 IPv6" },
+    "ipFamilies": {
+      "auto": "自动",
+      "ipv4_only": "仅 IPv4",
+      "ipv6_only": "仅 IPv6"
+    },
     "total": "共 {{total}} 条",
     "perPage": "{{count}} 条/页",
     "name": "代理名称",
@@ -1138,7 +1142,22 @@
     "verification_code": "验证码",
     "verification_unavailable": "邮箱验证暂未开放。",
     "verify_and_create": "验证并创建账户",
-    "back_to_registration": "返回注册"
+    "back_to_registration": "返回注册",
+    "welcome_title": "欢迎回来",
+    "welcome_subtitle": "登录您的账户以继续",
+    "sign_up_subtitle": "注册以开始使用 {{brand}}",
+    "reset_password_title": "重置密码",
+    "reset_password_subtitle": "输入您的邮箱地址，我们将向您发送密码重置链接。",
+    "send_reset_link": "发送重置链接",
+    "remember_password": "想起密码了？",
+    "or_continue_with": "或使用其他继续",
+    "sign_in_with_linuxdo": "使用 Linux.do 登录",
+    "email_placeholder": "请输入邮箱",
+    "password_placeholder": "请输入密码",
+    "create_password_placeholder": "创建一个安全的密码",
+    "password_min_hint": "至少 12 个字符",
+    "invitation_placeholder": "请输入邀请码",
+    "optional": "可选"
   },
   "errors": {
     "unauthorized_title": "未授权访问",
@@ -3534,7 +3553,8 @@
   "authConsent": {
     "accept": "我已阅读并同意登录条款",
     "accepted": "已同意条款",
-    "review": "阅读并同意条款"
+    "review": "阅读并同意条款",
+    "agree_prefix": "我已阅读并同意"
   },
   "siteIdentity": {
     "loading": "正在加载站点…",
@@ -3799,5 +3819,11 @@
         "description": "上游模型服务抖动或所有候选账号处于冷却中，网关将自动切换健康账号，请稍后重试。"
       }
     }
+  },
+  "legal": {
+    "updated_at": "最后更新：{{date}}",
+    "not_found_title": "未找到该条款文档",
+    "not_found_desc": "该法律条款尚未配置或链接已失效。",
+    "empty_content": "文档内容暂未填写。"
   }
 }
