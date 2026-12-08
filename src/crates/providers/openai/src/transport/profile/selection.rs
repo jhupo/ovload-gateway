@@ -117,6 +117,13 @@ impl Default for ClientProfileSelection {
 }
 
 impl ClientProfileSelection {
+    pub(crate) fn automatic_cli() -> Self {
+        Self {
+            client: ClientKind::Cli,
+            ..Self::default()
+        }
+    }
+
     pub fn parse(document: &OpaqueProviderData) -> Result<Self, ClientProfileError> {
         let selection: Self =
             serde_json::from_value(Value::Object(document.expose_to_provider().clone()))
@@ -250,7 +257,7 @@ impl ClientProfileSelection {
                 verified_at: None,
             },
         };
-        let deployment = state.snapshot();
+        let deployment = state.deployment_profile();
         let mut profile = CodexWireProfile {
             client_kind: self.client,
             originator: self
@@ -323,12 +330,28 @@ impl CodexWireProfileState {
         &self,
         selection: &ClientProfileSelection,
     ) -> Result<OpaqueProviderData, ClientProfileError> {
-        let profile = selection.resolve(self)?;
+        use crate::transport::headers::{
+            CODEX_EXCLUDE, CODEX_EXCLUDE_STREAM_FIELDS, CODEX_HTTP_CONTENT_ENCODING,
+            CODEX_WEBSOCKET_BETA,
+        };
+
+        let profile = if self.follow_cli_release {
+            self.snapshot()
+        } else {
+            selection.resolve(self)?
+        };
         let status = self.client_release_status(
             selection.client,
             selection.platform,
             selection.architecture(),
         );
+        let observed_latest = self
+            .client_release(
+                selection.client,
+                selection.platform,
+                selection.architecture(),
+            )
+            .map(|release| release.codex_version);
         object(&json!({
             "configuration": selection,
             "originator": profile.originator,
@@ -341,10 +364,19 @@ impl CodexWireProfileState {
             "desktopBuild": (profile.client_kind == ClientKind::Desktop).then_some(&profile.desktop_build),
             "userAgent": profile.user_agent(),
             "versionSource": if selection.version_mode == VersionMode::Fixed { "custom" } else { "official" },
+            "latestVersion": (selection.version_mode == VersionMode::Latest && status.0.is_some() && status.1.is_none())
+                .then_some(observed_latest)
+                .flatten(),
             "versionLag": selection.version_lag,
             "verifiedAt": (profile.verified_at != DateTime::UNIX_EPOCH).then_some(profile.verified_at),
             "checkedAt": status.0,
             "error": status.1,
+            "headers": {
+                "x-codex-exclude": CODEX_EXCLUDE,
+                "x-codex-exclude-stream-fields": CODEX_EXCLUDE_STREAM_FIELDS,
+            },
+            "httpSseHeaders": { "Content-Encoding": CODEX_HTTP_CONTENT_ENCODING },
+            "websocketHeaders": { "OpenAI-Beta": CODEX_WEBSOCKET_BETA },
         }))
     }
 
@@ -370,7 +402,11 @@ impl CodexWireProfileState {
                 }));
             }
         }
-        object(&json!({ "presets": presets, "maxVersionLag": MAX_VERSION_LAG }))
+        object(&json!({
+            "defaults": ClientProfileSelection::automatic_cli(),
+            "presets": presets,
+            "maxVersionLag": MAX_VERSION_LAG,
+        }))
     }
 }
 

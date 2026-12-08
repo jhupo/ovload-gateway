@@ -514,10 +514,7 @@ async fn attempt_middleware_overrides_resolved_settings_and_headers() {
     }
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 2);
-    assert_eq!(
-        captured_header_values(&requests[1], "x-codex-routing-hint"),
-        vec![b"plugin-value".to_vec()]
-    );
+    assert!(captured_header_values(&requests[1], "x-codex-routing-hint").is_empty());
 }
 
 #[tokio::test]
@@ -8425,11 +8422,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
             let outbound = if let Some(server) = http_server {
                 server.verify().await;
                 let requests = server.received_requests().await.expect("upstream requests");
-                let expected_hint = expected_tier.map_or_else(
-                    || "model=gpt-5.4".to_owned(),
-                    |tier| format!("model=gpt-5.4;tier={tier}"),
-                );
-                assert_eq!(requests[0].headers["x-codex-routing-hint"], expected_hint);
+                assert!(!requests[0].headers.contains_key("x-codex-routing-hint"));
                 captured_request_body(&requests[0])
             } else {
                 websocket_server

@@ -13,12 +13,10 @@ import { toast } from 'sonner'
 import { ApiError } from '@/api/errors'
 import {
   gatewaySettingsApi,
-  requestProfileSchema,
   type GatewaySettingsSnapshot,
 } from '@/api/gateway-settings'
 import { PlatformPreflightError } from '@/api/platform-client'
 import { allows, useIdentitySession } from '@/stores/identity-session'
-import { platformIds } from '@/lib/upstream-platforms'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -35,16 +33,13 @@ import {
   gatewayErrors,
   gatewayReplacement,
   numericFields,
-  profileForField,
   type GatewayDraft,
   type GatewayErrors,
   type GatewayFieldName,
   type NumericField,
 } from './draft'
 import { GatewayField } from './fields'
-import { NativeProfileSettings } from './native-profile-settings'
 import { PricingSettings } from './pricing-settings'
-import type { ProfileConfiguration, ProfileProvider } from './profile-api'
 import { RequestProfileSettings } from './request-profile-settings'
 import { reconcileGatewayRevision } from './revision'
 import { SchedulingSettings } from './scheduling-settings'
@@ -211,12 +206,11 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
       toast.error(real('checkFields'))
       return
     }
-    const issues = gatewayErrors(draft, saved)
+    const issues = gatewayErrors(draft)
     setErrors(issues)
     const field = Object.keys(issues)[0] as GatewayFieldName | undefined
     if (field) {
-      const provider = profileForField(field)
-      setTab(provider ? 'clientProfiles' : 'basic')
+      setTab('basic')
       const range =
         field in numericFields
           ? numericFields[field as NumericField]
@@ -233,17 +227,6 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
       )
       requestAnimationFrame(() => {
         const form = formRef.current
-        if (provider) {
-          const panel = form?.querySelector<HTMLElement>(
-            '[data-slot="tabs-content"][data-state="active"]'
-          )
-          const invalid = panel?.querySelector<HTMLElement>(
-            '[aria-invalid="true"]'
-          )
-          const target = invalid ?? panel
-          target?.focus()
-          return
-        }
         const selector =
           field === 'smartScheduling'
             ? '[aria-invalid="true"]'
@@ -257,7 +240,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
     setPending(true)
     try {
       const result = await gatewaySettingsApi.replace(
-        gatewayReplacement(draft, saved),
+        gatewayReplacement(draft),
         controller.signal
       )
       if (controller.signal.aborted) return
@@ -342,24 +325,6 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
       ))}
     </div>
   )
-  const profile = (provider: ProfileProvider) => {
-    const props = {
-      value: draft?.providerRequestProfiles[provider] ?? null,
-      disabled: controlsDisabled,
-      onChange: (value: ProfileConfiguration | null) => {
-        if (!draft) return
-        const profiles = { ...draft.providerRequestProfiles }
-        if (value === null) delete profiles[provider]
-        else profiles[provider] = requestProfileSchema.parse(value)
-        update('providerRequestProfiles', profiles)
-      },
-    }
-    return provider === 'gemini' || provider === 'claude' ? (
-      <NativeProfileSettings provider={provider} {...props} />
-    ) : (
-      <RequestProfileSettings provider={provider} {...props} />
-    )
-  }
   const actions = (
     <>
       <Button
@@ -416,7 +381,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
           <div className='flex min-w-0 flex-wrap items-center gap-3'>
             <h1 className='text-2xl font-semibold'>{tr('title')}</h1>
           </div>
-          {tab !== 'modelPricing' && (
+          {tab === 'basic' && (
             <div className='hidden shrink-0 gap-2 md:flex'>{actions}</div>
           )}
         </div>
@@ -450,6 +415,12 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                 onPendingChange={setPricingPending}
                 onWritten={pricingWritten}
               />
+            ) : tab === 'clientProfiles' ? (
+              canManage ? (
+                <RequestProfileSettings />
+              ) : (
+                <div role='status'>{real('forbidden')}</div>
+              )
             ) : (
               <>
                 {!canManage && <div role='status'>{real('forbidden')}</div>}
@@ -479,46 +450,35 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                     void save()
                   }}
                 >
-                  {tab === 'basic' && (
-                    <>
-                      <SchedulingSettings
-                        draft={draft}
-                        errors={errors}
-                        update={update}
-                        disabled={controlsDisabled}
-                      />
-                      <AccountProtectionSettings
-                        draft={draft}
-                        errors={errors}
-                        update={update}
-                        disabled={controlsDisabled}
-                      />
-                      <ConfigurationSection title={real('refresh')}>
-                        {numbers('refreshMarginSeconds', 'refreshConcurrency')}
-                      </ConfigurationSection>
-                      <ConfigurationSection title={real('retention')}>
-                        {numbers(
-                          'usageRetentionDays',
-                          'opsEventRetentionDays',
-                          'auditRetentionDays'
-                        )}
-                      </ConfigurationSection>
-                    </>
-                  )}
-                  {tab === 'clientProfiles' && (
-                    <div className='space-y-6'>
-                      {platformIds.map((provider) => (
-                        <div key={provider}>{profile(provider)}</div>
-                      ))}
-                    </div>
-                  )}
+                  <SchedulingSettings
+                    draft={draft}
+                    errors={errors}
+                    update={update}
+                    disabled={controlsDisabled}
+                  />
+                  <AccountProtectionSettings
+                    draft={draft}
+                    errors={errors}
+                    update={update}
+                    disabled={controlsDisabled}
+                  />
+                  <ConfigurationSection title={real('refresh')}>
+                    {numbers('refreshMarginSeconds', 'refreshConcurrency')}
+                  </ConfigurationSection>
+                  <ConfigurationSection title={real('retention')}>
+                    {numbers(
+                      'usageRetentionDays',
+                      'opsEventRetentionDays',
+                      'auditRetentionDays'
+                    )}
+                  </ConfigurationSection>
                 </form>
               </>
             )}
           </div>
         </TabsVertical>
       </Main>
-      {tab !== 'modelPricing' && (
+      {tab === 'basic' && (
         <div
         data-slot='mobile-action-bar'
         className='fixed inset-x-0 bottom-0 z-20 grid grid-cols-3 gap-2 border-t border-border/80 bg-background/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] backdrop-blur-xl supports-[backdrop-filter]:bg-background/80 md:hidden [&>button]:min-w-0'

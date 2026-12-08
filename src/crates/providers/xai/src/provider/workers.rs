@@ -29,11 +29,13 @@ pub(crate) fn worker_contributions(
         WorkerContribution::Registration(scheduled_registration(
             refresh_id,
             OAUTH_REFRESH_INTERVAL,
+            true,
             Box::new(XaiOAuthRefreshTask { service: refresh }),
         )?),
         WorkerContribution::Registration(scheduled_registration(
             catalog_id,
             QUOTA_CATALOG_INTERVAL,
+            true,
             Box::new(XaiQuotaCatalogTask {
                 accounts,
                 quota,
@@ -45,6 +47,7 @@ pub(crate) fn worker_contributions(
         WorkerContribution::Registration(scheduled_registration(
             release_id,
             GROK_CLI_RELEASE_POLL_INTERVAL,
+            false, // The active CLI profile is local to each process.
             Box::new(XaiCliReleaseTask {
                 service: cli_release,
             }),
@@ -55,6 +58,7 @@ pub(crate) fn worker_contributions(
 pub(super) fn scheduled_registration(
     id: WorkerId,
     interval: Duration,
+    requires_lease: bool,
     task: Box<dyn ScheduledTask>,
 ) -> Result<WorkerRegistration, WorkerDefinitionError> {
     let schedule = WorkerSchedule::try_new(
@@ -64,12 +68,14 @@ pub(super) fn scheduled_registration(
         WORKER_LEASE_TTL,
         WORKER_LEASE_RENEWAL,
     )?;
-    let lease = WorkerLeaseRequest::try_new(id.clone(), WORKER_LEASE_TTL)?;
+    let lease = requires_lease
+        .then(|| WorkerLeaseRequest::try_new(id.clone(), WORKER_LEASE_TTL))
+        .transpose()?;
     WorkerRegistration::try_new(
         id,
         WorkerRunnable::Scheduled {
             schedule,
-            lease: Some(lease),
+            lease,
             task,
         },
     )

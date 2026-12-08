@@ -79,9 +79,7 @@ use crate::transport::catalog::{
 use crate::transport::diagnostics::{
     CodexFailureCategory, CodexUpstreamFailure, CodexUpstreamSendPhase,
 };
-use crate::transport::profile::{
-    APPCAST_POLL_INTERVAL, CodexDesktopReleaseService, CodexWireProfileState,
-};
+use crate::transport::profile::CodexWireProfileState;
 use crate::transport::protocol::responses::{
     CodexResponsesRequest, PREVIOUS_RESPONSE_NOT_FOUND_CODE, PREVIOUS_RESPONSE_NOT_FOUND_MESSAGE,
     PreviousResponseScope, ResponseEventSignals, TransportRequirement, transport_requirement,
@@ -115,7 +113,6 @@ mod scheduler;
 mod upstream_adapter;
 mod workers;
 pub(crate) use live::{CodexLiveGateway, CodexLiveRegistry};
-pub(crate) use workers::ClientReleaseServices;
 
 use execution::*;
 #[doc(hidden)]
@@ -431,21 +428,12 @@ impl Provider for CodexProvider {
         &self,
         configuration: &ovload_core::account::OpaqueProviderData,
     ) -> Result<ovload_core::account::OpaqueProviderData, ProviderError> {
-        let selection =
-            crate::transport::profile::identity::RequestProfileSelection::parse(configuration)
-                .map_err(|error| {
-                    provider_error(
-                        ProviderErrorKind::InvalidRequest,
-                        UpstreamSendState::NotSent,
-                    )
-                    .with_diagnostic(profile_diagnostic(&error))
-                })?;
-        let profile = selection
-            .resolve(self.client.profile_state())
+        crate::transport::profile::identity::RequestProfileSelection::parse(configuration)
             .map_err(|error| {
-                provider_error(ProviderErrorKind::Unavailable, UpstreamSendState::NotSent)
+                provider_error(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent)
                     .with_diagnostic(profile_diagnostic(&error))
             })?;
+        let profile = self.client.profile_state().snapshot();
         crate::transport::profile::selection::object(&profile).map_err(|error| {
             provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
                 .with_diagnostic(profile_diagnostic(&error))

@@ -97,12 +97,9 @@ pub struct ProviderBundle {
 pub async fn initialize(ports: ProviderStorePorts) -> Result<ProviderBundle, XaiInitializeError> {
     let profile = XaiWireProfileState::new(XaiWireProfile::default());
     let oauth_config = GrokOAuthConfig::official().map_err(XaiInitializeError::Config)?;
-    let cli_release = Arc::new(GrokCliReleaseService::new(
-        profile.clone(),
-        Arc::new(
-            OfficialGrokCliReleaseTransport::new().map_err(|_| XaiInitializeError::Transport)?,
-        ),
-    ));
+    let cli_release = Arc::new(GrokCliReleaseService::new(Arc::new(
+        OfficialGrokCliReleaseTransport::new().map_err(|_| XaiInitializeError::Transport)?,
+    )));
     let cli_release_status = cli_release.status();
     let provider_kind =
         ProviderKind::new(XAI_PROVIDER_NAME).map_err(|_| XaiInitializeError::ProviderKind)?;

@@ -96,17 +96,6 @@ impl XaiWireProfileState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
-
-    pub(crate) fn update_client_version(&self, version: &str) {
-        let mut profile = self
-            .0
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if profile.client_version != version {
-            profile.client_version = version.to_owned();
-            profile.verified_at = Utc::now();
-        }
-    }
 }
 
 pub const GROK_CLI_RELEASE_URL: &str = "https://registry.npmjs.org/@xai-official%2Fgrok/latest";
@@ -175,16 +164,14 @@ impl GrokCliReleaseTransport for OfficialGrokCliReleaseTransport {
 
 #[derive(Clone)]
 pub struct GrokCliReleaseService {
-    profile: XaiWireProfileState,
     transport: Arc<dyn GrokCliReleaseTransport>,
     status: GrokCliReleaseStatus,
 }
 
 impl GrokCliReleaseService {
     #[must_use]
-    pub fn new(profile: XaiWireProfileState, transport: Arc<dyn GrokCliReleaseTransport>) -> Self {
+    pub fn new(transport: Arc<dyn GrokCliReleaseTransport>) -> Self {
         Self {
-            profile,
             transport,
             status: GrokCliReleaseStatus::default(),
         }
@@ -200,7 +187,7 @@ impl GrokCliReleaseService {
         let result = self.transport.fetch().await;
         match result {
             Ok(version) => {
-                self.profile.update_client_version(&version);
+                // 仅记录官方最新 CLI 版本供运维观测，不自动改写实际出站版本与 UA
                 self.status.record_success(checked_at, version.clone());
                 Ok(version)
             }

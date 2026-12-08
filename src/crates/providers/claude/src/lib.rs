@@ -86,7 +86,7 @@ pub async fn initialize(ports: ProviderStorePorts) -> Result<ProviderBundle, Cla
         .map_err(|_| ClaudeInitializeError::InvalidProviderKind)?;
     let profile = ClaudeWireProfileState::new(ClaudeWireProfile::default());
     let release_service =
-        Arc::new(ClaudeCliReleaseService::new(profile.clone()).map_err(|_| ClaudeInitializeError::ReleaseService)?);
+        Arc::new(ClaudeCliReleaseService::new().map_err(|_| ClaudeInitializeError::ReleaseService)?);
 
     let initial_profile = profile::defaults();
     let configured = ports
@@ -385,7 +385,7 @@ impl Provider for ClaudeProvider {
         configuration: &OpaqueProviderData,
     ) -> Result<OpaqueProviderData, ProviderError> {
         profile::parse(configuration).map_err(|_| invalid())?;
-        Ok(configuration.clone())
+        Ok(profile::defaults())
     }
 
     fn default_request_profile(&self) -> Result<Option<OpaqueProviderData>, ProviderError> {

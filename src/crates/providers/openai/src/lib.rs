@@ -33,9 +33,6 @@ use crate::credential::{
     CodexCredentialRefreshService, CodexCredentialRepository, CodexCredentialSelector,
     CodexOAuthAdmin, CodexOAuthAdminService,
 };
-use crate::transport::profile::{
-    CodexArtifactProfileCache, CodexDesktopReleaseService, OfficialCodexDesktopReleaseTransport,
-};
 use crate::transport::{CodexWebSocketPool, build_reqwest_client};
 
 pub use config::{OpenAiConfig, OpenAiConfigError};
@@ -84,7 +81,7 @@ pub async fn initialize_with_proxy_probe(
     let session_exclusions = ports.session_exclusions();
     let account_feedback = ports.account_feedback();
     let runtime_policy = ports.runtime_policy();
-    let initial_profile = transport::profile::selection::ClientProfileSelection::default()
+    let initial_profile = transport::profile::selection::ClientProfileSelection::automatic_cli()
         .document()
         .map_err(|_| OpenAiInitializeError::RuntimePolicy)?;
     let configured_profile = runtime_policy
@@ -94,64 +91,26 @@ pub async fn initialize_with_proxy_probe(
     transport::profile::identity::RequestProfileSelection::parse(&configured_profile)
         .map_err(|_| OpenAiInitializeError::RuntimePolicy)?;
     let credential_state = ports.credential_state();
-    let profile =
-        transport::profile::CodexWireProfileState::new(transport::profile::CodexWireProfile {
+    let profile = transport::profile::CodexWireProfileState::following_cli_release(
+        transport::profile::CodexWireProfile {
             residency: config.residency.clone(),
             account_routing_override: config.account_routing_override.clone(),
             ..Default::default()
-        });
-    let artifact_cache =
-        CodexArtifactProfileCache::new(provider_kind.clone(), ports.artifact_profiles());
-    let configured_build = profile.snapshot().desktop_build.parse::<u64>().ok();
-    let verified_profile = match artifact_cache.load().await {
-        Ok(cached) => cached.filter(|cached| {
-            cached
-                .desktop_build
-                .parse::<u64>()
-                .ok()
-                .zip(configured_build)
-                .is_some_and(|(cached, configured)| cached >= configured)
-        }),
-        Err(error) => {
-            tracing::warn!(error = %error, "OpenAI artifact profile cache could not be loaded");
-            None
-        }
-    };
+        },
+    );
     let session_identity = config
         .session_identity()
         .map_err(|_| OpenAiInitializeError::SessionIdentity)?;
     let http = build_reqwest_client().map_err(|_| OpenAiInitializeError::Transport)?;
-    let desktop_release = Arc::new(CodexDesktopReleaseService::new(
-        profile.clone(),
-        Arc::new(
-            OfficialCodexDesktopReleaseTransport::new()
-                .map_err(|_| OpenAiInitializeError::DesktopRelease)?,
-        ),
-        artifact_cache,
-        verified_profile,
-    ));
-    let desktop_release_status = desktop_release.status();
     let cli_release = Arc::new(
         transport::profile::cli_release::CliReleaseService::new(
             provider_kind.clone(),
             profile.clone(),
             ports.artifact_profiles(),
         )
-        .map_err(|_| OpenAiInitializeError::DesktopRelease)?,
+        .map_err(|_| OpenAiInitializeError::CliRelease)?,
     );
     cli_release.restore().await;
-    let platform_releases = Arc::new(
-        transport::profile::platform_release::PlatformDesktopReleaseService::new(
-            provider_kind.clone(),
-            profile.clone(),
-            ports.artifact_profiles(),
-            Arc::new(
-                transport::profile::platform_release::OfficialDesktopArtifactTransport::new()
-                    .map_err(|_| OpenAiInitializeError::DesktopRelease)?,
-            ),
-        ),
-    );
-    platform_releases.restore().await;
     let repository = CodexCredentialRepository::new(Arc::clone(&accounts));
     let websocket_pool = Arc::new(CodexWebSocketPool::with_config(
         config.websocket_pool_config(),
@@ -258,7 +217,6 @@ pub async fn initialize_with_proxy_probe(
             catalog: Arc::clone(&catalog),
         },
         websocket_pool,
-        desktop_release_status,
     ));
     let worker_contributions = provider::worker_contributions(
         config.timezone,
@@ -267,11 +225,7 @@ pub async fn initialize_with_proxy_probe(
         catalog,
         config.quota_refresh_policy(),
         config.oauth_refresh_enabled(),
-        provider::ClientReleaseServices {
-            desktop: desktop_release,
-            cli: cli_release,
-            platforms: platform_releases,
-        },
+        cli_release,
     )
     .map_err(|_| OpenAiInitializeError::Worker)?;
 
@@ -320,8 +274,8 @@ pub enum OpenAiInitializeError {
     CredentialAdmin,
     #[error("OpenAI credential refresh could not initialize")]
     Refresh,
-    #[error("OpenAI Desktop release service could not initialize")]
-    DesktopRelease,
+    #[error("OpenAI CLI release service could not initialize")]
+    CliRelease,
     #[error("OpenAI worker plan is invalid")]
     Worker,
 }

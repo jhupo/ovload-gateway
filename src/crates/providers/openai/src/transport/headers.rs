@@ -17,6 +17,12 @@ use super::downstream::is_codex_responses_context_header;
 use super::profile::CodexWireProfile;
 use super::protocol::responses::CodexResponsesRequest;
 
+pub(crate) const CODEX_EXCLUDE: &str = "tools,usage.attribution";
+pub(crate) const CODEX_EXCLUDE_STREAM_FIELDS: &str =
+    "delta.sequence_number,reasoning.added.encrypted_content";
+pub(crate) const CODEX_WEBSOCKET_BETA: &str = "responses_websockets=2026-02-06";
+pub(crate) const CODEX_HTTP_CONTENT_ENCODING: &str = "zstd";
+
 /// 不透传下游携带的认证、账号及相关身份字段，避免影响网关选定的上游身份
 /// 上游需要的官方身份头由网关构造；这里也包含通用认证和 Cookie 字段
 pub(super) fn is_managed_identity_header(name: &str) -> bool {
@@ -31,7 +37,7 @@ pub(super) fn is_managed_identity_header(name: &str) -> bool {
             // 工作区路由和合规属性属于认证账号，不能继承下游账号的值
             | "x-openai-account-routing-override"
             | "x-openai-fedramp"
-            // 安装身份由当前账号写入 client_metadata，不继承下游安装头
+            // 安装身份由当前账号提供
             | "x-codex-installation-id"
             // 画像和设备证明须属于选定账号，不能由下游覆盖
             | "originator"
@@ -150,8 +156,18 @@ impl CodexBackendClient {
         context: CodexRequestContext<'_>,
     ) -> CodexClientResult<HeaderMap> {
         let mut headers = self.response_headers(profile, request, context)?;
+        headers.remove("x-codex-routing-hint");
+        headers.remove("x-codex-installation-id");
         headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        if self.protocol == OpenAiUpstreamProtocol::Codex
+            && self.base_url.trim_end_matches('/') == self.official_base_url
+            && let Some(installation_id) = context.installation_id
+        {
+            let mut value = HeaderValue::from_str(installation_id)?;
+            value.set_sensitive(true);
+            headers.insert("x-codex-installation-id", value);
+        }
         insert_optional_protocol_header(
             &mut headers,
             X_OPENAI_INTERNAL_CODEX_RESPONSES_LITE_HEADER,
@@ -167,9 +183,20 @@ impl CodexBackendClient {
         context: CodexRequestContext<'_>,
     ) -> CodexClientResult<HeaderMap> {
         let mut headers = self.response_headers(profile, request, context)?;
+        if !headers.contains_key("x-codex-routing-hint") {
+            let routing_hint = match request.service_tier() {
+                Some(tier) => format!("model={};tier={tier}", request.model()),
+                None => format!("model={}", request.model()),
+            };
+            insert_optional_protocol_header(
+                &mut headers,
+                "x-codex-routing-hint",
+                Some(&routing_hint),
+            );
+        }
         headers.insert(
             HeaderName::from_static("openai-beta"),
-            HeaderValue::from_static("responses_websockets=2026-02-06"),
+            HeaderValue::from_static(CODEX_WEBSOCKET_BETA),
         );
         Ok(headers)
     }
@@ -216,12 +243,14 @@ impl CodexBackendClient {
         if let Some(subagent) = openai_subagent_from_metadata(request.client_metadata()) {
             insert_optional_protocol_header(&mut headers, "x-openai-subagent", Some(&subagent));
         }
-        let routing_hint = match request.service_tier() {
-            Some(tier) => format!("model={};tier={tier}", request.model()),
-            None => format!("model={}", request.model()),
-        };
-        insert_optional_protocol_header(&mut headers, "x-codex-routing-hint", Some(&routing_hint));
         let codex_responses_only = self.protocol == OpenAiUpstreamProtocol::Codex;
+        if codex_responses_only {
+            headers.insert("x-codex-exclude", HeaderValue::from_static(CODEX_EXCLUDE));
+            headers.insert(
+                "x-codex-exclude-stream-fields",
+                HeaderValue::from_static(CODEX_EXCLUDE_STREAM_FIELDS),
+            );
+        }
         append_passthrough_headers(
             &mut headers,
             &request.passthrough_headers,

@@ -35,6 +35,7 @@ pub(crate) fn worker_contributions(
         WorkerContribution::Registration(scheduled_registration(
             refresh_id,
             OAUTH_REFRESH_INTERVAL,
+            true,
             Box::new(ClaudeOAuthRefreshTask {
                 provider,
                 accounts,
@@ -44,6 +45,7 @@ pub(crate) fn worker_contributions(
         WorkerContribution::Registration(scheduled_registration(
             release_id,
             CLAUDE_CODE_RELEASE_POLL_INTERVAL,
+            false, // The active CLI profile is local to each process.
             Box::new(ClaudeCliReleaseTask {
                 service: release_service,
             }),
@@ -54,6 +56,7 @@ pub(crate) fn worker_contributions(
 fn scheduled_registration(
     id: WorkerId,
     interval: Duration,
+    requires_lease: bool,
     task: Box<dyn ScheduledTask>,
 ) -> Result<WorkerRegistration, WorkerDefinitionError> {
     let schedule = WorkerSchedule::try_new(
@@ -63,12 +66,14 @@ fn scheduled_registration(
         WORKER_LEASE_TTL,
         WORKER_LEASE_RENEWAL,
     )?;
-    let lease = WorkerLeaseRequest::try_new(id.clone(), WORKER_LEASE_TTL)?;
+    let lease = requires_lease
+        .then(|| WorkerLeaseRequest::try_new(id.clone(), WORKER_LEASE_TTL))
+        .transpose()?;
     WorkerRegistration::try_new(
         id,
         WorkerRunnable::Scheduled {
             schedule,
-            lease: Some(lease),
+            lease,
             task,
         },
     )

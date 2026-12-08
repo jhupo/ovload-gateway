@@ -63,17 +63,6 @@ impl ClaudeWireProfileState {
     pub(crate) fn cli_version(&self) -> String {
         self.snapshot().cli_version
     }
-
-    pub(crate) fn update_version(&self, version: &str) {
-        let mut guard = self
-            .0
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.cli_version != version {
-            guard.cli_version = version.to_owned();
-            guard.verified_at = Utc::now();
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,6 +151,7 @@ pub(crate) fn preview(
     });
     Ok(object(json!({
         "configuration": selection,
+        "clientIdentifier": "claude-cli",
         "cliVersion": version,
         "latestVersion": latest.then_some(release_status.latest_version.as_deref()).flatten(),
         "userAgent": user_agent,
@@ -236,7 +226,6 @@ pub(crate) struct ClaudeCliReleaseSnapshot {
 }
 
 pub(crate) struct ClaudeCliReleaseService {
-    profile: ClaudeWireProfileState,
     client: Client,
     endpoint: Url,
     status: Arc<RwLock<ClaudeCliReleaseSnapshot>>,
@@ -248,7 +237,7 @@ struct NpmReleaseDoc {
 }
 
 impl ClaudeCliReleaseService {
-    pub(crate) fn new(profile: ClaudeWireProfileState) -> Result<Self, ()> {
+    pub(crate) fn new() -> Result<Self, ()> {
         let endpoint = Url::parse(CLAUDE_CODE_RELEASE_URL).map_err(|_| ())?;
         let mut builder = Client::builder()
             .use_rustls_tls()
@@ -266,7 +255,6 @@ impl ClaudeCliReleaseService {
         }
         let client = builder.build().map_err(|_| ())?;
         Ok(Self {
-            profile,
             client,
             endpoint,
             status: Arc::new(RwLock::new(ClaudeCliReleaseSnapshot::default())),
@@ -290,7 +278,7 @@ impl ClaudeCliReleaseService {
         status.checked_at = Some(checked_at);
         match res {
             Ok(version) => {
-                self.profile.update_version(&version);
+                // 仅记录官方最新 CLI 版本供运维观测，不自动改写实际出站版本与 UA
                 status.latest_version = Some(version.clone());
                 status.last_error = None;
                 Ok(version)

@@ -1340,7 +1340,7 @@ mod errors {
 }
 
 #[tokio::test]
-async fn client_profile_preview_and_dashboard_use_saved_configuration() {
+async fn client_profile_preview_accepts_legacy_configuration_and_dashboard_shows_cli() {
     use provider_xai::transport::client_profile::{GrokClientProfileSelection, VersionMode};
     let bundle = provider_xai::initialize(provider_ports()).await.unwrap();
     let admin = bundle.admin_provider();
@@ -1362,15 +1362,20 @@ async fn client_profile_preview_and_dashboard_use_saved_configuration() {
     assert_eq!(preview.expose_to_provider()["versionSource"], "custom");
     assert!(preview.expose_to_provider()["verifiedAt"].is_null());
     let dashboard = admin.configured_wire_profile(&configuration).unwrap();
-    assert_eq!(dashboard.version, "8.7.6");
-    assert_eq!(dashboard.target.os_type, "windows");
-    assert_eq!(dashboard.target.arch, "arm64");
+    let effective = admin
+        .preview_client_profile(&admin.default_client_profile().unwrap())
+        .unwrap();
+    assert_eq!(dashboard.target.os_type, "linux");
+    assert_eq!(dashboard.target.arch, "x86_64");
     assert_eq!(
         dashboard.user_agent,
-        preview.expose_to_provider()["userAgent"].as_str().unwrap()
+        effective.expose_to_provider()["userAgent"].as_str().unwrap()
     );
-    assert!(dashboard.release.is_none());
-    assert!(dashboard.verified_at.is_none());
+    assert_eq!(
+        dashboard.version,
+        effective.expose_to_provider()["clientVersion"].as_str().unwrap()
+    );
+    assert!(dashboard.release.is_some());
 }
 
 #[derive(Default)]

@@ -543,7 +543,8 @@ impl ProviderAdmin for GeminiAdminProvider {
         &self,
         configuration: &OpaqueProviderData,
     ) -> Result<OpaqueProviderData, ProviderAdminError> {
-        crate::profile::preview(configuration).map_err(|_| invalid())
+        crate::profile::preview(configuration, &self.provider.cli_release.snapshot())
+            .map_err(|_| invalid())
     }
 
     fn provider_kind(&self) -> &ProviderKind {

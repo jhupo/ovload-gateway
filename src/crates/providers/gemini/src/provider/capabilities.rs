@@ -32,7 +32,7 @@ impl Provider for GeminiProvider {
                 ovload_core::upstream::UpstreamSendState::NotSent,
             )
         })?;
-        Ok(configuration.clone())
+        Ok(crate::profile::defaults())
     }
 
     fn default_request_profile(

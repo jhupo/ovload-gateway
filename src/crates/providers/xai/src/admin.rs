@@ -345,6 +345,12 @@ impl ProviderAdmin for XaiAdminProvider {
         .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Invalid))
     }
 
+    fn default_client_profile(&self) -> Option<ovload_core::account::OpaqueProviderData> {
+        crate::transport::client_profile::GrokClientProfileSelection::default()
+            .document()
+            .ok()
+    }
+
     fn preview_client_profile(
         &self,
         configuration: &ovload_core::account::OpaqueProviderData,
@@ -354,40 +360,6 @@ impl ProviderAdmin for XaiAdminProvider {
                 selection.preview(&self.wire_profile, &self.cli_release.snapshot())
             })
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Invalid))
-    }
-
-    fn configured_wire_profile(
-        &self,
-        configuration: &ovload_core::account::OpaqueProviderData,
-    ) -> Option<DashboardWireProfile> {
-        use crate::transport::client_profile::{GrokClientProfileSelection, VersionMode};
-        let selection = GrokClientProfileSelection::parse(configuration).ok()?;
-        let profile = selection.resolve(&self.wire_profile).ok()?;
-        let mut view = self.dashboard_wire_profile()?;
-        view.user_agent = profile.user_agent();
-        view.version = profile.client_version;
-        view.target.os_type = profile.target_os;
-        view.target.arch = profile.target_arch;
-        view.target.terminal = profile.client_mode.clone();
-        view.attributes = vec![
-            DashboardWireAttribute {
-                key: "client_identifier".to_owned(),
-                value: profile.client_identifier,
-            },
-            DashboardWireAttribute {
-                key: "client_mode".to_owned(),
-                value: profile.client_mode,
-            },
-            DashboardWireAttribute {
-                key: "token_auth".to_owned(),
-                value: "xai-grok-cli".to_owned(),
-            },
-        ];
-        if selection.version_mode == VersionMode::Fixed {
-            view.release = None;
-            view.verified_at = None;
-        }
-        Some(view)
     }
 
     fn pricing_catalog(&self) -> ovload_admin::model::pricing::ProviderPricingCatalog {

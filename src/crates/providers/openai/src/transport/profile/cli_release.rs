@@ -17,6 +17,7 @@ use super::selection::{ClientKind, ClientPlatform, ClientRelease, object};
 use super::{ARTIFACT_PROFILE_CACHE_TTL, CodexWireProfileState};
 
 const ENDPOINT: &str = "https://registry.npmjs.org/@openai%2Fcodex/latest";
+pub const CLI_RELEASE_POLL_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_BYTES: usize = 256 * 1024;
 const TARGETS: [(ClientPlatform, &str, &str); 6] = [
     (ClientPlatform::Macos, "arm64", "darwin-arm64"),
@@ -219,18 +220,23 @@ impl CliReleaseService {
     }
 }
 
+/// 实际出站使用的固定开源 Codex CLI 版本；官方最新版本只做观测展示，升级需人工核验协议后改此常量
+pub(super) const PINNED_CLI_VERSION: &str = "0.155.0";
+/// 固定版本的核验时间
+pub(super) const PINNED_CLI_VERIFIED_AT: &str = "2026-09-18T00:00:00Z";
+
 pub(super) fn seed_releases(state: &CodexWireProfileState) {
-    // 2026-09-18 核对官方 npm latest 及六个平台依赖；这里只提供离线启动资料
+    // 离线启动资料：最新版本观测在首次 npm 检查成功前等于固定版本
     for (platform, arch, _) in TARGETS {
         state.seed_client_release(
             ClientKind::Cli,
             platform,
             arch,
             ClientRelease {
-                codex_version: "0.155.0".to_owned(),
+                codex_version: PINNED_CLI_VERSION.to_owned(),
                 desktop_version: None,
                 desktop_build: None,
-                verified_at: chrono::DateTime::parse_from_rfc3339("2026-09-18T00:00:00Z")
+                verified_at: chrono::DateTime::parse_from_rfc3339(PINNED_CLI_VERIFIED_AT)
                     .ok()
                     .map(|time| time.with_timezone(&Utc)),
             },
@@ -244,4 +250,43 @@ pub enum CliReleaseError {
     Fetch,
     #[error("官方 CLI 稳定版本或平台依赖不完整")]
     Invalid,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::profile::CodexWireProfile;
+
+    #[test]
+    fn publishing_a_cli_release_observes_latest_without_mutating_runtime_version() {
+        let state = CodexWireProfileState::following_cli_release(CodexWireProfile::default());
+        let original_version = state.snapshot().codex_version;
+        let latest_version = "0.199.1";
+        state.record_client_release(
+            ClientKind::Cli,
+            ClientPlatform::Macos,
+            "arm64",
+            Ok(ClientRelease {
+                codex_version: latest_version.to_owned(),
+                desktop_version: None,
+                desktop_build: None,
+                verified_at: Some(Utc::now()),
+            }),
+        );
+
+        let profile = state.snapshot();
+        assert_eq!(profile.client_kind, ClientKind::Cli);
+        assert_eq!(profile.codex_version, original_version);
+        assert_eq!(profile.originator, "codex_cli_rs");
+        assert_eq!(
+            profile.user_agent(),
+            format!("codex_cli_rs/{original_version} (Mac OS 15.7.1; arm64) unknown")
+        );
+        assert_eq!(
+            state
+                .client_release(ClientKind::Cli, ClientPlatform::Macos, "arm64")
+                .map(|release| release.codex_version),
+            Some(latest_version.to_owned())
+        );
+    }
 }

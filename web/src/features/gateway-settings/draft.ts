@@ -1,13 +1,9 @@
 import {
-  requestProfileSchema,
   smartSchedulingSchema,
   usageRetentionDaysLimits,
   type GatewaySettingsSnapshot,
   type GatewaySettingsUpdate,
-  type RequestProfile,
 } from '@/api/gateway-settings'
-import { platformIds, type AccountPlatform } from '@/lib/upstream-platforms'
-import { openaiPreset, requestProfileErrors } from './profile-draft'
 
 const u32Max = 4_294_967_295
 const disabledConcurrencySettings = {
@@ -30,12 +26,10 @@ export const numericFields = {
 } as const
 export type NumericField = keyof typeof numericFields
 type TextField = 'accountAutoFreezeProbeModel'
-type ProfileField = `profile.${AccountPlatform}`
 export type GatewayFieldName =
   | NumericField
   | TextField
   | 'smartScheduling'
-  | ProfileField
 export type GatewayErrors = Partial<Record<GatewayFieldName, string>>
 export type GatewayDraft = Omit<
   GatewaySettingsSnapshot,
@@ -73,10 +67,7 @@ function hasControlCharacters(value: string): boolean {
   return false
 }
 
-export function gatewayErrors(
-  draft: GatewayDraft,
-  saved?: GatewayDraft | null
-): GatewayErrors {
+export function gatewayErrors(draft: GatewayDraft): GatewayErrors {
   const errors: GatewayErrors = {}
   for (const key of Object.keys(numericFields) as NumericField[]) {
     const { min, max } = numericFields[key]
@@ -99,56 +90,17 @@ export function gatewayErrors(
     errors.accountAutoFreezeProbeModel = 'modelError'
   if (!smartSchedulingSchema.safeParse(draft.smartScheduling).success)
     errors.smartScheduling = 'weightsError'
-  for (const provider of platformIds) {
-    const profile = draft.providerRequestProfiles[provider]
-    if (
-      saved &&
-      JSON.stringify(profile) ===
-        JSON.stringify(saved.providerRequestProfiles[provider])
-    )
-      continue
-    if (Object.keys(requestProfileErrors(provider, profile ?? null)).length)
-      errors[profileField(provider)] = 'profileError'
-  }
   return errors
 }
 
-function profileField(provider: AccountPlatform): ProfileField {
-  return `profile.${provider}`
-}
-
-export function profileForField(field: GatewayFieldName) {
-  return platformIds.find((provider) => profileField(provider) === field)
-}
-
-export function gatewayReplacement(
-  draft: GatewayDraft,
-  saved?: GatewayDraft | null
-): GatewaySettingsUpdate {
+export function gatewayReplacement(draft: GatewayDraft): GatewaySettingsUpdate {
   const {
-    providerRequestProfiles,
+    providerRequestProfiles: _profiles,
     smartSchedulingDefaults: _defaults,
     ...values
   } = draft
-  const profileUpdates: Record<string, RequestProfile | null> = {}
-  if (saved) {
-    for (const provider of platformIds) {
-      const profile = providerRequestProfiles[provider]
-      const previous = saved.providerRequestProfiles[provider]
-      if (JSON.stringify(profile) === JSON.stringify(previous)) continue
-      const next =
-        profile && provider === 'openai'
-          ? requestProfileSchema.parse(openaiPreset(profile))
-          : (profile ?? null)
-      if (JSON.stringify(next) !== JSON.stringify(previous))
-        profileUpdates[provider] = next
-    }
-  }
   return {
     ...values,
-    ...(Object.keys(profileUpdates).length
-      ? { providerRequestProfiles: profileUpdates }
-      : {}),
     refreshMarginSeconds: Number(draft.refreshMarginSeconds),
     refreshConcurrency: Number(draft.refreshConcurrency),
     ...disabledConcurrencySettings,

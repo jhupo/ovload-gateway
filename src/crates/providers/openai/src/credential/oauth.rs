@@ -617,7 +617,8 @@ impl CodexOAuthAdminService {
             mutation,
         })
         .map_err(map_pending_error)?;
-        let profile = self.profile.snapshot();
+        // The existing browser login wrapper still takes a Desktop app version.
+        let profile = self.profile.deployment_profile();
         let authorization_url =
             authorization_url(&pending, &self.oauth_client_id, &profile.desktop_version)?;
         self.pending

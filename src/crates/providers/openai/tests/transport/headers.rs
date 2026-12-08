@@ -285,7 +285,8 @@ async fn backend_http_should_send_codex_context_without_browser_headers() {
             .expect("HTTP client"),
         format!("http://{address}"),
         profile,
-    );
+    )
+    .with_official_base_url(format!("http://{address}"));
 
     client
         .create_response(
@@ -345,6 +346,16 @@ async fn backend_http_should_send_codex_context_without_browser_headers() {
     let scoped_session = read_header_value(&raw_request, "session-id").unwrap();
     assert_ne!(scoped_session, "session-1");
     assert!(uuid::Uuid::parse_str(scoped_session).is_ok());
+    for (name, expected) in [
+        ("x-codex-installation-id", "install-1"),
+        ("x-codex-exclude", "tools,usage.attribution"),
+        (
+            "x-codex-exclude-stream-fields",
+            "delta.sequence_number,reasoning.added.encrypted_content",
+        ),
+    ] {
+        assert_eq!(read_header_value(&raw_request, name), Some(expected));
+    }
     for required in [
         "authorization",
         "chatgpt-account-id",
@@ -366,7 +377,7 @@ async fn backend_http_should_send_codex_context_without_browser_headers() {
         assert!(header_names.iter().any(|name| name == required));
     }
     for forbidden in [
-        "x-codex-installation-id",
+        "x-codex-routing-hint",
         "x-codex-turn-id",
         "x-openai-internal-codex-residency",
         "sec-ch-ua",

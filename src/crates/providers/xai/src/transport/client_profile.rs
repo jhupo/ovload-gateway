@@ -114,6 +114,7 @@ impl GrokClientProfileSelection {
             "targetArch": profile.target_arch,
             "userAgent": profile.user_agent(),
             "versionSource": if latest { "official" } else { "custom" },
+            "latestVersion": latest.then_some(status.latest_version.as_deref()).flatten(),
             "verifiedAt": latest.then_some(profile.verified_at),
             "checkedAt": latest.then_some(status.checked_at).flatten(),
             "error": if latest { status.last_error.as_deref() } else { None },

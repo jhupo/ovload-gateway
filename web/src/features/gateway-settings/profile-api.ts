@@ -2,55 +2,38 @@ import { z } from 'zod'
 import { platformRequest } from '@/api/platform-client'
 import type { AccountPlatform } from '@/lib/upstream-platforms'
 
-const configuration = z.record(z.string(), z.unknown())
-const optionsSchema = z.object({
-  globalConfiguration: configuration,
-  defaults: configuration.optional(),
-  maxVersionLag: z.number().int().nonnegative().optional(),
-  presets: z
-    .array(
-      z.object({
-        configuration,
-        automaticAvailable: z.boolean(),
-        defaults: z.record(z.string(), z.string()).optional(),
-      })
-    )
-    .optional(),
-})
-const previewSchema = z
+const headerMap = z.record(z.string(), z.string())
+const effectiveProfile = z
   .object({
-    configuration,
+    originator: z.string().optional(),
+    clientIdentifier: z.string().optional(),
+    codexVersion: z.string().optional(),
+    cliVersion: z.string().optional(),
+    clientVersion: z.string().optional(),
+    latestVersion: z.string().nullish(),
+    checkedAtDisplay: z.string().nullish(),
+    versionSource: z.enum(['official', 'bundled']),
     userAgent: z.string(),
-    versionSource: z.string(),
-    error: z.string().nullable().optional(),
+    error: z.string().nullish(),
+    headers: headerMap.optional(),
+    httpSseHeaders: headerMap.optional(),
+    websocketHeaders: headerMap.optional(),
   })
-  .passthrough()
+  .transform((profile) => ({
+    ...profile,
+    clientIdentifier: profile.originator ?? profile.clientIdentifier,
+    version: profile.codexVersion ?? profile.cliVersion ?? profile.clientVersion,
+  }))
 
-export type ProfileProvider = AccountPlatform
-export type ProfileConfiguration = Record<string, unknown>
-export type ProfileOptions = z.infer<typeof optionsSchema>
-export type ProfilePreview = z.infer<typeof previewSchema>
+const responseSchema = z.object({ effectiveProfile })
 
-export const requestProfileApi = {
-  options: async (provider: ProfileProvider, signal?: AbortSignal) =>
-    optionsSchema.parse(
-      await platformRequest<unknown>(`/settings/client-profiles/${provider}`, {
-        signal,
-      })
-    ),
-  preview: async (
-    provider: ProfileProvider,
-    value: ProfileConfiguration,
-    signal?: AbortSignal
-  ) =>
-    previewSchema.parse(
-      await platformRequest<unknown>(
-        `/settings/client-profiles/${provider}/preview`,
-        {
-          method: 'POST',
-          body: { configuration: value },
-          signal,
-        }
-      )
-    ),
+export async function fetchEffectiveProfile(
+  provider: AccountPlatform,
+  signal?: AbortSignal
+) {
+  const response = await platformRequest<unknown>(
+    `/settings/client-profiles/${provider}`,
+    { signal }
+  )
+  return responseSchema.parse(response).effectiveProfile
 }

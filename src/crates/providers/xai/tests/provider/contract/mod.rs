@@ -4443,7 +4443,7 @@ async fn missing_catalog_feature_metadata_keeps_build_responses_routable() {
 }
 
 #[tokio::test]
-async fn configured_request_profile_reaches_inference_headers() {
+async fn legacy_request_profile_resolves_to_automatic_cli_headers() {
     use provider_xai::transport::client_profile::{GrokClientProfileSelection, VersionMode};
     let transport = StubInferenceTransport::success();
     let provider = provider(StubSelector::success(), transport.clone()).await;
@@ -4491,10 +4491,11 @@ async fn configured_request_profile_reaches_inference_headers() {
         )
         .unwrap()
     };
-    assert_eq!(header("x-grok-client-version"), "9.8.7");
-    assert_eq!(header("x-grok-client-identifier"), "profile-contract");
-    assert_eq!(header("x-grok-client-mode"), "headless");
-    assert_eq!(header("user-agent"), "grok-shell/9.8.7 (windows; aarch64)");
+    let effective = crate::support::xai_wire_profile().snapshot();
+    assert_eq!(header("x-grok-client-version"), effective.client_version);
+    assert_eq!(header("x-grok-client-identifier"), effective.client_identifier);
+    assert_eq!(header("x-grok-client-mode"), effective.client_mode);
+    assert_eq!(header("user-agent"), effective.user_agent());
 }
 
 #[derive(Debug)]

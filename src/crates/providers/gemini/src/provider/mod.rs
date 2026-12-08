@@ -43,6 +43,7 @@ pub struct GeminiProvider {
     repository: GeminiCredentialRepository,
     refresher: GeminiCredentialRefresher,
     transport: Arc<GatewayHttp2Transport>,
+    pub(crate) cli_release: crate::profile::CliReleaseStatus,
     pub(crate) account_catalogs: catalog_cache::AccountCatalogCache,
 }
 
@@ -62,6 +63,7 @@ impl GeminiProvider {
             repository,
             refresher: GeminiCredentialRefresher::new(),
             transport,
+            cli_release: crate::profile::CliReleaseStatus::default(),
             account_catalogs: catalog_cache::AccountCatalogCache::default(),
         }
     }

@@ -50,7 +50,7 @@ use ovload_core::routing::{
 use ovload_core::task::{WorkerContribution, WorkerKind, WorkerRunnable};
 use provider_openai::config::OpenAiConfig;
 use provider_openai::credential::{CodexCredentialCodec, ImportCodexOAuthCredential};
-use provider_openai::transport::profile::APPCAST_POLL_INTERVAL;
+use provider_openai::transport::profile::cli_release::CLI_RELEASE_POLL_INTERVAL;
 use secrecy::SecretString;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
@@ -128,7 +128,7 @@ async fn account_capabilities_distinguish_oauth_from_api_key_and_unknown_credent
 }
 
 #[tokio::test]
-async fn custom_identity_preview_and_dashboard_share_the_exact_request_profile() {
+async fn custom_identity_preview_preserves_legacy_format_while_dashboard_shows_cli() {
     let config = valid_config();
     let bundle = provider_openai::initialize(config.config.clone(), provider_ports())
         .await
@@ -145,15 +145,12 @@ async fn custom_identity_preview_and_dashboard_share_the_exact_request_profile()
     let preview = provider.preview_client_profile(&configuration).unwrap();
     let dashboard = provider.configured_wire_profile(&configuration).unwrap();
     assert_eq!(preview.expose_to_provider()["userAgent"], user_agent);
-    assert_eq!(dashboard.user_agent, user_agent);
-    assert_eq!(dashboard.product, "codex_exec");
-    assert_eq!(dashboard.version, "0.156.1");
-    assert!(dashboard.verified_at.is_none());
-    assert!(dashboard.release.is_none());
-    assert_ne!(
-        provider.dashboard_wire_profile().unwrap().user_agent,
-        user_agent
+    assert_eq!(dashboard.product, "codex_cli_rs");
+    assert_eq!(
+        dashboard.user_agent,
+        provider.dashboard_wire_profile().unwrap().user_agent
     );
+    assert_ne!(dashboard.user_agent, user_agent);
 }
 
 #[tokio::test]
@@ -166,7 +163,7 @@ async fn openai_bundle_exposes_one_core_provider_and_drains_worker_contributions
     assert_eq!(bundle.core_provider().name(), "openai");
     assert_eq!(bundle.admin_provider().provider_kind().as_str(), "openai");
     let contributions = bundle.take_worker_contributions();
-    assert_eq!(contributions.len(), 8);
+    assert_eq!(contributions.len(), 6);
     assert!(
         contributions
             .iter()
@@ -177,25 +174,8 @@ async fn openai_bundle_exposes_one_core_provider_and_drains_worker_contributions
             .iter()
             .any(|item| item.kind() == WorkerKind::QuotaCatalogHealth)
     );
-    let release_worker = contributions
-        .iter()
-        .find_map(|contribution| match contribution {
-            WorkerContribution::Registration(registration)
-                if registration.id.owner() == "openai-desktop-release" =>
-            {
-                Some(registration)
-            }
-            WorkerContribution::Registration(_) | WorkerContribution::Disabled { .. } => None,
-        })
-        .expect("Desktop release worker");
-    assert_eq!(release_worker.id.kind(), WorkerKind::QuotaCatalogHealth);
-    let WorkerRunnable::Scheduled { schedule, .. } = &release_worker.runnable else {
-        panic!("Desktop release worker must be scheduled");
-    };
-    assert_eq!(schedule.interval(), APPCAST_POLL_INTERVAL);
     for (owner, interval) in [
-        ("openai-cli-release", APPCAST_POLL_INTERVAL),
-        ("openai-platform-desktop-release", APPCAST_POLL_INTERVAL),
+        ("openai-cli-release", CLI_RELEASE_POLL_INTERVAL),
         ("openai", Duration::from_secs(30)),
         ("openai-account-warmup", Duration::from_secs(30)),
         (
@@ -395,32 +375,17 @@ async fn openai_admin_provider_exposes_live_wire_profile_and_validated_billing()
     }).as_object().unwrap().clone());
     let profile = admin
         .configured_wire_profile(&selection)
-        .expect("managed fixed profile");
-    assert_eq!(profile.version, "0.102.0");
-    assert_eq!(profile.build, None);
-    assert_eq!(profile.target.os_type, "Mac OS");
-    assert_eq!(profile.target.os_version, "15.5.0");
-    assert_eq!(
-        profile.user_agent,
-        "Codex Desktop/0.102.0 (Mac OS 15.5.0; arm64) xterm-256color (Codex Desktop; 1.2026.190)"
-    );
-    assert_eq!(
-        profile
-            .attributes
-            .iter()
-            .find(|attribute| attribute.key == "client_identifier")
-            .map(|attribute| attribute.value.as_str()),
-        Some("Codex Desktop; 1.2026.190")
-    );
-    assert_eq!(
-        profile
-            .attributes
-            .iter()
-            .find(|attribute| attribute.key == "version_policy")
-            .map(|attribute| attribute.value.as_str()),
-        Some("fixed")
-    );
-    assert!(profile.release.is_none());
+        .expect("effective CLI profile for a legacy Desktop selection");
+    assert_eq!(profile.version, baseline.version);
+    assert_eq!(profile.product, "codex_cli_rs");
+    assert_eq!(profile.user_agent, baseline.user_agent);
+    assert!(profile.user_agent.starts_with("codex_cli_rs/"));
+    let effective = bundle
+        .core_provider()
+        .resolve_request_profile(&selection)
+        .expect("effective profile");
+    assert_eq!(effective.expose_to_provider()["client_kind"], "cli");
+    assert_eq!(effective.expose_to_provider()["codex_version"], profile.version);
     let billing = admin
         .calculated_billing(&ProviderBillingInput {
             upstream_model_id: "gpt-4o".to_owned(),

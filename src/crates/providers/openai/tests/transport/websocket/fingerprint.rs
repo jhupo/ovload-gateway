@@ -110,30 +110,40 @@ async fn official_websocket_wire_fingerprint_should_remain_aligned() {
         opening.lines().next(),
         Some("GET /backend-api/codex/responses HTTP/1.1")
     );
-    // 固定身份字段沿用官方画像，锁定默认不请求专项计时的完整 opening
+    let mut names = read_header_names(&opening);
+    names.sort_unstable();
+    let mut expected_names = vec![
+        "host",
+        "connection",
+        "upgrade",
+        "sec-websocket-version",
+        "sec-websocket-key",
+        "chatgpt-account-id",
+        "authorization",
+        "user-agent",
+        "originator",
+        "openai-beta",
+        "version",
+        "x-codex-exclude-stream-fields",
+        "x-codex-exclude",
+        "x-codex-beta-features",
+        "x-client-request-id",
+        "session-id",
+        "thread-id",
+        "x-codex-window-id",
+        "x-codex-turn-metadata",
+        "x-codex-routing-hint",
+        "sec-websocket-extensions",
+    ];
+    expected_names.sort_unstable();
+    assert_eq!(names, expected_names);
     assert_eq!(
-        read_header_names(&opening),
-        vec![
-            "host",
-            "connection",
-            "upgrade",
-            "sec-websocket-version",
-            "sec-websocket-key",
-            "chatgpt-account-id",
-            "authorization",
-            "user-agent",
-            "originator",
-            "openai-beta",
-            "version",
-            "x-codex-beta-features",
-            "x-client-request-id",
-            "session-id",
-            "thread-id",
-            "x-codex-window-id",
-            "x-codex-turn-metadata",
-            "x-codex-routing-hint",
-            "sec-websocket-extensions",
-        ]
+        read_header_value(&opening, "x-codex-exclude"),
+        Some("tools,usage.attribution")
+    );
+    assert_eq!(
+        read_header_value(&opening, "x-codex-exclude-stream-fields"),
+        Some("delta.sequence_number,reasoning.added.encrypted_content")
     );
     assert_eq!(
         read_header_value(&opening, "x-responsesapi-include-timing-metrics"),

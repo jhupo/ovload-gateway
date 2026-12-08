@@ -11,7 +11,6 @@ import {
   gatewayDraft,
   gatewayErrors,
   gatewayReplacement,
-  profileForField,
 } from './draft'
 
 vi.mock('@/api/step-up', () => ({
@@ -83,7 +82,7 @@ test('replacement retains loaded revision and unedited policy fields without GET
     updatedAt: 'fixture',
   })
   const draft = gatewayDraft(loaded)
-  const replacement = gatewayReplacement(draft, gatewayDraft(loaded))
+  const replacement = gatewayReplacement(draft)
   const { providerRequestProfiles: _profiles, ...runtime } = snapshot
   expect(replacement).toEqual({
     ...runtime,
@@ -151,8 +150,6 @@ test('probe models validate against the real fields', () => {
   expect(gatewayErrors(draft)).toEqual({
     accountAutoFreezeProbeModel: 'modelError',
   })
-  expect(profileForField('accountAutoFreezeThreshold')).toBeUndefined()
-  expect(profileForField('profile.gemini')).toBe('gemini')
 })
 
 test('runtime API sends an exact replacement with CSRF and retains conflict as an error', async () => {
@@ -272,49 +269,20 @@ test('cancelling authentication never writes and permits a later retry', async (
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
-test('provider updates are scoped to changed providers and preserve unknown configurations', () => {
-  const saved = gatewayDraft({
+test('saving runtime settings excludes read-only provider profiles', () => {
+  const draft = gatewayDraft({
     ...snapshot,
     smartSchedulingDefaults: snapshot.smartScheduling,
     providerRequestProfiles: {
+      openai: { client: 'desktop', platform: 'macos', versionMode: 'latest' },
       fixture: { future: true },
-      openai: {
-        mode: 'custom',
-        userAgent: 'fixture/1.0',
-        originator: 'fixture',
-        codexVersion: '1.0.0',
-      },
-      xai: {
-        versionMode: 'latest',
-        clientVersion: null,
-        clientIdentifier: 'grok-shell',
-        clientMode: 'headless',
-        targetOs: 'linux',
-        targetArch: 'x86_64',
-      },
     },
   })
-  const draft = structuredClone(saved)
   draft.refreshConcurrency = '9'
-  expect(gatewayReplacement(draft, saved)).not.toHaveProperty(
-    'providerRequestProfiles'
-  )
-  expect(gatewayReplacement(draft, saved)).not.toHaveProperty(
-    'smartSchedulingDefaults'
-  )
-  draft.providerRequestProfiles.xai = {
-    ...draft.providerRequestProfiles.xai,
-    targetArch: 'aarch64',
-  }
-  expect(gatewayReplacement(draft, saved).providerRequestProfiles).toEqual({
-    xai: draft.providerRequestProfiles.xai,
-  })
-  delete draft.providerRequestProfiles.openai
-  expect(gatewayReplacement(draft, saved).providerRequestProfiles).toEqual({
-    xai: draft.providerRequestProfiles.xai,
-    openai: null,
-  })
-  expect(draft.providerRequestProfiles.fixture).toEqual({ future: true })
+  const replacement = gatewayReplacement(draft)
+  expect(replacement.refreshConcurrency).toBe(9)
+  expect(replacement).not.toHaveProperty('providerRequestProfiles')
+  expect(replacement).not.toHaveProperty('smartSchedulingDefaults')
 })
 
 test('saving editable fields preserves enabled warmup and other runtime settings', () => {
@@ -327,9 +295,9 @@ test('saving editable fields preserves enabled warmup and other runtime settings
   })
   const saved = gatewayDraft(loaded)
   const draft = { ...saved, refreshConcurrency: '4' }
-  expect(gatewayErrors(draft, saved)).toEqual({})
+  expect(gatewayErrors(draft)).toEqual({})
   const { providerRequestProfiles: _profiles, ...runtime } = loaded
-  expect(gatewayReplacement(draft, saved)).toEqual({
+  expect(gatewayReplacement(draft)).toEqual({
     ...runtime,
     refreshConcurrency: 4,
     maxConcurrentPerAccount: 0,
@@ -345,7 +313,7 @@ test('saving editable fields preserves enabled warmup and other runtime settings
     resetWeight: 0,
     queueWeight: 0,
   }
-  expect(gatewayErrors(draft, saved)).toEqual({
+  expect(gatewayErrors(draft)).toEqual({
     smartScheduling: 'weightsError',
   })
 })

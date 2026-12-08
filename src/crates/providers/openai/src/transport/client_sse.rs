@@ -130,7 +130,10 @@ impl CodexBackendClient {
         upstream_body.insert("stream".to_owned(), serde_json::Value::Bool(true));
         let mut upstream_body = serde_json::Value::Object(upstream_body);
         if self.protocol == OpenAiUpstreamProtocol::Codex {
-            headers.insert(CONTENT_ENCODING, HeaderValue::from_static("zstd"));
+            headers.insert(
+                CONTENT_ENCODING,
+                HeaderValue::from_static(super::headers::CODEX_HTTP_CONTENT_ENCODING),
+            );
         }
         profile.apply_context_versions(&mut upstream_body);
         self.scope_response_request(upstream_request, &mut upstream_body, &mut headers, context)?;

@@ -66,7 +66,12 @@ pub async fn initialize_with_proxy_probe(
         ports,
         h2_transport,
     ));
-    let workers = provider::workers::build_worker_contributions(Arc::clone(&gemini))
+    let release_client = gemini
+        .transport()
+        .rest_client_builder(None)
+        .and_then(reqwest::ClientBuilder::build)
+        .map_err(|_| GeminiInitializeError::Transport)?;
+    let workers = provider::workers::build_worker_contributions(Arc::clone(&gemini), release_client)
         .map_err(|_| GeminiInitializeError::Workers)?;
     let core_provider: Arc<dyn Provider> = Arc::clone(&gemini) as Arc<dyn Provider>;
     let admin_provider: Arc<dyn ProviderAdmin> = Arc::new(admin::GeminiAdminProvider::new(gemini));

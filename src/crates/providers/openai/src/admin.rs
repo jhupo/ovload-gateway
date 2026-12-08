@@ -66,7 +66,8 @@ use crate::credential::{
 };
 use crate::transport::CodexWebSocketPool;
 use crate::transport::profile::{
-    CodexDesktopReleaseSnapshot, CodexDesktopReleaseStatus, CodexWireProfile, CodexWireProfileState,
+    CodexWireProfileState,
+    selection::{ClientKind, ClientProfileSelection},
 };
 use crate::transport::{
     CodexProfileAvatar, CodexProfileStatistics, OpenAiBillingUsage, openai_billing_breakdown,
@@ -86,7 +87,6 @@ pub(crate) struct OpenAiAdminProvider {
     quota: Arc<CodexCredentialQuotaService>,
     catalog: Arc<CodexCredentialCatalogService>,
     websocket_pool: Arc<CodexWebSocketPool>,
-    desktop_release: CodexDesktopReleaseStatus,
 }
 
 pub(crate) struct OpenAiAdminServices {
@@ -105,7 +105,6 @@ impl OpenAiAdminProvider {
         accounts: Arc<dyn ProviderAccountStore>,
         services: OpenAiAdminServices,
         websocket_pool: Arc<CodexWebSocketPool>,
-        desktop_release: CodexDesktopReleaseStatus,
     ) -> Self {
         Self {
             provider_kind,
@@ -117,7 +116,6 @@ impl OpenAiAdminProvider {
             quota: services.quota,
             catalog: services.catalog,
             websocket_pool,
-            desktop_release,
         }
     }
 
@@ -216,6 +214,10 @@ impl ProviderAdmin for OpenAiAdminProvider {
             .map_err(map_client_profile_error)
     }
 
+    fn default_client_profile(&self) -> Option<OpaqueProviderData> {
+        ClientProfileSelection::automatic_cli().document().ok()
+    }
+
     fn preview_client_profile(
         &self,
         configuration: &ovload_core::account::OpaqueProviderData,
@@ -307,14 +309,17 @@ impl ProviderAdmin for OpenAiAdminProvider {
 
     fn dashboard_wire_profile(&self) -> Option<DashboardWireProfile> {
         let profile = self.profile.snapshot();
-        let release = self.desktop_release.snapshot();
+        let selection = ClientProfileSelection::automatic_cli();
+        let (checked_at, error) = self.profile.client_release_status(
+            ClientKind::Cli,
+            selection.platform,
+            selection.architecture(),
+        );
         let user_agent = profile.user_agent();
-        let client_identity = format!("{}; {}", profile.originator, profile.desktop_version);
-        let release = dashboard_desktop_release(&profile, release);
         Some(DashboardWireProfile {
             provider: self.provider_kind.as_str().to_owned(),
-            product: profile.originator,
-            version: profile.codex_version,
+            product: profile.originator.clone(),
+            version: profile.codex_version.clone(),
             build: None,
             target: DashboardWireTarget {
                 os_type: profile.os_type,
@@ -325,88 +330,29 @@ impl ProviderAdmin for OpenAiAdminProvider {
             user_agent,
             attributes: vec![DashboardWireAttribute {
                 key: "client_identifier".to_owned(),
-                value: client_identity,
+                value: profile.originator,
             }],
             verified_at: Some(profile.verified_at),
-            release: Some(release),
-        })
-    }
-
-    fn configured_wire_profile(
-        &self,
-        configuration: &OpaqueProviderData,
-    ) -> Option<DashboardWireProfile> {
-        use crate::transport::profile::identity::RequestProfileSelection;
-        use crate::transport::profile::selection::{ClientKind, ClientPlatform, VersionMode};
-        let selection = RequestProfileSelection::parse(configuration).ok()?;
-        let profile = selection.resolve(&self.profile).ok()?;
-        let custom = selection.version_mode() == VersionMode::Fixed;
-        let release = selection.preset().and_then(|selection| {
-            let (checked_at, error) = self.profile.client_release_status(
-                selection.client,
-                selection.platform,
-                selection.architecture(),
-            );
-            if custom {
-                None
-            } else if selection.client == ClientKind::Desktop
-                && selection.platform == ClientPlatform::Macos
-            {
-                Some(dashboard_desktop_release(
-                    &profile,
-                    self.desktop_release.snapshot(),
-                ))
-            } else {
-                Some(DashboardDesktopRelease {
-                    status: if error.is_some() {
-                        DesktopReleaseStatus::Failed
-                    } else if checked_at.is_some() {
-                        DesktopReleaseStatus::Current
-                    } else {
-                        DesktopReleaseStatus::Unchecked
-                    },
-                    checked_at,
-                    latest_version: Some(profile.codex_version.clone()),
-                    latest_build: None,
-                    published_at: None,
-                    minimum_system_version: None,
-                    hardware_requirements: None,
-                    download_url: None,
-                    download_size: None,
-                    signature_present: None,
-                    error,
-                })
-            }
-        });
-        Some(DashboardWireProfile {
-            provider: self.provider_kind.as_str().to_owned(),
-            product: profile.originator.clone(),
-            version: profile.codex_version.clone(),
-            build: None,
-            user_agent: profile.user_agent(),
-            target: DashboardWireTarget {
-                os_type: profile.os_type,
-                os_version: profile.os_version,
-                arch: profile.arch,
-                terminal: profile.terminal,
-            },
-            attributes: vec![
-                DashboardWireAttribute {
-                    key: "client_identifier".to_owned(),
-                    value: if profile.client_kind == ClientKind::Desktop {
-                        format!("{}; {}", profile.originator, profile.desktop_version)
-                    } else {
-                        profile.originator
-                    },
+            release: Some(DashboardDesktopRelease {
+                status: if error.is_some() {
+                    DesktopReleaseStatus::Failed
+                } else if checked_at.is_some() {
+                    DesktopReleaseStatus::Current
+                } else {
+                    DesktopReleaseStatus::Unchecked
                 },
-                DashboardWireAttribute {
-                    key: "version_policy".to_owned(),
-                    value: if custom { "fixed" } else { "latest" }.to_owned(),
-                },
-            ],
-            verified_at: (!custom && profile.verified_at != chrono::DateTime::UNIX_EPOCH)
-                .then_some(profile.verified_at),
-            release,
+                checked_at,
+                latest_version: (checked_at.is_some() && error.is_none())
+                    .then_some(profile.codex_version),
+                latest_build: None,
+                published_at: None,
+                minimum_system_version: None,
+                hardware_requirements: None,
+                download_url: None,
+                download_size: None,
+                signature_present: None,
+                error,
+            }),
         })
     }
 
@@ -1133,45 +1079,6 @@ fn account_from_record(account: &AccountRecord) -> Result<ProviderAccount, Provi
         account.has_refresh_token,
         account.next_refresh_at.map(SystemTime::from),
     ))
-}
-
-fn dashboard_desktop_release(
-    profile: &CodexWireProfile,
-    snapshot: CodexDesktopReleaseSnapshot,
-) -> DashboardDesktopRelease {
-    let status = if snapshot.checked_at.is_none() {
-        DesktopReleaseStatus::Unchecked
-    } else if snapshot.last_error.is_some() {
-        DesktopReleaseStatus::Failed
-    } else if snapshot.latest.as_ref().is_some_and(|latest| {
-        latest.version == profile.desktop_version && latest.build == profile.desktop_build
-    }) {
-        DesktopReleaseStatus::Current
-    } else if snapshot.latest.is_some() {
-        DesktopReleaseStatus::UpdateAvailable
-    } else {
-        DesktopReleaseStatus::Failed
-    };
-    let latest = snapshot.latest;
-    DashboardDesktopRelease {
-        status,
-        checked_at: snapshot.checked_at,
-        latest_version: latest.as_ref().map(|release| release.version.clone()),
-        latest_build: latest.as_ref().map(|release| release.build.clone()),
-        published_at: latest.as_ref().and_then(|release| release.published_at),
-        minimum_system_version: latest
-            .as_ref()
-            .and_then(|release| release.minimum_system_version.clone()),
-        hardware_requirements: latest
-            .as_ref()
-            .and_then(|release| release.hardware_requirements.clone()),
-        download_url: latest
-            .as_ref()
-            .and_then(|release| release.download_url.clone()),
-        download_size: latest.as_ref().and_then(|release| release.download_size),
-        signature_present: latest.as_ref().map(|release| release.signature_present),
-        error: snapshot.last_error,
-    }
 }
 
 fn account_matches_record(account: &ProviderAccount, record: &AccountRecord) -> bool {

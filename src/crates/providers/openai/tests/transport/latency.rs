@@ -97,6 +97,7 @@ async fn cold_websocket_should_fall_back_without_recording_a_successful_connect(
     )
     .with_websocket_pool(Arc::clone(&pool));
 
+    let started_at = tokio::time::Instant::now();
     let response = backend
         .create_response(
             &new_chain_request("conversation-fast-budget"),
@@ -104,6 +105,7 @@ async fn cold_websocket_should_fall_back_without_recording_a_successful_connect(
         )
         .await
         .expect("pre-send timeout should use HTTP");
+    assert!(started_at.elapsed() >= Duration::from_secs(2));
     server.await.unwrap();
 
     assert_eq!(response.transport, CodexBackendTransport::HttpSse);

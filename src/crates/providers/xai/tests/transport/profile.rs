@@ -54,16 +54,15 @@ impl GrokCliReleaseTransport for ReleaseTransport {
 }
 
 #[tokio::test]
-async fn release_refresh_should_update_profile_and_observation() {
+async fn release_refresh_should_observe_latest_without_changing_outbound_version() {
     let profile = wire_profile();
-    let service = GrokCliReleaseService::new(
-        profile.clone(),
-        Arc::new(ReleaseTransport::new([Ok("0.2.112".to_owned())])),
-    );
+    let service = GrokCliReleaseService::new(Arc::new(ReleaseTransport::new([Ok(
+        "0.2.112".to_owned(),
+    )])));
     let status = service.status();
 
     assert_eq!(service.refresh().await.expect("release"), "0.2.112");
-    assert_eq!(profile.client_version(), "0.2.112");
+    assert_eq!(profile.client_version(), "0.2.106");
     let snapshot = status.snapshot();
     assert!(snapshot.checked_at.is_some());
     assert_eq!(snapshot.latest_version.as_deref(), Some("0.2.112"));
@@ -71,15 +70,12 @@ async fn release_refresh_should_update_profile_and_observation() {
 }
 
 #[tokio::test]
-async fn failed_release_refresh_should_keep_last_successful_version() {
+async fn failed_release_refresh_should_keep_last_successful_observation() {
     let profile = wire_profile();
-    let service = GrokCliReleaseService::new(
-        profile.clone(),
-        Arc::new(ReleaseTransport::new([
-            Ok("0.2.112".to_owned()),
-            Err(GrokCliReleaseError::InvalidDocument),
-        ])),
-    );
+    let service = GrokCliReleaseService::new(Arc::new(ReleaseTransport::new([
+        Ok("0.2.112".to_owned()),
+        Err(GrokCliReleaseError::InvalidDocument),
+    ])));
     let status = service.status();
 
     service.refresh().await.expect("first release");
@@ -87,7 +83,7 @@ async fn failed_release_refresh_should_keep_last_successful_version() {
         service.refresh().await,
         Err(GrokCliReleaseError::InvalidDocument)
     ));
-    assert_eq!(profile.client_version(), "0.2.112");
+    assert_eq!(profile.client_version(), "0.2.106");
     let snapshot = status.snapshot();
     assert!(snapshot.checked_at.is_some());
     assert_eq!(snapshot.latest_version.as_deref(), Some("0.2.112"));

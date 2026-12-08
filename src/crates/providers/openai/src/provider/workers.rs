@@ -3,15 +3,8 @@
 //! OpenAI Provider 向 Host 贡献的后台 worker
 
 use super::*;
-use crate::transport::profile::cli_release::CliReleaseService;
-use crate::transport::profile::platform_release::PlatformDesktopReleaseService;
+use crate::transport::profile::cli_release::{CLI_RELEASE_POLL_INTERVAL, CliReleaseService};
 use ovload_core::task::WorkerDaemonContext;
-
-pub(crate) struct ClientReleaseServices {
-    pub desktop: Arc<CodexDesktopReleaseService>,
-    pub cli: Arc<CliReleaseService>,
-    pub platforms: Arc<PlatformDesktopReleaseService>,
-}
 
 pub(super) const WORKER_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 pub(super) const WORKER_MAXIMUM_BACKOFF: Duration = Duration::from_secs(60);
@@ -19,7 +12,6 @@ pub(super) const WORKER_LEASE_TTL: Duration = Duration::from_secs(15 * 60);
 pub(super) const WORKER_LEASE_RENEWAL: Duration = Duration::from_secs(5 * 60);
 pub(super) const OAUTH_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 pub(super) const QUOTA_CHECK_INTERVAL: Duration = Duration::from_secs(30);
-pub(super) const DESKTOP_RELEASE_WORKER_OWNER: &str = "openai-desktop-release";
 pub(super) const MODEL_ETAG_WORKER_OWNER: &str = "openai-model-etag";
 pub(super) const MODEL_CATALOG_WORKER_OWNER: &str = "openai-model-catalog";
 pub(super) const WARMUP_WORKER_OWNER: &str = "openai-account-warmup";
@@ -32,14 +24,12 @@ pub(crate) fn worker_contributions(
     catalog: Arc<CodexCredentialCatalogService>,
     quota_refresh_policy: CodexQuotaRefreshPolicy,
     oauth_refresh_enabled: bool,
-    releases: ClientReleaseServices,
+    cli_release: Arc<CliReleaseService>,
 ) -> Result<Vec<WorkerContribution>, WorkerDefinitionError> {
     let refresh_id = WorkerId::try_new(WorkerKind::OAuthRefresh, PROVIDER_NAME)?;
     let quota_id = WorkerId::try_new(WorkerKind::QuotaCatalogHealth, PROVIDER_NAME)?;
     let catalog_id = WorkerId::try_new(WorkerKind::QuotaCatalogHealth, MODEL_CATALOG_WORKER_OWNER)?;
     let etag_id = WorkerId::try_new(WorkerKind::QuotaCatalogHealth, MODEL_ETAG_WORKER_OWNER)?;
-    let desktop_release_id =
-        WorkerId::try_new(WorkerKind::QuotaCatalogHealth, DESKTOP_RELEASE_WORKER_OWNER)?;
     let cli_release_id = WorkerId::try_new(WorkerKind::QuotaCatalogHealth, "openai-cli-release")?;
     let warmup_id = WorkerId::try_new(WorkerKind::QuotaCatalogHealth, WARMUP_WORKER_OWNER)?;
     let catalog_interval = quota_refresh_policy.interval();
@@ -48,30 +38,23 @@ pub(crate) fn worker_contributions(
         contributions.push(WorkerContribution::Registration(scheduled_registration(
             refresh_id,
             OAUTH_REFRESH_INTERVAL,
+            true,
             Box::new(OpenAiOAuthRefreshTask { service: refresh }),
         )?));
     }
     contributions.extend([
         WorkerContribution::Registration(scheduled_registration(
-            WorkerId::try_new(
-                WorkerKind::QuotaCatalogHealth,
-                "openai-platform-desktop-release",
-            )?,
-            APPCAST_POLL_INTERVAL,
-            Box::new(OpenAiPlatformDesktopReleaseTask {
-                service: releases.platforms,
-            }),
-        )?),
-        WorkerContribution::Registration(scheduled_registration(
             cli_release_id,
-            APPCAST_POLL_INTERVAL,
+            CLI_RELEASE_POLL_INTERVAL,
+            false, // The active CLI profile is local to each process.
             Box::new(OpenAiCliReleaseTask {
-                service: releases.cli,
+                service: cli_release,
             }),
         )?),
         WorkerContribution::Registration(scheduled_registration(
             quota_id,
             QUOTA_CHECK_INTERVAL,
+            true,
             Box::new(OpenAiQuotaTask {
                 quota: Arc::clone(&quota),
             }),
@@ -79,11 +62,13 @@ pub(crate) fn worker_contributions(
         WorkerContribution::Registration(scheduled_registration(
             warmup_id,
             WARMUP_CHECK_INTERVAL,
+            true,
             Box::new(OpenAiWarmupTask::new(Arc::clone(&quota), timezone)),
         )?),
         WorkerContribution::Registration(scheduled_registration(
             catalog_id,
             catalog_interval,
+            true,
             Box::new(OpenAiCatalogTask {
                 catalog: Arc::clone(&catalog),
                 interval: catalog_interval,
@@ -99,13 +84,6 @@ pub(crate) fn worker_contributions(
                 task: Box::new(OpenAiCatalogEtagTask { catalog }),
             },
         )?),
-        WorkerContribution::Registration(scheduled_registration(
-            desktop_release_id,
-            APPCAST_POLL_INTERVAL,
-            Box::new(OpenAiDesktopReleaseTask {
-                service: releases.desktop,
-            }),
-        )?),
     ]);
     Ok(contributions)
 }
@@ -113,6 +91,7 @@ pub(crate) fn worker_contributions(
 pub(super) fn scheduled_registration(
     id: WorkerId,
     interval: Duration,
+    requires_lease: bool,
     task: Box<dyn ScheduledTask>,
 ) -> Result<WorkerRegistration, WorkerDefinitionError> {
     let schedule = WorkerSchedule::try_new(
@@ -122,12 +101,14 @@ pub(super) fn scheduled_registration(
         WORKER_LEASE_TTL,
         WORKER_LEASE_RENEWAL,
     )?;
-    let lease = WorkerLeaseRequest::try_new(id.clone(), WORKER_LEASE_TTL)?;
+    let lease = requires_lease
+        .then(|| WorkerLeaseRequest::try_new(id.clone(), WORKER_LEASE_TTL))
+        .transpose()?;
     WorkerRegistration::try_new(
         id,
         WorkerRunnable::Scheduled {
             schedule,
-            lease: Some(lease),
+            lease,
             task,
         },
     )
@@ -217,29 +198,6 @@ pub(super) struct OpenAiCatalogTask {
 
 pub(super) struct OpenAiCatalogEtagTask {
     catalog: Arc<CodexCredentialCatalogService>,
-}
-
-pub(super) struct OpenAiDesktopReleaseTask {
-    service: Arc<CodexDesktopReleaseService>,
-}
-
-impl ScheduledTask for OpenAiDesktopReleaseTask {
-    fn run_cycle(&self, context: WorkerCycleContext) -> BoxFuture<'_, Result<(), WorkerTaskError>> {
-        Box::pin(async move {
-            let refresh = self.service.refresh();
-            tokio::pin!(refresh);
-            let result = tokio::select! {
-                () = context.cancellation().cancelled() => return Ok(()),
-                result = &mut refresh => result,
-            };
-            if let Err(error) = result {
-                // 上游检查失败已经作为 Provider 观察事实保存；本周期本身正常完成，
-                // 避免 Host 的短退避持续请求固定官方 appcast
-                tracing::warn!(error = %error, "OpenAI Desktop release check failed");
-            }
-            Ok(())
-        })
-    }
 }
 
 impl ScheduledTask for OpenAiQuotaTask {
@@ -335,21 +293,6 @@ impl ScheduledTask for OpenAiCliReleaseTask {
                 result = self.service.refresh() => {
                     if let Err(error) = result { tracing::warn!(error = %error, "OpenAI CLI release check failed"); }
                 }
-            }
-            Ok(())
-        })
-    }
-}
-
-struct OpenAiPlatformDesktopReleaseTask {
-    service: Arc<PlatformDesktopReleaseService>,
-}
-impl ScheduledTask for OpenAiPlatformDesktopReleaseTask {
-    fn run_cycle(&self, context: WorkerCycleContext) -> BoxFuture<'_, Result<(), WorkerTaskError>> {
-        Box::pin(async move {
-            tokio::select! {
-                () = context.cancellation().cancelled() => {},
-                () = self.service.refresh() => {},
             }
             Ok(())
         })

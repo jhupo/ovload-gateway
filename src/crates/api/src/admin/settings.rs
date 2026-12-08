@@ -698,6 +698,17 @@ fn client_profile_preview_view(
     mut profile: serde_json::Map<String, serde_json::Value>,
     time: crate::time::TimePresenter,
 ) -> serde_json::Map<String, serde_json::Value> {
+    if let Some(serde_json::Value::Object(effective_profile)) = profile.get_mut("effectiveProfile") {
+        insert_profile_times(effective_profile, time);
+    }
+    insert_profile_times(&mut profile, time);
+    profile
+}
+
+fn insert_profile_times(
+    profile: &mut serde_json::Map<String, serde_json::Value>,
+    time: crate::time::TimePresenter,
+) {
     for (raw, display) in [
         ("verifiedAt", "verifiedAtDisplay"),
         ("checkedAt", "checkedAtDisplay"),
@@ -705,7 +716,6 @@ fn client_profile_preview_view(
         let value = time.rfc_display(profile.get(raw).and_then(serde_json::Value::as_str));
         profile.insert(display.to_owned(), serde_json::json!(value));
     }
-    profile
 }
 
 impl RuntimeSettingsFields {

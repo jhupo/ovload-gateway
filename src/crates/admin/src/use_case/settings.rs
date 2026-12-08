@@ -332,6 +332,15 @@ impl SettingsService for DefaultSettingsService {
             "globalConfiguration".to_owned(),
             serde_json::Value::Object(configuration.into_inner()),
         );
+        if let Some(default) = profile_provider.default_client_profile() {
+            let effective = profile_provider
+                .preview_client_profile(&default)
+                .map_err(|error| super::map_provider_error(error, "client profile"))?;
+            options.insert(
+                "effectiveProfile".to_owned(),
+                serde_json::Value::Object(effective.into_inner()),
+            );
+        }
         Ok(ovload_core::account::OpaqueProviderData::new(options))
     }
 

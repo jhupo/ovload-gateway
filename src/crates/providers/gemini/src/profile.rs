@@ -1,11 +1,99 @@
 //! Antigravity CLI runtime client profile for Gemini OAuth requests.
 
+use std::sync::RwLock;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use futures::StreamExt as _;
 use ovload_core::account::OpaqueProviderData;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(crate) const DEFAULT_AGY_CLI_VERSION: &str = "1.5.21";
 const DEFAULT_AGY_CL: &str = "1033148117";
+const RELEASE_ENDPOINT: &str =
+    "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest";
+const MAX_RELEASE_BYTES: usize = 128 * 1024;
+pub(crate) const CLI_RELEASE_POLL_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[derive(Clone, Default)]
+pub(crate) struct CliReleaseSnapshot {
+    checked_at: Option<DateTime<Utc>>,
+    latest_version: Option<String>,
+    error: Option<&'static str>,
+}
+
+#[derive(Default)]
+pub(crate) struct CliReleaseStatus(RwLock<CliReleaseSnapshot>);
+
+impl CliReleaseStatus {
+    pub(crate) fn snapshot(&self) -> CliReleaseSnapshot {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) async fn refresh(&self, client: &reqwest::Client) {
+        let result = fetch_cli_version(client).await;
+        let mut status = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        status.checked_at = Some(Utc::now());
+        status.error = result.as_ref().err().copied();
+        if let Ok(version) = result {
+            status.latest_version = Some(version);
+        }
+    }
+}
+
+async fn fetch_cli_version(client: &reqwest::Client) -> Result<String, &'static str> {
+    let response = client
+        .get(RELEASE_ENDPOINT)
+        .header("user-agent", "ovload-gateway")
+        .header("accept", "application/vnd.github+json")
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| "Antigravity CLI release request failed")?;
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| "Antigravity CLI release stream failed")?;
+        if body.len().saturating_add(chunk.len()) > MAX_RELEASE_BYTES {
+            return Err("Antigravity CLI release exceeded size limit");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    parse_cli_version(&body)
+}
+
+fn parse_cli_version(body: &[u8]) -> Result<String, &'static str> {
+    #[derive(Deserialize)]
+    struct Release {
+        tag_name: String,
+        draft: bool,
+        prerelease: bool,
+    }
+    let release: Release =
+        serde_json::from_slice(body).map_err(|_| "Antigravity CLI release JSON invalid")?;
+    let version = release.tag_name.strip_prefix('v').unwrap_or(&release.tag_name);
+    let mut components = version.split('.');
+    if release.draft
+        || release.prerelease
+        || !(0..3).all(|_| {
+            components.next().is_some_and(|part| {
+                part.bytes().all(|byte| byte.is_ascii_digit()) && part.parse::<u32>().is_ok()
+            })
+        })
+        || components.next().is_some()
+    {
+        return Err("Antigravity CLI stable version invalid");
+    }
+    Ok(version.to_owned())
+}
 
 pub(crate) const UA_WINDOWS_X64: &str = "antigravity/cli/1.5.21 (aidev_client; os_type=windows; arch=amd64; cl=1033148117; auth_method=consumer)";
 pub(crate) const UA_MACOS_ARM64: &str = "antigravity/cli/1.5.21 (aidev_client; os_type=darwin; arch=arm64; cl=1033148117; auth_method=consumer)";
@@ -60,27 +148,31 @@ pub(crate) fn options() -> OpaqueProviderData {
     object(json!({
         "defaults": { "preset": "windows-x64" },
         "presets": [
-            { "configuration": { "preset": "windows-x64" }, "automaticAvailable": true },
-            { "configuration": { "preset": "macos-arm64" }, "automaticAvailable": true },
-            { "configuration": { "preset": "linux-x64" }, "automaticAvailable": true }
+            { "configuration": { "preset": "windows-x64" }, "automaticAvailable": false },
+            { "configuration": { "preset": "macos-arm64" }, "automaticAvailable": false },
+            { "configuration": { "preset": "linux-x64" }, "automaticAvailable": false }
         ],
-        "latestVersion": DEFAULT_AGY_CLI_VERSION,
         "cl": DEFAULT_AGY_CL,
         "oauthOnly": true,
         "client": "Antigravity CLI"
     }))
 }
 
-pub(crate) fn preview(value: &OpaqueProviderData) -> Result<OpaqueProviderData, ()> {
+pub(crate) fn preview(
+    value: &OpaqueProviderData,
+    release: &CliReleaseSnapshot,
+) -> Result<OpaqueProviderData, ()> {
     let selection = parse(value)?;
     let user_agent = user_agent_for_preset(&selection.preset);
     Ok(object(json!({
         "configuration": selection,
+        "clientIdentifier": "antigravity/cli",
         "cliVersion": DEFAULT_AGY_CLI_VERSION,
-        "latestVersion": DEFAULT_AGY_CLI_VERSION,
+        "latestVersion": release.latest_version,
         "userAgent": user_agent,
-        "versionSource": "official",
-        "error": null,
+        "versionSource": "bundled",
+        "checkedAt": release.checked_at,
+        "error": release.error,
         "headers": {
             "user-agent": user_agent,
             "content-type": "application/json"
@@ -104,10 +196,31 @@ mod tests {
             UA_LINUX_X64
         );
         assert!(parse(&object(json!({ "preset": "unknown" }))).is_err());
-        let preview_doc = preview(&defaults()).expect("default preview");
+        let preview_doc = preview(&defaults(), &CliReleaseSnapshot::default())
+            .expect("default preview");
         assert_eq!(
             preview_doc.expose_to_provider()["userAgent"],
             UA_WINDOWS_X64
         );
+    }
+
+    #[test]
+    fn official_release_observation_keeps_the_bundled_version_and_build_together() {
+        let latest_version = parse_cli_version(
+            br#"{"tag_name":"v1.5.25","draft":false,"prerelease":false}"#,
+        )
+        .expect("stable release");
+        assert!(parse_cli_version(
+            br#"{"tag_name":"v1.6.0-rc.1","draft":false,"prerelease":true}"#
+        )
+        .is_err());
+        let release = CliReleaseSnapshot {
+            latest_version: Some(latest_version),
+            ..Default::default()
+        };
+        let preview = preview(&defaults(), &release).expect("default preview");
+        assert_eq!(preview.expose_to_provider()["latestVersion"], "1.5.25");
+        assert_eq!(preview.expose_to_provider()["cliVersion"], DEFAULT_AGY_CLI_VERSION);
+        assert_eq!(preview.expose_to_provider()["userAgent"], UA_WINDOWS_X64);
     }
 }

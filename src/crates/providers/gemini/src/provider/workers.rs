@@ -109,10 +109,48 @@ impl ScheduledTask for GeminiCatalogRefreshTask {
     }
 }
 
+struct GeminiCliReleaseTask {
+    provider: Arc<GeminiProvider>,
+    client: reqwest::Client,
+}
+
+impl ScheduledTask for GeminiCliReleaseTask {
+    fn run_cycle(&self, context: WorkerCycleContext) -> BoxFuture<'_, Result<(), WorkerTaskError>> {
+        Box::pin(async move {
+            tokio::select! {
+                () = context.cancellation().cancelled() => {}
+                () = self.provider.cli_release.refresh(&self.client) => {}
+            }
+            Ok(())
+        })
+    }
+}
+
 pub fn build_worker_contributions(
     provider: Arc<GeminiProvider>,
+    release_client: reqwest::Client,
 ) -> Result<Vec<WorkerContribution>, WorkerDefinitionError> {
     let mut list = Vec::new();
+
+    list.push(WorkerContribution::Registration(
+        WorkerRegistration::try_new(
+            WorkerId::try_new(WorkerKind::QuotaCatalogHealth, "gemini-cli-release")?,
+            WorkerRunnable::Scheduled {
+                schedule: WorkerSchedule::try_new(
+                    crate::profile::CLI_RELEASE_POLL_INTERVAL,
+                    WORKER_INITIAL_BACKOFF,
+                    WORKER_MAXIMUM_BACKOFF,
+                    WORKER_LEASE_TTL,
+                    WORKER_LEASE_RENEWAL,
+                )?,
+                lease: None,
+                task: Box::new(GeminiCliReleaseTask {
+                    provider: Arc::clone(&provider),
+                    client: release_client,
+                }),
+            },
+        )?,
+    ));
 
     let refresh_id = WorkerId::try_new(WorkerKind::OAuthRefresh, "provider.gemini.oauth_refresh")?;
     let refresh_schedule = WorkerSchedule::try_new(

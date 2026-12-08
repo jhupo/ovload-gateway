@@ -138,6 +138,9 @@ impl CodexWireProfile {
     /// 复合 User-Agent 是两个独立 surface
     #[must_use]
     pub fn desktop_user_agent(&self) -> String {
+        if self.client_kind == ClientKind::Cli {
+            return self.user_agent();
+        }
         format!(
             "{}/{} ({}; {})",
             self.originator, self.desktop_version, self.os_type, self.arch
@@ -150,6 +153,7 @@ impl CodexWireProfile {
 pub struct CodexWireProfileState {
     profile: Arc<RwLock<CodexWireProfile>>,
     releases: Arc<RwLock<ClientReleases>>,
+    follow_cli_release: bool,
 }
 
 type ClientReleases = BTreeMap<(ClientKind, ClientPlatform, String), ClientReleaseObservation>;
@@ -187,6 +191,7 @@ impl CodexWireProfileState {
         let state = Self {
             profile: Arc::new(RwLock::new(profile)),
             releases: Arc::default(),
+            follow_cli_release: false,
         };
         // macOS arm64 的当前发布来自初始画像（默认快照或恢复缓存）；补齐观察表项，
         // 让滞后档位在首次 appcast 检查前也有历史可解析。
@@ -207,8 +212,32 @@ impl CodexWireProfileState {
         state
     }
 
+    pub(crate) fn following_cli_release(profile: CodexWireProfile) -> Self {
+        Self {
+            follow_cli_release: true,
+            ..Self::new(profile)
+        }
+    }
+
     /// 返回当前画像的独立快照，避免持锁执行网络请求
     pub fn snapshot(&self) -> CodexWireProfile {
+        if self.follow_cli_release {
+            // 实际出站固定为已核验的开源 CLI 版本；官方最新版本仅作观测，不影响出站
+            let mut profile = self.deployment_profile();
+            profile.client_kind = ClientKind::Cli;
+            profile.originator = "codex_cli_rs".to_owned();
+            profile.codex_version = cli_release::PINNED_CLI_VERSION.to_owned();
+            profile.desktop_version = String::new();
+            profile.desktop_build = String::new();
+            profile.exact_user_agent = None;
+            profile.verified_at = DateTime::parse_from_rfc3339(cli_release::PINNED_CLI_VERIFIED_AT)
+                .map_or(DateTime::UNIX_EPOCH, |time| time.with_timezone(&Utc));
+            return profile;
+        }
+        self.deployment_profile()
+    }
+
+    pub(crate) fn deployment_profile(&self) -> CodexWireProfile {
         self.profile
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -234,7 +263,7 @@ impl CodexWireProfileState {
         arch: &str,
     ) -> Option<ClientRelease> {
         if client == ClientKind::Desktop && platform == ClientPlatform::Macos && arch == "arm64" {
-            let profile = self.snapshot();
+            let profile = self.deployment_profile();
             return Some(ClientRelease {
                 codex_version: profile.codex_version,
                 desktop_version: Some(profile.desktop_version),
