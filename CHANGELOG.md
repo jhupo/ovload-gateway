@@ -4,6 +4,23 @@ All notable changes are documented here. Versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+- Gemini API Key upstream accounts, referral records under the user sidebar, and standalone public legal pages at `/legal/<slug>` for the configured agreement documents.
+- Outbound client identity documentation: [docs/OUTBOUND_IDENTITY.md](docs/OUTBOUND_IDENTITY.md).
+
+### Changed
+- Outbound identity is now fixed to the open-source CLI of each provider (OpenAI `codex_cli_rs` `0.174.0`). The Codex Desktop identity and its appcast polling are removed.
+- Latest CLI versions are still polled but only displayed; they no longer change the version or `User-Agent` that is sent.
+- Gateway Settings → 出站信息 is now a read-only view with the pinned version, the official latest version, the full `User-Agent`, and key headers.
+- Codex requests now send `x-codex-exclude` and `x-codex-exclude-stream-fields`, an account-scoped `x-codex-installation-id` on HTTP SSE, and `x-codex-routing-hint` only on the WebSocket handshake. The WebSocket fast-path budget is 2 seconds.
+- Long upstream `Retry-After` values (over 8 seconds) no longer block the request. The account is cooled down and the request rotates to another account or candidate immediately, which prevents client SSE idle timeouts.
+- Redesigned sign-in, sign-up, and password reset pages; USD amounts are rounded up to 3 decimals.
+
+### Fixed
+- Failed streaming requests no longer show a red `200` status in the usage table.
+- OpenAI OAuth re-authorization no longer fails with "settings cannot be changed".
+- Revoked API keys are removed from the key list instead of being hidden.
+
 ## [0.1.2]
 
 ### Added

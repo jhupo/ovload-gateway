@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use ovload_core::engine::ModelRequestId;
+use ovload_core::{engine::ModelRequestId, time::DeploymentTimeZone};
 
 use crate::{
     model::{
@@ -88,9 +88,13 @@ impl CustomerUsageService {
         require_customer(current)?;
         self.store.options(current, filter).await
     }
-    pub async fn overview(&self, current: &IdentitySession) -> IdentityResult<serde_json::Value> {
+    pub async fn overview(
+        &self,
+        current: &IdentitySession,
+        timezone: DeploymentTimeZone,
+    ) -> IdentityResult<serde_json::Value> {
         require_customer(current)?;
-        self.store.overview(current).await
+        self.store.overview(current, timezone).await
     }
 
     pub async fn summary(
@@ -106,9 +110,10 @@ impl CustomerUsageService {
         &self,
         current: &IdentitySession,
         filter: &CustomerUsageFilter,
+        timezone: DeploymentTimeZone,
     ) -> IdentityResult<Vec<CustomerUsageDay>> {
         require_customer(current)?;
-        self.store.trend(current, filter).await
+        self.store.trend(current, filter, timezone).await
     }
 
     pub async fn export(

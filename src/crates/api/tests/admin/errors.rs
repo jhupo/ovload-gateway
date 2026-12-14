@@ -421,7 +421,10 @@ mod provider {
                         (
                             StatusCode::from_u16(status).unwrap(),
                             "application/json".to_owned(),
-                            if matches!(kind, Kind::BadGateway | Kind::Unavailable | Kind::Ambiguous) {
+                            if matches!(
+                                kind,
+                                Kind::BadGateway | Kind::Unavailable | Kind::Ambiguous
+                            ) {
                                 json!({"code": code, "errorKey": error_key, "params": {}, "message": "provider operation failed", "data": null})
                             } else {
                                 json!({"code": code, "errorKey": error_key, "params": {}, "data": null})

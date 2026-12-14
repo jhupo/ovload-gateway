@@ -25,7 +25,10 @@ mod tests {
         assert!(refresh_grant_rejected(400, r#"{"error":"invalid_grant"}"#));
         for (status, body) in [
             (401, r#"{"error":"invalid_client"}"#),
-            (400, r#"{"error":"unauthorized_client","error_description":"invalid_grant"}"#),
+            (
+                400,
+                r#"{"error":"unauthorized_client","error_description":"invalid_grant"}"#,
+            ),
             (500, "invalid_grant"),
         ] {
             assert!(!refresh_grant_rejected(status, body));

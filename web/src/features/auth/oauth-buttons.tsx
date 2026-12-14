@@ -1,10 +1,11 @@
 import { useState } from 'react'
+import { KeyRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { apiRequest } from '@/api/client'
-import { cn } from '@/lib/utils'
+import type { ConsentSubmission, PublicAuthSettings } from '@/api/auth-settings'
 import { Button } from '@/components/ui/button'
-import { useAuthPolicy } from './use-auth-policy'
+import { isAgreementChanged } from './use-auth-policy'
 
 function GitHubIcon() {
   return (
@@ -35,35 +36,40 @@ function LinuxDoIcon() {
   )
 }
 
+const providerPresentation = new Map([
+  ['github', { label: 'GitHub', Icon: GitHubIcon }],
+  ['google', { label: 'Google', Icon: GoogleIcon }],
+  ['linuxdo', { label: 'Linux.do', Icon: LinuxDoIcon }],
+])
+
 export function OAuthButtons({
   consent,
   email,
   displayName,
+  invitation,
+  returnTo,
+  policy,
+  blocked,
+  onConflict,
 }: {
-  consent: number | null
+  consent?: ConsentSubmission
   email?: string
   displayName?: string
+  invitation?: string
+  returnTo?: string
+  policy?: PublicAuthSettings
+  blocked: boolean
+  onConflict: () => void
 }) {
   const { t } = useTranslation()
-  const policy = useAuthPolicy()
   const [pending, setPending] = useState(false)
-  const providers = policy.data?.oauth_providers ?? []
+  const providers = policy?.oauth_providers ?? []
   if (!providers.length) return null
 
-  const primaryRow = providers.filter(
-    (p) => p === 'github' || p === 'google'
-  )
-  const extraProviders = providers.filter(
-    (p) => p !== 'github' && p !== 'google'
-  )
-
-  const disabled =
-    pending ||
-    Boolean(
-      policy.data?.agreement?.enabled && consent !== policy.data.revision
-    )
+  const disabled = pending || blocked
 
   async function startOAuth(provider: string) {
+    if (!policy || disabled) return
     setPending(true)
     try {
       const { data } = await apiRequest<{ authorization_url: string }>(
@@ -75,16 +81,19 @@ export function OAuthButtons({
           body: {
             email: email || undefined,
             display_name: displayName || undefined,
-            consent_revision: consent,
-            invitation_code:
-              new URLSearchParams(window.location.search).get('ref') ||
-              undefined,
+            consent,
+            invitation_code: invitation,
+            return_to: returnTo,
           },
         }
       )
       window.location.assign(data.authorization_url)
     } catch (e) {
       setPending(false)
+      if (isAgreementChanged(e)) {
+        onConflict()
+        return
+      }
       toast.error(e instanceof Error ? e.message : t('auth.error'))
     }
   }
@@ -99,47 +108,23 @@ export function OAuthButtons({
         <div className='flex-1 border-t border-border/70' />
       </div>
 
-      <div className='space-y-2.5'>
-        {primaryRow.length > 0 && (
-          <div
-            className={cn(
-              'grid gap-2.5',
-              primaryRow.length >= 2 ? 'grid-cols-2' : 'grid-cols-1'
-            )}
-          >
-            {primaryRow.map((provider) => (
-              <Button
-                key={provider}
-                type='button'
-                variant='outline'
-                className='h-10 rounded-lg border-border/80 bg-background/70 text-xs font-medium hover:bg-accent'
-                disabled={disabled}
-                onClick={() => void startOAuth(provider)}
-              >
-                {provider === 'github' ? <GitHubIcon /> : <GoogleIcon />}
-                <span>{provider === 'github' ? 'GitHub' : 'Google'}</span>
-              </Button>
-            ))}
-          </div>
-        )}
-
-        {extraProviders.map((provider) => (
-          <Button
-            key={provider}
-            type='button'
-            variant='outline'
-            className='h-10 w-full rounded-lg border-border/80 bg-background/70 text-xs font-medium hover:bg-accent'
-            disabled={disabled}
-            onClick={() => void startOAuth(provider)}
-          >
-            <LinuxDoIcon />
-            <span>
-              {provider === 'linuxdo'
-                ? t('auth.sign_in_with_linuxdo')
-                : provider}
-            </span>
-          </Button>
-        ))}
+      <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,5rem),1fr))] gap-2'>
+        {providers.map((provider) => {
+          const { label, Icon } = providerPresentation.get(provider) ?? { label: provider, Icon: KeyRound }
+          return (
+            <Button
+              key={provider}
+              type='button'
+              variant='outline'
+              className='h-auto min-h-11 min-w-0 gap-1 rounded-lg px-1 text-xs has-[>svg]:px-1'
+              disabled={disabled}
+              onClick={() => void startOAuth(provider)}
+            >
+              <Icon aria-hidden='true' />
+              <span className='min-w-0 whitespace-normal wrap-anywhere'>{label}</span>
+            </Button>
+          )
+        })}
       </div>
     </div>
   )

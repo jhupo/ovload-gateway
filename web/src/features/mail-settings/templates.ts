@@ -173,7 +173,7 @@ export function firstTemplateIssue(
   }
 }
 
-export const previewValues: Record<string, string> = {
+const previewValues: Record<string, string> = {
   site_name: 'Ovload',
   recipient_name: 'Demo user',
   recipient_email: 'demo@example.com',
@@ -193,9 +193,13 @@ export const previewValues: Record<string, string> = {
   ban_threshold: '3',
 }
 
-function replaceVariables(value: string, html = false) {
+export function replaceVariables(
+  value: string,
+  html = false,
+  values = previewValues
+) {
   return value.replace(/{{\s*([a-z_]+)\s*}}/g, (token, key: string) => {
-    const sample = previewValues[key] ?? token
+    const sample = values[key] ?? token
     if (!html) return sample
     const span = document.createElement('span')
     span.textContent = sample

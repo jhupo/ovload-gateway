@@ -19,6 +19,7 @@ use crate::lifecycle::CancellationToken;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WorkerKind {
     IdentityNotification,
+    LegalPublication,
     OAuthRefresh,
     QuotaCatalogHealth,
     RuntimeSnapshotReconciliation,
@@ -35,8 +36,9 @@ pub enum WorkerKind {
 }
 
 impl WorkerKind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::IdentityNotification,
+        Self::LegalPublication,
         Self::OAuthRefresh,
         Self::QuotaCatalogHealth,
         Self::RuntimeSnapshotReconciliation,
@@ -56,6 +58,7 @@ impl WorkerKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::IdentityNotification => "identity_notification",
+            Self::LegalPublication => "legal_publication",
             Self::OAuthRefresh => "oauth_refresh",
             Self::QuotaCatalogHealth => "quota_catalog_health",
             Self::RuntimeSnapshotReconciliation => "runtime_snapshot_reconciliation",

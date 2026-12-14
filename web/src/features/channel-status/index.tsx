@@ -9,9 +9,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
 import { Card } from '@/components/ui/card'
+import { EmptyState } from '@/components/empty-state'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import {
   groupStatusSections,
@@ -69,9 +69,7 @@ export function ChannelStatus() {
   return (
     <>
       {!user && (
-        <Header fixed className='bg-background'>
-          <ProfileDropdown />
-        </Header>
+        <Header fixed className='bg-background' />
       )}
       <Main id='content' className='flex-1'>
         <div
@@ -107,7 +105,7 @@ export function ChannelStatus() {
                     tabIndex={checked ? 0 : -1}
                     onClick={() => setWindow(value)}
                     onKeyDown={(event) => handleWindowKeyDown(event, idx)}
-                    className='h-8 touch-manipulation rounded-md px-3 text-xs text-muted-foreground transition-colors hover:text-foreground aria-checked:bg-muted aria-checked:font-medium aria-checked:text-foreground aria-checked:shadow-xs'
+                    className='min-h-11 touch-manipulation rounded-md px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground aria-checked:bg-muted aria-checked:font-medium aria-checked:text-foreground aria-checked:shadow-xs sm:min-h-8 sm:px-3'
                   >
                     {t(`channelStatus.windows.${value}`)}
                   </Button>
@@ -136,7 +134,7 @@ export function ChannelStatus() {
           data-testid='channel-status-groups'
         >
           {!readable && (
-            <div role='alert'>{t('identity.errors.forbidden')}</div>
+            <RequestErrorToast persistent message={t('identity.errors.forbidden')} />
           )}
           {readable && statusQuery.isError && (
             <RequestErrorToast
@@ -156,9 +154,12 @@ export function ChannelStatus() {
             </div>
           )}
           {statusQuery.isSuccess && !sections.length && (
-            <p className='py-12 text-center text-sm text-muted-foreground'>
-              {t('channelStatus.noMonitoredGroups')}
-            </p>
+            <div className='rounded-lg border bg-card px-4 py-12'>
+              <EmptyState
+                title={t('channelStatus.noMonitoredGroups')}
+                description={i18n.language.startsWith('en') ? 'Channel health appears here when monitoring starts.' : '启用监控后，渠道健康状态将显示在这里。'}
+              />
+            </div>
           )}
           {sections.map(({ provider, rows }) => (
             <section key={provider} aria-labelledby={'platform-' + provider}>

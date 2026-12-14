@@ -108,7 +108,7 @@ export const auditRuleSchema = z
       })
   })
 export type AuditRule = z.infer<typeof auditRuleSchema>
-export const ruleListSchema = z.object({
+const ruleListSchema = z.object({
   rules: z
     .array(auditRuleSchema)
     .max(20)

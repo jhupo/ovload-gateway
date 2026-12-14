@@ -64,17 +64,17 @@ export function ActiveRequests({
       </div>
       <Table className='w-full table-fixed'>
         <colgroup>
-          <col className='w-[26%]' />
+          <col />
           <col className='w-[22%]' />
-          <col className='w-[29%]' />
-          <col className='w-[23%]' />
+          <col className='w-[5.25rem] sm:w-[26%]' />
+          <col className='w-[5.5rem]' />
         </colgroup>
         <TableHeader className='sticky top-0 z-10 bg-card'>
           <TableRow className='hover:bg-transparent'>
             {['user', 'provider', 'concurrency', 'status'].map((key) => (
               <TableHead
                 key={key}
-                className='overflow-hidden px-2 text-xs text-ellipsis text-muted-foreground sm:px-3 sm:text-xs'
+                className='px-1 py-1 text-xs wrap-anywhere whitespace-normal text-muted-foreground first:ps-2'
               >
                 {t(`monitoring.activeRequests.${key}`)}
               </TableHead>
@@ -87,7 +87,7 @@ export function ActiveRequests({
               key={`${request.id}:${request.provider}:${request.status}`}
               data-testid='active-request-row'
             >
-              <TableCell className='overflow-hidden px-3 py-3'>
+              <TableCell className='overflow-hidden px-2 py-3'>
                 <span
                   className='block truncate text-xs font-medium'
                   title={request.user}
@@ -95,7 +95,7 @@ export function ActiveRequests({
                   {request.user}
                 </span>
               </TableCell>
-              <TableCell className='px-1 text-xs'>
+              <TableCell className='px-1 text-xs wrap-anywhere whitespace-normal'>
                 {request.provider
                   ? accountProviderLabel(request.provider)
                   : '-'}
@@ -121,7 +121,7 @@ export function ActiveRequests({
                       className='h-1.5 flex-1'
                     />
                   )}
-                  <span className='text-xs tabular-nums'>
+                  <span className='min-w-0 text-xs wrap-anywhere whitespace-normal tabular-nums'>
                     {request.concurrent}
                     {request.status === 'processing'
                       ? `/${request.limit || '—'}`
@@ -129,8 +129,8 @@ export function ActiveRequests({
                   </span>
                 </div>
               </TableCell>
-              <TableCell className='px-1 pe-3 text-left'>
-                <Badge variant='outline'>
+              <TableCell className='px-1 text-left'>
+                <Badge variant='outline' className='max-w-full px-1.5 wrap-anywhere whitespace-normal'>
                   {t(`monitoring.activeRequests.statuses.${request.status}`)}
                 </Badge>
               </TableCell>

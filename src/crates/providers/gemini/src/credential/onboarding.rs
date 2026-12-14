@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
+use super::rpc::{RpcFailure, read_json};
 use crate::{config::GeminiConfig, credential::model::GeminiChannelKind};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
-use super::rpc::{RpcFailure, read_json};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OnboardingError {
@@ -19,7 +19,9 @@ impl From<OnboardingError> for RpcFailure {
     fn from(error: OnboardingError) -> Self {
         match error {
             OnboardingError::Upstream(failure) => failure,
-            OnboardingError::ProjectUnavailable => Self::new("onboardUser", None, "project_unavailable"),
+            OnboardingError::ProjectUnavailable => {
+                Self::new("onboardUser", None, "project_unavailable")
+            }
         }
     }
 }
@@ -48,13 +50,18 @@ pub(crate) async fn load_account_info_with_origin(
         let mut request = client
             .post(format!("{origin}/v1internal:loadCodeAssist"))
             .bearer_auth(access_token.expose_secret())
-            .header(reqwest::header::USER_AGENT, crate::config::GATEWAY_USER_AGENT)
+            .header(
+                reqwest::header::USER_AGENT,
+                crate::config::GATEWAY_USER_AGENT,
+            )
             .json(&json!({ "metadata": { "ideType": "ANTIGRAVITY" } }));
         if has_alternate {
             // Leave time in the ten-second plan refresh budget for a healthy origin.
             request = request.timeout(Duration::from_secs(3));
         }
-        match read_json::<serde_json::Map<String, Value>>("loadCodeAssist", request.send().await).await {
+        match read_json::<serde_json::Map<String, Value>>("loadCodeAssist", request.send().await)
+            .await
+        {
             Ok((_, doc)) => return Ok((origin, Value::Object(doc))),
             Err(failure) if has_alternate && failure.transient_read() => continue,
             Err(failure) => return Err(failure.at_origin(&origin).into()),

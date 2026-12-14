@@ -1,75 +1,87 @@
+import { useErrorToast } from '@/hooks/use-error-toast'
 import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
   workspaceSettingsApi,
+  workspaceSettingsKey,
   type SettingsDocument,
   type SettingsKind,
-  type WorkspaceVisibility,
+  type FeatureSettingsValues,
 } from '@/api/workspace-settings'
 import { allows, useIdentitySession } from '@/stores/identity-session'
-import { useErrorToast } from './use-error-toast'
 
-export const visibilityKey = ['workspace-visibility'] as const
-const VISIBILITY_CACHE_KEY = 'ovload.workspace-visibility.v1'
-
-function readCachedVisibility(): WorkspaceVisibility | undefined {
-  try {
-    const raw = localStorage.getItem(VISIBILITY_CACHE_KEY)
-    if (!raw) return undefined
-    const parsed = JSON.parse(raw) as WorkspaceVisibility
-    if (parsed && typeof parsed === 'object') return parsed
-  } catch {
-    /* ignore storage errors */
-  }
-  return undefined
-}
+const visibilityKey = ['workspace-visibility'] as const
 
 export function useWorkspaceVisibility() {
+  const session = useIdentitySession((state) => state.session)
+  const audience = session?.audience
   return useQuery({
-    queryKey: visibilityKey,
-    queryFn: async ({ signal }) => {
-      const value = await workspaceSettingsApi.visibility(signal)
-      try {
-        localStorage.setItem(VISIBILITY_CACHE_KEY, JSON.stringify(value))
-      } catch {
-        /* ignore storage errors */
-      }
-      return value
-    },
-    initialData: readCachedVisibility,
-    initialDataUpdatedAt: 0,
+    queryKey: [...visibilityKey, audience, session?.id],
+    queryFn: audience
+      ? ({ signal }) => workspaceSettingsApi.visibility(audience, signal)
+      : skipToken,
+    retry: false,
     staleTime: 15_000,
     refetchInterval: 30_000,
   })
 }
 
-export function useWorkspaceSettings<T>(kind: SettingsKind, fallback: T) {
+export function usePageSettings<T>(fallback: T) {
+  const state = useWorkspaceSettings('pages', fallback,
+    (signal) => workspaceSettingsApi.load<T>('pages', signal),
+    (snapshot, values) => workspaceSettingsApi.save(snapshot.revision, values)
+  )
+  return { ...state, save: (values = state.draft) => state.submit(values, undefined) }
+}
+
+export function useFeatureSettings(fallback: FeatureSettingsValues) {
+  const state = useWorkspaceSettings(
+    'features', fallback, workspaceSettingsApi.features, workspaceSettingsApi.saveFeatures
+  )
+  return {
+    ...state,
+    hasAuditSecrets: state.snapshot?.has_audit_secrets ?? {},
+    save: state.submit,
+  }
+}
+
+function useWorkspaceSettings<T, Document extends SettingsDocument<T>, Extras>(
+  kind: SettingsKind,
+  fallback: T,
+  load: (signal?: AbortSignal) => Promise<Document>,
+  save: (snapshot: Document, value: T, extras: Extras) => Promise<Document>
+) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const session = useIdentitySession((state) => state.session)
   useIdentitySession((state) => state.grants)
   const canManage =
     session?.audience === 'management' && allows('security.settings.manage')
-  const queryKey = ['workspace-settings', session?.id, kind]
+  const queryKey = workspaceSettingsKey(kind, session?.id)
+  // Each settings kind already identifies its loader and response shape.
+  // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const query = useQuery({
     queryKey,
-    queryFn: ({ signal }) => workspaceSettingsApi.load<T>(kind, signal),
+    queryFn: ({ signal }) => load(signal),
     enabled: canManage,
     staleTime: Infinity,
     retry: false,
   })
-  const [editing, setEditing] = useState<SettingsDocument<T> | null>(null)
+  const [editing, setEditing] = useState<Document | null>(null)
   const snapshot = editing ?? query.data
+  useErrorToast(snapshot && query.error?.message, `workspace-settings-${kind}`, { retry: query.refetch, busy: query.isFetching })
   const draft = snapshot?.values ?? fallback
   const dirty =
     !!editing &&
     JSON.stringify(editing.values) !== JSON.stringify(query.data?.values)
-  useErrorToast(query.error?.message, `workspace-settings-${kind}`)
   const mutation = useMutation({
-    mutationFn: (values: T) =>
-      workspaceSettingsApi.save(kind, snapshot!.revision, values),
+    onError: undefined,
+    mutationFn: ({ values, extras }: { values: T; extras: Extras }) => {
+      if (!snapshot) throw new Error('Settings are unavailable')
+      return save(snapshot, values, extras)
+    },
     onSuccess: async (result) => {
       if (useIdentitySession.getState().session?.id !== session?.id) return
       client.setQueryData(queryKey, result)
@@ -82,30 +94,32 @@ export function useWorkspaceSettings<T>(kind: SettingsKind, fallback: T) {
       ])
       toast.success(t('generalSettings.saved'))
     },
-    onError: (error) =>
-      toast.error(error.message, { id: `workspace-settings-${kind}-save` }),
   })
   return {
+    snapshot,
     draft,
     dirty,
     canManage,
     ready: !!snapshot,
+    error: query.error,
+    refetch: query.refetch,
+    fetching: query.isFetching,
+    saveError: mutation.error,
+    saving: mutation.isPending,
     busy: query.isPending || mutation.isPending,
     blocked: !canManage || !snapshot || mutation.isPending,
     setDraft(values: T) {
       if (snapshot) setEditing({ ...snapshot, values })
     },
-    save(values = draft) {
-      if (snapshot && canManage && !mutation.isPending) mutation.mutate(values)
+    submit(values: T, extras: Extras) {
+      if (snapshot && canManage && !mutation.isPending)
+        return mutation.mutateAsync({ values, extras })
+      return Promise.reject(new Error('Settings are unavailable'))
     },
     reset() {
+      mutation.reset()
       setEditing(null)
       void query.refetch()
-    },
-    async saveAsync(values = draft) {
-      if (!snapshot || !canManage || mutation.isPending)
-        throw new Error('Settings are unavailable')
-      return mutation.mutateAsync(values)
     },
   }
 }

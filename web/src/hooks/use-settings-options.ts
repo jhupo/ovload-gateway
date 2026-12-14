@@ -5,6 +5,9 @@ import { allows, useIdentitySession } from '@/stores/identity-session'
 import type { User } from '@/api/contracts/users'
 import { useErrorToast } from './use-error-toast'
 
+const emptyGroups: AccountGroup[] = []
+const emptyUsers: User[] = []
+
 export function useSettingsGroups() {
   const owner = useIdentitySession((state) => state.session?.id)
   const query = useQuery({
@@ -27,7 +30,7 @@ export function useSettingsGroups() {
     },
   })
   useErrorToast(query.error?.message, 'settings-group-options')
-  return query.data ?? []
+  return query.data ?? emptyGroups
 }
 
 export function useSettingsUsers() {
@@ -73,5 +76,5 @@ export function useSettingsUsers() {
     },
   })
   useErrorToast(query.error?.message, 'settings-customer-options')
-  return query.data ?? []
+  return query.data ?? emptyUsers
 }

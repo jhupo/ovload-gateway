@@ -1182,7 +1182,7 @@ impl ObservabilityStore for FixtureObservabilityStore {
         }
         let overview = self.overview.lock().expect("overview").clone();
         Ok(UsageSummaryObservation {
-                average_first_token_ms: None,
+            average_first_token_ms: None,
             retail_charge_usd: "0".to_owned(),
             range,
             analytics: overview.analytics,

@@ -43,9 +43,7 @@ impl ModelKeyStore for IssuanceStore {
     async fn list(
         &self,
         _: &IdentitySession,
-        _: ModelKeyOwner,
-        _: Option<ClientApiKeyId>,
-        _: u16,
+        _: ModelKeyListQuery,
     ) -> IdentityResult<ModelKeyPage> {
         Err(IdentityError::Unavailable)
     }
@@ -179,7 +177,7 @@ fn actor() -> IdentitySession {
 
 fn command() -> CreateModelKey {
     CreateModelKey {
-        group_id: AccountGroupId::new("group-key-fixture").unwrap(),
+        group_id: AccountGroupId::new("grp_00000000000000000000000000000001").unwrap(),
         name: "Owned key".into(),
         limits: RateLimits {
             max_concurrency: 4,

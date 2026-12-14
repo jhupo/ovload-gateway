@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Ban, Ellipsis, History, Pencil, UserCheck } from 'lucide-react'
+import { Ban, Ellipsis, History, Mail, Pencil, UserCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { customersApi } from '@/api/customers'
@@ -15,6 +15,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -24,16 +25,20 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { RequestErrorToast } from '@/components/request-error-toast'
+import { UserIdentity } from '@/components/user-identity'
+import { canSendMail } from '@/features/mail-settings/campaign-api'
+import { CampaignEditor } from '@/features/mail-settings/campaign-editor'
 import { useUsersActions } from '../context'
 import { type User } from '../data/schema'
 import { UserBalanceDialog } from './user-balance'
 import { UserEditor } from './user-editor'
 import { UserGroupGrant } from './user-group-grant'
-import { UserIdentity } from './user-identity'
 
 export function UserActions({ user }: { user: User }) {
   const { t } = useTranslation()
-  const [panel, setPanel] = useState<'edit' | 'status' | 'history' | 'group' | null>(null)
+  const [panel, setPanel] = useState<
+    'edit' | 'status' | 'history' | 'group' | 'mail' | null
+  >(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const dialogPending = useRef(false)
   const actions = useUsersActions()
@@ -121,11 +126,26 @@ export function UserActions({ user }: { user: User }) {
             {t('users.credit_history')}
           </DropdownMenuItem>
           {allows('identity.keys.manage', tenantId) && (
-            <DropdownMenuItem disabled={status !== 'active'} onSelect={() => {
-              dialogPending.current = true
-              setPanel('group')
-            }}>
+            <DropdownMenuItem
+              disabled={status !== 'active'}
+              onSelect={() => {
+                dialogPending.current = true
+                setPanel('group')
+              }}
+            >
               {t('liveKeys.grantGroup')}
+            </DropdownMenuItem>
+          )}
+          {canSendMail() && (
+            <DropdownMenuItem
+              disabled={status !== 'active'}
+              onSelect={() => {
+                dialogPending.current = true
+                setPanel('mail')
+              }}
+            >
+              <Mail className='size-4' />
+              {t('campaign.sendUser')}
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
@@ -146,6 +166,13 @@ export function UserActions({ user }: { user: User }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {panel === 'mail' && (
+        <CampaignEditor
+          users={[{ id: user.id, email: user.email, name: user.username }]}
+          onClose={() => setPanel(null)}
+          restoreFocus={restoreFocus}
+        />
+      )}
       {panel === 'edit' && (
         <UserEditor
           user={user}
@@ -154,7 +181,11 @@ export function UserActions({ user }: { user: User }) {
         />
       )}
       {panel === 'group' && (
-        <UserGroupGrant user={user} onClose={() => setPanel(null)} restoreFocus={restoreFocus} />
+        <UserGroupGrant
+          user={user}
+          onClose={() => setPanel(null)}
+          restoreFocus={restoreFocus}
+        />
       )}
       {panel === 'history' && (
         <UserBalanceDialog
@@ -195,9 +226,7 @@ export function UserActions({ user }: { user: User }) {
             />
           )}
           {profile.isPending && (
-            <div role='status' className='text-sm text-muted-foreground'>
-              {t('identity.loading')}
-            </div>
+            <Skeleton role='status' aria-label={t('identity.loading')} className='h-5 w-2/3' />
           )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={actions.pending}>

@@ -111,9 +111,9 @@ impl ListAccountGroupsQuery {
             .transpose()?
             .unwrap_or_default();
         if platforms.len() > 6
-            || platforms.iter().any(|p| {
-                p != "all" && !ovload_core::identity::is_builtin_provider_kind(p)
-            })
+            || platforms
+                .iter()
+                .any(|p| p != "all" && !ovload_core::identity::is_builtin_provider_kind(p))
             || visibilities.len() > 2
         {
             return Err(WireValidationError::new("platform"));
@@ -373,7 +373,10 @@ where
     Router::new()
         .route("/api/admin/account-groups", get(list::<S>))
         .route("/api/admin/account-groups/options", get(list_options::<S>))
-        .route("/api/admin/account-groups/catalog-diagnostics", get(catalog_diagnostics::<S>))
+        .route(
+            "/api/admin/account-groups/catalog-diagnostics",
+            get(catalog_diagnostics::<S>),
+        )
         .route("/api/admin/account-groups/create", post(create::<S>))
         .route("/api/admin/account-groups/update", post(update::<S>))
         .route("/api/admin/account-groups/enable", post(enable::<S>))

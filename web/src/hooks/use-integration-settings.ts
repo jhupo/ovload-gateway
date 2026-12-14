@@ -28,11 +28,15 @@ export function useIntegrationSettings<T>(
   const snapshot = editing ?? query.data
   const saved = query.data?.values ?? fallback
   const draft = snapshot?.values ?? fallback
-  useErrorToast(query.error?.message, `integration-${kind}`)
+  useErrorToast(snapshot && query.error?.message, `integration-${kind}`, { retry: query.refetch, busy: query.isFetching })
   return {
     draft,
     saved,
     pending,
+    ready: snapshot !== undefined,
+    error: query.error,
+    fetching: query.isFetching,
+    refetch: query.refetch,
     hasSecrets: query.data?.hasSecrets ?? {},
     blocked: !permitted || !snapshot || pending,
     setDraft(value: SetStateAction<T>) {

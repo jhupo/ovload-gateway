@@ -62,9 +62,26 @@ pub struct WorkspaceSettings {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Serialize)]
+pub struct FeatureSettings {
+    #[serde(flatten)]
+    pub settings: WorkspaceSettings,
+    pub credentials_revision: u64,
+    pub has_audit_secrets: std::collections::BTreeMap<String, bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateFeatureSettings {
+    pub values: Value,
+    pub credentials_revision: u64,
+    pub audit_secrets: std::collections::BTreeMap<String, Option<String>>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceVisibility {
+    pub recharge: bool,
     pub security_audit: bool,
     pub referral: bool,
     pub channel_status: bool,
@@ -393,6 +410,7 @@ pub fn evaluate_bucket_status(
 
 pub fn visibility(features: &Value, pages: &Value) -> WorkspaceVisibility {
     WorkspaceVisibility {
+        recharge: false,
         security_audit: features["audit"]["prompt"]["enabled"] == true
             || features["audit"]["content"]["enabled"] == true,
         referral: features["referral"]["enabled"] == true,

@@ -1,19 +1,21 @@
 import { z } from 'zod'
 
-export const paymentStorageKey = 'ovload.payment-settings.v1'
 const numeric = z.string().max(24)
 const tierSchema = z.object({ id: z.uuid(), amount: numeric, percent: numeric })
 const userOfferSchema = tierSchema.extend({ userId: z.string().max(80) })
 export type UserOffer = z.infer<typeof userOfferSchema>
 export const paymentSchema = z.object({
   version: z.literal(1),
+  simulation: z.boolean().default(false),
   enabled: z.boolean(),
   wechatEnabled: z.boolean().default(false),
+  wechatH5: z.boolean().default(false),
   wechatAppId: z.string().trim().max(80).default(''),
   wechatMchId: z.string().trim().max(80).default(''),
   wechatMerchantSerial: z.string().trim().max(80).default(''),
   wechatPublicKeyId: z.string().trim().max(80).default(''),
   balanceEnabled: z.boolean(),
+  subscriptionEnabled: z.boolean(),
   minAmount: numeric,
   maxAmount: numeric,
   dailyLimit: numeric,
@@ -53,13 +55,16 @@ export type NumericField = keyof typeof numericFields
 export function createPaymentDraft(): PaymentDraft {
   return {
     version: 1,
+    simulation: false,
     enabled: false,
     wechatEnabled: false,
+    wechatH5: false,
     wechatAppId: '',
     wechatMchId: '',
     wechatMerchantSerial: '',
     wechatPublicKeyId: '',
     balanceEnabled: true,
+    subscriptionEnabled: false,
     minAmount: '1',
     maxAmount: '10000',
     dailyLimit: '50000',
@@ -83,7 +88,7 @@ export function createPaymentDraft(): PaymentDraft {
   }
 }
 // Parse decimal strings into integer minor units; do not perform floating-point money arithmetic.
-export function scaledDecimal(value: string, precision = 2): number | null {
+function scaledDecimal(value: string, precision = 2): number | null {
   const clean = value.trim()
   if (
     !new RegExp(
@@ -146,23 +151,47 @@ export function normalizeUserOffer(offer: UserOffer): UserOffer {
     percent: canonical(offer.percent),
   }
 }
-export function paymentErrors(draft: PaymentDraft): PaymentErrors {
+export function paymentErrors(
+  draft: PaymentDraft,
+  secrets: Record<string, string | null>,
+  savedSecrets: Record<string, boolean>
+): PaymentErrors {
   const errors = amountErrors(draft)
   for (const [name, [min, max, precision]] of Object.entries(numericFields))
     if (!validNumber(draft[name as NumericField], min, max, precision))
       errors[name] = 'invalidNumber'
-  if (draft.wechatEnabled) {
-    const patterns = { wechatAppId: /^wx[a-zA-Z0-9]{16}$/, wechatMchId: /^\d{10}$/, wechatMerchantSerial: /^[a-f0-9]{1,64}$/i, wechatPublicKeyId: /^PUB_KEY_ID_\d{1,64}$/ }
+  if (draft.subscriptionEnabled && scaledDecimal(draft.subscriptionRate) === 0)
+    errors.subscriptionRate = 'positiveRate'
+  function requireKeys(names: string[]) {
+    for (const name of names) {
+      const value = secrets[name]
+      if (!value && (!savedSecrets[name] || value === null)) {
+        errors[name] = 'missingSecret'
+      }
+    }
+  }
+  const live = !draft.simulation
+  for (const name of ['alipayAppId', 'alipaySellerId'] as const) {
+    const value = draft[name].trim()
+    if (!/^[0-9]{0,32}$/.test(value) || (live && draft.enabled && !value)) {
+      errors[name] = 'invalidAlipayId'
+    }
+  }
+  if (live && draft.enabled) requireKeys(['privateKey', 'publicKey'])
+  if (live && draft.wechatEnabled) {
+    const patterns = {
+      wechatAppId: /^wx[a-zA-Z0-9]{16}$/,
+      wechatMchId: /^\d{10}$/,
+      wechatMerchantSerial: /^[a-f0-9]{1,64}$/i,
+      wechatPublicKeyId: /^PUB_KEY_ID_\d{1,64}$/,
+    }
     for (const name of Object.keys(patterns) as (keyof typeof patterns)[]) {
       if (!patterns[name].test(draft[name].trim())) errors[name] = 'invalidWechatField'
     }
+    requireKeys(['wechatPrivateKey', 'wechatPublicKey', 'wechatApiV3Key'])
   }
-  for (const name of ['alipayAppId', 'alipaySellerId'] as const) {
-    if (
-      !/^[0-9]{0,32}$/.test(draft[name].trim()) ||
-      (draft.enabled && !draft[name].trim())
-    )
-      errors[name] = 'invalidAppId'
+  if (secrets.wechatApiV3Key && !/^[\x21-\x7e]{32}$/.test(secrets.wechatApiV3Key)) {
+    errors.wechatApiV3Key = 'invalidApiV3Key'
   }
   if (
     draft.userOffers.length > 100 ||
@@ -193,7 +222,7 @@ export function paymentErrors(draft: PaymentDraft): PaymentErrors {
 }
 export function fieldTab(name: string) {
   if (name.startsWith('wechat')) return 'wechat'
-  if (name === 'alipayAppId' || name === 'alipaySellerId') return 'alipay'
+  if (name.startsWith('alipay') || name === 'privateKey' || name === 'publicKey') return 'alipay'
   return name === 'tiers' ||
     name === 'userOffers' ||
     name.startsWith('amount-') ||
@@ -217,34 +246,5 @@ export function normalizePaymentDraft(draft: PaymentDraft): PaymentDraft {
         percent: canonical(tier.percent),
       }))
       .sort((a, b) => scaledDecimal(a.amount)! - scaledDecimal(b.amount)!),
-  }
-}
-export function readPaymentDraft(): {
-  draft: PaymentDraft
-  invalid: boolean
-  adjusted: boolean
-} {
-  try {
-    const raw = sessionStorage.getItem(paymentStorageKey)
-    if (!raw)
-      return { draft: createPaymentDraft(), invalid: false, adjusted: false }
-    if (raw.length > 150000) throw new Error('oversized draft')
-    const input: unknown = JSON.parse(raw)
-    const adjusted = !!(
-      input &&
-      typeof input === 'object' &&
-      'offerMode' in input &&
-      input.offerMode === 'discount' &&
-      'tiers' in input &&
-      Array.isArray(input.tiers) &&
-      input.tiers.length
-    )
-    const draft = paymentSchema.parse(input)
-    if (adjusted) draft.tiers = []
-    if (Object.keys(paymentErrors(draft)).length)
-      throw new Error('invalid draft')
-    return { draft: normalizePaymentDraft(draft), invalid: false, adjusted }
-  } catch {
-    return { draft: createPaymentDraft(), invalid: true, adjusted: false }
   }
 }

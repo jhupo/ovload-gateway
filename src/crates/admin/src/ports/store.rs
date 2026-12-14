@@ -541,6 +541,7 @@ impl AdminAccountStorePorts {
 /// 该类型不提供通用拆包入口
 #[derive(Clone)]
 pub struct AdminStorePorts {
+    legal: Option<Arc<dyn super::legal::LegalStore>>,
     application_settings: Arc<dyn super::application_settings::ApplicationSettingsStore>,
     accounts: AdminAccountStorePorts,
     auth: Arc<dyn AuthStore>,
@@ -566,6 +567,15 @@ pub struct AdminStorePorts {
 }
 
 impl AdminStorePorts {
+    pub fn legal(&self) -> Option<Arc<dyn super::legal::LegalStore>> {
+        self.legal.clone()
+    }
+
+    pub fn with_legal(mut self, legal: Arc<dyn super::legal::LegalStore>) -> Self {
+        self.legal = Some(legal);
+        self
+    }
+
     pub fn application_settings(
         &self,
     ) -> Arc<dyn super::application_settings::ApplicationSettingsStore> {
@@ -589,10 +599,7 @@ impl AdminStorePorts {
     }
 
     #[must_use]
-    pub fn with_commerce(
-        mut self,
-        commerce: Arc<dyn super::commerce::CommerceStore>,
-    ) -> Self {
+    pub fn with_commerce(mut self, commerce: Arc<dyn super::commerce::CommerceStore>) -> Self {
         self.commerce = commerce;
         self
     }
@@ -692,6 +699,7 @@ impl AdminStorePorts {
         profile_avatar: Arc<dyn super::profile_avatar::ProfileAvatarStore>,
     ) -> Self {
         Self {
+            legal: None,
             application_settings: Arc::new(
                 super::application_settings::UnavailableApplicationSettings,
             ),

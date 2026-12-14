@@ -337,7 +337,10 @@ impl ClaudeProvider {
             return Err(admin_invalid());
         }
         if let AuthorizationMutationTarget::Reauthorize { account_id } = pending.target() {
-            let account = self.account(account_id).await.map_err(|_| admin_invalid())?;
+            let account = self
+                .account(account_id)
+                .await
+                .map_err(|_| admin_invalid())?;
             if account.authentication_kind() != "oauth" {
                 return Err(admin_invalid());
             }
@@ -512,8 +515,8 @@ impl ClaudeProvider {
         let token_expires_at = token.expires_at;
 
         let prepared = match pending.target() {
-            AuthorizationMutationTarget::Create { name } => PreparedAuthorizationCredential::Create(
-                Box::new(PreparedCredentialCreate {
+            AuthorizationMutationTarget::Create { name } => {
+                PreparedAuthorizationCredential::Create(Box::new(PreparedCredentialCreate {
                     model_access: None,
                     outbound_proxy: pending.outbound_proxy().cloned(),
                     account_id: ProviderAccountId::new(format!(
@@ -535,10 +538,13 @@ impl ClaudeProvider {
                     enabled: true,
                     credential_state: AdminCredentialState::Ready,
                     credential_observed_at: Utc::now(),
-                }),
-            ),
+                }))
+            }
             AuthorizationMutationTarget::Reauthorize { account_id } => {
-                let account = self.account(account_id).await.map_err(|_| admin_invalid())?;
+                let account = self
+                    .account(account_id)
+                    .await
+                    .map_err(|_| admin_invalid())?;
                 if account.upstream_user_id() != Some(token_subject.as_str()) {
                     return Err(ProviderAdminError::new(ProviderAdminErrorKind::Conflict));
                 }
@@ -618,15 +624,7 @@ impl ClaudeProvider {
             "refresh_token": current.refresh_token,
         });
         let client = oauth_client(account.outbound_proxy())?;
-        match post_oauth_json(
-            &client,
-            &self.profile,
-            CLAUDE_TOKEN_URL,
-            None,
-            Some(&body),
-        )
-        .await
-        {
+        match post_oauth_json(&client, &self.profile, CLAUDE_TOKEN_URL, None, Some(&body)).await {
             Ok(resp) => Ok((
                 parse_tokens(resp, Some(current))?,
                 RefreshGuard {

@@ -6,7 +6,6 @@ import {
   type ColumnFiltersState,
   type RowSelectionState,
   type VisibilityState,
-  flexRender,
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
@@ -34,20 +33,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { DataTableRows } from '@/components/data-table/rows'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTableBulkActions, DataTableToolbar } from '@/components/data-table'
 import { TableViewport } from '@/components/data-table/viewport'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { ProxyAccounts } from './accounts'
 import {
@@ -269,6 +260,7 @@ function ProxyDirectory() {
   const columns: ColumnDef<ProxyRecord>[] = [
     {
       id: 'select',
+      meta: { thClassName: 'w-10 ps-4', tdClassName: 'ps-4' },
       enableHiding: false,
       header: ({ table: tInstance }) => (
         <Checkbox
@@ -362,6 +354,7 @@ function ProxyDirectory() {
     },
     {
       id: 'actions',
+      meta: { rowActions: true },
       header: () => <span className='sr-only'>{t('proxyDesign.actions')}</span>,
       enableHiding: false,
       cell: ({ row }) => actions(row.original),
@@ -400,9 +393,7 @@ function ProxyDirectory() {
     .rows.map((row) => row.original)
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'
@@ -460,62 +451,7 @@ function ProxyDirectory() {
           <RequestErrorToast message={directory.error.message} />
         )}
         <TableViewport>
-          <div className='hidden md:block'>
-            <Table>
-              <TableHeader className='sticky top-0 z-20 bg-card'>
-                {table.getHeaderGroups().map((group) => (
-                  <TableRow key={group.id}>
-                    {group.headers.map((header) => (
-                      <TableHead
-                        key={header.id}
-                        className={
-                          header.id === 'select'
-                            ? 'w-10 ps-4'
-                            : header.id === 'actions'
-                              ? 'sticky right-0 z-20 w-12 border-l bg-card pe-2 text-end'
-                              : undefined
-                        }
-                      >
-                        {header.isPlaceholder
-                          ? null
-                          : flexRender(
-                              header.column.columnDef.header,
-                              header.getContext()
-                            )}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableHeader>
-              <TableBody>
-                {table.getRowModel().rows.map((row) => (
-                  <TableRow
-                    key={row.id}
-                    className='group/row'
-                    data-state={row.getIsSelected() ? 'selected' : undefined}
-                  >
-                    {row.getVisibleCells().map((cell) => (
-                      <TableCell
-                        key={cell.id}
-                        className={
-                          cell.column.id === 'select'
-                            ? 'ps-4'
-                            : cell.column.id === 'actions'
-                              ? 'sticky right-0 z-10 w-12 border-l bg-card pe-2 text-end transition-colors group-hover/row:bg-muted'
-                              : undefined
-                        }
-                      >
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext()
-                        )}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <DataTableRows table={table} label={t('proxies.title')} stickyHeader containerClassName='hidden md:block' />
           <div className='divide-y md:hidden'>
             {table.getRowModel().rows.map((row) => {
               const item = row.original

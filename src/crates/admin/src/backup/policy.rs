@@ -6,7 +6,7 @@
 
 use std::str::FromStr;
 
-use chrono::{DateTime, Duration, TimeZone as _, Utc};
+use chrono::{DateTime, TimeZone as _, Utc};
 use chrono_tz::Tz;
 use cron::Schedule;
 
@@ -33,6 +33,12 @@ impl BackupSchedule {
         cron_expression: &str,
         timezone: ovload_core::time::DeploymentTimeZone,
     ) -> Result<Self, BackupError> {
+        if cron_expression.split_whitespace().count() != 5 {
+            return Err(BackupError::new(
+                code::INVALID_CRON,
+                "Cron 表达式必须是 5 段格式".to_owned(),
+            ));
+        }
         let expression = format!("0 {cron_expression}");
         let schedule = Schedule::from_str(&expression).map_err(|_| {
             BackupError::new(code::INVALID_CRON, "Cron 表达式必须是 5 段格式".to_owned())
@@ -129,7 +135,7 @@ pub struct RetentionDecision {
 /// - `retentionDays = 0` 时不按天数清理；`retentionCount = 0` 时不按份数清理
 /// - 自动计划备份满足任一启用阈值即可进入删除
 /// - 无论阈值如何，至少保留最近一个成功的计划备份（倒序下标 0）
-/// - 手动备份不进入本规则；手工/计划记录各自的 `expires_at` 由到期扫描处理
+/// - 手动备份及失败记录按 `expires_at` 由到期扫描处理
 #[must_use]
 pub fn decide_retention(
     retention_days: u32,
@@ -148,7 +154,7 @@ pub fn decide_retention(
         }
         let expired_by_days = retention_days > 0
             && record.completed_at.is_some_and(|completed_at| {
-                completed_at <= now - Duration::days(i64::from(retention_days))
+                now.signed_duration_since(completed_at).num_days() >= i64::from(retention_days)
             });
         let exceeded_count =
             retention_count > 0 && index >= usize::try_from(retention_count).unwrap_or(usize::MAX);

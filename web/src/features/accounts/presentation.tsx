@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { KeyRound, Link, Globe, Grid2X2, Info } from 'lucide-react'
+import { KeyRound, Link, Grid2X2, Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { UpstreamAccount } from '@/api/upstream-accounts'
-import { accountProviderLabel, accountPlatform } from '@/lib/upstream-platforms'
+import { accountProviderLabel } from '@/lib/upstream-platforms'
 import { formatUsd } from '@/lib/usd'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -20,6 +20,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { TokenCount } from '@/components/token-count'
+import { UpstreamPlatformIcon } from '@/components/upstream-platform-icon'
 import {
   orderedQuotaWindows,
   quotaDuration,
@@ -381,12 +382,6 @@ export function AccountProvider({
         ? 'OAuth'
         : account.authenticationKind
   const AuthIcon = account.authenticationKind === 'oauth' ? Link : KeyRound
-  const icon = {
-    openai: 'openai',
-    claude: 'claude',
-    gemini: 'googlegemini',
-    xai: 'xai',
-  }[accountPlatform(account.provider)]
   return (
     <div className='flex items-center gap-2'>
       <Tooltip>
@@ -398,15 +393,7 @@ export function AccountProvider({
             role='img'
             aria-label={label}
           >
-            {icon ? (
-              <img
-                src={`/images/providers/${icon}.svg`}
-                alt=''
-                className='size-3 dark:invert'
-              />
-            ) : (
-              <Globe aria-hidden='true' />
-            )}
+            <UpstreamPlatformIcon provider={account.provider} />
           </Badge>
         </TooltipTrigger>
         <TooltipContent>{label}</TooltipContent>

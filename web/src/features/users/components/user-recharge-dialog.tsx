@@ -21,7 +21,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { useUsersActions } from '../context'
 import { type User } from '../data/schema'
-import { UserIdentity } from './user-identity'
+import { UserIdentity } from '@/components/user-identity'
 
 export function UserRechargeDialog({
   user,

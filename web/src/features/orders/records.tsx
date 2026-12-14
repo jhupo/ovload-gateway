@@ -2,20 +2,15 @@ import { useRef, useState } from 'react'
 import { type ColumnDef } from '@tanstack/react-table'
 import { Eye, Download, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import { calendarDayStart, addCalendarDays } from '@/lib/calendar'
+import { exportCommercePages } from '@/api/commerce'
+import { downloadCsv } from '@/lib/csv'
+import { useExportAction } from '@/hooks/use-export-action'
 import { useCommercePage } from '@/hooks/use-commerce-page'
 import { useErrorToast } from '@/hooks/use-error-toast'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from '@/components/ui/dialog'
+import { RecordDetailsDialog } from '@/components/record-details-dialog'
 import { Input } from '@/components/ui/input'
 import {
   DataTableColumnHeader,
@@ -23,11 +18,15 @@ import {
   DataTableSingleFilter,
 } from '@/components/data-table'
 import { QueryState } from '@/components/query-state'
-import { amount, type Order } from './data'
-import { OrderDate, OrderShell } from './shared'
+import { amount } from './data'
+import { orderStatusSchema, type Order } from '@/api/contracts/commerce'
+import { OrderStatusBadge, orderStatusLabel } from './order-status'
+import { DateFilter } from '@/components/date-filter'
+import { OrderShell } from './shared'
 
 export function OrderRecords() {
   const timeZone = useSiteTimezone()
+  const { exporting, run: runExport } = useExportAction()
   const { t, i18n } = useTranslation()
   const tr = (k: string) => t('orders.' + k)
   const [query, setQuery] = useState(''),
@@ -35,9 +34,11 @@ export function OrderRecords() {
     [method, setMethod] = useState('all'),
     [type, setType] = useState('all'),
     [from, setFrom] = useState(''),
-    [to, setTo] = useState(''),
-    [selected, setSelected] = useState<Order | null>(null)
+    [to, setTo] = useState('')
+  const [details, setDetails] = useState<{ record: Order; open: boolean } | null>(null)
+  const selected = details?.record
   const trigger = useRef<HTMLElement | null>(null)
+  const list = useRef<HTMLDivElement>(null)
   const invalid = Boolean(from && to && from > to)
   const {
     orders: rows,
@@ -45,7 +46,8 @@ export function OrderRecords() {
     error,
     refresh,
     tableState,
-    exportAll,
+    request,
+    fetching,
   } = useCommercePage('orders', {
     search: query,
     status,
@@ -68,18 +70,6 @@ export function OrderRecords() {
           minute: '2-digit',
         }).format(new Date(v))
       : '—'
-  const badge = (r: Order) => (
-    <Badge
-      variant='secondary'
-      className={
-        r.status === 'paid'
-          ? 'bg-badge-success font-normal text-badge-success-foreground'
-          : 'font-normal'
-      }
-    >
-      {tr(r.status)}
-    </Badge>
-  )
   const user = (r: Order) => (
     <div className='min-w-0'>
       <div className='truncate font-medium'>{r.user}</div>
@@ -101,7 +91,7 @@ export function OrderRecords() {
       aria-label={tr('view') + ' #' + r.id}
       onClick={(e) => {
         trigger.current = e.currentTarget
-        setSelected(r)
+        setDetails({ record: r, open: true })
       }}
     >
       <Eye className='size-4' />
@@ -145,7 +135,7 @@ export function OrderRecords() {
       value: (r) => r.method,
       cell: (r) => tr(r.method),
     },
-    { key: 'status', size: 85, value: (r) => r.status, cell: badge },
+    { key: 'status', size: 85, value: (r) => r.status, cell: (row) => <OrderStatusBadge status={row.status} /> },
     {
       key: 'time',
       size: 150,
@@ -178,11 +168,12 @@ export function OrderRecords() {
     })),
     {
       id: 'actions',
+      meta: { rowActions: true },
       size: 65,
-      header: () => <div className='text-center'>{tr('actions')}</div>,
+      header: () => <span className='sr-only'>{tr('actions')}</span>,
       enableHiding: false,
       cell: ({ row }) => (
-        <div className='flex justify-center'>{action(row.original)}</div>
+        <div className='flex justify-end'>{action(row.original)}</div>
       ),
     },
   ]
@@ -200,7 +191,7 @@ export function OrderRecords() {
           value: status,
           set: setStatus,
           label: 'status',
-          options: ['all', 'paid', 'pending', 'cancelled', 'refunded'],
+          options: ['all', ...orderStatusSchema.options],
         },
         {
           value: method,
@@ -222,13 +213,17 @@ export function OrderRecords() {
             onValueChange={f.set}
             options={f.options.map((value) => ({
               value,
-              label: tr(value === 'all' ? 'all' + f.label : value),
+              label: value === 'all'
+                ? tr('all' + f.label)
+                : f.label === 'status'
+                  ? t(orderStatusLabel(orderStatusSchema.parse(value)))
+                  : tr(value),
             }))}
           />
         </div>
       ))}
-      <OrderDate value={from} onChange={setFrom} label={tr('from')} />
-      <OrderDate value={to} onChange={setTo} label={tr('to')} />
+      <DateFilter value={from} onChange={setFrom} label={tr('from')} />
+      <DateFilter value={to} onChange={setTo} label={tr('to')} />
       {(query ||
         from ||
         to ||
@@ -255,7 +250,7 @@ export function OrderRecords() {
     </div>
   )
   useErrorToast(invalid ? tr('invalidRange') : undefined, 'order-range')
-  if (!ready) return <QueryState error={error} retry={refresh} />
+  const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
     <OrderShell
       fixed
@@ -263,54 +258,27 @@ export function OrderRecords() {
       actions={
         <Button
           variant='outline'
-          disabled={invalid || !rows.length}
+          disabled={!exporting && (invalid || !rows.length)}
           onClick={() => {
-            void exportAll()
-              .then(({ orders: rows }) => {
-                const cell = (v: unknown) =>
-                  '"' +
-                  String(v ?? '')
-                    .replace(/^[=+@-]/, "'$&")
-                    .replaceAll('"', '""') +
-                  '"'
-                const csv = [
-                  [
-                    tr('number'),
-                    tr('user'),
-                    tr('purchase'),
-                    tr('paidAmount'),
-                    tr('method'),
-                    tr('status'),
-                    tr('created'),
-                  ],
-                  ...rows.map((r) => [
-                    r.number,
-                    r.email,
-                    r.plan || tr(r.type),
-                    amount(r.paid, r.currency ?? 'CNY'),
-                    tr(r.method),
-                    tr(r.status),
-                    date(r.created),
-                  ]),
-                ]
-                  .map((row) => row.map(cell).join(','))
-                  .join('\r\n')
-                const url = URL.createObjectURL(
-                  new Blob(['\ufeff' + csv], {
-                    type: 'text/csv;charset=utf-8',
-                  })
-                )
-                const link = document.createElement('a')
-                link.href = url
-                link.download = 'orders.csv'
-                link.click()
-                setTimeout(() => URL.revokeObjectURL(url), 1000)
-              })
-              .catch((error: Error) => toast.error(error.message))
+            void runExport(async (signal) => {
+              const exportRows = await exportCommercePages(request, (page) => page.orders, signal)
+              downloadCsv('orders.csv', [
+                [tr('number'), tr('user'), tr('purchase'), tr('paidAmount'), tr('method'), tr('status'), tr('created')],
+                ...exportRows.map((row) => [
+                  row.number,
+                  row.email,
+                  row.plan || tr(row.type),
+                  amount(row.paid, row.currency ?? 'CNY'),
+                  tr(row.method),
+                  t(orderStatusLabel(row.status)),
+                  date(row.created),
+                ]),
+              ])
+            })
           }}
         >
           <Download />
-          {tr('export')}
+          {exporting ? t('common.cancel') : tr('export')}
         </Button>
       }
     >
@@ -319,19 +287,22 @@ export function OrderRecords() {
           {tr('invalidRange')}
         </p>
       )}
-      <div className='relative flex min-h-0 flex-1 flex-col gap-4'>
+      <div ref={list} tabIndex={-1} className='relative flex min-h-0 flex-1 flex-col gap-4 outline-none'>
+        {ready && warning}
         <DataTableFrame
-          server={tableState}
+          source={{ kind: 'page', page: tableState }}
           toolbar={tableFilters}
           data={invalid ? [] : rows}
           columns={columns}
+          loading={!ready && !error}
+          error={!ready && warning}
           label={tr('records')}
           mobile={(r) => (
             <div className='space-y-3'>
               <div className='flex items-center justify-between'>
                 <span className='font-mono text-xs'>#{r.id}</span>
                 <div className='flex items-center gap-2'>
-                  {badge(r)}
+                  <OrderStatusBadge status={r.status} />
                   {action(r)}
                 </div>
               </div>
@@ -357,30 +328,27 @@ export function OrderRecords() {
           )}
         />
       </div>
-      <Dialog
-        open={Boolean(selected)}
-        onOpenChange={(v) => {
-          if (!v) setSelected(null)
-        }}
-      >
-        <DialogContent
-          className='flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl'
-          onCloseAutoFocus={(e) => {
-            e.preventDefault()
-            trigger.current?.focus()
+      {selected && (
+        <RecordDetailsDialog
+          open={details?.open ?? false}
+          title={tr('detail')}
+          description={tr('detail')}
+          closeLabel={t('common.close')}
+          wide
+          onClose={() => setDetails((current) => current && { ...current, open: false })}
+          restoreFocus={() => {
+            const source = trigger.current
+            const target = source?.isConnected && source.getClientRects().length
+              ? source
+              : list.current
+            target?.focus()
+            setDetails((current) => current?.open ? current : null)
           }}
         >
-          <DialogHeader className='border-b p-5 text-left'>
-            <DialogTitle>{tr('detail')}</DialogTitle>
-            <DialogDescription className='sr-only'>
-              {tr('detail')}
-            </DialogDescription>
-          </DialogHeader>
-          {selected && (
-            <div className='min-h-0 space-y-5 overflow-auto p-5'>
+            <div className='space-y-5'>
               <div className='flex items-center gap-3'>
                 <span className='font-semibold'>#{selected.id}</span>
-                {badge(selected)}
+                <OrderStatusBadge status={selected.status} />
               </div>
               <dl className='grid grid-cols-2 gap-x-6 gap-y-4'>
                 {[
@@ -443,14 +411,8 @@ export function OrderRecords() {
                 </ol>
               </div>
             </div>
-          )}
-          <div className='flex justify-end border-t p-4'>
-            <Button variant='outline' onClick={() => setSelected(null)}>
-              {t('common.close')}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        </RecordDetailsDialog>
+      )}
     </OrderShell>
   )
 }

@@ -379,7 +379,10 @@ impl CodexProvider {
         self
     }
 
-    pub fn with_proxy_probe(mut self, probe: Option<Arc<dyn ovload_admin::ports::proxy::ProxyProbe>>) -> Self {
+    pub fn with_proxy_probe(
+        mut self,
+        probe: Option<Arc<dyn ovload_admin::ports::proxy::ProxyProbe>>,
+    ) -> Self {
         self.proxy_probe = probe;
         self
     }
@@ -430,8 +433,11 @@ impl Provider for CodexProvider {
     ) -> Result<ovload_core::account::OpaqueProviderData, ProviderError> {
         crate::transport::profile::identity::RequestProfileSelection::parse(configuration)
             .map_err(|error| {
-                provider_error(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent)
-                    .with_diagnostic(profile_diagnostic(&error))
+                provider_error(
+                    ProviderErrorKind::InvalidRequest,
+                    UpstreamSendState::NotSent,
+                )
+                .with_diagnostic(profile_diagnostic(&error))
             })?;
         let profile = self.client.profile_state().snapshot();
         crate::transport::profile::selection::object(&profile).map_err(|error| {
@@ -538,11 +544,17 @@ impl Provider for CodexProvider {
                 )
             })
             .collect();
-        models.extend(snapshot.image_catalog_accounts().into_iter().filter_map(|(model, accounts)| {
-            let id = UpstreamModelId::new(model.to_owned()).ok()?;
-            let capabilities = ModelCapabilities::new([OperationKind::GenerateImage].into(), None);
-            Some(ProviderModelCapabilities::new(id, capabilities).with_catalog_accounts(accounts))
-        }));
+        models.extend(snapshot.image_catalog_accounts().into_iter().filter_map(
+            |(model, accounts)| {
+                let id = UpstreamModelId::new(model.to_owned()).ok()?;
+                let capabilities =
+                    ModelCapabilities::new([OperationKind::GenerateImage].into(), None);
+                Some(
+                    ProviderModelCapabilities::new(id, capabilities)
+                        .with_catalog_accounts(accounts),
+                )
+            },
+        ));
         Ok(models)
     }
 
@@ -792,7 +804,9 @@ impl CodexProvider {
                     result = probe.test(lease.account().outbound_proxy(), true) => result,
                 };
                 match result.location {
-                    ovload_admin::model::proxies::ProxyLocationDetection::Detected { location } => Some(location),
+                    ovload_admin::model::proxies::ProxyLocationDetection::Detected { location } => {
+                        Some(location)
+                    }
                     _ => None,
                 }
             } else {

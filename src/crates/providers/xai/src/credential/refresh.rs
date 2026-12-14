@@ -755,7 +755,12 @@ impl GrokCredentialRefreshService {
 
         // 凭据提交后重新读取账号事实；刷新期间切换出口不会改变 credential CAS，
         // 但后续目录请求必须使用已提交的当前出口，不能复用旧的 token-only 请求
-        if self.catalog.refresh_account_catalog(&account_id).await.is_err() {
+        if self
+            .catalog
+            .refresh_account_catalog(&account_id)
+            .await
+            .is_err()
+        {
             tracing::warn!(provider = "xai", account_id = %account_id,
                 credential_revision = record.credential_revision.get(),
                 operation = "refresh_catalog_after_oauth", "xAI catalog refresh after OAuth failed");

@@ -31,7 +31,8 @@ pub(super) fn map_routing_error(error: crate::validation::RoutingError) -> Gatew
         crate::validation::RoutingError::ModelPricingUnavailable => GatewayError::new(
             GatewayErrorKind::InvalidRequest,
             "Pricing is unavailable for the requested model.",
-        ).with_client_code("model_pricing_unavailable"),
+        )
+        .with_client_code("model_pricing_unavailable"),
         crate::validation::RoutingError::ModelNotFound {
             model,
             mapped_model,

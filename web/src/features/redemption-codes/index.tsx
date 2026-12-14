@@ -1,8 +1,7 @@
-import { useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   type ColumnDef,
   type VisibilityState,
-  flexRender,
   getCoreRowModel,
   getPaginationRowModel,
   getSortedRowModel,
@@ -12,6 +11,10 @@ import { Copy, Download, MoreHorizontal, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useClockValue } from '@/hooks/use-clock'
+import { useCommerceCommand } from '@/hooks/use-commerce'
+import { exportCommercePages } from '@/api/commerce'
+import { downloadCsv } from '@/lib/csv'
+import { useExportAction } from '@/hooks/use-export-action'
 import { useCommercePage } from '@/hooks/use-commerce-page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -30,14 +33,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { DataTableRows } from '@/components/data-table/rows'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   DataTableSingleFilter,
@@ -50,9 +46,9 @@ import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
 import { DataTableViewOptions } from '@/components/data-table/view-options'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { QueryState } from '@/components/query-state'
-import { type RedemptionCode, codeStatus } from './data'
+import type { RedemptionCode } from '@/api/contracts/commerce'
+import { codeStatus } from './data'
 import { CodeGenerator } from './generator'
 import { RedemptionHistory } from './history'
 
@@ -91,14 +87,16 @@ export function RedemptionCodes() {
     )
   const {
     codes: records,
-    execute,
-    busy,
+    fetching,
     ready,
     error,
     refresh,
     tableState,
-    exportAll,
+    request,
   } = useCommercePage('codes', { search: query, type, status })
+  const { execute, busy: saving } = useCommerceCommand()
+  const busy = saving || fetching || !!error
+  const { exporting, run: runExport } = useExportAction()
   const {
     sorting,
     onSortingChange: setSorting,
@@ -106,18 +104,7 @@ export function RedemptionCodes() {
     onPaginationChange,
     total,
   } = tableState
-  const matchingCodes = useClockValue((now) =>
-    status === 'all'
-      ? ''
-      : records.map((row) => (codeStatus(row, now) === status ? '1' : '0')).join('')
-  )
-  const data = useMemo(
-    () =>
-      status === 'all'
-        ? records
-        : records.filter((_, index) => matchingCodes[index] === '1'),
-    [records, status, matchingCodes]
-  )
+  const data = records
   const date = (v: string) =>
     new Intl.DateTimeFormat(i18n.language, {
       month: '2-digit',
@@ -310,6 +297,7 @@ export function RedemptionCodes() {
     },
     {
       id: 'actions',
+      meta: { rowActions: true },
       size: 56,
       enableHiding: false,
       header: () => <span className='sr-only'>{tr('actions')}</span>,
@@ -353,12 +341,10 @@ export function RedemptionCodes() {
       }}
     />
   )
-  const exportCodes = async () => {
-    const rows = selected.length ? selected : (await exportAll()).codes
+  const exportCodes = async (signal: AbortSignal) => {
+    const rows = selected.length ? selected : await exportCommercePages(request, (page) => page.codes, signal)
     const now = Date.now()
-    const escape = (v: string) =>
-      '"' + (/^[=+\-@\t\r]/.test(v) ? "'" + v : v).replaceAll('"', '""') + '"'
-    const csv = [
+    downloadCsv('redemption-codes.csv', [
       ['code', 'type', 'benefit', 'max_uses', 'per_user', 'status', 'notes'],
       ...rows.map((r) => [
         r.code,
@@ -369,24 +355,12 @@ export function RedemptionCodes() {
         codeStatus(r, now),
         r.notes,
       ]),
-    ]
-      .map((r) => r.map(escape).join(','))
-      .join('\r\n')
-    const url = URL.createObjectURL(
-      new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' })
-    )
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'redemption-codes.csv'
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    ])
   }
-  if (!ready) return <QueryState error={error} retry={refresh} />
+  const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'
@@ -416,15 +390,11 @@ export function RedemptionCodes() {
               <Button
                 variant='outline'
                 size='sm'
-                disabled={!data.length}
-                onClick={() =>
-                  void exportCodes().catch((error: Error) =>
-                    toast.error(error.message)
-                  )
-                }
+                disabled={!exporting && (!ready || data.length === 0)}
+                onClick={() => void runExport(exportCodes)}
               >
                 <Download className='size-4' />
-                {tr('export')}
+                {exporting ? t('common.cancel') : tr('export')}
               </Button>
               <DataTableViewOptions table={table} />
             </>
@@ -456,57 +426,19 @@ export function RedemptionCodes() {
             'disabled',
           ])}
         </DataTableToolbarLayout>
+        {ready && warning}
         <div className='relative min-h-0 flex-1'>
           <div className='h-full overflow-auto rounded-md border bg-card'>
             <div className='hidden xl:block [&>[data-slot=table-container]]:overflow-visible'>
-              <Table className='table-fixed' aria-label={tr('title')}>
-                <TableHeader className='sticky top-0 z-20 bg-card'>
-                  {table.getHeaderGroups().map((g) => (
-                    <TableRow key={g.id} className='transition-none'>
-                      {g.headers.map((h) => (
-                        <TableHead
-                          key={h.id}
-                          className={
-                            h.column.id === 'actions'
-                              ? 'sticky right-0 z-20 border-l bg-card px-2 text-end'
-                              : 'px-3'
-                          }
-                          style={{
-                            width: `${(h.getSize() / table.getTotalSize()) * 100}%`,
-                          }}
-                        >
-                          {flexRender(
-                            h.column.columnDef.header,
-                            h.getContext()
-                          )}
-                        </TableHead>
-                      ))}
-                    </TableRow>
-                  ))}
-                </TableHeader>
-                <TableBody>
-                  {table.getRowModel().rows.map((r) => (
-                    <TableRow
-                      key={r.id}
-                      className='group/row'
-                      data-state={r.getIsSelected() && 'selected'}
-                    >
-                      {r.getVisibleCells().map((c) => (
-                        <TableCell
-                          key={c.id}
-                          className={
-                            c.column.id === 'actions'
-                              ? 'sticky right-0 z-10 border-l bg-card px-2 py-4 text-end transition-colors group-hover/row:bg-muted'
-                              : 'px-3 py-4 whitespace-normal'
-                          }
-                        >
-                          {flexRender(c.column.columnDef.cell, c.getContext())}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <DataTableRows
+                table={table}
+                label={tr('title')}
+                className='table-fixed'
+                stickyHeader
+                fixedColumnWidths
+                headClassName='px-3'
+                cellClassName='px-3 py-4 whitespace-normal'
+              />
             </div>
             <div className='divide-y xl:hidden'>
               {table.getRowModel().rows.map((row) => {
@@ -551,7 +483,7 @@ export function RedemptionCodes() {
                 )
               })}
             </div>
-            {!data.length && (
+            {!ready ? (warning || <QueryState />) : !data.length && (
               <div className='grid h-40 place-items-center text-sm text-muted-foreground'>
                 {t('data_table.no_results')}
               </div>
@@ -655,7 +587,7 @@ export function RedemptionCodes() {
           void (async () => {
             for (const id of confirmation.ids) {
               const row = records.find((r) => r.id === id)
-              if (!row) continue
+              if (!row || row.revision === undefined) continue
               await execute(
                 confirmation.action === 'delete'
                   ? { action: 'delete_code', id, revision: row.revision }

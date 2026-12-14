@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { useBlocker } from '@tanstack/react-router'
+import { isFuture } from 'date-fns'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { ModelKey, ModelKeyGroup, ModelKeyInput } from '@/api/model-keys'
@@ -14,7 +15,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -23,19 +23,24 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { FieldLayout } from '@/components/field-layout'
 
 export function KeyEditor({
   record,
   groups,
   pending,
+  saveDisabled,
   onSave,
   onClose,
+  onCloseAutoFocus,
 }: {
   record?: ModelKey
   groups: ModelKeyGroup[]
   pending: boolean
+  saveDisabled: boolean
   onSave: (input: ModelKeyInput, group: string) => void
   onClose: () => void
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
 }) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`liveKeys.${key}`)
@@ -47,7 +52,7 @@ export function KeyEditor({
     expires: record?.expires_at?.slice(0, 16) ?? '',
   }))
   const [draft, setDraft] = useState(initial)
-  const [invalid, setInvalid] = useState<string | null>(null)
+  const [invalid, setInvalid] = useState<keyof typeof draft | null>(null)
   const [discard, setDiscard] = useState(false)
   const dirty = JSON.stringify(initial) !== JSON.stringify(draft)
   const blocker = useBlocker({
@@ -60,12 +65,19 @@ export function KeyEditor({
     if (dirty) setDiscard(true)
     else onClose()
   }
-  const change = (field: keyof typeof draft, value: string) =>
+  const change = (field: keyof typeof draft, value: string) => {
     setDraft((previous) => ({ ...previous, [field]: value }))
+    if (invalid === field) setInvalid(null)
+  }
   function submit() {
+    const expiresChanged = draft.expires !== initial.expires
+    const expiry = expiresChanged
+      ? draft.expires && `${draft.expires}:00Z`
+      : record?.expires_at
+    const expiresAt = expiry ? Date.parse(expiry) : null
     const issue =
       !draft.name.trim() ||
-      new TextEncoder().encode(draft.name.trim()).length > 160 ||
+      new TextEncoder().encode(draft.name.trim()).length > 128 ||
       /\p{Cc}/u.test(draft.name)
         ? 'name'
         : !record && !groups.some((group) => group.id === draft.group)
@@ -78,18 +90,16 @@ export function KeyEditor({
                 Number(draft.rpm) < 1 ||
                 Number(draft.rpm) > 1000000
               ? 'rpm'
-              : draft.expires &&
-                  (!Number.isFinite(Date.parse(draft.expires + ':00Z')) ||
-                    Date.parse(draft.expires + ':00Z') <= Date.now())
+              : expiresAt !== null &&
+                  !isFuture(expiresAt)
                 ? 'expires'
                 : null
     setInvalid(issue)
     if (issue) {
-      toast.error(tr('invalid'), { id: 'model-key-validation' })
+      toast.error(validationMessage(issue), { id: 'api-key-validation' })
       document.getElementById(`live-key-${issue}`)?.focus()
       return
     }
-    toast.dismiss('model-key-validation')
     onSave(
       {
         name: draft.name.trim(),
@@ -97,45 +107,43 @@ export function KeyEditor({
           max_concurrency: Number(draft.concurrency),
           requests_per_minute: Number(draft.rpm),
         },
-        expires_at: draft.expires
-          ? new Date(draft.expires + ':00Z').toISOString()
-          : null,
+        expires_at: !expiresChanged
+          ? record?.expires_at ?? null
+          : expiresAt !== null ? new Date(expiresAt).toISOString() : null,
       },
       draft.group
     )
   }
-  function validationMessage(field: string | null): string | null {
+  function validationMessage(field: keyof typeof draft): string {
     switch (field) {
       case 'name':
-        return t('liveKeys.validationName', {
-          defaultValue: '名称必填，不超过 160 字节且不能包含控制字符',
-        })
+        return t('liveKeys.validationName')
       case 'group':
-        return t('liveKeys.validationGroup', {
-          defaultValue: '请选择有效分组',
-        })
+        return t('liveKeys.validationGroup')
       case 'concurrency':
-        return t('liveKeys.validationConcurrency', {
-          defaultValue: '并发上限需为 1–10,000 的整数',
-        })
+        return t('liveKeys.validationConcurrency')
       case 'rpm':
-        return t('liveKeys.validationRpm', {
-          defaultValue: '每分钟请求数需为 1–1,000,000 的整数',
-        })
+        return t('liveKeys.validationRpm')
       case 'expires':
-        return t('liveKeys.validationExpires', {
-          defaultValue: '到期时间必须晚于当前时间',
-        })
-      default:
-        return null
+        return t('liveKeys.validationExpires')
     }
   }
-  const fieldError = validationMessage(invalid)
+  function fieldProps(field: keyof typeof draft) {
+    const id = `live-key-${field}`
+    return {
+      id,
+      'aria-invalid': invalid === field || undefined,
+      'aria-describedby': invalid === field ? `${id}-error` : undefined,
+    }
+  }
+  const errorFor = (field: keyof typeof draft) =>
+    invalid === field ? validationMessage(field) : null
   return (
     <>
       <Dialog open onOpenChange={(open) => !open && close()}>
         <DialogContent
-          className='max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain'
+          className='grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden max-sm:p-4'
+          onCloseAutoFocus={onCloseAutoFocus}
           onInteractOutside={(event) => {
             if (dirty || pending) event.preventDefault()
           }}
@@ -151,55 +159,34 @@ export function KeyEditor({
           </DialogHeader>
           <form
             id='live-key-editor'
-            className='grid gap-4'
+            className='-mx-1 grid min-h-0 gap-4 overflow-y-auto overscroll-contain px-1 py-1'
             noValidate
             onSubmit={(event) => {
               event.preventDefault()
-              if (!pending) submit()
+              if (!pending && !saveDisabled) submit()
             }}
           >
-            <div className='grid gap-2'>
-              <Label htmlFor='live-key-name'>{tr('name')}</Label>
+            <FieldLayout id='live-key-name' label={tr('name')} error={errorFor('name')}>
               <Input
-                id='live-key-name'
+                {...fieldProps('name')}
                 value={draft.name}
-                aria-invalid={invalid === 'name' || undefined}
-                aria-describedby={
-                  invalid === 'name' ? 'live-key-name-error' : undefined
-                }
-                onChange={(event) => {
-                  change('name', event.target.value)
-                  if (invalid === 'name') setInvalid(null)
-                }}
+                required
+                onChange={(event) => change('name', event.target.value)}
               />
-              {invalid === 'name' && fieldError && (
-                <p
-                  id='live-key-name-error'
-                  role='alert'
-                  className='text-xs text-destructive'
-                >
-                  {fieldError}
-                </p>
-              )}
-            </div>
-            {!record && (
-              <div className='grid gap-2'>
-                <Label htmlFor='live-key-group'>{tr('group')}</Label>
+            </FieldLayout>
+            <FieldLayout id='live-key-group' label={tr('group')} error={errorFor('group')}>
+              {record ? (
+                <Input
+                  id='live-key-group'
+                  value={groups.find((group) => group.id === record.group_id)?.name ?? record.group_id}
+                  readOnly
+                />
+              ) : (
                 <Select
                   value={draft.group}
-                  onValueChange={(value) => {
-                    change('group', value)
-                    if (invalid === 'group') setInvalid(null)
-                  }}
+                  onValueChange={(value) => change('group', value)}
                 >
-                  <SelectTrigger
-                    id='live-key-group'
-                    className='w-full'
-                    aria-invalid={invalid === 'group' || undefined}
-                    aria-describedby={
-                      invalid === 'group' ? 'live-key-group-error' : undefined
-                    }
-                  >
+                  <SelectTrigger {...fieldProps('group')} className='w-full'>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -210,81 +197,38 @@ export function KeyEditor({
                     ))}
                   </SelectContent>
                 </Select>
-                {invalid === 'group' && fieldError && (
-                  <p
-                    id='live-key-group-error'
-                    role='alert'
-                    className='text-xs text-destructive'
-                  >
-                    {fieldError}
-                  </p>
-                )}
-              </div>
-            )}
-            <div className='grid grid-cols-2 gap-4'>
+              )}
+            </FieldLayout>
+            <div className='grid gap-4 min-[380px]:grid-cols-2'>
               {(['concurrency', 'rpm'] as const).map((field) => (
-                <div className='grid gap-2' key={field}>
-                  <Label htmlFor={`live-key-${field}`}>{tr(field)}</Label>
+                <FieldLayout key={field} id={`live-key-${field}`} label={tr(field)} error={errorFor(field)}>
                   <Input
-                    id={`live-key-${field}`}
+                    {...fieldProps(field)}
                     type='number'
                     min='1'
                     max={field === 'rpm' ? 1000000 : 10000}
                     step='1'
                     value={draft[field]}
-                    aria-invalid={invalid === field || undefined}
-                    aria-describedby={
-                      invalid === field ? `live-key-${field}-error` : undefined
-                    }
-                    onChange={(event) => {
-                      change(field, event.target.value)
-                      if (invalid === field) setInvalid(null)
-                    }}
+                    onChange={(event) => change(field, event.target.value)}
                   />
-                  {invalid === field && fieldError && (
-                    <p
-                      id={`live-key-${field}-error`}
-                      role='alert'
-                      className='text-xs text-destructive'
-                    >
-                      {fieldError}
-                    </p>
-                  )}
-                </div>
+                </FieldLayout>
               ))}
             </div>
-            <div className='grid gap-2'>
-              <Label htmlFor='live-key-expires'>{tr('expires')}</Label>
+            <FieldLayout id='live-key-expires' label={tr('expires')} error={errorFor('expires')}>
               <Input
-                id='live-key-expires'
+                {...fieldProps('expires')}
                 type='datetime-local'
                 value={draft.expires}
-                aria-invalid={invalid === 'expires' || undefined}
-                aria-describedby={
-                  invalid === 'expires' ? 'live-key-expires-error' : undefined
-                }
-                onChange={(event) => {
-                  change('expires', event.target.value)
-                  if (invalid === 'expires') setInvalid(null)
-                }}
+                onChange={(event) => change('expires', event.target.value)}
               />
-              {invalid === 'expires' && fieldError && (
-                <p
-                  id='live-key-expires-error'
-                  role='alert'
-                  className='text-xs text-destructive'
-                >
-                  {fieldError}
-                </p>
-              )}
-            </div>
+            </FieldLayout>
           </form>
           <DialogFooter>
             <Button variant='outline' disabled={pending} onClick={close}>
               {tr('cancel')}
             </Button>
-            <Button form='live-key-editor' type='submit' disabled={pending}>
-              {tr('save')}
+            <Button form='live-key-editor' type='submit' disabled={pending || saveDisabled}>
+              {tr(record ? 'save' : 'create')}
             </Button>
           </DialogFooter>
         </DialogContent>

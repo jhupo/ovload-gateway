@@ -102,7 +102,7 @@ export function StatusCard({
         delay: Math.min(index * 0.04, 0.24),
         ease: [0.22, 1, 0.36, 1],
       }}
-      className='h-full'
+      className='h-full min-w-0 wrap-anywhere'
     >
       <ConfigurationSection
         title={group.name}

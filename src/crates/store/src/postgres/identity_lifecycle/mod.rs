@@ -133,6 +133,10 @@ impl IdentityLifecycleStore for PgIdentityLifecycleStore {
     ) -> IdentityResult<()> {
         notifications::finish(self, id, lease, delivered).await
     }
+    async fn consent_policy(&self) -> IdentityResult<ovload_admin::model::legal::ConsentPolicy> {
+        super::legal::consent::policy(&self.pool).await
+    }
+
     async fn registration_policy(&self) -> IdentityResult<RegistrationPolicy> {
         policy::read(self).await
     }

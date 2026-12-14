@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Pause, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { loadMonitoring } from '@/api/monitoring'
@@ -16,7 +16,6 @@ import {
 } from '@/components/ui/select'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { ActiveRequests } from './components/active-requests'
 import {
@@ -92,7 +91,6 @@ function MonitoringContent() {
     retry: false,
     refetchInterval: liveMs,
     refetchIntervalInBackground: false,
-    placeholderData: keepPreviousData,
   })
 
   const summary = useQuery({
@@ -110,7 +108,6 @@ function MonitoringContent() {
     retry: false,
     refetchInterval: summaryMs,
     refetchIntervalInBackground: false,
-    placeholderData: keepPreviousData,
   })
 
   const usage = useQuery({
@@ -133,7 +130,6 @@ function MonitoringContent() {
     retry: false,
     refetchInterval: summaryMs,
     refetchIntervalInBackground: false,
-    placeholderData: keepPreviousData,
   })
 
   const errorParams = useMemo(() => {
@@ -155,10 +151,8 @@ function MonitoringContent() {
 
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
-      <Main id='content' className='flex flex-1 flex-col'>
+      <Header fixed className='bg-background' />
+      <Main id='content' className='flex flex-1 flex-col max-sm:gap-3 max-sm:pt-3 max-sm:[&>[data-slot=page-heading]]:pb-3'>
         <div
           data-slot='page-heading'
           className='flex flex-wrap items-center justify-between gap-3'
@@ -239,26 +233,26 @@ function MonitoringContent() {
           </div>
         </div>
         {!canRead ? (
-          <p role='alert'>{t('adminObservability.forbidden')}</p>
+          <RequestErrorToast persistent message={t('adminObservability.forbidden')} />
         ) : (
           <div
             data-testid='monitoring-content'
             className='flex min-w-0 flex-col gap-4 sm:gap-5'
           >
             {snapshot.isError && (
-              <LoadError
+              <RequestErrorToast
                 message={snapshot.error.message}
                 retry={() => void snapshot.refetch()}
               />
             )}
             {usage.isError && (
-              <LoadError
+              <RequestErrorToast
                 message={usage.error.message}
                 retry={() => void usage.refetch()}
               />
             )}
             {summary.isError && (
-              <LoadError
+              <RequestErrorToast
                 message={summary.error.message}
                 retry={() => void summary.refetch()}
               />
@@ -297,8 +291,4 @@ function MonitoringContent() {
       </Main>
     </>
   )
-}
-
-function LoadError({ message, retry }: { message: string; retry: () => void }) {
-  return <RequestErrorToast message={message} retry={retry} />
 }

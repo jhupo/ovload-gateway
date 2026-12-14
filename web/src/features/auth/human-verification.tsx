@@ -116,15 +116,12 @@ export function HumanVerification() {
       if (id) window.turnstile?.remove(id)
     }
   }, [query.data])
-  if (!query.data?.humanVerification && !query.isError) return null
   return (
-    <div ref={ref}>
+    <>
+      {query.data?.humanVerification && <div ref={ref} />}
       {query.isError && (
-        <RequestErrorToast
-          message={query.error.message}
-          retry={() => void query.refetch()}
-        />
+        <RequestErrorToast message={query.error.message} retry={query.refetch} busy={query.isFetching} />
       )}
-    </div>
+    </>
   )
 }

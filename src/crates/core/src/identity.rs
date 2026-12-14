@@ -11,14 +11,8 @@ use std::fmt;
 pub const BUILTIN_ACCOUNT_PLATFORMS: &[&str] = &["openai", "claude", "gemini", "xai"];
 
 /// Built-in provider adapter slugs accepted by management APIs.
-pub const BUILTIN_PROVIDER_KINDS: &[&str] = &[
-    "openai",
-    "openai_api",
-    "claude",
-    "gemini",
-    "xai",
-    "xai_api",
-];
+pub const BUILTIN_PROVIDER_KINDS: &[&str] =
+    &["openai", "openai_api", "claude", "gemini", "xai", "xai_api"];
 
 #[must_use]
 pub fn is_builtin_account_platform(value: &str) -> bool {

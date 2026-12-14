@@ -1,8 +1,8 @@
 select coalesce(jsonb_agg(v order by created desc),'[]') from (
  select o.created_at created,jsonb_build_object('id',o.id,'number',o.id,'user',u.display_name,'email',u.email,
- 'type','balance','plan','','credited',round(o.credit_usd*100)::bigint,'paid',round((o.amount_cny+o.fee_cny)*100)::bigint,
- 'fee',round(o.fee_cny*100)::bigint,'currency','CNY','method',coalesce(o.provider_config->>'method','alipay'),'status',case when o.status in('failed','expired') or (o.status='pending' and o.expires_at<=now()) then 'cancelled' else o.status end,
- 'created',o.created_at,'settled',o.paid_at) v
+ 'type',case when o.plan_snapshot is null then 'balance' else 'plan' end,'plan',coalesce(o.plan_snapshot->>'name',''),'credited',round(o.credit_usd*100)::bigint,'paid',round((o.amount_cny+o.fee_cny)*100)::bigint,
+ 'fee',round(o.fee_cny*100)::bigint,'currency','CNY','method',coalesce(o.provider_config->>'method','alipay'),'status',payment_order_effective_status(o.status,o.expires_at),
+ 'created',o.created_at,'settled',o.paid_at) || case when o.subscription_id is null then '{}'::jsonb else jsonb_build_object('subscriptionId',o.subscription_id) end v
  from payment_orders o join identity_users u on u.id=o.user_id where ($1::uuid is null or o.user_id=$1) and ($2::uuid[] is null or o.id=any($2))
  union all
  select p.created_at,jsonb_build_object('id',p.id,'number',p.id,'user',u.display_name,'email',u.email,

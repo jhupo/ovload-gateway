@@ -30,8 +30,8 @@ use serde_json::{Map, Value, json};
 
 use crate::ApiState;
 use crate::openai::{
-    auth::ClientApiKeyAuthError,
-    error::gateway_error_from_engine, middleware::PendingExecution, with_model_request_id,
+    auth::ClientApiKeyAuthError, error::gateway_error_from_engine, middleware::PendingExecution,
+    with_model_request_id,
 };
 use crate::request_context::request_client_context;
 
@@ -89,7 +89,11 @@ async fn authenticate_gemini_client(
         })
         .or_else(|| query_key.map(|Extension(key)| format!("Bearer {}", key.0.expose_secret())));
     let Some(raw_auth) = auth_header else {
-        tracing::info!(provider = "gemini", auth_failure = "missing_authorization", "Gemini API key authorization failed");
+        tracing::info!(
+            provider = "gemini",
+            auth_failure = "missing_authorization",
+            "Gemini API key authorization failed"
+        );
         return Err(google_rpc_error(
             StatusCode::UNAUTHORIZED,
             "UNAUTHENTICATED",
@@ -97,7 +101,11 @@ async fn authenticate_gemini_client(
         ));
     };
     let Ok(auth_req) = ClientAuthenticationRequest::new(raw_auth) else {
-        tracing::info!(provider = "gemini", auth_failure = "malformed_authorization", "Gemini API key authorization failed");
+        tracing::info!(
+            provider = "gemini",
+            auth_failure = "malformed_authorization",
+            "Gemini API key authorization failed"
+        );
         return Err(google_rpc_error(
             StatusCode::UNAUTHORIZED,
             "UNAUTHENTICATED",
@@ -113,14 +121,22 @@ async fn authenticate_gemini_client(
 
 fn client_auth_error(error: ClientApiKeyAuthError) -> Response {
     if error == ClientApiKeyAuthError::RuntimeUnavailable {
-        tracing::warn!(provider = "gemini", auth_failure = error.reason(), "Gemini API key authorization failed");
+        tracing::warn!(
+            provider = "gemini",
+            auth_failure = error.reason(),
+            "Gemini API key authorization failed"
+        );
         google_rpc_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "UNAVAILABLE",
             "client authorization is temporarily unavailable",
         )
     } else {
-        tracing::info!(provider = "gemini", auth_failure = error.reason(), "Gemini API key authorization failed");
+        tracing::info!(
+            provider = "gemini",
+            auth_failure = error.reason(),
+            "Gemini API key authorization failed"
+        );
         google_rpc_error(
             StatusCode::UNAUTHORIZED,
             "UNAUTHENTICATED",
@@ -703,12 +719,22 @@ mod tests {
     #[tokio::test]
     async fn auth_infrastructure_failure_has_distinct_rpc_status() {
         for (error, status, rpc_status) in [
-            (ClientApiKeyAuthError::RuntimeUnavailable, StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE"),
-            (ClientApiKeyAuthError::InvalidKey, StatusCode::UNAUTHORIZED, "UNAUTHENTICATED"),
+            (
+                ClientApiKeyAuthError::RuntimeUnavailable,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "UNAVAILABLE",
+            ),
+            (
+                ClientApiKeyAuthError::InvalidKey,
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHENTICATED",
+            ),
         ] {
             let response = client_auth_error(error);
             assert_eq!(response.status(), status);
-            let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
             let document: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(document["error"]["status"], rpc_status);
         }

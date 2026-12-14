@@ -1,21 +1,12 @@
-import { useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { type ColumnDef } from '@tanstack/react-table'
 import { Eye } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { useIdentitySession } from '@/stores/identity-session'
+import { orderStatusSchema } from '@/api/contracts/commerce'
 import { useCommercePage } from '@/hooks/use-commerce-page'
 import { useRecordFormat } from '@/hooks/use-record-format'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { RecordDetailsDialog } from '@/components/record-details-dialog'
 import {
   Tooltip,
   TooltipContent,
@@ -24,40 +15,19 @@ import {
 import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
 import type { ServerFilters } from '@/components/data-table/server-state'
 import { QueryState } from '@/components/query-state'
-import { ContentSection } from '@/features/settings/components/content-section'
-import {
-  personalOrderStatuses,
-  type PersonalOrder,
-  type PersonalOrderStatus,
-} from './data'
+import { RecordSummary } from '@/components/record-summary'
+import { OrderStatusBadge, orderStatusLabel } from '@/features/orders/order-status'
+import type { PersonalOrder } from './data'
 
-function OrderStatus({ status }: { status: PersonalOrderStatus }) {
-  const { t } = useTranslation()
-  const colors = {
-    paid: 'bg-badge-success text-badge-success-foreground',
-    pending: 'bg-badge-warning text-badge-warning-foreground',
-    cancelled: 'bg-badge-neutral text-badge-neutral-foreground',
-    refunded: 'bg-badge-info text-badge-info-foreground',
-    expired: 'bg-badge-neutral text-badge-neutral-foreground',
-    failed: 'bg-badge-danger text-badge-danger-foreground',
-  }
-  return (
-    <Badge
-      variant='outline'
-      className={`border-transparent font-normal ${colors[status]}`}
-    >
-      {['expired', 'failed'].includes(status)
-        ? t(`integrationSettings.status.${status}`)
-        : t(`orders.${status}`)}
-    </Badge>
-  )
+function cny(cents: number, currency = 'CNY') {
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(cents / 100)
 }
 
-export function UserOrders() {
+export function UserOrders({ onPay }: { onPay: (id: string) => void }) {
   const { t } = useTranslation()
-  const tr = (key: string) => t(`personalOrders.${key}`)
-  const format = useRecordFormat()
-  const owner = useIdentitySession((s) => s.session?.id)
+  const tr = useCallback((key: string) => t(`personalOrders.${key}`), [t])
+  const { date } = useRecordFormat()
+  const createdLabel = t('personalOrders.created')
   const [tableFilters, setTableFilters] = useState<ServerFilters>({
     search: '',
     columns: [],
@@ -68,7 +38,7 @@ export function UserOrders() {
         | string[]
         | undefined
     )?.join(',') ?? 'all'
-  const { orders, ready, error, refresh, tableState } = useCommercePage(
+  const { orders, ready, error, fetching, refresh, tableState } = useCommercePage(
     'orders',
     {
       search: tableFilters.search,
@@ -91,19 +61,24 @@ export function UserOrders() {
     subscriptionId: o.subscriptionId ?? null,
     currency: o.currency ?? 'CNY',
   }))
-  const cny = (cents: number, currency = 'CNY') =>
-    new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(
-      cents / 100
-    )
-  const [selected, setSelected] = useState<PersonalOrder | null>(null)
+  const [details, setDetails] = useState<{ order: PersonalOrder; open: boolean } | null>(null)
+  const selected = details?.order
   const trigger = useRef<HTMLButtonElement | null>(null)
-  const columns: ColumnDef<PersonalOrder>[] = [
+  const list = useRef<HTMLDivElement>(null)
+  const showDetails = useCallback((order: PersonalOrder, button: HTMLButtonElement) => {
+    trigger.current = button
+    setDetails({ order, open: true })
+  }, [])
+  function closeDetails() {
+    setDetails((current) => current && { ...current, open: false })
+  }
+  const columns = useMemo<ColumnDef<PersonalOrder>[]>(() => [
     {
       accessorKey: 'id',
       enableHiding: false,
       header: tr('number'),
       cell: ({ row }) => (
-        <span className='font-mono text-xs'>{row.original.id}</span>
+        <span className='font-mono text-xs wrap-anywhere'>{row.original.id}</span>
       ),
     },
     {
@@ -153,25 +128,28 @@ export function UserOrders() {
       header: tr('status'),
       filterFn: (row, id, values: string[]) =>
         values.includes(row.getValue(id)),
-      cell: ({ row }) => <OrderStatus status={row.original.status} />,
+      cell: ({ row }) => <OrderStatusBadge status={row.original.status} />,
     },
     {
       accessorKey: 'createdAt',
-      meta: { label: tr('created') },
+      size: 240,
+      meta: { label: createdLabel },
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('created')} />
+        <DataTableColumnHeader column={column} title={createdLabel} />
       ),
       cell: ({ row }) => (
         <time
           dateTime={row.original.createdAt}
           className='text-xs text-muted-foreground tabular-nums'
         >
-          {format.date(row.original.createdAt)}
+          {date(row.original.createdAt)}
         </time>
       ),
     },
     {
       id: 'details',
+      size: 68,
+      meta: { rowActions: true },
       enableHiding: false,
       header: () => <span className='sr-only'>{tr('details')}</span>,
       cell: ({ row }) => (
@@ -182,10 +160,7 @@ export function UserOrders() {
               variant='ghost'
               className='size-8'
               aria-label={`${tr('details')} · ${row.original.id}`}
-              onClick={(event) => {
-                trigger.current = event.currentTarget
-                setSelected(row.original)
-              }}
+              onClick={(event) => showDetails(row.original, event.currentTarget)}
             >
               <Eye className='size-4' />
             </Button>
@@ -194,7 +169,7 @@ export function UserOrders() {
         </Tooltip>
       ),
     },
-  ]
+  ], [createdLabel, date, showDetails, t, tr])
   const fields = selected
     ? [
         [tr('number'), selected.id],
@@ -221,104 +196,100 @@ export function UserOrders() {
         ...(selected.subscriptionId
           ? [[tr('subscriptionId'), selected.subscriptionId]]
           : []),
-        [tr('created'), format.date(selected.createdAt)],
-        [tr('paidAt'), selected.paidAt ? format.date(selected.paidAt) : '—'],
+        [createdLabel, date(selected.createdAt)],
+        [t('personalOrders.paidAt'), selected.paidAt ? date(selected.paidAt) : '—'],
       ]
     : []
-  if (!ready) return <QueryState error={error} retry={refresh} />
+  const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
-    <ContentSection title={t('userWorkspace.orders')} fill>
-      <DataTableFrame
-        className='min-h-0 flex-1'
-        server={tableState}
-        onFilterChange={setTableFilters}
-        filterState={tableFilters}
-        data={personalOrders}
-        columns={columns}
-        label={t('userWorkspace.orders')}
-        searchPlaceholder={tr('search')}
-        searchText={(order) => `${order.id} ${order.plan ?? ''}`}
-        initialSorting={[{ id: 'createdAt', desc: true }]}
-        facetedFilters={[
-          {
-            columnId: 'status',
-            title: tr('status'),
-            options: personalOrderStatuses.map((value) => ({
-              value,
-              label: ['expired', 'failed'].includes(value)
-                ? t(`integrationSettings.status.${value}`)
-                : t(`orders.${value}`),
-            })),
-          },
-          {
-            columnId: 'type',
-            title: tr('purchase'),
-            options: ['balance', 'plan'].map((value) => ({
-              value,
-              label: tr(value),
-            })),
-          },
-        ]}
-      />
-      <Dialog
-        open={!!selected}
-        onOpenChange={(open) => !open && setSelected(null)}
-      >
-        <DialogContent
-          className='flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-md'
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            trigger.current?.focus()
-          }}
-        >
-          <DialogHeader className='border-b px-5 py-4 text-left'>
-            <DialogTitle>{tr('details')}</DialogTitle>
-            <DialogDescription className='sr-only'>
-              {tr('detailsDescription')}
-            </DialogDescription>
-          </DialogHeader>
-          {selected && (
-            <div className='min-h-0 space-y-5 overflow-y-auto p-5'>
-              <OrderStatus status={selected.status} />
-              <dl className='space-y-4 text-sm'>
-                {fields.map(([label, value]) => (
-                  <div
-                    key={label}
-                    className='flex items-baseline justify-between gap-4'
-                  >
-                    <dt className='shrink-0 text-muted-foreground'>{label}</dt>
-                    <dd className='min-w-0 text-end break-all tabular-nums'>
-                      {value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
+    <>
+      <div ref={list} tabIndex={-1} className='flex min-h-0 flex-1 flex-col gap-2 outline-none'>
+        {ready && warning}
+        <DataTableFrame
+          viewportClassName='flex-1'
+          className='min-h-0 flex-1'
+          source={{ kind: 'page', page: tableState, onFilterChange: setTableFilters, filterState: tableFilters }}
+          collapseBelow={{ method: 840 }}
+          data={personalOrders}
+          columns={columns}
+          loading={!ready && !error}
+          error={!ready && warning}
+          mobile={(order) => (
+            <RecordSummary
+              title={order.plan ?? tr('balance')}
+              description={<time dateTime={order.createdAt}>{date(order.createdAt)}</time>}
+              status={<OrderStatusBadge status={order.status} />}
+              action={
+                <Button
+                  type='button'
+                  size='icon'
+                  variant='ghost'
+                  className='size-11'
+                  aria-label={`${tr('details')} · ${order.id}`}
+                  onClick={(event) => showDetails(order, event.currentTarget)}
+                >
+                  <Eye aria-hidden='true' />
+                </Button>
+              }
+            />
           )}
-          <DialogFooter className='border-t px-5 py-4'>
-            {selected?.status === 'pending' && (
-              <Button
-                asChild
-                onClick={() => {
-                  try {
-                    sessionStorage.setItem(
-                      'ovload.payment-order.' + owner,
-                      selected.id
-                    )
-                  } catch {
-                    /* Retained on server. */
-                  }
-                }}
-              >
-                <Link to='/user/recharge'>{t('userRecharge.pay')}</Link>
-              </Button>
-            )}
-            <Button variant='outline' onClick={() => setSelected(null)}>
-              {t('common.close')}
+          label={t('userWorkspace.orders')}
+          searchPlaceholder={tr('search')}
+
+          initialSorting={[{ id: 'createdAt', desc: true }]}
+          facetedFilters={[
+            {
+              columnId: 'status',
+              title: tr('status'),
+              options: orderStatusSchema.options.map((value) => ({
+                value,
+                label: t(orderStatusLabel(value)),
+              })),
+            },
+            {
+              columnId: 'type',
+              title: tr('purchase'),
+              options: ['balance', 'plan'].map((value) => ({
+                value,
+                label: tr(value),
+              })),
+            },
+          ]}
+        />
+      </div>
+      {selected && (
+        <RecordDetailsDialog
+          open={details?.open ?? false}
+          title={tr('details')}
+          description={tr('detailsDescription')}
+          closeLabel={t('common.close')}
+          onClose={closeDetails}
+          restoreFocus={() => {
+            const source = trigger.current
+            const target = source?.isConnected && source.getClientRects().length ? source : list.current
+            target?.focus()
+            setDetails((current) => current?.open ? current : null)
+          }}
+          actions={selected.status === 'pending' && (
+            <Button onClick={() => {
+              setDetails(null)
+              onPay(selected.id)
+            }}>
+              {t('userRecharge.pay')}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </ContentSection>
+          )}
+        >
+          <OrderStatusBadge status={selected.status} />
+          <dl className='space-y-4 text-sm'>
+            {fields.map(([label, value]) => (
+              <div key={label} className='flex items-baseline justify-between gap-4'>
+                <dt className='shrink-0 text-muted-foreground'>{label}</dt>
+                <dd className='min-w-0 text-end break-all tabular-nums'>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </RecordDetailsDialog>
+      )}
+    </>
   )
 }

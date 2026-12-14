@@ -24,7 +24,10 @@ fn source_selects_supported_providers_and_preserves_free_prices() {
     let models = &result.prices["openai"];
     assert_eq!(models.len(), 3);
     assert_eq!(models["tiered"].bands.len(), 1);
-    assert_eq!(models["tiered"].bands["standard"].input.ticks_per_token(), 10_000);
+    assert_eq!(
+        models["tiered"].bands["standard"].input.ticks_per_token(),
+        10_000
+    );
     assert_eq!(models["free"].bands["standard"].input.ticks_per_token(), 0);
     assert_eq!(
         models["normal"].bands["standard"]

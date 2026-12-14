@@ -43,19 +43,6 @@ function TableBody({ className, ...props }: React.ComponentProps<'tbody'>) {
   )
 }
 
-function TableFooter({ className, ...props }: React.ComponentProps<'tfoot'>) {
-  return (
-    <tfoot
-      data-slot='table-footer'
-      className={cn(
-        'border-t bg-muted/50 font-medium [&>tr]:last:border-b-0',
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
 function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
   return (
     <tr
@@ -69,40 +56,37 @@ function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
   )
 }
 
-function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
+function TableHead({
+  className,
+  rowActions,
+  ...props
+}: React.ComponentProps<'th'> & { rowActions?: boolean }) {
   return (
     <th
       data-slot='table-head'
       className={cn(
         'h-10 px-2 text-start align-middle font-medium whitespace-nowrap text-foreground *:[[role=checkbox]]:translate-y-0.5',
-        className
+        className,
+        rowActions && 'px-2 text-end'
       )}
       {...props}
     />
   )
 }
 
-function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
+function TableCell({
+  className,
+  rowActions,
+  ...props
+}: React.ComponentProps<'td'> & { rowActions?: boolean }) {
   return (
     <td
       data-slot='table-cell'
       className={cn(
         'p-2 text-left align-middle whitespace-nowrap *:[[role=checkbox]]:translate-y-0.5',
-        className
+        className,
+        rowActions && 'px-2 text-end whitespace-nowrap md:[&_[data-slot=button][data-size^=icon]]:size-8'
       )}
-      {...props}
-    />
-  )
-}
-
-function TableCaption({
-  className,
-  ...props
-}: React.ComponentProps<'caption'>) {
-  return (
-    <caption
-      data-slot='table-caption'
-      className={cn('mt-4 text-sm text-muted-foreground', className)}
       {...props}
     />
   )
@@ -112,9 +96,7 @@ export {
   Table,
   TableHeader,
   TableBody,
-  TableFooter,
   TableHead,
   TableRow,
   TableCell,
-  TableCaption,
 }

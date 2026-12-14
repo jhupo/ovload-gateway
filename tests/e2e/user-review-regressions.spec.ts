@@ -1,15 +1,29 @@
 import { expect, test } from '../../web/node_modules/@playwright/test'
+import type { Order, Subscription } from '../../web/src/api/contracts/commerce'
+import { newPlan } from '../../web/src/features/subscriptions/data'
+import { defaultSite } from './settings-api-fixture'
+import { mockWorkspaceSession } from './workspace-fixture'
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    sessionStorage.setItem('ovload.admin-preview', 'active')
-    localStorage.setItem('i18nextLng', 'en')
-  })
-})
+const order: Order = {
+  id: 'fixture-order', number: 'fixture-order', user: 'Fixture customer',
+  email: 'customer@example.invalid', type: 'balance', plan: '',
+  credited: 700, paid: 5000, fee: 0, currency: 'CNY', method: 'wechat',
+  status: 'paid', created: '2026-01-01T00:00:00Z', settled: '2026-01-01T00:00:00Z',
+}
 
-for (const [locale, title] of [['en', 'My orders'], ['zh', '我的订单']]) {
-  test(`command search matches translated settings titles in ${locale}`, async ({ page }) => {
-    await page.addInitScript(value => localStorage.setItem('i18nextLng', value), locale)
+const subscriptions = ['Starter', 'Pro'].map<Subscription>((name, index) => ({
+  id: `fixture-subscription-${index}`, userId: 'fixture-user',
+  plan: { ...newPlan(), id: `fixture-plan-${index}`, name },
+  start: '2026-01-01T00:00:00Z', end: `2026-0${index + 2}-01T00:00:00Z`,
+  dailyUsed: 0, monthlyUsed: 0, revoked: true, notes: '',
+}))
+
+for (const [locale, title] of [['en', 'My orders'], ['zh', '我的订单']] as const) {
+  test(`command search finds the translated order link in ${locale}`, async ({ page }) => {
+    await mockWorkspaceSession(page, 'customer', [], locale)
+    await page.route('**/api/v1/commerce/orders?*', (route) => route.fulfill({
+      json: { orders: [], total: 0 },
+    }))
     await page.goto('/user/dashboard')
     await expect(page.getByTestId('user-workspace-header')).toBeVisible()
     await page.keyboard.press('Control+k')
@@ -17,18 +31,30 @@ for (const [locale, title] of [['en', 'My orders'], ['zh', '我的订单']]) {
     await search.fill(title)
     const result = page.getByRole('option').filter({ hasText: title })
     await expect(result).toHaveCount(1)
-    await search.fill('orders')
-    await expect(result).toHaveCount(1)
     await result.click()
-    await expect(page).toHaveURL(/\/user\/orders$/)
+    await expect(page).toHaveURL(/\/user\/orders\/?$/)
   })
 }
 
-test('subscription history keeps keyboard focus after sorting in both directions', async ({ page }) => {
+test('subscription history requests both server sort directions and restores keyboard focus', async ({ page }) => {
+  await mockWorkspaceSession(page, 'customer')
+  await page.route('**/api/v1/site-settings', (route) => route.fulfill({
+    json: { ...defaultSite, timezone: 'Asia/Shanghai' },
+  }))
+  const sorts: string[] = []
+  await page.route('**/api/v1/commerce/records?*', (route) => {
+    const params = new URL(route.request().url()).searchParams
+    const history = params.get('status') === 'history'
+    const desc = params.get('desc')
+    if (desc !== null) sorts.push(`${params.get('sort')}:${desc}`)
+    const records = history ? (desc === 'true' ? subscriptions.toReversed() : subscriptions) : []
+    return route.fulfill({ json: { records, total: records.length } })
+  })
   await page.goto('/user/subscriptions')
-  await page.getByRole('tab', { name: /Subscription history/ }).click()
+  await page.getByRole('tab', { name: 'Subscription history', exact: true }).click()
   const table = page.getByRole('table', { name: 'Subscription history', exact: true })
-  const sort = table.getByRole('button', { name: 'Expires (UTC)', exact: true })
+  await expect(table).not.toContainText('Asia/Shanghai')
+  const sort = table.getByRole('button', { name: /^Expires/ })
   for (const [direction, first] of [['Asc', 'Starter'], ['Desc', 'Pro']]) {
     await sort.focus()
     await page.keyboard.press('Enter')
@@ -36,63 +62,92 @@ test('subscription history keeps keyboard focus after sorting in both directions
     await expect(sort).toBeFocused()
     await expect(table.locator('tbody tr').first()).toContainText(first)
   }
+  expect(sorts).toEqual(['expiresAt:false', 'expiresAt:true'])
 })
 
 for (const width of [1440, 390]) {
-  for (const flow of ['orders', 'recharge']) {
-    test(`${flow} retains content through dialog exit at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 1000 })
-      await page.emulateMedia({ reducedMotion: 'no-preference' })
-      await page.goto(`/user/${flow}`)
-      if (flow === 'recharge') {
-        await page.evaluate(async () => {
-          const { createPaymentDraft, paymentStorageKey } = await import('/src/features/payment-settings/draft.ts')
-          const draft = createPaymentDraft()
-          draft.enabled = true
-          sessionStorage.setItem(paymentStorageKey, JSON.stringify(draft))
-        })
-        await page.reload()
-      }
-      const trigger = flow === 'orders'
-        ? page.locator('[data-order-detail]').first()
-        : page.getByTestId('recharge-order-summary').getByRole('button')
-      const scroller = flow === 'orders' ? page.getByRole('table').locator('..') : null
-      await scroller?.evaluate(element => { element.scrollLeft = element.scrollWidth })
-      await trigger.click()
-      const dialog = page.getByRole('dialog')
-      await expect(dialog.locator('dl')).toBeVisible()
-      await page.evaluate(() => document.fonts.ready)
-      await expect.poll(() => dialog.evaluate(element => getComputedStyle(element).opacity)).toBe('1')
-      const height = await dialog.evaluate(element => (element as HTMLElement).offsetHeight)
-      const frames = await dialog.evaluateHandle(element => {
-        const snapshots: { height: number; hasContent: boolean }[] = []
-        const sample = () => {
-          if (element.isConnected && element.getAttribute('data-state') === 'closed') {
-            snapshots.push({ height: (element as HTMLElement).offsetHeight, hasContent: !!element.querySelector('dl') })
-          }
-        }
-        const observer = new MutationObserver(sample)
-        observer.observe(element, { attributes: true, childList: true, subtree: true })
-        const frame = () => {
-          sample()
-          if (element.isConnected) requestAnimationFrame(frame)
-          else observer.disconnect()
-        }
-        requestAnimationFrame(frame)
-        return snapshots
+  test(`order details retain their contents during exit at ${width}px`, async ({ page }) => {
+    await mockWorkspaceSession(page, 'customer')
+    await page.route('**/api/v1/commerce/orders?*', (route) => route.fulfill({
+      json: { orders: [order], total: 1 },
+    }))
+    await page.setViewportSize({ width, height: 900 })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.goto('/user/orders')
+    const trigger = page.getByRole('button', { name: 'Order details · fixture-order', exact: true })
+    await trigger.click()
+    const dialog = page.getByRole('dialog', { name: 'Order details', exact: true })
+    await expect(dialog.locator('dl')).toContainText('fixture-order')
+    const exitState = await dialog.evaluateHandle((element) => {
+      const contents: boolean[] = []
+      const observer = new MutationObserver(() => {
+        if (element.isConnected && element.getAttribute('data-state') === 'closed')
+          contents.push(!!element.querySelector('dl'))
       })
-      await page.keyboard.press('Escape')
-      await expect(dialog).not.toBeAttached()
-      const exit = await frames.jsonValue()
-      await frames.dispose()
-      expect(exit.length).toBeGreaterThan(0)
-      expect(exit).toEqual(Array.from({ length: exit.length }, () => ({ height, hasContent: true })))
-      await expect(trigger).toBeFocused()
-      await trigger.click()
-      await expect(page.getByRole('dialog').locator('dl')).toBeVisible()
-      await page.mouse.click(1, 1)
-      await expect(page.getByRole('dialog')).not.toBeAttached()
-      await expect(trigger).toBeFocused()
+      observer.observe(element, { attributes: true, childList: true, subtree: true })
+      element.addEventListener('animationend', (event) => {
+        if (event.target === element && element.getAttribute('data-state') === 'closed') {
+          observer.disconnect()
+        }
+      })
+      return contents
     })
-  }
+    await page.keyboard.press('Escape')
+    await expect(dialog).not.toBeAttached()
+    const frames = await exitState.jsonValue()
+    await exitState.dispose()
+    expect(frames).toContain(true)
+    expect(frames.every(Boolean)).toBe(true)
+    await expect(trigger).toBeFocused()
+  })
+}
+
+for (const width of [390, 1440]) {
+  test(`billing dialogs keep their bounds while data arrives at ${width}px`, async ({ page }) => {
+    await mockWorkspaceSession(page, 'customer')
+    await page.setViewportSize({ width, height: 844 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.route('**/api/v1/payments/config', route => route.fulfill({ json: {
+      enabled: false, subscriptionEnabled: false, methods: [], minAmount: '1', maxAmount: '500',
+      dailyLimit: '500', rechargeMultiplier: '1', feeRate: '0', tiers: [], userOffers: [],
+    } }))
+    await page.goto('/user/recharge')
+    for (const [path, title] of [['orders', 'My orders'], ['records', 'My subscriptions']]) {
+      const orders = Array.from({ length: 10 }, (_, i) => ({ ...order, id: `order-${i}` }))
+      const records = Array.from({ length: 10 }, (_, i) => ({
+        ...subscriptions[0], id: `subscription-${i}`, end: '2099-01-01T00:00:00Z', revoked: false,
+      }))
+      let release!: () => void
+      const pending = new Promise<void>(resolve => { release = resolve })
+      await page.route(`**/api/v1/commerce/${path}?*`, async route => {
+        await pending
+        const history = new URL(route.request().url()).searchParams.get('status') === 'history'
+        const rows = path === 'orders' ? orders : history ? [] : records
+        await route.fulfill({ json: { [path]: rows, total: rows.length } })
+      })
+      const trigger = page.getByRole('link', { name: title, exact: true })
+      await trigger.click()
+      const dialog = page.getByRole('dialog', { name: title, exact: true })
+      const pagination = dialog.getByRole('combobox', { name: 'Rows per page' })
+      await expect(dialog.locator('[data-slot=skeleton]').first()).toBeVisible()
+      await expect(pagination).toBeInViewport()
+      const bounds = await dialog.boundingBox()
+      const footer = await pagination.boundingBox()
+      release()
+      const last = dialog.getByRole('button', { name: path === 'orders' ? /order-9$/ : /subscription-9$/ })
+      await last.scrollIntoViewIfNeeded()
+      await expect(last).toBeInViewport()
+      expect(await dialog.boundingBox()).toEqual(bounds)
+      expect(await pagination.boundingBox()).toEqual(footer)
+      expect(await dialog.evaluate(element => element.scrollTop)).toBe(0)
+      if (path === 'records') {
+        await dialog.getByRole('tab', { name: 'Subscription history' }).click()
+        await expect(dialog.getByText('No results found.')).toBeVisible()
+        expect(await dialog.boundingBox()).toEqual(bounds)
+        expect(await pagination.boundingBox()).toEqual(footer)
+      }
+      await page.keyboard.press('Escape')
+      await expect(trigger).toBeFocused()
+    }
+  })
 }

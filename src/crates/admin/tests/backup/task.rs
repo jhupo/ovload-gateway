@@ -184,7 +184,7 @@ async fn retention_cleans_expired_scheduled_backups() {
         trigger_kind: BackupTriggerKind::Scheduled,
         scheduled_at: Some(Utc::now() - Duration::days(1)),
         object_key: "codex/2026/07/01/new.dump".to_owned(),
-        expires_at: None,
+        expires_at: Some(Utc::now() - Duration::hours(1)),
     };
     repository
         .insert_backup_record(old_seed.clone(), &system_context())

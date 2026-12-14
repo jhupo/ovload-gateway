@@ -1,86 +1,91 @@
 import { expect, test, type Page } from '../../web/node_modules/@playwright/test'
+import { defaultSite, mockWebsiteSettings } from './settings-api-fixture'
 
-type DelayedImage = { ready: boolean; release: () => void }
-type ImageWindow = Window & { reviewImages: DelayedImage[] }
-
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X1QAAAAASUVORK5CYII=', 'base64')
 const save = (page: Page) => page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
-const discard = async (page: Page) => {
-  await page.getByRole('button', { name: 'Discard changes', exact: true }).filter({ visible: true }).click()
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click()
-}
-async function selectLogo(page: Page, color: string) {
-  const index = await page.evaluate(() => (window as ImageWindow).reviewImages.length)
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'sample.svg', mimeType: 'image/svg+xml',
-    buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="${color}"/></svg>`),
-  })
-  await page.waitForFunction(index => (window as ImageWindow).reviewImages[index]?.ready, index)
-  return index
-}
-async function release(page: Page, index: number) {
-  await page.evaluate(index => (window as ImageWindow).reviewImages[index].release(), index)
+const discard = (page: Page) => page.getByRole('button', { name: 'Discard changes', exact: true }).filter({ visible: true })
+
+declare global {
+  interface Window {
+    pendingLogoReads: (() => void)[]
+  }
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    sessionStorage.setItem('ovload.admin-preview', 'active')
-    localStorage.setItem('i18nextLng', 'en')
-    const OriginalImage = window.Image
-    const state = window as ImageWindow
-    state.reviewImages = []
-    window.Image = function () {
-      const image = new OriginalImage()
-      let callback: ((event: Event) => void) | null = null
-      const delayed: DelayedImage = { ready: false, release: () => callback?.call(image, new Event('load')) }
-      state.reviewImages.push(delayed)
-      Object.defineProperty(image, 'onload', { get: () => callback, set: value => { callback = value } })
-      image.addEventListener('load', () => { delayed.ready = true })
-      return image
-    } as typeof Image
+test('checks image type, supports discard and uploads only the confirmed PNG', async ({ page }) => {
+  await mockWebsiteSettings(page)
+  const uploads: Buffer[] = []
+  await page.route('**/api/admin/v1/site-settings/logo', (route) => {
+    const request = route.request()
+    expect(request.method()).toBe('PUT')
+    expect(request.headers()['if-match']).toBe('"1"')
+    expect(request.headers()['content-type']).toBe('image/png')
+    const body = request.postDataBuffer()
+    if (body) uploads.push(body)
+    return route.fulfill({ json: {
+      ...defaultSite, revision: 2, logo_width: 1, logo_height: 1, logo_url: '/api/v1/site-settings/logo?revision=2',
+    } })
   })
+  await page.route('**/api/v1/site-settings/logo?*', (route) => route.fulfill({ contentType: 'image/png', body: png }))
   await page.goto('/general-settings')
+  await expect(page.getByLabel('Site name', { exact: true })).toHaveValue(defaultSite.name)
+  const input = page.locator('input[type=file]')
+  const image = page.locator('#site-logo img')
+  await input.setInputFiles({ name: 'wrong.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') })
+  await expect(page.getByText('Choose a valid PNG or JPEG image, up to 300 KiB').first()).toBeVisible()
+  await expect(image).toHaveCount(0)
+  await expect(save(page)).toBeDisabled()
+
+  await input.setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png })
+  await expect(image).toBeVisible()
+  await expect(save(page)).toBeEnabled()
+  await discard(page).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await expect(image).toHaveCount(0)
+  expect(uploads).toHaveLength(0)
+
+  await input.setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png })
+  await expect(save(page)).toBeEnabled()
+  await save(page).click()
+  await expect(image).toHaveAttribute('src', '/api/v1/site-settings/logo?revision=2')
+  expect(uploads).toEqual([png])
 })
 
-for (const width of [1440, 390]) {
-  test(`discard cancels a pending logo selection at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 1000 })
-    const first = await selectLogo(page, 'red')
-    await expect(save(page)).toBeDisabled()
-    await expect(page.getByRole('button', { name: 'Discard changes', exact: true }).filter({ visible: true })).toBeEnabled()
-    if (width === 1440) {
-      await page.getByRole('link', { name: 'Channel status', exact: true }).click()
-      await expect(page.getByRole('alertdialog')).toBeVisible()
-      await page.keyboard.press('Escape')
+test('discard cancels a pending read and a late result cannot replace a newer logo', async ({ page }) => {
+  await mockWebsiteSettings(page)
+  await page.addInitScript(() => {
+    const read = Blob.prototype.arrayBuffer
+    window.pendingLogoReads = []
+    Blob.prototype.arrayBuffer = function () {
+      if (this.size !== 12 || this.type !== '') return read.call(this)
+      return new Promise((resolve, reject) => {
+        window.pendingLogoReads.push(() => { void read.call(this).then(resolve, reject) })
+      })
     }
-    await discard(page)
-    const second = await selectLogo(page, 'blue')
-    await release(page, first)
-    await expect(save(page)).toBeDisabled()
-    await expect(page.locator('#site-logo img')).toHaveCount(0)
-    await release(page, second)
-    await expect(save(page)).toBeEnabled()
-    await discard(page)
-    await expect(page.locator('#site-logo img')).toHaveCount(0)
-    await expect(save(page)).toBeDisabled()
   })
-}
-
-test('the last logo wins out of order and removal cancels pending replacements', async ({ page }) => {
-  const first = await selectLogo(page, 'red')
-  const second = await selectLogo(page, 'blue')
-  await release(page, second)
+  await page.goto('/general-settings')
+  await expect(page.getByLabel('Site name', { exact: true })).toHaveValue(defaultSite.name)
+  const input = page.locator('input[type=file]')
   const image = page.locator('#site-logo img')
-  await expect(image).toBeVisible()
-  const source = await image.getAttribute('src')
-  await release(page, first)
-  await expect(image).toHaveAttribute('src', source!)
-  await save(page).click()
+  const select = async (index: number) => {
+    await input.setInputFiles({ name: 'logo-' + index + '.png', mimeType: 'image/png', buffer: png })
+    await expect.poll(() => page.evaluate(() => window.pendingLogoReads.length)).toBe(index + 1)
+  }
+  const release = (index: number) => page.evaluate((readIndex) => window.pendingLogoReads[readIndex](), index)
+
+  await select(0)
   await expect(save(page)).toBeDisabled()
-  const replacement = await selectLogo(page, 'green')
-  await page.getByRole('button', { name: 'Remove image', exact: true }).click()
-  await release(page, replacement)
+  await discard(page).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await release(0)
   await expect(image).toHaveCount(0)
-  await save(page).click()
-  await page.reload()
-  await expect(image).toHaveCount(0)
+  await expect(save(page)).toBeDisabled()
+
+  await select(1)
+  await select(2)
+  await release(2)
+  await expect(image).toBeVisible()
+  const activeSource = await image.getAttribute('src')
+  if (!activeSource) throw new Error('No logo preview')
+  await release(1)
+  await expect(image).toHaveAttribute('src', activeSource)
 })

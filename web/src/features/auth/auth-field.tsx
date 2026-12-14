@@ -1,10 +1,13 @@
-import { forwardRef, useId, useState, type InputHTMLAttributes } from 'react'
-import { Eye, EyeOff, type LucideIcon } from 'lucide-react'
+import { forwardRef, useId, type InputHTMLAttributes, type ReactNode } from 'react'
+import { type LucideIcon } from 'lucide-react'
+import { FieldLayout, fieldControlProps } from '@/components/field-layout'
+import { PasswordInput } from '@/components/password-input'
+import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
-export type AuthFieldProps = InputHTMLAttributes<HTMLInputElement> & {
+type AuthFieldProps = InputHTMLAttributes<HTMLInputElement> & {
   label: string
-  optionalLabel?: string
+  labelAction?: ReactNode
   icon: LucideIcon
   hint?: string
   error?: string
@@ -14,9 +17,9 @@ export const AuthField = forwardRef<HTMLInputElement, AuthFieldProps>(
   function AuthField(
     {
       label,
-      optionalLabel,
+      labelAction,
       icon: Icon,
-      hint,
+      hint: description,
       error,
       type = 'text',
       className,
@@ -27,65 +30,42 @@ export const AuthField = forwardRef<HTMLInputElement, AuthFieldProps>(
   ) {
     const generatedId = useId()
     const inputId = id ?? generatedId
-    const isPassword = type === 'password'
-    const [showPassword, setShowPassword] = useState(false)
+    const accessibility = fieldControlProps(inputId, error, description)
+    const describedBy = [props['aria-describedby'], accessibility['aria-describedby']].filter(Boolean).join(' ')
+    const inputProps = {
+      ...props,
+      ref,
+      id: accessibility.id,
+      'aria-invalid': accessibility['aria-invalid'] || props['aria-invalid'],
+      'aria-describedby': describedBy || undefined,
+    }
+    const inputClassName = cn('h-11 rounded-lg bg-background/80 ps-9 sm:text-sm dark:bg-background/80', className)
 
     return (
-      <div className='space-y-1.5'>
-        <label
-          htmlFor={inputId}
-          className='flex items-center gap-1.5 text-xs font-medium text-foreground/90'
-        >
-          <span>{label}</span>
-          {optionalLabel && (
-            <span className='font-normal text-muted-foreground'>
-              ({optionalLabel})
-            </span>
-          )}
-        </label>
+      <FieldLayout
+        id={inputId}
+        label={label}
+        labelAction={labelAction ?? (description && (
+          <span id={`${inputId}-help`} className='text-[11px] text-muted-foreground'>
+            {description}
+          </span>
+        ))}
+        error={error}
+        description={labelAction ? description : undefined}
+        className='space-y-1.5 [&_[data-slot=label]]:text-xs [&_[data-slot=label]]:text-foreground/90 [&>[data-slot=field-description]]:text-[11px]'
+      >
         <div className='relative'>
           <Icon
-            className='pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/75'
+            className='pointer-events-none absolute start-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground/75'
             aria-hidden='true'
           />
-          <input
-            ref={ref}
-            id={inputId}
-            type={isPassword && showPassword ? 'text' : type}
-            aria-invalid={Boolean(error) || props['aria-invalid']}
-            className={cn(
-              'flex h-10 w-full rounded-lg border border-input bg-background/80 ps-9 text-sm text-foreground transition-colors outline-none placeholder:text-muted-foreground/65 focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50',
-              isPassword ? 'pe-10' : 'pe-3',
-              error &&
-                'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/20',
-              className
-            )}
-            {...props}
-          />
-          {isPassword && (
-            <button
-              type='button'
-              tabIndex={-1}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-              onClick={() => setShowPassword((prev) => !prev)}
-              className='absolute end-2.5 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground/75 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-            >
-              {showPassword ? (
-                <EyeOff className='size-4' aria-hidden='true' />
-              ) : (
-                <Eye className='size-4' aria-hidden='true' />
-              )}
-            </button>
+          {type === 'password' ? (
+            <PasswordInput {...inputProps} inputClassName={inputClassName} />
+          ) : (
+            <Input {...inputProps} type={type} className={inputClassName} />
           )}
         </div>
-        {error ? (
-          <p role='alert' className='text-xs text-destructive'>
-            {error}
-          </p>
-        ) : hint ? (
-          <p className='text-[11px] text-muted-foreground'>{hint}</p>
-        ) : null}
-      </div>
+      </FieldLayout>
     )
   }
 )

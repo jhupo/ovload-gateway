@@ -14,12 +14,6 @@ function SheetTrigger({
   return <SheetPrimitive.Trigger data-slot='sheet-trigger' {...props} />
 }
 
-function SheetClose({
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Close>) {
-  return <SheetPrimitive.Close data-slot='sheet-close' {...props} />
-}
-
 function SheetPortal({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
@@ -69,6 +63,13 @@ function SheetContent({
           className
         )}
         {...props}
+        onInteractOutside={(event) => {
+          if (event.target instanceof Element && event.target.closest('[data-sonner-toast]')) {
+            event.preventDefault()
+            return
+          }
+          props.onInteractOutside?.(event)
+        }}
       >
         {children}
         <SheetPrimitive.Close className="absolute inset-e-3 top-3 inline-flex size-8 touch-manipulation items-center justify-center rounded-md text-muted-foreground opacity-80 ring-offset-background transition-[color,background-color,opacity] duration-150 before:absolute before:-inset-1.5 before:content-[''] hover:bg-accent hover:text-accent-foreground hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none">
@@ -87,16 +88,6 @@ function SheetHeader({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot='sheet-header'
       className={cn('flex flex-col gap-1.5 p-4', className)}
-      {...props}
-    />
-  )
-}
-
-function SheetFooter({ className, ...props }: React.ComponentProps<'div'>) {
-  return (
-    <div
-      data-slot='sheet-footer'
-      className={cn('mt-auto flex flex-col gap-2 p-4', className)}
       {...props}
     />
   )
@@ -131,10 +122,8 @@ function SheetDescription({
 export {
   Sheet,
   SheetTrigger,
-  SheetClose,
   SheetContent,
   SheetHeader,
-  SheetFooter,
   SheetTitle,
   SheetDescription,
 }

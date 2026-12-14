@@ -9,7 +9,9 @@ use axum::{
     routing::{get, post},
 };
 use ovload_admin::{
-    model::{engagement::EngagementCommand, identity_access::IdentityError},
+    model::{
+        engagement::EngagementCommand, identity_access::IdentityError, mail_campaign::MailCommand,
+    },
     ports::commerce::{CommercePageQuery, CommerceQuery},
 };
 
@@ -64,6 +66,30 @@ async fn command<S: SessionState>(
     let session = request
         .authenticate(state.admin_services().identity())
         .await?;
+    let needs_mail = match &input {
+        EngagementCommand::Mail {
+            command: MailCommand::Create { .. } | MailCommand::Retry { .. },
+        } => true,
+        EngagementCommand::SaveAnnouncement { document, .. } => {
+            document["syncMail"] == true && document["status"] == "published"
+        }
+        _ => false,
+    };
+    if needs_mail
+        && !state
+            .admin_services()
+            .application_settings()
+            .mail_ready()
+            .await
+    {
+        return Err(request.error(IdentityError::Unavailable));
+    }
+    let count = matches!(
+        &input,
+        EngagementCommand::Mail {
+            command: MailCommand::Count { .. }
+        }
+    );
     match input {
         EngagementCommand::Commerce { key, command } => state
             .admin_services()
@@ -72,13 +98,24 @@ async fn command<S: SessionState>(
             .await
             .map(Json)
             .map_err(|e| request.error(e)),
-        command => state
-            .admin_services()
-            .site_settings()
-            .engagement_command(&session, command)
-            .await
-            .map(Json)
-            .map_err(|e| request.error(e)),
+        command => {
+            let mut response = state
+                .admin_services()
+                .site_settings()
+                .engagement_command(&session, command)
+                .await
+                .map_err(|e| request.error(e))?;
+            if count {
+                response["available"] = serde_json::json!(
+                    state
+                        .admin_services()
+                        .application_settings()
+                        .mail_ready()
+                        .await
+                );
+            }
+            Ok(Json(response))
+        }
     }
 }
 

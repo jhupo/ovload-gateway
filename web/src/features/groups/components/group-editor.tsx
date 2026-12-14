@@ -39,12 +39,14 @@ function hasControl(value: string) {
 export function GroupEditor({
   record,
   pending,
+  saveDisabled,
   onClose,
   onSave,
   restoreFocus,
 }: {
   record?: AccountGroup
   pending: boolean
+  saveDisabled: boolean
   onClose: () => void
   onSave: (fields: GroupFields) => void
   restoreFocus: () => void
@@ -112,7 +114,7 @@ export function GroupEditor({
   }
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (pending) return
+    if (pending || saveDisabled) return
     if (!/^\d{1,7}$/.test(rpm) || Number(rpm) > 1000000) return validate('rpm')
     if (!name.trim() || name.trim().length > 100 || hasControl(name))
       return validate('name')
@@ -395,7 +397,7 @@ export function GroupEditor({
             <Button variant='outline' disabled={pending} onClick={close}>
               {t('common.cancel')}
             </Button>
-            <Button type='submit' form='channel-group-form' disabled={pending}>
+            <Button type='submit' form='channel-group-form' disabled={pending || saveDisabled}>
               {t(record ? 'groups.save' : 'groups.create')}
             </Button>
           </DialogFooter>

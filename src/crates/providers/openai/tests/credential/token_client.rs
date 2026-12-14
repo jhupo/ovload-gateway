@@ -402,12 +402,36 @@ async fn authorization_code_exchange_requires_id_token_and_json_response() {
 #[tokio::test]
 async fn authorization_exchange_distinguishes_egress_denial_from_invalid_code() {
     for (status, body, expected) in [
-        (403, r#"{"error":{"code":"unsupported_country_region_territory"}}"#, AuthorizationCodeExchangeError::RegionBlocked),
-        (403, "<html>Access denied</html>", AuthorizationCodeExchangeError::AccessDenied),
-        (400, r#"{"error":"invalid_grant"}"#, AuthorizationCodeExchangeError::Rejected),
-        (401, r#"{"error":{"code":"token_expired"}}"#, AuthorizationCodeExchangeError::Rejected),
-        (429, "rate limit", AuthorizationCodeExchangeError::Unavailable),
-        (503, "unavailable", AuthorizationCodeExchangeError::Unavailable),
+        (
+            403,
+            r#"{"error":{"code":"unsupported_country_region_territory"}}"#,
+            AuthorizationCodeExchangeError::RegionBlocked,
+        ),
+        (
+            403,
+            "<html>Access denied</html>",
+            AuthorizationCodeExchangeError::AccessDenied,
+        ),
+        (
+            400,
+            r#"{"error":"invalid_grant"}"#,
+            AuthorizationCodeExchangeError::Rejected,
+        ),
+        (
+            401,
+            r#"{"error":{"code":"token_expired"}}"#,
+            AuthorizationCodeExchangeError::Rejected,
+        ),
+        (
+            429,
+            "rate limit",
+            AuthorizationCodeExchangeError::Unavailable,
+        ),
+        (
+            503,
+            "unavailable",
+            AuthorizationCodeExchangeError::Unavailable,
+        ),
     ] {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -416,10 +440,13 @@ async fn authorization_exchange_distinguishes_egress_denial_from_invalid_code() 
             .expect(1)
             .mount(&server)
             .await;
-        let error = client(&server).exchange_authorization_code(AuthorizationCodeGrant {
-            code: SecretString::from("test-code"),
-            code_verifier: SecretString::from("test-verifier"),
-        }).await.expect_err("upstream failure");
+        let error = client(&server)
+            .exchange_authorization_code(AuthorizationCodeGrant {
+                code: SecretString::from("test-code"),
+                code_verifier: SecretString::from("test-verifier"),
+            })
+            .await
+            .expect_err("upstream failure");
         assert_eq!(error, expected);
     }
 }

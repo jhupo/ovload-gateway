@@ -1,3 +1,4 @@
+import { RequestErrorToast } from '@/components/request-error-toast'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -125,6 +126,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
   const restartBlocked = !supported || statusQuery.isError || !status || running
 
   const refresh = useMutation({
+    onError: undefined,
     mutationFn: () => systemUpdateApi.detail({ refresh: true }),
     onSuccess: (fresh) => {
       queryClient.setQueryData(detailKey, fresh)
@@ -133,10 +135,12 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
     },
   })
   const restartCheck = useMutation({
+    onError: undefined,
     mutationFn: systemUpdateApi.restartCheck,
     onSuccess: (plan) => setConfirmation({ action: 'restart', plan }),
   })
   const submit = useMutation({
+    onError: undefined,
     mutationFn: (pending: Confirmation) => {
       switch (pending.action) {
         case 'update':
@@ -238,7 +242,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
   const gitSha = shortSha(version?.gitSha)
   const checking = refresh.isPending || detailQuery.isFetching
   const showProgress =
-    showPending || currentEvents.length > 0 || Boolean(operation?.error)
+    showPending || currentEvents.length > 0
 
   return (
     <Dialog
@@ -270,7 +274,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
         </Button>
       </DialogTrigger>
 
-      <DialogContent className='gap-0 overflow-hidden p-0 sm:max-w-xl'>
+      <DialogContent fixedHeight className='h-[min(85dvh,30rem)] gap-0 p-0 sm:max-w-xl'>
         <DialogHeader className='flex-row items-center justify-between gap-3 border-b px-5 py-3.5 pe-14 text-start'>
           <div className='flex min-w-0 items-center gap-2.5'>
             <DialogTitle className='text-base font-semibold'>
@@ -311,7 +315,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
           </Button>
         </DialogHeader>
 
-        <div className='space-y-4 p-5'>
+        <div className='min-h-24 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5'>
           {/* Hero Version Card */}
           <div className='rounded-xl border border-border bg-muted/40 p-4'>
             {hasUpdate ? (
@@ -513,20 +517,11 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
                   </p>
                 )
               )}
-              {operation?.error && !lastEvent?.terminal && (
-                <p role='alert' className='text-xs text-destructive'>
-                  {operation.error}
-                </p>
-              )}
             </section>
           )}
 
-          {/* Inline Alerts / Warnings */}
-          {detail?.warning && (
-            <p role='status' className='text-xs text-muted-foreground'>
-              {detail.warning}
-            </p>
-          )}
+          {operation?.error && !lastEvent?.terminal && <RequestErrorToast message={operation.error} />}
+          {detail?.warning && <RequestErrorToast warning message={detail.warning} />}
           {detail && !supported && (
             <p role='status' className='text-xs text-muted-foreground'>
               {version?.deploymentMode === 'docker'
@@ -534,15 +529,9 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
                 : tr('dockerOnly')}
             </p>
           )}
-          {error && (
-            <p role='alert' className='text-xs text-destructive'>
-              {error.message}
-            </p>
-          )}
+          {error && <RequestErrorToast message={error.message} />}
           {statusQuery.isError && (
-            <p role='status' className='text-xs text-muted-foreground'>
-              {tr('statusUnavailable')}
-            </p>
+            <RequestErrorToast message={tr('statusUnavailable')} retry={statusQuery.refetch} busy={statusQuery.isFetching} />
           )}
 
           {/* Compact Inline Confirmation */}

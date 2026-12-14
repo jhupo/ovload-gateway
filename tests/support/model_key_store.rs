@@ -17,9 +17,7 @@ impl ModelKeyStore for UnavailableModelKeyStore {
     async fn list(
         &self,
         _: &IdentitySession,
-        _: ModelKeyOwner,
-        _: Option<ClientApiKeyId>,
-        _: u16,
+        _: ModelKeyListQuery,
     ) -> IdentityResult<ModelKeyPage> {
         Err(IdentityError::Unavailable)
     }

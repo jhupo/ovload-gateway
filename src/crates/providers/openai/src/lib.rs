@@ -3,8 +3,8 @@
 //! OpenAI Provider 专属能力
 
 mod admin;
-mod connection_test;
 pub mod config;
+mod connection_test;
 mod jitter;
 mod provider;
 mod public_api;

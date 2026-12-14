@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
 import {
-  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -19,13 +18,13 @@ import {
   type AccountGroup,
   type GroupFields,
 } from '@/api/account-groups'
+import { modelKeyGroupsKey } from '@/api/model-keys'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
-import { RequestErrorToast } from '@/components/request-error-toast'
+import { QueryState } from '@/components/query-state'
 import { GroupEditor } from './components/group-editor'
 import { GroupOverrides } from './components/group-overrides'
 import { GroupsTable } from './components/groups-table'
@@ -68,8 +67,20 @@ function GroupsContent() {
     revision: number
   } | null>(null)
   const [removing, setRemoving] = useState<AccountGroup | null>(null)
-  const trigger = useRef<HTMLButtonElement | null>(null)
-  const restoreFocus = () => trigger.current?.focus()
+  const createButton = useRef<HTMLButtonElement>(null)
+  const triggerGroupId = useRef<string | null>(null)
+  const restoreFocus = () => {
+    const groupId = triggerGroupId.current
+    requestAnimationFrame(() => {
+      const trigger = groupId
+        ? document.querySelector<HTMLButtonElement>(
+            `[data-group-actions="${CSS.escape(groupId)}"]`
+          )
+        : null
+      const target = trigger ?? createButton.current
+      target?.focus()
+    })
+  }
   const status = search.status ?? []
   const enabled = status.length === 1 ? status[0] === 'active' : undefined
   const sort = sorting[0]?.id === 'name' ? 'name' : 'createdAt'
@@ -103,7 +114,6 @@ function GroupsContent() {
         signal
       ),
     enabled: readable,
-    placeholderData: keepPreviousData,
     retry: false,
     refetchInterval: 5000,
   })
@@ -138,7 +148,7 @@ function GroupsContent() {
       void queryClient.invalidateQueries({
         queryKey: ['account-group-options', command.owner],
       })
-      void queryClient.invalidateQueries({ queryKey: ['model-key-groups'] })
+      void queryClient.invalidateQueries({ queryKey: modelKeyGroupsKey })
       toast.success(tr('saved'))
     },
     onError: (error, command) => {
@@ -146,20 +156,19 @@ function GroupsContent() {
         toast.error(error.message, { id: 'channel-group-request' })
     },
   })
-  const send = (command: Command) => {
-    if (owner) mutation.mutate({ ...command, owner })
-  }
   const writable = allows('provider_accounts.manage')
-  const openEditor = (record?: AccountGroup, button?: HTMLButtonElement) => {
+  const saveDisabled = !writable || !page.data || page.isError
+  const send = (command: Command) => {
+    if (owner && !saveDisabled && !mutation.isPending) mutation.mutate({ ...command, owner })
+  }
+  const openEditor = (record?: AccountGroup) => {
     if (!page.data) return
-    if (button) trigger.current = button
+    triggerGroupId.current = record?.id ?? null
     setEditor({ record, revision: page.data.configRevision })
   }
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'
@@ -179,28 +188,29 @@ function GroupsContent() {
               <RefreshCw className='size-4' />
             </Button>
             <Button
+              ref={createButton}
               size='sm'
-              disabled={!writable || !page.data || mutation.isPending}
-              onClick={(event) => openEditor(undefined, event.currentTarget)}
+              disabled={saveDisabled || mutation.isPending}
+              onClick={() => openEditor()}
             >
               <Plus />
               {tr('create')}
             </Button>
           </div>
         </div>
-        {readable && page.error && (
-          <RequestErrorToast message={page.error.message} />
+        {readable && page.isRefetchError && (
+          <QueryState error={page.error} retry={page.refetch} busy={page.isFetching} />
         )}
         <GroupsTable
           data={readable ? (page.data?.items ?? []) : []}
           total={readable ? (page.data?.page.total ?? 0) : 0}
-          loading={readable && page.isPending}
+          loading={readable && page.isFetching}
           loaded={readable && page.data !== undefined}
           error={
             !readable
               ? t('identity.permissionRequired')
-              : page.isError
-                ? ''
+              : page.isError && !page.data
+                ? <QueryState error={page.error} retry={page.refetch} />
                 : undefined
           }
           search={search}
@@ -208,17 +218,17 @@ function GroupsContent() {
           sorting={sorting}
           onSortingChange={setSorting}
           writable={writable}
-          pending={mutation.isPending}
-          onEdit={(record, button) => openEditor(record, button)}
-          onOverrides={(record, button) => {
+          pending={mutation.isPending || page.isRefetchError}
+          onEdit={openEditor}
+          onOverrides={(record) => {
             if (page.data) {
-              trigger.current = button
+              triggerGroupId.current = record.id
               setOverrides({ record, revision: page.data.configRevision })
             }
           }}
           onToggle={(record) => send({ type: 'toggle', record })}
-          onDelete={(record, button) => {
-            trigger.current = button
+          onDelete={(record) => {
+            triggerGroupId.current = record.id
             setRemoving(record)
           }}
         />
@@ -227,6 +237,7 @@ function GroupsContent() {
         <GroupEditor
           record={editor.record}
           pending={mutation.isPending}
+          saveDisabled={saveDisabled}
           onClose={() => setEditor(null)}
           restoreFocus={restoreFocus}
           onSave={(fields) =>
@@ -248,6 +259,7 @@ function GroupsContent() {
           group={overrides.record}
           pending={mutation.isPending}
           writable={writable}
+          saveDisabled={saveDisabled}
           onClose={() => setOverrides(null)}
           restoreFocus={restoreFocus}
           onSave={(fields) =>
@@ -269,6 +281,7 @@ function GroupsContent() {
         desc={tr('deleteWarning')}
         confirmText={tr('delete')}
         destructive
+        disabled={saveDisabled}
         isLoading={mutation.isPending}
         onCloseAutoFocus={(event) => {
           event.preventDefault()

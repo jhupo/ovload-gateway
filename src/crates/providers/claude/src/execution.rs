@@ -8,10 +8,14 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use futures::StreamExt;
 use futures::future::BoxFuture;
-use ovload_core::account::{AccountHistorySnapshot, CredentialRevision, OutboundProxy, ProviderAccountId};
+use ovload_core::account::{
+    AccountHistorySnapshot, CredentialRevision, OutboundProxy, ProviderAccountId,
+};
 use ovload_core::engine::AttemptContext;
 use ovload_core::engine::middleware::MiddlewareHeader;
-use ovload_core::engine::middleware::outbound::{Request as OutboundRequest, Target as OutboundTarget};
+use ovload_core::engine::middleware::outbound::{
+    Request as OutboundRequest, Target as OutboundTarget,
+};
 use ovload_core::engine::provider::{ProviderCallMetadata, ProviderStream};
 use ovload_core::engine::upstream_adapter::{
     UpstreamAccountConnection, UpstreamAdapter, UpstreamAdapterInvocation,
@@ -126,7 +130,9 @@ fn prepare_claude_generate_body(
             .and_then(Value::as_str)
             .and_then(|value| {
                 if let Ok(identity) = serde_json::from_str::<Value>(value) {
-                    let session = identity.get("session_id").or_else(|| identity.get("sessionId"))?;
+                    let session = identity
+                        .get("session_id")
+                        .or_else(|| identity.get("sessionId"))?;
                     return uuid::Uuid::parse_str(session.as_str()?).ok();
                 }
                 let (_, session) = value.rsplit_once("_session_")?;
@@ -718,8 +724,7 @@ pub(crate) fn run_managed_adapter(
 ) -> Result<ProviderStream, ProviderError> {
     if !adapter.supports_authentication(selected.account.authentication_kind()) {
         return Err(
-            err(ProviderErrorKind::Unsupported, UpstreamSendState::NotSent)
-                .with_retry_prohibited(),
+            err(ProviderErrorKind::Unsupported, UpstreamSendState::NotSent).with_retry_prohibited(),
         );
     }
     let metadata = ProviderCallMetadata::new(

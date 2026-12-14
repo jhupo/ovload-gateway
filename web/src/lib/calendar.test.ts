@@ -1,9 +1,4 @@
 import { expect, test } from 'vitest'
-import {
-  filterOrders,
-  paymentSummary,
-  type Order,
-} from '@/features/orders/data'
 import { addCalendarDays, calendarDate, calendarDayStart } from './calendar'
 
 test('Shanghai day boundaries include midnight and exclude the next day', () => {
@@ -13,46 +8,12 @@ test('Shanghai day boundaries include midnight and exclude the next day', () => 
   expect(
     new Date(calendarDayStart('2026-11-09', 'Asia/Shanghai')).toISOString()
   ).toBe('2026-11-08T16:00:00.000Z')
-  const order = (at: string): Order => ({
-    id: at,
-    number: at,
-    user: 'Test',
-    email: 'test@example.com',
-    type: 'balance',
-    plan: '',
-    credited: 100,
-    paid: 100,
-    method: 'alipay',
-    status: 'paid',
-    created: at,
-    settled: at,
-  })
-  const rows = [
-    order('2026-11-08T15:59:59Z'),
-    order('2026-11-08T16:00:00Z'),
-    order('2026-11-09T15:59:59Z'),
-    order('2026-11-09T16:00:00Z'),
-  ]
-  expect(
-    filterOrders(
-      rows,
-      '',
-      'all',
-      'all',
-      'all',
-      '2026-11-09',
-      '2026-11-09',
-      'Asia/Shanghai'
-    )
-  ).toHaveLength(2)
-  const summary = paymentSummary(
-    '2026-11-09',
-    '2026-11-09',
-    rows,
-    'Asia/Shanghai'
+  expect(calendarDate('2026-11-09T15:59:59Z', 'Asia/Shanghai')).toBe(
+    '2026-11-09'
   )
-  expect(summary.total).toBe(200)
-  expect(summary.days[0].count).toBe(2)
+  expect(calendarDate('2026-11-09T16:00:00Z', 'Asia/Shanghai')).toBe(
+    '2026-11-10'
+  )
 })
 test('calendar ranges handle DST and month boundaries without assuming 24 hours', () => {
   const start = calendarDayStart('2026-03-08', 'America/New_York')

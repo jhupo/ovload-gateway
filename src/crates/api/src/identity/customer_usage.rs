@@ -90,13 +90,11 @@ async fn overview<S: SessionState>(
     State(state): State<S>,
     request: IdentityRequest,
 ) -> Result<Response, IdentityHttpError> {
-    let session = request
-        .authenticate(state.admin_services().identity())
-        .await?;
-    let overview = state
-        .admin_services()
+    let admin = state.admin_services();
+    let session = request.authenticate(admin.identity()).await?;
+    let overview = admin
         .customer_usage()
-        .overview(&session)
+        .overview(&session, admin.timezone())
         .await
         .map_err(|e| request.error(e))?;
     Ok(Json(overview).into_response())
@@ -382,13 +380,11 @@ async fn trend<S: SessionState>(
 ) -> Result<Response, IdentityHttpError> {
     let Query(query) = query.map_err(|_| request.error(IdentityError::Invalid))?;
     let filter = query.filter(false).map_err(|error| request.error(error))?;
-    let session = request
-        .authenticate(state.admin_services().identity())
-        .await?;
-    let items = state
-        .admin_services()
+    let admin = state.admin_services();
+    let session = request.authenticate(admin.identity()).await?;
+    let items = admin
         .customer_usage()
-        .trend(&session, &filter)
+        .trend(&session, &filter, admin.timezone())
         .await
         .map_err(|error| request.error(error))?;
     Ok(Json(json!({"items":items.into_iter().map(|item|json!({"date":item.date,"bucket_start":item.bucket_start,"summary":summary_view(item.summary)})).collect::<Vec<_>>()})).into_response())

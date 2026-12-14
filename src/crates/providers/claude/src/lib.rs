@@ -81,12 +81,15 @@ pub enum ClaudeInitializeError {
 }
 
 /// Initializes native Claude execution, admin controls, and background workers.
-pub async fn initialize(ports: ProviderStorePorts) -> Result<ProviderBundle, ClaudeInitializeError> {
+pub async fn initialize(
+    ports: ProviderStorePorts,
+) -> Result<ProviderBundle, ClaudeInitializeError> {
     let kind = ProviderKind::new(CLAUDE_PROVIDER_NAME)
         .map_err(|_| ClaudeInitializeError::InvalidProviderKind)?;
     let profile = ClaudeWireProfileState::new(ClaudeWireProfile::default());
-    let release_service =
-        Arc::new(ClaudeCliReleaseService::new().map_err(|_| ClaudeInitializeError::ReleaseService)?);
+    let release_service = Arc::new(
+        ClaudeCliReleaseService::new().map_err(|_| ClaudeInitializeError::ReleaseService)?,
+    );
 
     let initial_profile = profile::defaults();
     let configured = ports
@@ -156,12 +159,13 @@ pub(crate) struct ClaudeCredential {
 
 impl ClaudeCredential {
     pub(crate) fn decode(fields: &Map<String, Value>) -> Result<Self, ProviderError> {
-        let material: Self = serde_json::from_value(Value::Object(fields.clone())).map_err(|_| {
-            err(
-                ProviderErrorKind::ProviderInfrastructureUnavailable,
-                UpstreamSendState::NotSent,
-            )
-        })?;
+        let material: Self =
+            serde_json::from_value(Value::Object(fields.clone())).map_err(|_| {
+                err(
+                    ProviderErrorKind::ProviderInfrastructureUnavailable,
+                    UpstreamSendState::NotSent,
+                )
+            })?;
         material.validate().map_err(|_| {
             err(
                 ProviderErrorKind::ProviderInfrastructureUnavailable,
@@ -212,7 +216,11 @@ pub(crate) fn err(kind: ProviderErrorKind, state: UpstreamSendState) -> Provider
 }
 
 pub(crate) fn invalid() -> ProviderError {
-    err(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent).with_retry_prohibited()
+    err(
+        ProviderErrorKind::InvalidRequest,
+        UpstreamSendState::NotSent,
+    )
+    .with_retry_prohibited()
 }
 
 pub(crate) fn protocol_sent() -> ProviderError {
@@ -220,7 +228,10 @@ pub(crate) fn protocol_sent() -> ProviderError {
 }
 
 impl ClaudeProvider {
-    pub(crate) async fn account(&self, id: &ProviderAccountId) -> Result<ProviderAccount, ProviderError> {
+    pub(crate) async fn account(
+        &self,
+        id: &ProviderAccountId,
+    ) -> Result<ProviderAccount, ProviderError> {
         self.ports
             .accounts()
             .get_account(id)
@@ -232,7 +243,12 @@ impl ClaudeProvider {
                 )
             })?
             .filter(|account| account.provider() == &self.kind)
-            .ok_or_else(|| err(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent))
+            .ok_or_else(|| {
+                err(
+                    ProviderErrorKind::NoEligibleAccount,
+                    UpstreamSendState::NotSent,
+                )
+            })
     }
 
     pub(crate) async fn accounts(

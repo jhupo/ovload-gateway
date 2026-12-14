@@ -185,7 +185,8 @@ impl<'a> ProviderTariffs<'a> {
                     .is_some_and(|price| price.deleted)
             });
         let inherited = parent.and_then(|id| self.catalog_price(id));
-        let exact_default = pricing_model_for_provider(self.defaults, self.provider, upstream_model);
+        let exact_default =
+            pricing_model_for_provider(self.defaults, self.provider, upstream_model);
         let default = merge_model_price_override(inherited, exact_default);
         let mut resolved = merge_model_price_override(default, exact_override);
         if realtime_calls && self.provider == "openai" && upstream_model == "gpt-live-1-codex" {

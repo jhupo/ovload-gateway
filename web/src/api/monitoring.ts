@@ -17,7 +17,7 @@ export type LogConfig = {
   level: string
   retentionDays: number
 }
-export type SystemResources = {
+type SystemResources = {
   database: { size: number; idle: number; max: number }
   redis: {
     connected: number | null

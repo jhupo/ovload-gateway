@@ -10,7 +10,8 @@ import {
   ScrollText,
   Workflow,
 } from 'lucide-react'
-import { motion } from 'motion/react'
+import { Card } from '@/components/ui/card'
+import { MetricContent } from '@/components/metric-card'
 import { useTranslation } from 'react-i18next'
 import { monitoringApi } from '@/api/monitoring'
 import type { DashboardSummary } from '@/api/observability'
@@ -186,38 +187,26 @@ export function SystemStatus({
         />
       )}
       <div className='grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6'>
-        {cards.map(({ key, icon: Icon, tone }, idx) => (
-          <motion.article
+        {cards.map(({ key, icon: Icon, tone }) => (
+          <Card
             key={key}
+            effect='reveal'
             data-testid='system-card'
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.24, delay: idx * 0.035, ease: [0.22, 1, 0.36, 1] }}
-            className='group flex min-h-28 min-w-0 flex-col rounded-xl border border-border/70 bg-card p-3.5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-border hover:shadow-md'
+            className='min-h-28 min-w-0 gap-2.5 p-3 shadow-xs sm:p-4'
           >
-            <div className='flex items-center gap-2 text-xs font-medium text-muted-foreground'>
-              <span
-                className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-transform duration-200 group-hover:scale-105 ${tone}`}
-              >
-                <Icon aria-hidden className='size-3.5' />
-              </span>
-              <h3 className='min-w-0 truncate'>
-                {t(`monitoring.system.${key}`)}
-              </h3>
-            </div>
-            <div className='mt-2.5 font-mono text-xl leading-none font-bold tracking-tight tabular-nums'>
-              {values[key]}
-            </div>
+            <dl className='min-w-0'>
+              <MetricContent label={t(`monitoring.system.${key}`)} icon={<Icon />} iconClassName={tone} value={values[key]} />
+            </dl>
             <Progress
               value={progressValues[key]}
               aria-label={t(`monitoring.system.${key}`)}
-              className='mt-2.5 h-1.5 bg-muted'
+              className='h-1.5 bg-muted'
             />
-            <div className='mt-auto flex items-center justify-between gap-2 pt-2.5 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums'>
-              <span className='truncate'>{details[key][0]}</span>
+            <div className='mt-auto flex items-center flex-wrap justify-between gap-1 text-[11px] text-muted-foreground tabular-nums'>
+              <span className='min-w-0 wrap-anywhere'>{details[key][0]}</span>
               <span className='shrink-0'>{details[key][1]}</span>
             </div>
-          </motion.article>
+          </Card>
         ))}
       </div>
 
@@ -236,21 +225,15 @@ export function SystemStatus({
               {logPipe && (
                 <>
                   <span>
-                    {t('monitoring.systemLogs.pipeQueued', {
-                      defaultValue: '队列',
-                    })}
+                    {tr('queue')}
                     : <strong className='text-foreground'>{n(logPipe.queued)}</strong>
                   </span>
                   <span>
-                    {t('monitoring.systemLogs.pipeWritten', {
-                      defaultValue: '已写',
-                    })}
+                    {tr('written')}
                     : <strong className='text-foreground'>{n(logPipe.written)}</strong>
                   </span>
                   <span>
-                    {t('monitoring.systemLogs.pipeDropped', {
-                      defaultValue: '丢弃',
-                    })}
+                    {tr('dropped')}
                     :{' '}
                     <strong
                       className={
@@ -263,9 +246,7 @@ export function SystemStatus({
                     </strong>
                   </span>
                   <span>
-                    {t('monitoring.systemLogs.pipeFailed', {
-                      defaultValue: '失败',
-                    })}
+                    {tr('failed')}
                     :{' '}
                     <strong
                       className={
@@ -327,9 +308,7 @@ export function SystemStatus({
                         </div>
                         <div className='flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular-nums'>
                           <span>
-                            {t('monitoring.systemLogs.cycles', {
-                              defaultValue: '周期数',
-                            })}{' '}
+                            {tr('cycles')}{' '}
                             {n(job.cycles)}
                           </span>
                           <span
@@ -356,27 +335,21 @@ export function SystemStatus({
                 <Table>
                   <TableHeader className='sticky top-0 z-10 bg-muted/40'>
                     <TableRow>
-                      <TableHead className='h-9 text-xs'>Worker</TableHead>
+                      <TableHead className='h-9 text-xs'>{tr('worker')}</TableHead>
                       <TableHead className='h-9 text-xs'>
                         {t('usage.status')}
                       </TableHead>
                       <TableHead className='h-9 text-xs'>
-                        {t('monitoring.systemLogs.cycles', {
-                          defaultValue: '周期数',
-                        })}
+                        {tr('cycles')}
                       </TableHead>
                       <TableHead className='h-9 text-xs'>
                         {tr('jobsFailed')}
                       </TableHead>
                       <TableHead className='h-9 text-xs'>
-                        {t('monitoring.systemLogs.lastSuccess', {
-                          defaultValue: '最近成功',
-                        })}
+                        {tr('lastSuccess')}
                       </TableHead>
                       <TableHead className='h-9 text-xs'>
-                        {t('monitoring.systemLogs.lastFailure', {
-                          defaultValue: '最近失败',
-                        })}
+                        {tr('lastFailure')}
                       </TableHead>
                     </TableRow>
                   </TableHeader>

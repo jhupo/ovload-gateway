@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { useCommerce } from '@/hooks/use-commerce'
+import { useCommerceCommand, useCommercePlans } from '@/hooks/use-commerce'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -24,7 +24,8 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DateTimePicker } from '@/components/date-time-picker'
-import { type CodeType, moneyToCents, positiveInteger } from './data'
+import type { CodeType } from '@/api/contracts/commerce'
+import { moneyToCents, positiveInteger } from './data'
 
 export function CodeGenerator({
   onClose,
@@ -34,7 +35,11 @@ export function CodeGenerator({
   restoreFocus: () => void
 }) {
   const { t } = useTranslation()
-  const { plans, execute, busy } = useCommerce('plans')
+  const plansQuery = useCommercePlans()
+  const plans = plansQuery.data?.plans ?? []
+  const command = useCommerceCommand()
+  const { execute } = command
+  const busy = command.busy || plansQuery.isPending
   const tr = (key: string) => t(`redemption.${key}`)
   const [type, setType] = useState<CodeType>('balance')
   const [amount, setAmount] = useState('50')
@@ -124,13 +129,13 @@ export function CodeGenerator({
                 (unlimited || positiveInteger(max, 100000)) &&
                 positiveInteger(perUser, 100000) &&
                 (unlimited || Number(perUser) <= Number(max)) &&
-                (type !== 'balance' || value !== null) &&
+                value !== null &&
                 (type !== 'concurrency' || positiveInteger(amount, 100000)) &&
                 (type !== 'subscription' ||
                   plans.some((p) => p.id === plan && p.published)) &&
                 (!expires || Date.parse(expires) > Date.now())
               setInvalid(!valid)
-              if (!valid) {
+              if (!valid || value === null) {
                 toast.error(tr('invalid'))
                 return
               }

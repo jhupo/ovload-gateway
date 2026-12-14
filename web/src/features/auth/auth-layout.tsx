@@ -1,73 +1,113 @@
 import { Link } from '@tanstack/react-router'
+import { useEffect, useId, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Logo } from '@/assets/logo'
 import { useSiteIdentity } from '@/hooks/use-site-identity'
 import { LanguageSwitch } from '@/components/language-switch'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 import './auth.css'
 
 export function AuthLayout({
+  title,
+  description,
+  compact = false,
   children,
-  action,
   footer,
-  showBrand = true,
 }: {
+  title: string
+  description?: string
+  compact?: boolean
   children: React.ReactNode
-  action?: React.ReactNode
-  footer?: React.ReactNode
-  showBrand?: boolean
+  footer?: { text: string; to: '/sign-in' | '/sign-up'; label: string }
 }) {
+  const { t } = useTranslation()
   const identity = useSiteIdentity()
-  const brand =
-    identity.data?.name ||
-    (typeof document !== 'undefined' && document.title) ||
-    'Ovload Gateway'
-  const subtitle = identity.data?.subtitle?.trim() || ''
-  const logoUrl = identity.data?.logo_url ?? null
+  const subtitleId = useId()
+  const brand = identity.data?.name || (identity.isPending ? '' : 'Ovload Gateway')
+  const subtitle = identity.data?.subtitle?.trim()
+  const logoUrl = identity.data?.logo_url
+  const [logo, setLogo] = useState<{ url: string; loaded: boolean }>()
+  const logoPending = logoUrl && logo?.url !== logoUrl
+  useEffect(() => {
+    const previous = document.title
+    document.title = brand ? `${title} · ${brand}` : title
+    return () => { document.title = previous }
+  }, [title, brand])
 
   return (
-    <main className='auth-page'>
-      <header className='fixed end-4 top-4 z-20 flex items-center gap-2 sm:end-6 sm:top-6'>
-        {action}
-        <ThemeSwitch />
-        <LanguageSwitch />
-      </header>
+    <main className='auth-page' data-compact={compact || undefined}>
       <div className='auth-surface'>
-        {showBrand && (
-          <div className='auth-brand'>
-            <Link
-              to='/'
-              aria-label={brand}
-              className='group flex flex-col items-center gap-2.5 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background'
-            >
-              <span className='flex size-12 items-center justify-center overflow-hidden rounded-2xl border border-border/60 bg-slate-950 text-white shadow-md transition-transform group-hover:scale-[1.03] dark:border-border/80 dark:bg-slate-900'>
-                {logoUrl ? (
-                  <img
-                    src={logoUrl}
-                    alt={brand}
-                    className='size-9 object-contain'
-                  />
-                ) : (
-                  <Logo className='size-7' aria-hidden='true' />
-                )}
+        <header className='auth-header'>
+          <Link
+            to='/'
+            preload={false}
+            aria-label={brand || t('common.loading')}
+            aria-describedby={subtitle ? subtitleId : undefined}
+            className='auth-brand rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background'
+          >
+            {!brand ? (
+              <Skeleton className='auth-brand-mark rounded-2xl' />
+            ) : logoUrl && (logoPending || logo?.loaded) ? (
+              <div className='auth-brand-mark relative'>
+                {logoPending && <Skeleton className='absolute inset-0 rounded-2xl' />}
+                <img
+                  src={logoUrl}
+                  onLoad={() => setLogo({ url: logoUrl, loaded: true })}
+                  onError={() => setLogo({ url: logoUrl, loaded: false })}
+                  alt=''
+                  className='size-full object-contain'
+                />
+              </div>
+            ) : (
+              <span className='auth-brand-mark grid place-items-center rounded-2xl bg-slate-950 text-white dark:bg-slate-900'>
+                <Logo aria-hidden='true' />
               </span>
-              <span className='text-2xl font-bold tracking-tight text-blue-600 dark:text-blue-400'>
-                {brand}
-              </span>
-            </Link>
-            {subtitle && (
-              <p className='text-xs text-muted-foreground'>{subtitle}</p>
             )}
+            <div className='auth-brand-copy'>
+              <div className='auth-brand-name font-bold tracking-tight text-blue-600 dark:text-blue-400'>
+                {brand || <Skeleton className='h-[1.2em] w-28 max-w-full' />}
+              </div>
+              {subtitle && (
+                <span
+                  id={subtitleId}
+                  className='auth-brand-subtitle text-xs text-muted-foreground'
+                >
+                  {subtitle}
+                </span>
+              )}
+            </div>
+          </Link>
+          <div className='auth-controls'>
+            <ThemeSwitch />
+            <LanguageSwitch />
           </div>
-        )}
-        {children}
-        {footer && (
-          <div className='text-center text-xs text-muted-foreground'>
-            {footer}
+        </header>
+        <Card className='auth-card rounded-2xl py-7'>
+          <CardHeader className='grid-rows-none gap-2 px-7 text-start sm:text-center'>
+            <h1 className='text-xl leading-tight font-bold tracking-tight'>{title}</h1>
+            {description && <CardDescription className='text-xs'>{description}</CardDescription>}
+          </CardHeader>
+          <CardContent className='px-7'>{children}</CardContent>
+        </Card>
+        <footer className='auth-footer'>
+          {footer && (
+            <div className='text-center text-xs text-muted-foreground'>
+              {footer.text}{' '}
+              <Link
+                to={footer.to}
+                preload={false}
+                className='inline-flex min-h-11 items-center font-medium text-primary underline-offset-4 hover:underline max-sm:underline sm:min-h-0'
+              >
+                {footer.label}
+              </Link>
+            </div>
+          )}
+          <div className='mt-auto text-center text-[11px] text-muted-foreground'>
+            {brand ? `© ${new Date().getFullYear()} ${brand}. ${t('auth.copyright')}` : <Skeleton className='mx-auto h-4 w-48' />}
           </div>
-        )}
-        <p className='text-center text-[11px] text-muted-foreground/70'>
-          © {new Date().getFullYear()} {brand}. All rights reserved.
-        </p>
+        </footer>
       </div>
     </main>
   )

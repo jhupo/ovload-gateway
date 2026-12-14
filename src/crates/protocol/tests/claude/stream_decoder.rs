@@ -1,6 +1,8 @@
 //! Anthropic Messages SSE 增量解码与 OpenAI Responses 反向翻译测试
 
-use ovload_protocol::claude::stream_decoder::{ClaudeNativeSseDecoder, ClaudeToResponsesTranslator};
+use ovload_protocol::claude::stream_decoder::{
+    ClaudeNativeSseDecoder, ClaudeToResponsesTranslator,
+};
 use ovload_protocol::openai::sse::SseEventDecoder;
 
 #[test]
@@ -54,6 +56,10 @@ fn decodes_thinking_signature_text_and_tool_use_sse_and_reconstructs_message() {
     assert_eq!(msg["usage"]["output_tokens"], 12);
 
     assert!(event_names.iter().any(|t| t == "response.created"));
-    assert!(event_names.iter().any(|t| t == "response.output_text.delta"));
+    assert!(
+        event_names
+            .iter()
+            .any(|t| t == "response.output_text.delta")
+    );
     assert!(event_names.iter().any(|t| t == "response.completed"));
 }

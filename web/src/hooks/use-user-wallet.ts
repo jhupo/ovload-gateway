@@ -151,6 +151,7 @@ export function useCreditUserWallet(tenantId: string | undefined) {
     }
   }, [ownerId, tenantId])
   const mutation = useMutation({
+    onError: undefined,
     mutationKey: ['management-wallet-credit', ownerId, tenantId],
     mutationFn: async (intent: CreditIntent) => {
       requireWalletOwner(intent.ownerId)

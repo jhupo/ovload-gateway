@@ -15,7 +15,7 @@ export function observationWindow(range: ObservationRange, asOf: number) {
     : new URLSearchParams({ period: range, asOf: String(asOf) })
 }
 
-export type ObservationPage<T> = {
+type ObservationPage<T> = {
   items: T[]
   currentPage: number
   pageSize: number
@@ -467,7 +467,7 @@ export type UsageDiagnostics = {
   dimension: string
   items: DiagnosticItem[]
 }
-export type OperationError = {
+type OperationError = {
   id: string
   requestId: string | null
   kind: string

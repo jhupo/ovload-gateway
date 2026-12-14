@@ -78,7 +78,10 @@ pub fn append_user_input_text(value: &Value, output: &mut String, maximum: usize
             Value::Array(items) => {
                 // Skip pure tool-output continuation turns and compaction triggers (no new user message).
                 if matches!(
-                    items.last().and_then(|item| item.get("type")).and_then(Value::as_str),
+                    items
+                        .last()
+                        .and_then(|item| item.get("type"))
+                        .and_then(Value::as_str),
                     Some(
                         "function_call_output"
                             | "custom_tool_call_output"

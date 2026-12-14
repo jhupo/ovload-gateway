@@ -1,6 +1,6 @@
 use super::*;
 
-const COLUMNS: &str = "revision,registration_enabled,verification_required,recovery_enabled,allowed_domains,default_user_concurrency,default_user_rpm,default_customer_concurrency,default_customer_rpm,enabled_providers,agreement,gift_usd::text as gift_usd";
+const COLUMNS: &str = "revision,registration_enabled,verification_required,recovery_enabled,allowed_domains,default_user_concurrency,default_user_rpm,default_customer_concurrency,default_customer_rpm,enabled_providers,gift_usd::text as gift_usd";
 
 pub(super) async fn read(store: &PgIdentityLifecycleStore) -> IdentityResult<RegistrationPolicy> {
     let mut query = sqlx::QueryBuilder::<Postgres>::new("select ");
@@ -25,8 +25,6 @@ pub(super) async fn lock(tx: &mut Transaction<'_, Postgres>) -> IdentityResult<R
 fn from_row(row: &PgRow) -> IdentityResult<RegistrationPolicy> {
     let value = RegistrationPolicy {
         enabled_providers: row.try_get("enabled_providers").map_err(db_error)?,
-        agreement: serde_json::from_value(row.try_get("agreement").map_err(db_error)?)
-            .map_err(|_| IdentityError::Unavailable)?,
         gift_usd: row.try_get("gift_usd").map_err(db_error)?,
         revision: positive(row.try_get("revision").map_err(db_error)?)?,
         registration_enabled: row.try_get("registration_enabled").map_err(db_error)?,
@@ -73,16 +71,9 @@ pub(super) async fn update(
         .checked_add(1)
         .and_then(|v| i64::try_from(v).ok())
         .ok_or(IdentityError::Unavailable)?;
-    let agreement = serde_json::to_value(&value.agreement).map_err(|_| IdentityError::Invalid)?;
-    sqlx::query("insert into identity_agreement_versions(revision,document) values($1,$2)")
-        .bind(revision)
-        .bind(&agreement)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-    sqlx::query("update identity_registration_policy set revision=$1, registration_enabled=$2,verification_required=$3,recovery_enabled=$4,allowed_domains=$5,default_user_concurrency=$6,default_user_rpm=$7,default_customer_concurrency=$8,default_customer_rpm=$9,agreement=$10,gift_usd=$11::text::numeric,enabled_providers=$12 where singleton")
+    sqlx::query("update identity_registration_policy set revision=$1, registration_enabled=$2,verification_required=$3,recovery_enabled=$4,allowed_domains=$5,default_user_concurrency=$6,default_user_rpm=$7,default_customer_concurrency=$8,default_customer_rpm=$9,gift_usd=$10::text::numeric,enabled_providers=$11 where singleton")
         .bind(revision).bind(value.registration_enabled).bind(value.verification_required).bind(value.recovery_enabled).bind(&value.allowed_domains)
-        .bind(i64::from(value.default_user_concurrency)).bind(i64::from(value.default_user_rpm)).bind(i64::from(value.default_customer_concurrency)).bind(i64::from(value.default_customer_rpm)).bind(agreement).bind(&value.gift_usd).bind(&value.enabled_providers).execute(&mut *tx).await.map_err(db_error)?;
+        .bind(i64::from(value.default_user_concurrency)).bind(i64::from(value.default_user_rpm)).bind(i64::from(value.default_customer_concurrency)).bind(i64::from(value.default_customer_rpm)).bind(&value.gift_usd).bind(&value.enabled_providers).execute(&mut *tx).await.map_err(db_error)?;
     audit(
         &mut tx,
         Some(&actor_session(actor)),

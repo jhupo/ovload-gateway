@@ -31,7 +31,7 @@ use super::{
 #[serde(deny_unknown_fields)]
 pub(super) struct LoginInput {
     login: Option<String>,
-    consent_revision: Option<u64>,
+    consent: Option<ovload_admin::model::legal::ConsentSubmission>,
     email: Option<String>,
     username: Option<String>,
     password: String,
@@ -102,7 +102,7 @@ pub(super) async fn login<S: SessionState>(
                 SecretString::from(payload.password),
                 source,
                 request.login_tokens.clone(),
-                payload.consent_revision,
+                payload.consent,
             )
             .await
     } else {
@@ -118,7 +118,7 @@ pub(super) async fn login<S: SessionState>(
                 SecretString::from(payload.password),
                 source,
                 request.access.clone(),
-                payload.consent_revision,
+                payload.consent,
             )
             .await
     }

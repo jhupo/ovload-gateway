@@ -67,7 +67,14 @@ const ANTIGRAVITY_GPT_OSS_RATES: BuiltinGeminiRates = BuiltinGeminiRates {
 
 const GEMINI_PRICING_RULES: &[(&[&str], BuiltinGeminiRates)] = &[
     (&["gemini-2.5-pro"], GEMINI_25_PRO_RATES),
-    (&["gemini-2.5-flash", "gemini-2.5-flash-image", "gemini-2.5-flash-thinking"], GEMINI_25_FLASH_RATES),
+    (
+        &[
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-image",
+            "gemini-2.5-flash-thinking",
+        ],
+        GEMINI_25_FLASH_RATES,
+    ),
     (&["gemini-2.5-flash-lite"], GEMINI_25_FLASH_LITE_RATES),
     (
         &[
@@ -92,7 +99,10 @@ const GEMINI_PRICING_RULES: &[(&[&str], BuiltinGeminiRates)] = &[
         ],
         GEMINI_FLASH_NEXT_RATES,
     ),
-    (&["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"], GEMINI_FLASH_LITE_NEXT_RATES),
+    (
+        &["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
+        GEMINI_FLASH_LITE_NEXT_RATES,
+    ),
     (
         &[
             "claude-opus-4-6-thinking",
@@ -180,7 +190,10 @@ fn builtin_model_override(model: &str, rates: BuiltinGeminiRates) -> Option<Mode
         multiplier_bps: 10_000,
         bands: BTreeMap::from([(
             "standard".into(),
-            token_prices(BuiltinGeminiRates { output_ticks, ..rates })?,
+            token_prices(BuiltinGeminiRates {
+                output_ticks,
+                ..rates
+            })?,
         )]),
     })
 }
@@ -269,11 +282,16 @@ pub fn usage_from_metadata(metadata: &GeminiUsageMetadata) -> Usage {
     let cached_input_tokens = Some(metadata.cached_content_token_count.unwrap_or(0));
     let reasoning_output_tokens = metadata.thoughts_token_count;
     let output_tokens = buckets
-        .map(|b| b.visible_output_tokens.saturating_add(b.thought_output_tokens))
+        .map(|b| {
+            b.visible_output_tokens
+                .saturating_add(b.thought_output_tokens)
+        })
         .or(metadata.candidates_token_count);
-    let total_tokens = metadata
-        .total_token_count
-        .or_else(|| input_tokens.zip(output_tokens).map(|(i, o)| i.saturating_add(o)));
+    let total_tokens = metadata.total_token_count.or_else(|| {
+        input_tokens
+            .zip(output_tokens)
+            .map(|(i, o)| i.saturating_add(o))
+    });
     Usage {
         input_tokens,
         output_tokens,
@@ -375,7 +393,14 @@ mod tests {
             ("gemini-3.1-flash-image-preview", "0.012"),
             ("gemini-2.5-flash-image", "0.006"),
         ] {
-            assert_eq!(catalog[model].bands.keys().map(String::as_str).collect::<Vec<_>>(), ["standard"]);
+            assert_eq!(
+                catalog[model]
+                    .bands
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                ["standard"]
+            );
             let cost = billing_breakdown(model, &usage, Some("image")).unwrap();
             assert_eq!(cost.output_amount().amount().canonical(), expected_output);
             let mut unclassified = usage.clone();

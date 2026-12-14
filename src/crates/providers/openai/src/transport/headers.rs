@@ -280,7 +280,9 @@ impl CodexBackendClient {
         }
         super::correlation::scope_request(body, headers, context.installation_id);
         if default_http_session
-            && headers.get("x-codex-window-id").is_none_or(HeaderValue::is_empty)
+            && headers
+                .get("x-codex-window-id")
+                .is_none_or(HeaderValue::is_empty)
             && let Some(session) = headers
                 .get("session-id")
                 .and_then(|value| value.to_str().ok())

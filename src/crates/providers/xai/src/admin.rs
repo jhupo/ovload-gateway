@@ -658,8 +658,11 @@ impl ProviderAdmin for XaiAdminProvider {
             .await
             .map_err(map_store_error)?;
         if !account_matches_record(&current.account, &command.account) {
-            return Err(provider_error(ProviderAdminErrorKind::Conflict)
-                .with_public_message("Account credentials have changed; refresh the account list and retry"));
+            return Err(
+                provider_error(ProviderAdminErrorKind::Conflict).with_public_message(
+                    "Account credentials have changed; refresh the account list and retry",
+                ),
+            );
         }
         let rotation: RotationDocument = serde_json::from_value(Value::Object(
             command.provider_material.into_provider_data().into_inner(),
@@ -712,8 +715,11 @@ impl ProviderAdmin for XaiAdminProvider {
             .await
             .map_err(map_store_error)?;
         if !account_matches_record(&current.account, &command.account) {
-            return Err(provider_error(ProviderAdminErrorKind::Conflict)
-                .with_public_message("Account credentials have changed; refresh the account list and retry"));
+            return Err(
+                provider_error(ProviderAdminErrorKind::Conflict).with_public_message(
+                    "Account credentials have changed; refresh the account list and retry",
+                ),
+            );
         }
         let prepared = self
             .refresh
@@ -1378,13 +1384,26 @@ pub(crate) fn reconstruct_calculated_billing(
     };
     let cached = input.cached_input_tokens.unwrap_or_default();
     let tier = input.service_tier.as_deref();
-    let standard = || crate::transport::canonical::grok_billing_breakdown_with_override(
-        &input.upstream_model_id, input_tokens, output_tokens, cached,
-        input.cache_write_input_tokens.unwrap_or_default(), tier, None,
-    );
-    let historical = || grok_billing_breakdown_with_tier(
-        &input.upstream_model_id, input_tokens, output_tokens, cached, tier,
-    );
+    let standard = || {
+        crate::transport::canonical::grok_billing_breakdown_with_override(
+            &input.upstream_model_id,
+            input_tokens,
+            output_tokens,
+            cached,
+            input.cache_write_input_tokens.unwrap_or_default(),
+            tier,
+            None,
+        )
+    };
+    let historical = || {
+        grok_billing_breakdown_with_tier(
+            &input.upstream_model_id,
+            input_tokens,
+            output_tokens,
+            cached,
+            tier,
+        )
+    };
     // Use the stored total to verify any reconstructed breakdown.
     let matches_total = |breakdown: &ovload_core::metering::CalculatedCostBreakdown| {
         currency_cost(breakdown.total_amount()).is_ok_and(|total| total == input.total)
@@ -1410,9 +1429,7 @@ pub(crate) fn reconstruct_calculated_billing(
         input_price_per_million: currency_cost(breakdown.input_price_per_million())?,
         output_price_per_million: currency_cost(breakdown.output_price_per_million())?,
         cache_read_price_per_million: currency_cost(breakdown.cache_read_price_per_million())?,
-        cache_write_price_per_million: currency_cost(
-            breakdown.cache_write_price_per_million(),
-        )?,
+        cache_write_price_per_million: currency_cost(breakdown.cache_write_price_per_million())?,
         service_tier: breakdown.service_tier().map(str::to_owned),
         multiplier_percent: breakdown.multiplier_percent(),
     }))
@@ -1507,9 +1524,9 @@ fn map_pending_claim_settlement_error(error: ProviderStoreError) -> AdminError {
         ProviderStoreErrorKind::Conflict => {
             AdminError::conflict("xAI OAuth pending claim conflicts with current state")
         }
-        ProviderStoreErrorKind::Unavailable => {
-            AdminError::unavailable("xAI authorization state store is temporarily unavailable; retry later")
-        }
+        ProviderStoreErrorKind::Unavailable => AdminError::unavailable(
+            "xAI authorization state store is temporarily unavailable; retry later",
+        ),
     }
 }
 
@@ -1548,12 +1565,18 @@ fn map_refresh_error(error: GrokCredentialRefreshError) -> ProviderAdminError {
     let (kind, message) = match error {
         Error::Repository(error) => return map_repository_error(error),
         Error::Lease(error) => return map_provider_store_error(error),
-        Error::LeaseBusy => (Kind::Conflict, "Token refresh is in progress; wait and retry"),
+        Error::LeaseBusy => (
+            Kind::Conflict,
+            "Token refresh is in progress; wait and retry",
+        ),
         Error::InvalidRefreshResponse => (
             Kind::Ambiguous,
             "xAI returned invalid refresh credentials; inspect account status before retrying",
         ),
-        Error::Preparation => (Kind::Unavailable, "xAI token refresh service is not ready; retry later"),
+        Error::Preparation => (
+            Kind::Unavailable,
+            "xAI token refresh service is not ready; retry later",
+        ),
         Error::ManualFailure(failure) => match failure {
             Failure::Transient => (
                 Kind::Unavailable,
@@ -1563,8 +1586,14 @@ fn map_refresh_error(error: GrokCredentialRefreshError) -> ProviderAdminError {
                 Kind::Ambiguous,
                 "Token refresh outcome is ambiguous; inspect account status before retrying",
             ),
-            Failure::InvalidGrant => (Kind::Invalid, "Refresh token has expired; reauthorize the account"),
-            Failure::Banned => (Kind::Invalid, "xAI account is suspended; inspect account status"),
+            Failure::InvalidGrant => (
+                Kind::Invalid,
+                "Refresh token has expired; reauthorize the account",
+            ),
+            Failure::Banned => (
+                Kind::Invalid,
+                "xAI account is suspended; inspect account status",
+            ),
             Failure::Rejected => (
                 Kind::BadGateway,
                 "xAI rejected token refresh; check authorization settings and upstream service",
@@ -1578,17 +1607,26 @@ fn map_quota_error(error: GrokQuotaError) -> ProviderAdminError {
     use GrokQuotaError as Error;
     use ProviderAdminErrorKind as Kind;
     let (kind, message) = match error {
-        Error::AccountUnavailable => (Kind::NotFound, "No eligible account available for xAI quota query"),
+        Error::AccountUnavailable => (
+            Kind::NotFound,
+            "No eligible account available for xAI quota query",
+        ),
         Error::StaleCredentialSnapshot => (
             Kind::Conflict,
             "Account credentials have changed; refresh the account list and retry",
         ),
-        Error::InvalidData => (Kind::Invalid, "xAI quota payload is invalid; check account authorization"),
+        Error::InvalidData => (
+            Kind::Invalid,
+            "xAI quota payload is invalid; check account authorization",
+        ),
         Error::Upstream => (
             Kind::Unavailable,
             "xAI quota query failed; check outbound connectivity and upstream service",
         ),
-        Error::Store => (Kind::Unavailable, "xAI quota storage dependency is temporarily unavailable"),
+        Error::Store => (
+            Kind::Unavailable,
+            "xAI quota storage dependency is temporarily unavailable",
+        ),
     };
     provider_error(kind).with_public_message(message)
 }
@@ -1601,8 +1639,14 @@ fn map_catalog_error(error: GrokCredentialCatalogError) -> ProviderAdminError {
             Kind::Invalid,
             "xAI credentials are invalid for model discovery; check account authorization",
         ),
-        Error::ConflictingModelFacts => (Kind::Invalid, "xAI model catalog facts are inconsistent; retry query"),
-        Error::NoEligibleCredential => (Kind::NotFound, "No eligible account available for xAI model query"),
+        Error::ConflictingModelFacts => (
+            Kind::Invalid,
+            "xAI model catalog facts are inconsistent; retry query",
+        ),
+        Error::NoEligibleCredential => (
+            Kind::NotFound,
+            "No eligible account available for xAI model query",
+        ),
         Error::StaleCredentialSnapshot => (
             Kind::Conflict,
             "Account credentials have changed; refresh the account list and retry",
@@ -1611,7 +1655,10 @@ fn map_catalog_error(error: GrokCredentialCatalogError) -> ProviderAdminError {
             Kind::Unavailable,
             "xAI model query failed; check outbound connectivity and upstream service",
         ),
-        Error::Cache | Error::Store => (Kind::Unavailable, "xAI model catalog storage is temporarily unavailable"),
+        Error::Cache | Error::Store => (
+            Kind::Unavailable,
+            "xAI model catalog storage is temporarily unavailable",
+        ),
     };
     provider_error(kind).with_public_message(message)
 }

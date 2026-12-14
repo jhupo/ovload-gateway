@@ -10,7 +10,7 @@ import {
   type AccountConnection,
 } from '@/api/upstream-accounts'
 import { useIdentitySession } from '@/stores/identity-session'
-import { accountPlatform } from '@/lib/upstream-platforms'
+import { accountPlatform, type UpstreamProvider } from '@/lib/upstream-platforms'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -247,7 +247,7 @@ export function AccountEditor({
             editConnection && account.authenticationKind === 'api_key'
               ? (signal) =>
                   upstreamAccounts.previewModels(
-                    account.provider as import('@/api/upstream-accounts').UpstreamProvider,
+                    account.provider as UpstreamProvider,
                     baseUrl,
                     apiKey,
                     proxyId,

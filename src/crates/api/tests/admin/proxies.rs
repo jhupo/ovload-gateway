@@ -963,7 +963,10 @@ async fn proxy_websocket_capacity_round_trips_and_preserves_omitted_updates() {
         {"name":"Unlimited", "proxyUrl":"http://other.example:8080"}
     ])), true).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(created["data"][0]["data"]["record"]["ipFamily"], "ipv4_only");
+    assert_eq!(
+        created["data"][0]["data"]["record"]["ipFamily"],
+        "ipv4_only"
+    );
     assert_eq!(created["data"][1]["data"]["record"]["ipFamily"], "auto");
     assert_eq!(
         created["data"][0]["data"]["record"]["maxWebsocketConnections"],
@@ -984,7 +987,11 @@ async fn proxy_websocket_capacity_round_trips_and_preserves_omitted_updates() {
         let (status, updated) =
             request(&fixture, "/api/admin/proxies/update", Some(body), true).await;
         assert_eq!(status, StatusCode::OK);
-        let expected_family = if revision == 1 { "ipv4_only" } else { "ipv6_only" };
+        let expected_family = if revision == 1 {
+            "ipv4_only"
+        } else {
+            "ipv6_only"
+        };
         assert_eq!(updated["data"]["record"]["ipFamily"], expected_family);
         assert_eq!(
             updated["data"]["record"]["maxWebsocketConnections"],

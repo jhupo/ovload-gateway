@@ -270,7 +270,9 @@ impl GrokAccountSessionSelector {
                 && !diagnostic
                 && request.required_account().is_none()
             {
-                affinity_primary.get_or_insert_with(resolve_affinity).clone()
+                affinity_primary
+                    .get_or_insert_with(resolve_affinity)
+                    .clone()
             } else {
                 resolve_affinity()
             };

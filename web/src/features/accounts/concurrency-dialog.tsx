@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
+import { Activity, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { upstreamAccounts, type UpstreamAccount } from '@/api/upstream-accounts'
 import { useIdentitySession } from '@/stores/identity-session'
@@ -22,6 +22,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { DataTablePaginationControls } from '@/components/data-table/pagination'
+import { QueryState } from '@/components/query-state'
 import { RequestErrorToast } from '@/components/request-error-toast'
 
 export function AccountConcurrencyDialog({
@@ -34,11 +36,12 @@ export function AccountConcurrencyDialog({
   const { t, i18n } = useTranslation()
   const owner = useIdentitySession((state) => state.session?.id)
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
   const open = !!account
   const query = useQuery({
-    queryKey: ['account-concurrency', owner, account?.id, page],
+    queryKey: ['account-concurrency', owner, account?.id, page, pageSize],
     queryFn: ({ signal }) =>
-      upstreamAccounts.concurrency(account!.id, page, 20, signal),
+      upstreamAccounts.concurrency(account!.id, page, pageSize, signal),
     enabled: open && !!owner,
     staleTime: 0,
     retry: false,
@@ -60,6 +63,8 @@ export function AccountConcurrencyDialog({
   }
   const limit = account?.capacity.totalSlots
   const total = query.data?.total
+  const pageCount = total === undefined ? page : Math.max(1, Math.ceil(total / pageSize))
+  if (page > pageCount) setPage(pageCount)
   return (
     <Dialog
       open={open}
@@ -68,7 +73,7 @@ export function AccountConcurrencyDialog({
         onOpenChange(next)
       }}
     >
-      <DialogContent className='w-[min(calc(100%-2rem),56rem)] max-w-none'>
+      <DialogContent fixedHeight className='sm:max-w-4xl'>
         <DialogHeader>
           <DialogTitle className='flex items-center gap-2'>
             <Activity className='size-5 text-primary' aria-hidden='true' />
@@ -108,12 +113,8 @@ export function AccountConcurrencyDialog({
           </CardContent>
         </Card>
         <div className='flex items-center justify-between gap-2'>
-          <Badge variant={query.isError ? 'destructive' : 'secondary'}>
-            {query.isError
-              ? t('upstreamAccounts.failed')
-              : query.isFetching
-                ? t('upstreamAccounts.loading')
-                : t('upstreamAccounts.activeConcurrency')}
+          <Badge variant='secondary'>
+            {query.isFetching ? t('upstreamAccounts.loading') : t('upstreamAccounts.activeConcurrency')}
           </Badge>
           <Button
             type='button'
@@ -128,7 +129,7 @@ export function AccountConcurrencyDialog({
             {t('upstreamAccounts.refreshConcurrency')}
           </Button>
         </div>
-        <div className='max-h-[min(24rem,45vh)] overflow-auto rounded-md border'>
+        <div className='min-h-28 flex-1 overflow-auto overscroll-contain rounded-md border'>
           <Table>
             <TableHeader>
               <TableRow>
@@ -170,7 +171,7 @@ export function AccountConcurrencyDialog({
                     {query.isError && !query.data
                       ? t('upstreamAccounts.failed')
                       : query.isLoading
-                        ? t('upstreamAccounts.loading')
+                        ? <QueryState />
                         : t('upstreamAccounts.noActiveConcurrency')}
                   </TableCell>
                 </TableRow>
@@ -178,29 +179,17 @@ export function AccountConcurrencyDialog({
             </TableBody>
           </Table>
         </div>
-        {(query.data?.total ?? 0) > 20 || page > 1 ? (
-          <div className='flex justify-end gap-2'>
-            <Button
-              size='icon-sm'
-              variant='outline'
-              aria-label={t('upstreamAccounts.previous')}
-              disabled={page <= 1}
-              onClick={() => setPage(page - 1)}
-            >
-              <ChevronLeft />
-            </Button>
-            <span className='self-center text-sm tabular-nums'>{page}</span>
-            <Button
-              size='icon-sm'
-              variant='outline'
-              aria-label={t('upstreamAccounts.next')}
-              disabled={page * 20 >= (query.data?.total ?? 0)}
-              onClick={() => setPage(page + 1)}
-            >
-              <ChevronRight />
-            </Button>
-          </div>
-        ) : null}
+        <DataTablePaginationControls
+          pageIndex={page - 1}
+          pageSize={pageSize}
+          pageCount={pageCount}
+          onPageChange={(index) => setPage(index + 1)}
+          onPageSizeChange={(size) => {
+            setPageSize(size)
+            setPage(1)
+          }}
+          disabled={query.isPending}
+        />
       </DialogContent>
     </Dialog>
   )

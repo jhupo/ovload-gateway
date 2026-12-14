@@ -1,7 +1,6 @@
 import type { UpstreamProvider } from '@/lib/upstream-platforms'
 import { platformRequest } from './platform-client'
 
-export type { UpstreamProvider } from '@/lib/upstream-platforms'
 export type ModelAccess = {
   mode: 'all' | 'allowlist' | 'denylist'
   models: string[]
@@ -237,7 +236,7 @@ export type NumberedPage<T> = {
   items: T[]
   page: { page: number; pageSize: number; total: number; totalPages: number }
 }
-export type AccountSummary = {
+type AccountSummary = {
   total: number
   normal: number
   quotaExhausted: number
@@ -253,13 +252,13 @@ export type AccountSettings = {
   modelAccess: ModelAccess
   groupIds: string[]
 }
-export type SavedProxy = {
+type SavedProxy = {
   id: string
   name: string
   enabled: boolean
   endpoint: string
 }
-export type AccountGroupOption = { id: string; name: string; enabled: boolean }
+type AccountGroupOption = { id: string; name: string; enabled: boolean }
 export type AuthorizationFlow = {
   flowId: string
   authorizationUrl: string
@@ -270,14 +269,14 @@ export type AccountConnection = {
   transport: 'http' | 'prefer_websocket'
   apiKey?: string
 }
-export type AccountDetail = {
+type AccountDetail = {
   account: UpstreamAccount
   credentialConfiguration?: {
     base_url?: string
     transport: 'http' | 'prefer_websocket'
   }
 }
-export type AccountConcurrencyEntry = {
+type AccountConcurrencyEntry = {
   leaseId: string
   requestId: string | null
   clientKeyId: string | null
@@ -288,7 +287,7 @@ export type AccountConcurrencyEntry = {
   startedAtDisplay: string | null
   occupiedMs: number | null
 }
-export type AccountConcurrencyPage = {
+type AccountConcurrencyPage = {
   accountId: string
   entries: AccountConcurrencyEntry[]
   total: number

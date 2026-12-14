@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
+import { EmailVerification } from '../../email-verification'
 import { SignUpForm } from './sign-up-form'
 
 const state = vi.hoisted(() => ({
   verification: false,
+  navigate: vi.fn(),
+  registered: vi.fn(),
   notices: { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
 }))
 // The auth form tests exercise credentials; the external challenge has its own requests.
@@ -17,15 +20,19 @@ vi.mock('@/features/auth/human-verification', () => ({
   consumeHumanToken: () => '',
   resetHumanVerification: vi.fn(),
 }))
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@tanstack/react-router')>(),
+  useNavigate: () => state.navigate,
+}))
 vi.mock('sonner', () => ({ toast: state.notices }))
-vi.mock('../../use-auth-policy', () => ({
+vi.mock('../../use-auth-policy', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../use-auth-policy')>(),
   useAuthPolicy: () => ({
     data: {
       registration_enabled: true,
       verification_required: state.verification,
-      supports_consent: true,
       revision: 1,
-      agreement: { enabled: false },
+      consent: { kind: 'disabled' },
       oauth_providers: [],
     },
     isPending: false,
@@ -33,19 +40,22 @@ vi.mock('../../use-auth-policy', () => ({
   }),
 }))
 
+const props = {
+  agreementChanged: false,
+  email: '',
+  invitation: '',
+  onInvitationChange: vi.fn(),
+  onRegistered: state.registered,
+}
+
 async function registration() {
-  const view = await render(<SignUpForm />)
-  await userEvent.fill(view.getByLabelText('Display name'), 'Reader')
+  const view = await render(<SignUpForm {...props} />)
   await userEvent.fill(
     view.getByLabelText('Email', { exact: true }),
     'reader@example.invalid'
   )
   await userEvent.fill(
     view.getByLabelText('Password', { exact: true }),
-    'example-password'
-  )
-  await userEvent.fill(
-    view.getByLabelText('Confirm Password', { exact: true }),
     'example-password'
   )
   return view
@@ -62,35 +72,28 @@ describe('SignUpForm', () => {
   it('validates fields before sending a registration request', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
-    const view = await render(<SignUpForm />)
+    const view = await render(<SignUpForm {...props} />)
     await userEvent.click(
-      view.getByRole('button', { name: 'Register', exact: true })
+      view.getByRole('button', { name: 'Continue', exact: true })
     )
-    await vi.waitFor(() => expect(state.notices.error).toHaveBeenCalled())
     expect(fetch).not.toHaveBeenCalled()
-    await expect.element(view.getByLabelText('Display name')).toHaveFocus()
+    await expect.element(view.getByLabelText('Email', { exact: true })).toHaveFocus()
   })
 
-  it('rejects mismatched passwords before dispatch', async () => {
+  it('rejects a short password before dispatch', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     const view = await registration()
     await userEvent.fill(
-      view.getByLabelText('Confirm Password', { exact: true }),
-      'different-password'
+      view.getByLabelText('Password', { exact: true }),
+      'short'
     )
     await userEvent.click(
-      view.getByRole('button', { name: 'Register', exact: true })
-    )
-    await vi.waitFor(() =>
-      expect(state.notices.error).toHaveBeenCalledWith(
-        "Passwords don't match.",
-        expect.any(Object)
-      )
+      view.getByRole('button', { name: 'Continue', exact: true })
     )
     expect(fetch).not.toHaveBeenCalled()
     await expect
-      .element(view.getByLabelText('Confirm Password', { exact: true }))
+      .element(view.getByLabelText('Password', { exact: true }))
       .toHaveFocus()
   })
 
@@ -99,7 +102,7 @@ describe('SignUpForm', () => {
     vi.stubGlobal('fetch', fetch)
     const view = await registration()
     await userEvent.click(
-      view.getByRole('button', { name: 'Register', exact: true })
+      view.getByRole('button', { name: 'Continue', exact: true })
     )
     await vi.waitFor(() =>
       expect(state.notices.success).toHaveBeenCalledWith('Request accepted')
@@ -108,16 +111,13 @@ describe('SignUpForm', () => {
     expect(fetch.mock.calls[0][0]).toBe('/api/v1/auth/registrations')
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
       email: 'reader@example.invalid',
-      display_name: 'Reader',
+      display_name: 'reader',
       password: 'example-password',
-      consent_revision: null,
     })
     await expect
       .element(view.getByLabelText('Password', { exact: true }))
       .toHaveValue('')
-    await expect
-      .element(view.getByRole('heading', { name: 'Verify your email' }))
-      .not.toBeInTheDocument()
+    expect(state.registered).toHaveBeenCalledWith('reader@example.invalid', false)
   })
 
   it('uses the emailed token when verification is required', async () => {
@@ -129,25 +129,29 @@ describe('SignUpForm', () => {
     vi.stubGlobal('fetch', fetch)
     const view = await registration()
     await userEvent.click(
-      view.getByRole('button', { name: 'Register', exact: true })
+      view.getByRole('button', { name: 'Continue', exact: true })
     )
-    await expect
-      .element(view.getByRole('heading', { name: 'Verify your email' }))
-      .toBeVisible()
+    await vi.waitFor(() => expect(state.registered).toHaveBeenCalledWith('reader@example.invalid', true))
+    await view.rerender(
+      <EmailVerification
+        email='reader@example.invalid'
+        backLabel='Back'
+        onBack={vi.fn()}
+        onAgreementChanged={vi.fn()}
+      />
+    )
     await userEvent.fill(view.getByLabelText('Verification token'), '123456')
     await userEvent.click(
       view.getByRole('button', { name: 'Verify', exact: true })
     )
-    await vi.waitFor(() => expect(state.notices.error).toHaveBeenCalled())
+    await expect.element(view.getByLabelText('Verification token')).toHaveFocus()
     expect(fetch).toHaveBeenCalledTimes(1)
     const token = 'a'.repeat(43)
     await userEvent.fill(view.getByLabelText('Verification token'), token)
     await userEvent.click(
       view.getByRole('button', { name: 'Verify', exact: true })
     )
-    await expect
-      .element(view.getByLabelText('Email', { exact: true }))
-      .toBeVisible()
+    await vi.waitFor(() => expect(state.navigate).toHaveBeenCalledWith({ to: '/sign-in', replace: true }))
     expect(fetch.mock.calls[1][0]).toBe('/api/v1/auth/registrations/verify')
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ token })
   })
@@ -166,7 +170,7 @@ describe('SignUpForm', () => {
     )
     const view = await registration()
     await userEvent.click(
-      view.getByRole('button', { name: 'Register', exact: true })
+      view.getByRole('button', { name: 'Continue', exact: true })
     )
     await vi.waitFor(() => expect(state.notices.error).toHaveBeenCalled())
     expect(state.notices.success).not.toHaveBeenCalled()

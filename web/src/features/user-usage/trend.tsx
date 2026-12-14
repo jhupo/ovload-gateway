@@ -5,7 +5,8 @@ import type {
 } from '@/api/customer-usage'
 import { formatUsd } from '@/lib/usd'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
-import { TelemetryChart } from '@/components/telemetry-chart'
+import { TelemetryChart, telemetryLine } from '@/components/telemetry-chart'
+import { usageTrendBuckets } from './trend-buckets'
 
 export function UsageTrend({
   items,
@@ -19,17 +20,7 @@ export function UsageTrend({
   const { t, i18n } = useTranslation()
   const zone = useSiteTimezone()
   const tr = (key: string) => t('liveUsage.' + key)
-  const step = hourly ? 3600000 : 86400000
-  const rows = new Map(
-    items.map((row) => [Date.parse(row.bucket_start ?? row.date), row.summary])
-  )
-  const stamps: number[] = []
-  for (
-    let stamp = Math.floor(Date.parse(filter.from) / step) * step;
-    stamp < Date.parse(filter.to);
-    stamp += step
-  )
-    stamps.push(stamp)
+  const { stamps, rows } = usageTrendBuckets({ items, filter, hourly, timeZone: zone })
   const time = new Intl.DateTimeFormat(i18n.language, {
     timeZone: hourly ? zone : 'UTC',
     month: '2-digit',
@@ -58,6 +49,9 @@ export function UsageTrend({
     })
   )
   const labels = stamps.map((stamp) => time.format(stamp))
+  const charges = stamps.map((stamp) =>
+    rows.get(stamp)?.retail_charge_usd ?? (rows.has(stamp) ? null : '0')
+  )
   return (
     <section
       className='relative min-w-0 overflow-hidden rounded-xl border bg-card p-4'
@@ -68,11 +62,12 @@ export function UsageTrend({
       </h2>
       <TelemetryChart
         label={tr('tokenTrend')}
-        className='h-64'
+        className='h-56 sm:h-44'
+        tooltipKey={JSON.stringify(charges)}
         option={(p) => ({
           color: p.colors,
-          legend: { type: 'scroll', top: 0, textStyle: { color: p.text } },
-          grid: { left: 6, right: 6, top: 44, bottom: 6, containLabel: true },
+          legend: { top: 0, itemWidth: 10, itemHeight: 8, itemGap: 8, textStyle: { color: p.text, fontSize: 11 } },
+          grid: { left: 6, right: 6, top: 56, bottom: 6, containLabel: true },
           tooltip: {
             trigger: 'axis',
             confine: true,
@@ -98,13 +93,7 @@ export function UsageTrend({
                         ? e.value + '%'
                         : compact.format(e.value))
                 ),
-                tr('charge') +
-                  '  ' +
-                  formatUsd(
-                    rows.get(stamps[i])?.retail_charge_usd ??
-                      (rows.has(stamps[i]) ? null : '0'),
-                    i18n.language
-                  ),
+                tr('charge') + '  ' + formatUsd(charges[i], i18n.language),
               ].join('\n')
             },
           },
@@ -112,7 +101,9 @@ export function UsageTrend({
             type: 'category',
             data: labels,
             boundaryGap: false,
-            axisLabel: { hideOverlap: true, color: p.text },
+            axisLine: { show: false },
+            axisTick: { show: false },
+            axisLabel: { hideOverlap: true, color: p.text, fontSize: 10 },
           },
           yAxis: [
             {
@@ -132,17 +123,13 @@ export function UsageTrend({
               splitLine: { show: false },
             },
           ],
-          series: series.map(([key, name], i) => ({
-            id: key,
-            name: tr(name),
-            type: 'line',
-            data: points[i],
-            yAxisIndex: i === 4 ? 1 : 0,
-            showSymbol: stamps.length <= 32,
-            symbolSize: 4,
-            lineStyle: { width: 2, type: i === 4 ? 'dashed' : 'solid' },
-            connectNulls: false,
-          })),
+          series: series.map(([key, name], i) =>
+            telemetryLine(key, tr(name), points[i], p.colors[[0, 1, 4, 6, 2][i]], {
+              yAxisIndex: i === 4 ? 1 : 0,
+              dashed: i === 4,
+              area: i !== 4,
+            })
+          ),
         })}
       />
       <table className='sr-only'>

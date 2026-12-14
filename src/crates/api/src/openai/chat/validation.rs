@@ -559,7 +559,9 @@ mod tests {
             chunk["choices"][0]["finish_reason"] = json!("stop");
             let finish = frame(chunk.clone());
             facts.observe_sse(&finish);
-            let usage = frame(json!({"id":"chatcmpl-test","object":"chat.completion.chunk","created":1,"model":"test","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}));
+            let usage = frame(
+                json!({"id":"chatcmpl-test","object":"chat.completion.chunk","created":1,"model":"test","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}),
+            );
             if include_usage {
                 facts.observe_sse(&usage);
             }
@@ -578,14 +580,24 @@ mod tests {
 
     #[test]
     fn chat_done_rejects_premature_nonterminal_and_combined_frames() {
-        let expected = Expected { done: true, ..Expected::default() };
-        assert!(DeliveryState::default().sse(b"data: [DONE]\n\n", true, &expected).is_err());
+        let expected = Expected {
+            done: true,
+            ..Expected::default()
+        };
+        assert!(
+            DeliveryState::default()
+                .sse(b"data: [DONE]\n\n", true, &expected)
+                .is_err()
+        );
         for (bytes, terminal) in [
             (b"data: [DONE]\n\n".as_slice(), false),
             (b"data: [DONE]\n\ndata: {}\n\n".as_slice(), true),
             (b"event: forged\ndata: [DONE]\n\n".as_slice(), true),
         ] {
-            let mut state = DeliveryState { finished: true, ..DeliveryState::default() };
+            let mut state = DeliveryState {
+                finished: true,
+                ..DeliveryState::default()
+            };
             assert!(state.sse(bytes, terminal, &expected).is_err());
         }
     }

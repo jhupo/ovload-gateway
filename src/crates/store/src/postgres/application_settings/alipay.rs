@@ -125,7 +125,12 @@ fn parameters(
             format!("{origin}/api/payments/alipay/notify"),
         );
         fields.insert("return_url".to_owned(), format!("{origin}/user/recharge"));
-        let mut business = json!({"out_trade_no":id.to_string(),"total_amount":money(total),"subject":"账户余额充值","timeout_express":format!("{timeout}m")});
+        let subject = if config["subscription"] == true {
+            "订阅套餐"
+        } else {
+            "账户余额充值"
+        };
+        let mut business = json!({"out_trade_no":id.to_string(),"total_amount":money(total),"subject":subject,"timeout_express":format!("{timeout}m")});
         if method != "alipay.trade.precreate" {
             business["product_code"] = json!(if method == "alipay.trade.wap.pay" {
                 "QUICK_WAP_WAY"
@@ -137,6 +142,18 @@ fn parameters(
     }
     Ok(fields)
 }
+fn checkout_method(config: &Value, mobile: bool) -> &'static str {
+    if config["forceQr"] == true {
+        "alipay.trade.precreate"
+    } else if mobile && config["mobileDeepLink"] == true {
+        "alipay.trade.wap.pay"
+    } else if config["alipayMode"] == "qrcode" {
+        "alipay.trade.precreate"
+    } else {
+        "alipay.trade.page.pay"
+    }
+}
+
 pub(super) async fn checkout(
     config: &Value,
     secrets: &Value,
@@ -146,14 +163,7 @@ pub(super) async fn checkout(
     timeout: i64,
     mobile: bool,
 ) -> IdentityResult<Value> {
-    let qr = config["forceQr"] == true || config["alipayMode"] == "qrcode";
-    let method = if qr {
-        "alipay.trade.precreate"
-    } else if mobile && config["mobileDeepLink"] == true {
-        "alipay.trade.wap.pay"
-    } else {
-        "alipay.trade.page.pay"
-    };
+    let method = checkout_method(config, mobile);
     let mut fields = parameters(config, id, total, origin, method, timeout)?;
     let signature = sign(
         secrets["privateKey"]
@@ -162,7 +172,7 @@ pub(super) async fn checkout(
         canonical(&fields, false).as_bytes(),
     )?;
     fields.insert("sign".to_owned(), signature);
-    if !qr {
+    if method != "alipay.trade.precreate" {
         let mut url = url::Url::parse(&gateway()).map_err(|_| IdentityError::Unavailable)?;
         url.query_pairs_mut().extend_pairs(&fields);
         return Ok(json!({"mode":"redirect","url":url.as_str()}));
@@ -265,4 +275,21 @@ async fn call(
         return Err(IdentityError::Unavailable);
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mobile_checkout_overrides_desktop_mode_but_respects_forced_qr() {
+        let mut config = json!({"mobileDeepLink":true,"alipayMode":"qrcode"});
+        assert_eq!(checkout_method(&config, true), "alipay.trade.wap.pay");
+        assert_eq!(checkout_method(&config, false), "alipay.trade.precreate");
+        config["forceQr"] = json!(true);
+        assert_eq!(checkout_method(&config, true), "alipay.trade.precreate");
+        config["forceQr"] = json!(false);
+        config["alipayMode"] = json!("redirect");
+        assert_eq!(checkout_method(&config, false), "alipay.trade.page.pay");
+    }
 }

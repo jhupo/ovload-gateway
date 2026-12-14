@@ -6,6 +6,7 @@ Multi-provider AI gateway written in Rust (`src/`) with a React/Vite workspace (
 
 - Build & test workflow: [AGENTS.md](AGENTS.md)
 - Docker deployment: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+- Outbound client identity: [docs/OUTBOUND_IDENTITY.md](docs/OUTBOUND_IDENTITY.md)
 - Database operations: [docs/DATABASE.md](docs/DATABASE.md)
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
 - Security policy: [SECURITY.md](SECURITY.md)

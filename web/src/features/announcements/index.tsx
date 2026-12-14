@@ -4,7 +4,6 @@ import {
   type ColumnDef,
   type SortingState,
   type VisibilityState,
-  flexRender,
   getCoreRowModel,
   getPaginationRowModel,
   getSortedRowModel,
@@ -22,6 +21,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useEngagement } from '@/hooks/use-engagement'
+import { QueryState } from '@/components/query-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -39,15 +39,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { DataTableRows } from '@/components/data-table/rows'
+import { TableViewport } from '@/components/data-table/viewport'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   DataTableSingleFilter,
@@ -59,7 +52,6 @@ import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
 import { DataTableViewOptions } from '@/components/data-table/view-options'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { AnnouncementContent } from './content'
 import { type Announcement, announcementStatus } from './data'
 import { AnnouncementEditor } from './editor'
@@ -80,7 +72,7 @@ export function Announcements() {
     refresh,
   } = useEngagement<Announcement[]>('announcements')
   const loading = isPending && !records.length
-  const groups = useAnnouncementGroups()
+  const { data: groups = [] } = useAnnouncementGroups()
   const data = useMemo(
     () =>
       records.filter(
@@ -282,6 +274,7 @@ export function Announcements() {
     },
     {
       id: 'actions',
+      meta: { rowActions: true },
       size: 56,
       enableHiding: false,
       header: () => (
@@ -322,9 +315,7 @@ export function Announcements() {
   )
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'
@@ -387,74 +378,25 @@ export function Announcements() {
             ])}
             {filter('delivery', ['all', 'silent', 'popup'])}
           </DataTableToolbarLayout>
-          <div
-            className='min-h-0 flex-none overflow-auto overscroll-contain rounded-md border bg-card xl:flex-1'
+          <TableViewport
+            className='flex-none xl:flex-1'
             data-testid='announcements-list'
             aria-busy={loading}
           >
-            <div className='hidden xl:block [&>[data-slot=table-container]]:overflow-visible'>
-              <Table
-                className='table-fixed'
-                aria-label={t('announcements.title')}
-              >
-                <TableHeader className='sticky top-0 z-20 bg-card'>
-                  {table.getHeaderGroups().map((group) => (
-                    <TableRow key={group.id}>
-                      {group.headers.map((header) => (
-                        <TableHead
-                          key={header.id}
-                          className={
-                            header.column.id === 'actions'
-                              ? 'sticky right-0 z-20 border-l bg-card px-2 text-end'
-                              : 'bg-card px-4'
-                          }
-                          style={{
-                            width: `${(header.getSize() / table.getTotalSize()) * 100}%`,
-                          }}
-                        >
-                          {flexRender(
-                            header.column.columnDef.header,
-                            header.getContext()
-                          )}
-                        </TableHead>
-                      ))}
-                    </TableRow>
-                  ))}
-                </TableHeader>
-                <TableBody>
-                  {table.getRowModel().rows.map((row) => (
-                    <TableRow key={row.id} className='group/row'>
-                      {row.getVisibleCells().map((cell) => (
-                        <TableCell
-                          key={cell.id}
-                          className={
-                            cell.column.id === 'actions'
-                              ? 'sticky right-0 z-10 border-l bg-card px-2 py-4 text-end transition-colors group-hover/row:bg-muted'
-                              : 'px-4 py-4 whitespace-normal'
-                          }
-                        >
-                          {flexRender(
-                            cell.column.columnDef.cell,
-                            cell.getContext()
-                          )}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ))}
-                  {!loading && !data.length && (
-                    <TableRow className='transition-none'>
-                      <TableCell
-                        colSpan={columns.length}
-                        className='h-40 text-center text-muted-foreground'
-                      >
-                        {t('common.no_data')}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </div>
+            <DataTableRows
+              table={table}
+              label={t('announcements.title')}
+              loading={loading}
+              containerClassName='hidden xl:block'
+              className='table-fixed'
+              stickyHeader
+              fixedColumnWidths
+              headClassName='bg-card px-4'
+              cellClassName='px-4 py-4 whitespace-normal'
+              empty={!loading && <p className='grid h-40 place-items-center text-muted-foreground'>{t('common.no_data')}</p>}
+            />
             <div className='divide-y xl:hidden'>
+              {loading && <QueryState />}
               {table.getRowModel().rows.map(({ original: item }) => (
                 <article key={item.id} className='space-y-3 p-4'>
                   <div className='flex items-start justify-between gap-2'>
@@ -491,18 +433,7 @@ export function Announcements() {
                 </div>
               )}
             </div>
-            {loading && (
-              <div className='divide-y' role='status'>
-                <span className='sr-only'>{t('data_table.loading')}</span>
-                {Array.from({ length: 5 }, (_, index) => (
-                  <div key={index} className='flex items-center gap-4 p-4'>
-                    <Skeleton className='h-5 w-2/5 motion-reduce:animate-none' />
-                    <Skeleton className='h-5 w-1/4 motion-reduce:animate-none' />
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          </TableViewport>
           <DataTablePagination table={table} />
         </div>
       </Main>

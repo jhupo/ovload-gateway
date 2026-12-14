@@ -2,7 +2,7 @@
 export const platformIds = ['openai', 'claude', 'gemini', 'xai'] as const
 export type AccountPlatform = (typeof platformIds)[number]
 export type UpstreamProvider = AccountPlatform | 'openai_api' | 'xai_api'
-export type AccessMethod = 'oauth' | 'api_key'
+type AccessMethod = 'oauth' | 'api_key'
 
 const platforms: Record<
   AccountPlatform,

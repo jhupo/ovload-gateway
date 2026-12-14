@@ -63,7 +63,11 @@ pub(crate) async fn resolve_public(
     if resolved.is_empty() {
         return Err(ProxyConnectorError::DnsEmpty);
     }
-    if resolved.len() > 64 || resolved.iter().any(|addr| !is_public_routable_ip(addr.ip())) {
+    if resolved.len() > 64
+        || resolved
+            .iter()
+            .any(|addr| !is_public_routable_ip(addr.ip()))
+    {
         return Err(ProxyConnectorError::PrivateIpBlocked);
     }
     Ok(resolved)

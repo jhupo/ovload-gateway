@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from 'react'
-import { format } from 'date-fns'
 import {
   type ColumnDef,
   type SortingState,
@@ -10,11 +9,14 @@ import {
   getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { CalendarDays, Download, X } from 'lucide-react'
+import { Download, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { addCalendarDays, calendarDayStart } from '@/lib/calendar'
 import { downloadCsv } from '@/lib/csv'
-import { useEngagement, type ReferralState } from '@/hooks/use-engagement'
+import { useEngagementQuery } from '@/hooks/use-engagement'
 import { useErrorToast } from '@/hooks/use-error-toast'
+import { useRecordFormat } from '@/hooks/use-record-format'
+import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -25,84 +27,38 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import {
   DataTableColumnHeader,
   DataTablePagination,
 } from '@/components/data-table'
+import { DataTableRows } from '@/components/data-table/rows'
 import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
 import { DataTableViewOptions } from '@/components/data-table/view-options'
+import { TableViewport } from '@/components/data-table/viewport'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
-import { MonthAndYearCalendar } from '@/components/shadcn-space/calendar/calendar-05'
+import { DateFilter } from '@/components/date-filter'
+import { MetricCard } from '@/components/metric-card'
+import { QueryState } from '@/components/query-state'
 import {
   ledgers as emptyLedgers,
   type RecordKind,
   type Person,
   type LedgerRow,
+  type ManagementReferralDetail,
 } from './data'
 
-function DateFilter({
-  value,
-  onChange,
-  label,
-}: {
-  value: string
-  onChange: (v: string) => void
-  label: string
-}) {
-  const [open, setOpen] = useState(false)
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant='outline'
-          className='h-8 min-w-0 justify-between font-normal'
-          aria-label={label}
-        >
-          {value || label}
-          <CalendarDays className='size-4' />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className='w-auto p-0' align='start'>
-        <MonthAndYearCalendar
-          mode='single'
-          selected={value ? new Date(value + 'T00:00') : undefined}
-          onSelect={(d) => {
-            onChange(d ? format(d, 'yyyy-MM-dd') : '')
-            setOpen(false)
-          }}
-          startMonth={new Date(2020, 0)}
-          endMonth={new Date(2100, 11)}
-        />
-      </PopoverContent>
-    </Popover>
-  )
-}
 function Records({
   kind,
-  person,
   onPerson,
 }: {
   kind: RecordKind
-  person?: Person
-  onPerson: (p: Person) => void
+  onPerson: (person: Person, button: HTMLButtonElement) => void
 }) {
   const { t, i18n } = useTranslation()
+  const timeZone = useSiteTimezone()
+  const { date } = useRecordFormat()
   const tr = (k: string) => t(`referrals.${k}`)
   const [query, setQuery] = useState(''),
     [from, setFrom] = useState(''),
@@ -110,9 +66,7 @@ function Records({
   const [sorting, setSorting] = useState<SortingState>([]),
     [visibility, setVisibility] = useState<VisibilityState>({})
   const invalid = Boolean(from && to && from > to)
-  const state = useEngagement<ReferralState>(
-    person ? `referrals-${person.id}` : 'referrals'
-  )
+  const state = useEngagementQuery<Record<RecordKind, LedgerRow[]>>('referrals')
   const ledgers = state.data ?? emptyLedgers
   const loading = state.isPending && !state.data
   useErrorToast(invalid ? tr('invalidRange') : undefined, 'referral-range')
@@ -122,33 +76,30 @@ function Records({
       currency,
       currencyDisplay: 'narrowSymbol',
     }).format(n / 100)
-  const date = (s: string) =>
-    new Intl.DateTimeFormat(i18n.language, {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(s))
-  const data = useMemo(
-    () =>
-      ledgers[kind].filter(
-        (r) =>
-          (!person || r.user.id === person.id) &&
-          (!from || format(new Date(r.at), 'yyyy-MM-dd') >= from) &&
-          (!to || format(new Date(r.at), 'yyyy-MM-dd') <= to) &&
-          `${r.id} ${r.user.name} ${r.user.email} ${r.user.id} ${r.invitee?.name} ${r.invitee?.email} ${r.invitee?.id} ${r.code}`
-            .toLowerCase()
-            .includes(query.toLowerCase())
-      ),
-    [ledgers, kind, person, from, to, query]
+  const dateBounds = useMemo(
+    () => ({
+      start: from ? calendarDayStart(from, timeZone) : -Infinity,
+      end: to ? calendarDayStart(addCalendarDays(to, 1), timeZone) : Infinity,
+    }),
+    [from, to, timeZone]
   )
+  const data = useMemo(() => {
+    if (invalid) return []
+    const search = query.toLowerCase()
+    return ledgers[kind].filter((r) => {
+      const at = Date.parse(r.at)
+      return at >= dateBounds.start && at < dateBounds.end &&
+        `${r.id} ${r.user.name} ${r.user.email} ${r.user.id} ${r.invitee?.name} ${r.invitee?.email} ${r.invitee?.id} ${r.code}`
+          .toLowerCase()
+          .includes(search)
+    })
+  }, [ledgers, kind, dateBounds, invalid, query])
   const identity = (p: Person) => (
     <div className='min-w-0 space-y-1'>
       <button
         type='button'
         data-referral-person={p.id}
-        onClick={() => onPerson(p)}
+        onClick={(event) => onPerson(p, event.currentTarget)}
         className='block max-w-full truncate text-left text-sm font-medium underline-offset-4 hover:underline focus-visible:rounded focus-visible:outline-2'
         title={p.name}
       >
@@ -195,13 +146,12 @@ function Records({
       (r) => <span className='font-mono text-xs break-all'>{r.id}</span>,
       170
     )
-  if (!person)
-    add(
-      'user',
-      tr(kind === 'withdrawals' ? 'user' : 'inviter'),
-      (r) => identity(r.user),
-      190
-    )
+  add(
+    'user',
+    tr(kind === 'withdrawals' ? 'user' : 'inviter'),
+    (r) => identity(r.user),
+    190
+  )
   if (kind !== 'withdrawals')
     add('invitee', tr('invitee'), (r) => identity(r.invitee!), 190)
   if (kind === 'invitations') {
@@ -270,7 +220,7 @@ function Records({
       )
   add(
     'at',
-    tr('time'),
+    t('referrals.time'),
     (r) => (
       <span className='text-xs text-muted-foreground tabular-nums'>
         {date(r.at)}
@@ -400,50 +350,20 @@ function Records({
           {tr('invalidRange')}
         </p>
       )}
-      <div
-        className='min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card'
-        aria-busy={loading}
-      >
-        <div
-          className={
-            person
-              ? 'hidden sm:block [&>[data-slot=table-container]]:overflow-visible'
-              : 'hidden lg:block [&>[data-slot=table-container]]:overflow-visible'
-          }
-        >
-          <Table className='table-fixed'>
-            <TableHeader className='sticky top-0 z-10 bg-card'>
-              {table.getHeaderGroups().map((g) => (
-                <TableRow key={g.id}>
-                  {g.headers.map((h) => (
-                    <TableHead
-                      key={h.id}
-                      style={{
-                        width: `${(h.getSize() / table.getTotalSize()) * 100}%`,
-                      }}
-                      className='px-3'
-                    >
-                      {flexRender(h.column.columnDef.header, h.getContext())}
-                    </TableHead>
-                  ))}
-                </TableRow>
-              ))}
-            </TableHeader>
-            <TableBody>
-              {!invalid &&
-                table.getRowModel().rows.map((row) => (
-                  <TableRow key={row.id}>
-                    {row.getVisibleCells().map((c) => (
-                      <TableCell key={c.id} className='px-3 py-4'>
-                        {flexRender(c.column.columnDef.cell, c.getContext())}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-            </TableBody>
-          </Table>
-        </div>
-        <div className={person ? 'divide-y sm:hidden' : 'divide-y lg:hidden'}>
+      <TableViewport aria-busy={loading}>
+        <DataTableRows
+          table={table}
+          label={tr(kind)}
+          loading={loading && !invalid}
+          className='table-fixed'
+          containerClassName='hidden lg:block'
+          stickyHeader
+          fixedColumnWidths
+          headClassName='px-3'
+          cellClassName='px-3 py-4'
+        />
+        <div className='divide-y lg:hidden'>
+          {loading && !invalid && <QueryState />}
           {!invalid &&
             table.getRowModel().rows.map((row) => (
               <div
@@ -461,51 +381,59 @@ function Records({
               </div>
             ))}
         </div>
-        {loading && !invalid && (
-          <div className='divide-y' role='status'>
-            <span className='sr-only'>{t('data_table.loading')}</span>
-            {Array.from({ length: 5 }, (_, index) => (
-              <div key={index} className='flex items-center gap-4 p-4'>
-                <Skeleton className='h-5 w-1/3 motion-reduce:animate-none' />
-                <Skeleton className='h-5 w-1/4 motion-reduce:animate-none' />
-                <Skeleton className='ms-auto h-5 w-1/6 motion-reduce:animate-none' />
-              </div>
-            ))}
-          </div>
-        )}
-        {((!loading && !data.length) || invalid) && (
+        {((!loading && !state.error && !data.length) || invalid) && (
           <div className='p-12 text-center text-sm text-muted-foreground'>
             {invalid ? t('referrals.invalidRange') : t('data_table.no_results')}
           </div>
         )}
-      </div>
+      </TableViewport>
       <DataTablePagination table={table} />
     </div>
   )
 }
+
+const detailMetrics = [
+  'code',
+  'rate',
+  'invited',
+  'rewarded',
+  'withdrawable',
+  'historical',
+] as const
+
 export function ReferralPage({ kind }: { kind: RecordKind }) {
-  const state = useEngagement<ReferralState>('referrals')
-  const ledgers = state.data ?? emptyLedgers
   const { t, i18n } = useTranslation()
-  const trigger = useRef<HTMLElement | null>(null)
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [person, setPerson] = useState<Person | null>(null)
-  const detail = useEngagement<ReferralState>(
-    person ? `referrals-${person.id}` : 'referrals',
+  const detail = useEngagementQuery<ManagementReferralDetail>(
+    `referrals-${person?.id ?? ''}`,
     !!person
   )
   const detailLoading = detail.isPending && !detail.data
-  const open = (p: Person) => {
-    if (!person) trigger.current = document.activeElement as HTMLElement
+  const open = (p: Person, button: HTMLButtonElement) => {
+    trigger.current = button
     setPerson(p)
+  }
+  const dollars = new Intl.NumberFormat(i18n.language, {
+    style: 'currency',
+    currency: 'USD',
+    currencyDisplay: 'narrowSymbol',
+  })
+  const metrics = detail.data && {
+    code: <span className='font-mono text-sm'>{detail.data.summary.code}</span>,
+    rate: `${detail.data.rate}%`,
+    invited: detail.data.summary.invited,
+    rewarded: detail.data.summary.rewarded,
+    withdrawable: dollars.format(Number(detail.data.summary.available)),
+    historical: dollars.format(Number(detail.data.summary.total)),
   }
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div data-slot='page-heading' className='flex items-center gap-2'>
-          <h1 className='text-2xl font-semibold tracking-tight'>
+          <h1 ref={heading} tabIndex={-1} className='text-2xl font-semibold tracking-tight'>
             {t(`referrals.${kind}`)}
           </h1>
         </div>
@@ -521,7 +449,7 @@ export function ReferralPage({ kind }: { kind: RecordKind }) {
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             const original = trigger.current
-            const target = original?.isConnected
+            const target = original?.isConnected && original.getClientRects().length
               ? original
               : Array.from(
                   document.querySelectorAll<HTMLButtonElement>(
@@ -533,109 +461,37 @@ export function ReferralPage({ kind }: { kind: RecordKind }) {
                       original?.dataset.referralPerson &&
                     button.getClientRects().length > 0
                 )
-            target?.focus()
+            const focusTarget = target ?? heading.current
+            focusTarget?.focus()
           }}
           className='max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 sm:max-w-lg'
         >
           <DialogHeader className='border-b px-5 py-5 pr-12 text-left sm:px-6'>
             <DialogTitle>{t('referrals.detail')}</DialogTitle>
             <DialogDescription className='sr-only'>
-              {t('referrals.preview')}
+              {t('referrals.detailDescription')}
             </DialogDescription>
           </DialogHeader>
-          {person &&
-            (() => {
-              const invitations = ledgers.invitations.filter(
-                (r) => r.user.id === person.id
-              )
-              const rebates = ledgers.rebates.filter(
-                (r) => r.user.id === person.id
-              )
-              const total = rebates.reduce((sum, r) => sum + r.amount, 0)
-              const transferred = ledgers.withdrawals
-                .filter((r) => r.user.id === person.id)
-                .reduce((sum, r) => sum + r.amount, 0)
-              const money = (cents: number) =>
-                new Intl.NumberFormat(i18n.language, {
-                  style: 'currency',
-                  currency: 'USD',
-                  currencyDisplay: 'narrowSymbol',
-                }).format(cents / 100)
-              const metrics = [
-                ['code', detail.data?.summary.code ?? '—'],
-                ['rate', `${detail.data?.rate ?? '0'}%`],
-                [
-                  'invited',
-                  String(detail.data?.summary.invited ?? invitations.length),
-                ],
-                [
-                  'rewarded',
-                  String(
-                    detail.data?.summary.rewarded ??
-                      new Set(
-                        rebates
-                          .filter((r) => r.amount > 0)
-                          .map((r) => r.invitee?.id)
-                      ).size
-                  ),
-                ],
-                [
-                  'withdrawable',
-                  money(
-                    detail.data?.summary.available
-                      ? Number(detail.data.summary.available) * 100
-                      : Math.max(0, total - transferred)
-                  ),
-                ],
-                [
-                  'historical',
-                  money(
-                    detail.data?.summary.total
-                      ? Number(detail.data.summary.total) * 100
-                      : total
-                  ),
-                ],
-              ]
-              return (
-                <div className='space-y-4 p-5 sm:p-6'>
-                  <div className='space-y-1 rounded-lg border px-4 py-4'>
-                    <div className='text-xs font-medium tabular-nums'>
-                      #{person.id}
-                    </div>
-                    <div className='text-sm font-medium break-all'>
-                      {person.email}
-                    </div>
-                    <div className='text-sm break-words text-muted-foreground'>
-                      {person.name}
-                    </div>
-                  </div>
-                  <dl
-                    className='grid grid-cols-2 gap-3'
-                    aria-busy={detailLoading}
-                  >
-                    {metrics.map(([key, value]) => (
-                      <div
-                        key={key}
-                        className='min-w-0 rounded-lg border bg-muted/30 px-3 py-3 sm:px-4'
-                      >
-                        <dt className='text-xs text-muted-foreground'>
-                          {t(`referrals.${key}`)}
-                        </dt>
-                        <dd
-                          className={`mt-2 font-semibold break-all tabular-nums ${key === 'code' ? 'font-mono text-sm' : 'text-base'}`}
-                        >
-                          {detailLoading ? (
-                            <Skeleton className='mt-2 h-6 w-20 motion-reduce:animate-none' />
-                          ) : (
-                            value
-                          )}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-              )
-            })()}
+          {person && (
+            <div className='space-y-4 p-5 sm:p-6'>
+              <div className='space-y-1 rounded-lg border p-4'>
+                <div className='text-xs font-medium tabular-nums'>#{person.id}</div>
+                <div className='text-sm font-medium wrap-anywhere'>{person.email}</div>
+                <div className='text-sm text-muted-foreground wrap-anywhere'>{person.name}</div>
+              </div>
+              {(detailLoading || metrics) && (
+                <dl className='grid grid-cols-2 gap-3' aria-busy={detailLoading}>
+                  {detailMetrics.map((key) => (
+                    <MetricCard
+                      key={key}
+                      label={t(`referrals.${key}`)}
+                      value={metrics?.[key] ?? <Skeleton className='h-6 w-20 max-w-full motion-reduce:animate-none' />}
+                    />
+                  ))}
+                </dl>
+              )}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </>

@@ -125,13 +125,7 @@ export function SchedulingSettings({
           })}
         </div>
         {errors.smartScheduling && (
-          <p
-            id='scheduling-error'
-            role='alert'
-            className='text-sm text-destructive'
-          >
-            {tr(errors.smartScheduling)}
-          </p>
+          <span hidden id='scheduling-error'>{tr(errors.smartScheduling)}</span>
         )}
       </ConfigurationSection>
     </>

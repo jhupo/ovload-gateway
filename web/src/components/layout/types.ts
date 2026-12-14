@@ -7,14 +7,18 @@ type BaseNavItem = {
   disabled?: boolean
 }
 
-type NavLink = BaseNavItem & {
+type NavDestination = BaseNavItem & {
   url: LinkProps['to'] | (string & {})
+}
+
+type NavLink = NavDestination & {
+  pages?: readonly NavDestination[]
   items?: never
 }
 
 type NavCollapsible = BaseNavItem & {
   defaultOpen?: boolean
-  items: (BaseNavItem & { url: LinkProps['to'] | (string & {}) })[]
+  items: NavDestination[]
   url?: never
 }
 

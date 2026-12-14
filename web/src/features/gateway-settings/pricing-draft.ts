@@ -13,7 +13,7 @@ export const priceFields = [
   'cacheRead',
   'cacheWrite',
 ] as const
-export type TokenPrices = ProcurementRates
+type TokenPrices = ProcurementRates
 
 // Four decimal places per million tokens preserve the per-token USD precision.
 export function canonicalPrice(value: string): string | null {

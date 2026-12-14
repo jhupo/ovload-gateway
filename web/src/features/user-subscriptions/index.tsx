@@ -1,12 +1,10 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useClock } from '@/hooks/use-clock'
 import { useCommercePage } from '@/hooks/use-commerce-page'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ServerPagination } from '@/components/data-table/server-pagination'
 import type { ServerFilters } from '@/components/data-table/server-state'
 import { QueryState } from '@/components/query-state'
-import { ContentSection } from '@/features/settings/components/content-section'
 import { type UserSubscription } from './data'
 import { SubscriptionDetails } from './details'
 import { SubscriptionHistory } from './history-table'
@@ -26,14 +24,13 @@ export function UserSubscriptions() {
         | string[]
         | undefined
     )?.join(',') || 'history'
-  const { records, ready, error, refresh, tableState } = useCommercePage(
+  const { records, ready, error, fetching, refresh, tableState } = useCommercePage(
     'records',
     {
       search: view === 'current' ? '' : filters.search,
       status: view === 'current' ? 'current' : status,
     }
   )
-  const now = useClock()
   const personalSubscriptions = useMemo<UserSubscription[]>(
     () =>
       records.map((r) => ({
@@ -66,55 +63,37 @@ export function UserSubscriptions() {
       })),
     [records]
   )
-  const [selected, setSelected] = useState<UserSubscription | null>(null)
+  const [details, setDetails] = useState<{ record: UserSubscription; open: boolean } | null>(null)
   const trigger = useRef<HTMLElement | null>(null)
-  const statusKey = personalSubscriptions
-    .map((r) =>
-      r.revoked
-        ? 'revoked'
-        : Date.parse(r.expiresAt) <= now
-          ? 'expired'
-          : Date.parse(r.startsAt) > now
-            ? 'scheduled'
-            : 'active'
-    )
-    .join('|')
-  const { current, history } = useMemo(() => {
-    const statuses = statusKey.split('|')
-    const current = personalSubscriptions.filter((_, index) =>
-      ['active', 'scheduled'].includes(statuses[index])
-    )
-    const history = personalSubscriptions.filter(
-      (_, index) => !['active', 'scheduled'].includes(statuses[index])
-    )
-    return { current, history }
-  }, [personalSubscriptions, statusKey])
-  function showDetails(record: UserSubscription, element: HTMLElement) {
+  const views = useRef<HTMLDivElement>(null)
+  const showDetails = useCallback((record: UserSubscription, element: HTMLElement) => {
     trigger.current = element
-    setSelected(record)
-  }
-  if (!ready) return <QueryState error={error} retry={refresh} />
+    setDetails({ record, open: true })
+  }, [])
+  const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
-    <ContentSection title={t('userWorkspace.subscriptions')} fill>
+    <>
       <Tabs
         value={view}
         onValueChange={setView}
         className='@container/subscriptions flex min-h-0 min-w-0 flex-1 flex-col gap-5'
       >
         <TabsList
+          ref={views}
           aria-label={tr('views')}
-          className='h-auto max-w-full flex-none flex-wrap justify-start self-start'
+          className='grid w-full flex-none grid-cols-2 self-start sm:w-fit'
         >
-          <TabsTrigger value='current'>{tr('current')}</TabsTrigger>
-          <TabsTrigger value='history'>{tr('history')}</TabsTrigger>
+          <TabsTrigger className='min-h-11 whitespace-normal sm:min-h-8' value='current'>{tr('current')}</TabsTrigger>
+          <TabsTrigger className='min-h-11 whitespace-normal sm:min-h-8' value='history'>{tr('history')}</TabsTrigger>
         </TabsList>
+        {ready && warning}
         <TabsContent
           value='current'
-          className='m-0 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto'
+          className='m-0 flex min-h-0 flex-1 flex-col gap-4 overflow-hidden'
         >
-          <div className='space-y-4'>
-            {current.length ? (
-              current.map((record) => (
+          <div className='min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain'>
+            {!ready ? (warning || <QueryState />) : personalSubscriptions.length ? (
+              personalSubscriptions.map((record) => (
                 <SubscriptionCard
                   key={record.id}
                   record={record}
@@ -122,12 +101,12 @@ export function UserSubscriptions() {
                 />
               ))
             ) : (
-              <div className='flex min-h-48 flex-col items-center justify-center gap-3 text-sm text-muted-foreground'>
+              <div className='flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground'>
                 {t('commerce.noSubscriptions')}
               </div>
             )}
           </div>
-          <div className='mt-auto pt-2'>
+          <div className='mt-auto shrink-0'>
             <ServerPagination state={tableState} />
           </div>
         </TabsContent>
@@ -136,7 +115,9 @@ export function UserSubscriptions() {
           className='m-0 flex min-h-0 flex-1 flex-col'
         >
           <SubscriptionHistory
-            records={history}
+            records={personalSubscriptions}
+            loading={!ready && !error}
+            error={!ready && warning}
             onDetails={showDetails}
             server={tableState}
             onFilterChange={setFilters}
@@ -144,20 +125,21 @@ export function UserSubscriptions() {
           />
         </TabsContent>
       </Tabs>
-      {selected && (
+      {details && (
         <SubscriptionDetails
-          record={selected}
-          onClose={() => setSelected(null)}
-          restoreFocus={() =>
-            requestAnimationFrame(() => {
-              const element = document.querySelector<HTMLElement>(
-                `[data-subscription-detail="${selected.id}"]`
-              )
-              ;(element ?? trigger.current)?.focus()
-            })
-          }
+          record={details.record}
+          open={details.open}
+          onClose={() => setDetails((current) => current && { ...current, open: false })}
+          restoreFocus={() => {
+            const source = trigger.current
+            const target = source?.isConnected && source.getClientRects().length
+              ? source
+              : views.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+            target?.focus()
+            setDetails((current) => current?.open ? current : null)
+          }}
         />
       )}
-    </ContentSection>
+    </>
   )
 }

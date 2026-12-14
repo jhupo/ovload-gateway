@@ -20,6 +20,7 @@ use ovload_admin::{
 use ovload_core::{
     access::{TenantId, UserId},
     engine::ModelRequestId,
+    time::DeploymentTimeZone,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -72,11 +73,16 @@ impl CustomerUsageStore for PgCustomerUsageStore {
         tx.commit().await.map_err(db_error)?;
         Ok(result)
     }
-    async fn overview(&self, current: &IdentitySession) -> IdentityResult<serde_json::Value> {
+    async fn overview(
+        &self,
+        current: &IdentitySession,
+        timezone: DeploymentTimeZone,
+    ) -> IdentityResult<serde_json::Value> {
         let (mut tx, tenant, user) = self.begin(current).await?;
         let result = sqlx::query_scalar(include_str!("overview.sql"))
             .bind(tenant.as_uuid())
             .bind(user.as_uuid())
+            .bind(timezone.name())
             .fetch_one(&mut *tx)
             .await
             .map_err(db_error)?;
@@ -215,7 +221,7 @@ impl CustomerUsageStore for PgCustomerUsageStore {
         filter: &CustomerUsageFilter,
     ) -> IdentityResult<CustomerUsageSummary> {
         let (mut tx, tenant, user) = self.begin(current).await?;
-        let rows = queries::aggregate(&mut tx, tenant, user, filter, false).await?;
+        let rows = queries::aggregate(&mut tx, tenant, user, filter, None).await?;
         let row = rows.first().ok_or(IdentityError::Unavailable)?;
         let summary = mapping::summary(row)?;
         if summary.requests > queries::AGGREGATE_ROW_LIMIT {
@@ -229,9 +235,10 @@ impl CustomerUsageStore for PgCustomerUsageStore {
         &self,
         current: &IdentitySession,
         filter: &CustomerUsageFilter,
+        timezone: DeploymentTimeZone,
     ) -> IdentityResult<Vec<CustomerUsageDay>> {
         let (mut tx, tenant, user) = self.begin(current).await?;
-        let rows = queries::aggregate(&mut tx, tenant, user, filter, true).await?;
+        let rows = queries::aggregate(&mut tx, tenant, user, filter, Some(timezone)).await?;
         let mut count = 0_u64;
         let mut items = Vec::with_capacity(rows.len());
         for row in rows {
@@ -243,9 +250,19 @@ impl CustomerUsageStore for PgCustomerUsageStore {
             if count > queries::AGGREGATE_ROW_LIMIT {
                 return Err(IdentityError::Invalid);
             }
+            let (date, bucket_start) = if filter.hourly {
+                let start = row.try_get("bucket_start").map_err(db_error)?;
+                (timezone.local(start).date_naive(), start)
+            } else {
+                let date = row.try_get("local_date").map_err(db_error)?;
+                let start = timezone
+                    .date_start(date)
+                    .ok_or(IdentityError::Unavailable)?;
+                (date, start)
+            };
             items.push(CustomerUsageDay {
-                bucket_start: row.try_get("bucket_start").map_err(db_error)?,
-                date: row.try_get("date").map_err(db_error)?,
+                date,
+                bucket_start,
                 summary,
             });
         }

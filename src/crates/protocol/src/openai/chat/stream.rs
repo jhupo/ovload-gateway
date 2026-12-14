@@ -174,9 +174,11 @@ impl ChatStreamConverter {
                 // Supplemental metadata has no Chat delta. It must still belong
                 // to the active response and cannot replace a terminal event.
                 let response_id = required_text(&event, "response_id")?;
-                if self.identity.as_ref().is_none_or(|(id, _)| {
-                    id.strip_prefix("chatcmpl-") != Some(response_id)
-                }) || !event.get("metadata").is_some_and(Value::is_object)
+                if self
+                    .identity
+                    .as_ref()
+                    .is_none_or(|(id, _)| id.strip_prefix("chatcmpl-") != Some(response_id))
+                    || !event.get("metadata").is_some_and(Value::is_object)
                 {
                     return Err(ConversionError::InvalidResponse);
                 }

@@ -115,7 +115,14 @@ async fn pricing_rejects_obsolete_bands_for_every_provider() {
             actor: ovload_admin::model::MutationActor::System,
             request_id: "request-ultrafast-pricing".to_owned(),
         };
-        for band in ["fast", "ultrafast", "flex", "long_standard", "long_ultrafast", "image"] {
+        for band in [
+            "fast",
+            "ultrafast",
+            "flex",
+            "long_standard",
+            "long_ultrafast",
+            "image",
+        ] {
             let pricing = serde_json::from_value(serde_json::json!({
                 "multiplierBps": 10000,
                 "bands": {
@@ -129,10 +136,7 @@ async fn pricing_rejects_obsolete_bands_for_every_provider() {
                 models: vec!["example-model".to_owned()],
                 change: PricingChange::Replace(pricing),
             };
-            let result = services
-                .settings()
-                .update_pricing(&context, update)
-                .await;
+            let result = services.settings().update_pricing(&context, update).await;
             assert_eq!(
                 result.expect_err("only standard rates are accepted").kind(),
                 AdminErrorKind::Invalid
@@ -156,7 +160,11 @@ async fn pricing_uses_canonical_providers_and_rejects_unknown_sync_provider() {
         .await;
     let catalog = services.settings().pricing().await.unwrap();
     assert_eq!(
-        catalog.defaults.keys().map(String::as_str).collect::<Vec<_>>(),
+        catalog
+            .defaults
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
         ["claude", "gemini", "openai", "xai"]
     );
     let context = MutationContext {

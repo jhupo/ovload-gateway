@@ -70,6 +70,7 @@ impl IntoResponse for IdentityHttpError {
             IdentityError::Invalid => (StatusCode::BAD_REQUEST, "identity.invalid_input"),
             IdentityError::NotFound => (StatusCode::NOT_FOUND, "identity.not_found"),
             IdentityError::Conflict => (StatusCode::CONFLICT, "identity.conflict"),
+            IdentityError::AgreementChanged => (StatusCode::CONFLICT, "identity.agreement_changed"),
             IdentityError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "identity.rate_limited"),
             IdentityError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "identity.unavailable"),
         };
@@ -137,7 +138,8 @@ pub(super) async fn protect_response(request: Request, next: Next) -> Response {
     }
     response
         .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
     response.headers_mut().insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

@@ -1,4 +1,4 @@
-//! WeChat Pay API v3, direct merchant Native checkout with WeChat Pay public-key verification.
+//! WeChat Pay API v3, direct merchant Native and H5 checkout with WeChat Pay public-key verification.
 use super::alipay;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
@@ -108,24 +108,63 @@ pub(super) async fn checkout(
     total: i64,
     origin: &str,
     expiry: i64,
+    payer_ip: Option<std::net::IpAddr>,
 ) -> IdentityResult<Value> {
     let expire = DateTime::from_timestamp(expiry, 0).ok_or(IdentityError::Invalid)?;
-    let payload = json!({"appid":config["wechatAppId"],"mchid":config["wechatMchId"],"description":"Ovload Gateway balance recharge","out_trade_no": id.simple().to_string(),"time_expire":expire.to_rfc3339(),"notify_url":format!("{}/api/payments/wechat/notify/{id}",origin.trim_end_matches('/')),"amount":{"total":total,"currency":"CNY"}});
+    let description = if config["subscription"] == true {
+        "Ovload Gateway subscription"
+    } else {
+        "Ovload Gateway balance recharge"
+    };
+    let mut payload = json!({"appid":config["wechatAppId"],"mchid":config["wechatMchId"],"description":description,"out_trade_no": id.simple().to_string(),"time_expire":expire.to_rfc3339(),"notify_url":format!("{}/api/payments/wechat/notify/{id}",origin.trim_end_matches('/')),"amount":{"total":total,"currency":"CNY"}});
+    let path = if config["h5Checkout"] == true {
+        let ip = payer_ip.ok_or(IdentityError::Unavailable)?;
+        payload["scene_info"] = json!({"payer_client_ip":ip, "h5_info":{"type":"Wap"}});
+        "/v3/pay/transactions/h5"
+    } else {
+        "/v3/pay/transactions/native"
+    };
     let body = request(
         config,
         secrets,
         Method::POST,
-        "/v3/pay/transactions/native",
+        path,
         Some(payload),
         StatusCode::OK,
     )
     .await?;
     let value: Value = serde_json::from_slice(&body).map_err(|_| IdentityError::Unavailable)?;
+    if config["h5Checkout"] == true {
+        return h5_checkout(field(&value, "h5_url")?, origin);
+    }
     let url = field(&value, "code_url")?;
     if !url.starts_with("weixin://wxpay/bizpayurl") || url.len() > 4096 {
         return Err(IdentityError::Unavailable);
     }
     Ok(json!({"mode":"qrcode","url":url}))
+}
+
+fn h5_checkout(raw: &str, origin: &str) -> IdentityResult<Value> {
+    let url = url::Url::parse(raw).map_err(|_| IdentityError::Unavailable)?;
+    if url.origin().ascii_serialization() != "https://wx.tenpay.com"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.query().is_none()
+        || url.query_pairs().any(|(k, _)| k == "redirect_url")
+    {
+        return Err(IdentityError::Unavailable);
+    }
+    // Preserve the provider's signed query exactly as received.
+    let callback = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair(
+            "redirect_url",
+            &format!("{}/user/recharge", origin.trim_end_matches('/')),
+        )
+        .finish();
+    Ok(
+        json!({"mode":"redirect","url":format!("{raw}&{callback}"),"validUntil":Utc::now().timestamp()+285}),
+    )
 }
 
 fn trade_path(id: Uuid) -> String {
@@ -210,6 +249,20 @@ pub(super) fn notification(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn h5_keeps_signed_query_and_returns_to_the_merchant() {
+        let raw = "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?sign=a%2Fb%20x&ct=123";
+        let origin = "https://example.invalid";
+        let value = h5_checkout(raw, origin).unwrap();
+        assert_eq!(value["mode"], "redirect");
+        assert_eq!(
+            value["url"],
+            format!("{raw}&redirect_url=https%3A%2F%2Fexample.invalid%2Fuser%2Frecharge")
+        );
+        assert!(h5_checkout("https://wx.tenpay.com.example.invalid/?x=1", origin).is_err());
+        assert!(h5_checkout(&format!("{raw}&redirect_url=x"), origin).is_err());
+    }
+
     #[test]
     fn transaction_binds_order_merchant_currency_and_integer_fen() {
         let id = Uuid::new_v4();

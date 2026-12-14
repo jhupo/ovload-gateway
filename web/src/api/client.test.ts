@@ -1,3 +1,4 @@
+import { seedIdentitySession } from '@/test-utils/identity-session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useIdentitySession } from '@/stores/identity-session'
 import { apiRequest } from './client'
@@ -21,7 +22,7 @@ function unauthorized() {
 }
 
 describe('API session invalidation', () => {
-  beforeEach(() => useIdentitySession.getState().setSession(customer))
+  beforeEach(() => seedIdentitySession(customer))
   afterEach(() => {
     vi.unstubAllGlobals()
     useIdentitySession.getState().clear()
@@ -77,9 +78,7 @@ describe('API session invalidation', () => {
   })
 
   it('expires an owned platform mutation failure', async () => {
-    useIdentitySession
-      .getState()
-      .setSession({
+    seedIdentitySession({
         ...customer,
         audience: 'management',
         user_id: null,
@@ -100,7 +99,7 @@ describe('API session invalidation', () => {
   })
 
   it('reads the top-level management error envelope', async () => {
-    useIdentitySession.getState().setSession({
+    seedIdentitySession({
       ...customer,
       audience: 'management',
       user_id: null,
@@ -125,7 +124,7 @@ describe('API session invalidation', () => {
   })
 
   it('keeps a provider-specific bad gateway message', async () => {
-    useIdentitySession.getState().setSession({
+    seedIdentitySession({
       ...customer,
       audience: 'management',
       user_id: null,
@@ -169,7 +168,7 @@ describe('API session invalidation', () => {
     )
     const pending = apiRequest('customer', '/api-keys', { method: 'POST' })
     const newer = { ...customer, id: 'session-b' }
-    useIdentitySession.getState().setSession(newer)
+    seedIdentitySession(newer)
     finish(unauthorized())
     await expect(pending).rejects.toMatchObject({
       status: 401,
@@ -179,10 +178,28 @@ describe('API session invalidation', () => {
     expect(useIdentitySession.getState().sessionExpired).toBe(false)
   })
 
+  it('rejects a successful response body that completes after its session changes', async () => {
+    let finish!: (data: unknown) => void
+    let startReading!: () => void
+    const body = new Promise((resolve) => { finish = resolve })
+    const reading = new Promise<void>((resolve) => { startReading = resolve })
+    const response = Response.json({})
+    vi.spyOn(response, 'json').mockImplementation(() => {
+      startReading()
+      return body
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
+    const pending = apiRequest('customer', '/api-keys')
+    await reading
+    const newer = { ...customer, id: 'session-b' }
+    seedIdentitySession(newer)
+    finish({ items: [] })
+    await expect(pending).rejects.toMatchObject({ status: 401, sessionId: customer.id })
+    expect(useIdentitySession.getState().session).toEqual(newer)
+  })
+
   it('expires a current session with missing CSRF before dispatch', async () => {
-    useIdentitySession
-      .getState()
-      .setSession({ ...customer, csrf_token: undefined })
+    seedIdentitySession({ ...customer, csrf_token: undefined })
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     await expect(
@@ -200,7 +217,7 @@ describe('API session invalidation', () => {
       tenant_id: null,
       principal_id: 'operator-a',
     }
-    useIdentitySession.getState().setSession(management)
+    seedIdentitySession(management)
     let finish!: (response: Response) => void
     vi.stubGlobal(
       'fetch',
@@ -213,7 +230,7 @@ describe('API session invalidation', () => {
     )
     const pending = platformRequest('/accounts', { method: 'POST' })
     const newer = { ...management, id: 'session-b' }
-    useIdentitySession.getState().setSession(newer)
+    seedIdentitySession(newer)
     finish(unauthorized())
     await expect(pending).rejects.toMatchObject({ status: 401 })
     expect(useIdentitySession.getState().session).toEqual(newer)

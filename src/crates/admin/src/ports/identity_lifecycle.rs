@@ -63,6 +63,7 @@ pub trait IdentityLifecycleStore: Send + Sync {
         lease: uuid::Uuid,
         delivered: bool,
     ) -> IdentityResult<()>;
+    async fn consent_policy(&self) -> IdentityResult<crate::model::legal::ConsentPolicy>;
     async fn registration_policy(&self) -> IdentityResult<RegistrationPolicy>;
     async fn management_policy(
         &self,

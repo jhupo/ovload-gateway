@@ -146,9 +146,9 @@ pub(crate) fn pricing_catalog() -> ProviderPricingCatalog {
     CLAUDE_PRICING_RULES
         .iter()
         .flat_map(|(models, rates)| {
-            models.iter().filter_map(|model| {
-                Some(((*model).to_owned(), builtin_model_override(*rates)?))
-            })
+            models
+                .iter()
+                .filter_map(|model| Some(((*model).to_owned(), builtin_model_override(*rates)?)))
         })
         .collect()
 }
@@ -222,8 +222,13 @@ mod tests {
             multiplier_bps: 12_000,
             bands,
         };
-        let flex = evaluate("claude-sonnet-4-6", &sample_usage(), Some("batch"), Some(&partial))
-            .expect("batch tier uses the standard override");
+        let flex = evaluate(
+            "claude-sonnet-4-6",
+            &sample_usage(),
+            Some("batch"),
+            Some(&partial),
+        )
+        .expect("batch tier uses the standard override");
         assert_eq!(flex.custom_multiplier_bps(), 12_000);
         assert_eq!(flex.service_tier(), Some("flex"));
         assert_eq!(flex.output_amount().amount().canonical(), "0.0048");

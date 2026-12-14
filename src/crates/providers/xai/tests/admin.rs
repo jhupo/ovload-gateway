@@ -1369,11 +1369,15 @@ async fn client_profile_preview_accepts_legacy_configuration_and_dashboard_shows
     assert_eq!(dashboard.target.arch, "x86_64");
     assert_eq!(
         dashboard.user_agent,
-        effective.expose_to_provider()["userAgent"].as_str().unwrap()
+        effective.expose_to_provider()["userAgent"]
+            .as_str()
+            .unwrap()
     );
     assert_eq!(
         dashboard.version,
-        effective.expose_to_provider()["clientVersion"].as_str().unwrap()
+        effective.expose_to_provider()["clientVersion"]
+            .as_str()
+            .unwrap()
     );
     assert!(dashboard.release.is_some());
 }

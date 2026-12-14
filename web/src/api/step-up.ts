@@ -1,4 +1,4 @@
-export type StepUpHandler = () => Promise<void>
+type StepUpHandler = () => Promise<void>
 
 let handler: StepUpHandler | undefined
 

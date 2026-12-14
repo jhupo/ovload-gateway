@@ -103,9 +103,11 @@ impl Providers {
         let openai = provider_openai::initialize_with_proxy_probe(
             config.with_timezone(environment.timezone),
             ports.clone(),
-            Some(environment.host.cached_location_probe(
-                provider_openai::build_reqwest_client_with_custom_ca,
-            )),
+            Some(
+                environment
+                    .host
+                    .cached_location_probe(provider_openai::build_reqwest_client_with_custom_ca),
+            ),
         )
         .await?;
         environment.host.report_startup_ready("OpenAI Provider");
@@ -114,9 +116,11 @@ impl Providers {
         let gemini = provider_gemini::initialize_with_proxy_probe(
             gemini_config,
             ports.clone(),
-            Some(environment.host.cached_location_probe(
-                provider_openai::build_reqwest_client_with_custom_ca,
-            )),
+            Some(
+                environment
+                    .host
+                    .cached_location_probe(provider_openai::build_reqwest_client_with_custom_ca),
+            ),
         )
         .await?;
         environment.host.report_startup_ready("Gemini Provider");

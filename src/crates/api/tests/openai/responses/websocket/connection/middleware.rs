@@ -246,7 +246,10 @@ async fn turns_refresh_host_settings_and_key_identity_while_preserving_handshake
     }
     let initial = crate::openai::snapshot("sk_ws_settings", "openai");
     let snapshots = RuntimeSnapshotHandle::new(initial.clone());
-    let authority = Arc::new(crate::model_keys::FixtureAuthority::new([("key_api_test", "sk_ws_settings")]));
+    let authority = Arc::new(crate::model_keys::FixtureAuthority::new([(
+        "key_api_test",
+        "sk_ws_settings",
+    )]));
     let execution = Arc::new(DefaultExecutionService::new(
         crate::execution_prices::catalog(),
         snapshots.clone(),

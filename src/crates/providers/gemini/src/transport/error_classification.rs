@@ -62,10 +62,7 @@ pub fn classify_upstream_failure(status: u16, body: &[u8]) -> GeminiFailureDispo
 }
 
 fn extract_retry_delay(parsed: Option<&Value>) -> Option<Duration> {
-    let details = parsed?
-        .get("error")?
-        .get("details")?
-        .as_array()?;
+    let details = parsed?.get("error")?.get("details")?.as_array()?;
     for item in details {
         if let Some(delay_str) = item
             .get("retryDelay")
@@ -80,10 +77,7 @@ fn extract_retry_delay(parsed: Option<&Value>) -> Option<Duration> {
 }
 
 fn extract_validation_url(parsed: Option<&Value>) -> Option<String> {
-    let details = parsed?
-        .get("error")?
-        .get("details")?
-        .as_array()?;
+    let details = parsed?.get("error")?.get("details")?.as_array()?;
     for item in details {
         if let Some(url) = item
             .get("metadata")

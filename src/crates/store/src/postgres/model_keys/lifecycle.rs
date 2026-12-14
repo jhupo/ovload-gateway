@@ -5,34 +5,63 @@ use super::*;
 pub(super) async fn list(
     store: &PgModelKeyStore,
     actor: &IdentitySession,
-    owner: ModelKeyOwner,
-    cursor: Option<ClientApiKeyId>,
-    limit: u16,
-    search: &str,
-    statuses: &[String],
+    query: ModelKeyListQuery,
 ) -> IdentityResult<ModelKeyPage> {
-    page_limit(limit)?;
+    page_limit(query.size)?;
+    let owner = query.owner;
     let mut tx = store.begin().await?;
     authorize(&mut tx, actor, owner, false, false).await?;
     let revision = current_revision(&mut tx).await?;
-    let rows=sqlx::query("select * from client_api_keys where tenant_id=$1 and user_id=$2 and revoked_at is null and ($3::text is null or id>$3)
-        and ($5='' or strpos(lower(concat_ws(' ',name,key_prefix,account_group_id)),lower($5))>0)
-        and (cardinality($6::text[])=0 or (case when not enabled then 'disabled'
-            when expires_at<=now() then 'expired' else 'active' end)=any($6))
-        order by id limit $4")
-        .bind(owner.tenant_id.as_uuid()).bind(owner.user_id.as_uuid()).bind(cursor.as_ref().map(ClientApiKeyId::as_str)).bind(i64::from(limit)+1).bind(search).bind(statuses)
-        .fetch_all(&mut *tx).await.map_err(db_error)?;
-    let more = rows.len() > usize::from(limit);
-    let items: Vec<_> = rows
-        .iter()
-        .take(usize::from(limit))
-        .map(|row| record(row, revision))
-        .collect::<IdentityResult<_>>()?;
-    let next_cursor = if more {
-        items.last().map(|row| row.id.clone())
-    } else {
-        None
+    let sort = match query.sort {
+        ModelKeySort::CreatedAt => "created_at",
+        ModelKeySort::Name => "name",
+        ModelKeySort::Concurrency => "concurrency",
+        ModelKeySort::ExpiresAt => "expires_at",
+        ModelKeySort::Status => "status",
     };
+    let groups: Vec<_> = query.groups.iter().map(AccountGroupId::as_str).collect();
+    let rows = sqlx::query(include_str!("list.sql"))
+        .bind(owner.tenant_id.as_uuid())
+        .bind(owner.user_id.as_uuid())
+        .bind(&query.search)
+        .bind(&query.statuses)
+        .bind(groups)
+        .bind(sort)
+        .bind(query.descending)
+        .bind(i64::from(query.size))
+        .bind(i64::from(query.page))
+        .bind(query.timezone.name())
+        .bind(query.billing.map(|value| matches!(value, ModelKeyBilling::Subscription)))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    let first = rows.first().ok_or(IdentityError::Unavailable)?;
+    let total = nonnegative(first.try_get("total").map_err(db_error)?)?;
+    let page = u32::try_from(first.try_get::<i64, _>("page").map_err(db_error)?)
+        .map_err(|_| IdentityError::Unavailable)?;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in &rows {
+        if row
+            .try_get::<Option<&str>, _>("id")
+            .map_err(db_error)?
+            .is_some()
+        {
+            items.push(ModelKeyListItem {
+                record: record(row, revision)?,
+                label: row.try_get("label").map_err(db_error)?,
+                group_name: row.try_get("group_name").map_err(db_error)?,
+                group_platform: row.try_get("group_platform").map_err(db_error)?,
+                retail_multiplier_bps: row.try_get("retail_multiplier_bps").map_err(db_error)?,
+                billing: if row.try_get("has_subscription").map_err(db_error)? {
+                    ModelKeyBilling::Subscription
+                } else {
+                    ModelKeyBilling::Wallet
+                },
+                today_usd: row.try_get("today_usd").map_err(db_error)?,
+                lifetime_usd: row.try_get("lifetime_usd").map_err(db_error)?,
+            });
+        }
+    }
     if matches!(actor.owner, IdentityOwner::Management(_)) {
         audit(
             &mut tx,
@@ -46,7 +75,7 @@ pub(super) async fn list(
         .await?;
     }
     tx.commit().await.map_err(db_error)?;
-    Ok(ModelKeyPage { items, next_cursor })
+    Ok(ModelKeyPage { items, total, page })
 }
 
 pub(super) async fn get(

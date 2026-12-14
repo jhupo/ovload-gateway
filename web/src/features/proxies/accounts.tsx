@@ -148,7 +148,7 @@ export function ProxyAccounts({
           />
         </DataTableToolbarLayout>
         {query.error && <RequestErrorToast message={query.error.message} />}
-        <div className='min-h-48 min-w-0 overflow-auto rounded-lg border'>
+        <div className='min-h-24 min-w-0 flex-1 overflow-auto overscroll-contain rounded-lg border'>
           <Table>
             <TableHeader>
               <TableRow>
@@ -352,7 +352,7 @@ function AssignAccounts({
         />
       </DataTableToolbarLayout>
       {query.error && <RequestErrorToast message={query.error.message} />}
-      <div className='min-h-48 min-w-0 overflow-auto rounded-lg border'>
+      <div className='min-h-24 min-w-0 flex-1 overflow-auto overscroll-contain rounded-lg border'>
         <Table>
           <TableHeader>
             <TableRow>

@@ -10,12 +10,12 @@ use std::str::FromStr;
 use crate::validation::MeteringError;
 
 mod pricing;
+pub(crate) use pricing::pricing_model_for_provider;
 pub use pricing::{
     ModelPriceOverride, OperationFee, PricingOverrides, TokenPrice, TokenPriceOverride,
     canonical_pricing_provider, canonicalize_pricing, evaluate_token_price_override,
     merge_model_price_override, merge_pricing, standardize_pricing,
 };
-pub(crate) use pricing::pricing_model_for_provider;
 
 const DECIMAL_SCALE: u128 = 10_000_000_000;
 const MAX_SCALED_DECIMAL: u128 = 99_999_999_999_999_999_999;

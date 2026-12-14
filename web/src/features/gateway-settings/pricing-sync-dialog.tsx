@@ -24,6 +24,7 @@ import {
   pricingProviderLabel,
   pricingProviderOptions,
 } from '@/lib/upstream-platforms'
+import { QueryState } from '@/components/query-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -451,7 +452,8 @@ export function PricingSyncDialog({
       }}
     >
       <DialogContent
-        className='flex max-h-[90dvh] min-h-0 flex-col overflow-hidden sm:max-w-5xl'
+        fixedHeight
+        className='sm:max-w-5xl'
         onInteractOutside={(event) => {
           if (pending) event.preventDefault()
         }}
@@ -488,17 +490,7 @@ export function PricingSyncDialog({
         {(error || query.isError) && (
           <RequestErrorToast message={error ?? query.error?.message} />
         )}
-        {query.isPending && (
-          <div
-            role='status'
-            className='flex min-h-28 items-center justify-center'
-          >
-            <RefreshCw
-              aria-label={t('syncPreview')}
-              className='size-5 animate-spin text-muted-foreground'
-            />
-          </div>
-        )}
+        {query.isPending && <QueryState />}
         {query.data && (
           <SyncPreviewTable
             key={query.dataUpdatedAt}
@@ -514,7 +506,7 @@ export function PricingSyncDialog({
           />
         )}
         {!query.data && !query.isPending && (
-          <DialogFooter>
+          <DialogFooter className='mt-auto'>
             <Button type='button' variant='outline' onClick={onClose}>
               {t('cancel')}
             </Button>

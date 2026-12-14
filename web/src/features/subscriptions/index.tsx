@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
-import { type ColumnDef, type CellContext } from '@tanstack/react-table'
+import { type ColumnDef } from '@tanstack/react-table'
 import {
   MoreHorizontal,
   Pencil,
@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useClockValue } from '@/hooks/use-clock'
-import { useCommerce, planDocument } from '@/hooks/use-commerce'
+import { useCommerceCommand, planDocument } from '@/hooks/use-commerce'
 import { useCommercePage } from '@/hooks/use-commerce-page'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -33,17 +33,10 @@ import {
 } from '@/components/data-table'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { QueryState } from '@/components/query-state'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
-import {
-  type Plan,
-  type Subscription,
-  newPlan,
-  statusOf,
-  money,
-  day,
-} from './data'
+import type { Plan, Subscription } from '@/api/contracts/commerce'
+import { newPlan, statusOf, money, day } from './data'
 import { PlanEditor } from './plan-editor'
 import { PlanSubscribers } from './plan-subscribers'
 import { Quota } from './quota'
@@ -78,27 +71,6 @@ export function SubscriptionPlans() {
   })
   return (
     <SubscriptionWorkspace plansOnly search={search} setSearch={setSearch} />
-  )
-}
-
-function PlanStatusCell({ row }: CellContext<Plan, unknown>) {
-  const { t } = useTranslation()
-  const { execute, busy } = useCommerce()
-  return (
-    <SwitchLabeled
-      size='sm'
-      aria-label={t('subscriptions.publish') + ' ' + row.original.name}
-      checked={row.original.published}
-      disabled={busy}
-      onCheckedChange={(published) =>
-        void execute({
-          action: 'save_plan',
-          id: row.original.id,
-          revision: row.original.revision,
-          document: { ...planDocument(row.original), published },
-        }).catch(() => {})
-      }
-    />
   )
 }
 
@@ -161,8 +133,7 @@ function SubscriptionWorkspace({
     plans,
     records,
     users,
-    execute,
-    busy,
+    fetching,
     ready,
     error,
     refresh,
@@ -172,6 +143,8 @@ function SubscriptionWorkspace({
     status,
     plan: planFilter,
   })
+  const { execute, busy: saving } = useCommerceCommand()
+  const busy = saving || fetching || !ready || !!error
   const setQuery = (query: string) => setSearch({ ...search, query })
   const setStatus = (status: SubscriptionSearch['status']) =>
     setSearch({ ...search, status })
@@ -322,13 +295,14 @@ function SubscriptionWorkspace({
     },
     {
       id: 'actions',
+      meta: { rowActions: true },
       size: 65,
       header: () => (
-        <div className='text-center'>{t('subscriptions.actions')}</div>
+        <span className='sr-only'>{t('subscriptions.actions')}</span>
       ),
       cell: ({ row }) => (
         <div
-          className='flex justify-center'
+          className='flex justify-end'
           onFocusCapture={(e) => {
             if (
               e.target instanceof HTMLElement &&
@@ -343,7 +317,7 @@ function SubscriptionWorkspace({
     },
   ]
   const planActions = (p: Plan) => (
-    <div className='flex justify-center gap-1'>
+    <div className='flex justify-end gap-0.5'>
       <Button
         variant='ghost'
         size='icon'
@@ -438,7 +412,26 @@ function SubscriptionWorkspace({
       id: 'status',
       size: 100,
       header: t('subscriptions.status'),
-      cell: PlanStatusCell,
+      cell: ({ row: { original: plan } }) => {
+        const revision = plan.revision
+        return (
+          <SwitchLabeled
+            size='sm'
+            aria-label={t('subscriptions.publish') + ' ' + plan.name}
+            checked={plan.published}
+            disabled={busy || revision === undefined}
+            onCheckedChange={(published) => {
+              if (revision === undefined) return
+              void execute({
+                action: 'save_plan',
+                id: plan.id,
+                revision,
+                document: { ...planDocument(plan), published },
+              }).catch(() => {})
+            }}
+          />
+        )
+      },
     },
     {
       id: 'subscribers',
@@ -463,9 +456,10 @@ function SubscriptionWorkspace({
     { accessorKey: 'sort', size: 65, header: t('subscriptions.sort') },
     {
       id: 'actions',
+      meta: { rowActions: true },
       size: 95,
       header: () => (
-        <div className='text-center'>{t('subscriptions.actions')}</div>
+        <span className='sr-only'>{t('subscriptions.actions')}</span>
       ),
       cell: ({ row }) => planActions(row.original),
     },
@@ -528,12 +522,10 @@ function SubscriptionWorkspace({
       )}
     </div>
   )
-  if (!ready) return <QueryState error={error} retry={refresh} />
+  const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'
@@ -572,14 +564,17 @@ function SubscriptionWorkspace({
             )}
           </div>
         </div>
+        {ready && warning}
         <div className='flex min-h-0 flex-1 flex-col gap-4'>
           {!plansOnly && (
             <div className='relative flex min-h-0 flex-1 flex-col gap-4'>
               <DataTableFrame
-                server={tableState}
+                source={{ kind: 'page', page: tableState }}
                 toolbar={tableFilters}
                 data={records}
                 columns={subscriptionColumns}
+                loading={!ready && !error}
+                error={!ready && warning}
                 label={t('subscriptions.userSubscriptions')}
                 mobile={(row) => (
                   <div className='space-y-4'>
@@ -613,10 +608,12 @@ function SubscriptionWorkspace({
           {plansOnly && (
             <div className='relative flex min-h-0 flex-1 flex-col gap-4'>
               <DataTableFrame
-                server={tableState}
+                source={{ kind: 'page', page: tableState }}
                 toolbar={tableFilters}
                 data={plans}
                 columns={planColumns}
+                loading={!ready && !error}
+                error={!ready && warning}
                 label={t('subscriptions.plans')}
                 mobile={(p) => (
                   <div className='space-y-3'>
@@ -733,6 +730,7 @@ function SubscriptionWorkspace({
         handleConfirm={() => {
           if (!confirmation) return
           const { kind, row } = confirmation
+          if (row.revision === undefined) return
           void execute({
             action:
               kind === 'delete'

@@ -47,11 +47,8 @@ export function useAuthSettings(canManage: boolean) {
       setLoadFailed(false)
       setIssue(null)
       setValidated(false)
-    } catch (e) {
-      if (!controller.signal.aborted) {
-        setLoadFailed(true)
-        toast.error(e instanceof Error ? e.message : t('auth.error'))
-      }
+    } catch {
+      if (!controller.signal.aborted) setLoadFailed(true)
     } finally {
       setLoading(false)
       if (request.current === controller) request.current = null
@@ -109,14 +106,15 @@ export function useAuthSettings(canManage: boolean) {
       toast.success(t('generalSettings.saved'))
     } catch (e) {
       if (!controller.signal.aborted) {
-        if (e instanceof ApiError && e.status === 409) setIssue('conflict')
-        else if (!(e instanceof ApiError) || e.status >= 500) {
+        if (e instanceof ApiError && e.status === 409) return setIssue('conflict')
+        if (!(e instanceof ApiError) || e.status >= 500) {
           try {
             const current = await authSettingsApi.load(controller.signal)
             if (controller.signal.aborted) return
-            if (current.revision !== draft.revision) setIssue('conflict')
+            if (current.revision !== draft.revision) return setIssue('conflict')
           } catch {
             if (!controller.signal.aborted) setIssue('saveUnconfirmed')
+            return
           }
         }
         toast.error(e instanceof Error ? e.message : t('auth.error'), {

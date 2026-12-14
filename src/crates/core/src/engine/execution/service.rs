@@ -114,7 +114,9 @@ impl DefaultExecutionService {
             for &model in gateway.direct_realtime_models() {
                 if scope.allows_public_model(model)
                     && scope.allows_provider_model(provider, model)
-                    && scope.model_target(model).is_none_or(|target| target == model)
+                    && scope
+                        .model_target(model)
+                        .is_none_or(|target| target == model)
                     && let Ok(id) = PublicModelId::new(model)
                 {
                     models.insert(id);
@@ -1839,8 +1841,7 @@ impl ExecutionService for DefaultExecutionService {
                     let model = PublicModelId::new(entry.model.as_str().to_owned())
                         .map_err(|_| ProviderCatalogUnavailable)?;
                     // 原生目录可能比路由快照更新，不能向客户端公布当前已知不可路由的模型
-                    if !eligible(kind, &model)
-                    {
+                    if !eligible(kind, &model) {
                         continue;
                     }
                     if seen.insert(model.clone()) {
@@ -1860,8 +1861,7 @@ impl ExecutionService for DefaultExecutionService {
                     if target == model.as_str() || seen.contains(&model) {
                         continue;
                     }
-                    if !eligible(kind, &model)
-                    {
+                    if !eligible(kind, &model) {
                         continue;
                     }
                     if let Some(source) = by_id.get(target.as_str()) {
@@ -1884,7 +1884,11 @@ impl ExecutionService for DefaultExecutionService {
         let scope = client.policy.account_scope();
         scope.provider_kinds().iter().any(|provider| {
             client.snapshot.public_catalog_allows(
-                provider, model, scope, None, &self.model_pricing_defaults,
+                provider,
+                model,
+                scope,
+                None,
+                &self.model_pricing_defaults,
             )
         }) || self.direct_realtime_models(client).contains(model)
     }

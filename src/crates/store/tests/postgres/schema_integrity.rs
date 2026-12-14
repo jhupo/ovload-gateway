@@ -180,6 +180,7 @@ async fn backup_completion_cannot_precede_its_start() {
     let Some(db) = TestDatabase::create("backup_time_order").await else {
         return;
     };
+    super::backup::enable_storage(&db).await;
     let error = sqlx::query(
         "insert into backup_records (id, trigger_kind, status, object_key, size_bytes, sha256,
            started_at, completed_at, created_at, updated_at)

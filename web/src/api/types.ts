@@ -48,19 +48,4 @@ export type PermissionGrant = {
   updated_at: string
 }
 
-export type RegistrationPolicy = {
-  revision: number
-  agreement: {
-    enabled: boolean
-    mode: 'modal' | 'checkbox'
-    updated: string
-    documents: { id: string; title: string; slug: string; content: string }[]
-  }
-  registration_enabled: boolean
-  verification_required: boolean
-  recovery_enabled: boolean
-  oauth_providers: string[]
-  oauth_available: string[]
-}
-
 export type Page<T> = { items: T[]; next_cursor: string | null }

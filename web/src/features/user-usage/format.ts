@@ -1,4 +1,6 @@
 import { useTranslation } from 'react-i18next'
+import type { CustomerUsageRecord } from '@/api/customer-usage'
+import { formatOutputRate } from '@/lib/output-rate'
 import { formatUsd } from '@/lib/usd'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
 
@@ -28,6 +30,13 @@ export function useUsageFormat() {
       value == null ? '—' : compact.format(value),
     number: (value: number | null | undefined) =>
       value == null ? '\u2014' : number.format(value),
+    outputRate: (record: CustomerUsageRecord) =>
+      formatOutputRate({
+        outputTokens: record.output_tokens,
+        firstTokenMs: record.first_token_ms,
+        totalMs: record.latency_ms,
+        locale: i18n.language,
+      }),
     money: (value: string | null | undefined) =>
       formatUsd(value, i18n.language),
     date: (value: string) => date.format(new Date(value)),

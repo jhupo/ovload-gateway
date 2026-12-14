@@ -13,8 +13,11 @@ use wiremock::{
 
 #[tokio::test]
 async fn location_cache_is_single_flight_and_separates_direct_and_proxy_exits() {
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
-    use ovload_admin::model::proxies::{ProxyTestResult, ProxyLocationDetection};
+    use ovload_admin::model::proxies::{ProxyLocationDetection, ProxyTestResult};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     struct Probe(AtomicUsize);
     #[async_trait::async_trait]
     impl ProxyProbe for Probe {
@@ -22,9 +25,15 @@ async fn location_cache_is_single_flight_and_separates_direct_and_proxy_exits() 
             self.0.fetch_add(1, Ordering::SeqCst);
             tokio::task::yield_now().await;
             ProxyTestResult {
-                success: proxy.is_none(), latency_ms: 0, exit_ip: None, exit_ipv4: None, exit_ipv6: None,
+                success: proxy.is_none(),
+                latency_ms: 0,
+                exit_ip: None,
+                exit_ipv4: None,
+                exit_ipv6: None,
                 message: if proxy.is_none() { "direct" } else { "proxy" }.into(),
-                location: ProxyLocationDetection::Failed { message: "fixture".into() },
+                location: ProxyLocationDetection::Failed {
+                    message: "fixture".into(),
+                },
             }
         }
     }

@@ -131,11 +131,7 @@ impl ManagementSecurityStore for TestPluginPorts {
     ) -> IdentityResult<PrincipalRecord> {
         Err(IdentityError::Unavailable)
     }
-    async fn reset_password(
-        &self,
-        _: String,
-        _: SecretString,
-    ) -> IdentityResult<PrincipalRecord> {
+    async fn reset_password(&self, _: String, _: SecretString) -> IdentityResult<PrincipalRecord> {
         Err(IdentityError::Unavailable)
     }
     async fn effective_grants(

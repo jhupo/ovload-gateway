@@ -56,6 +56,12 @@ fn status_classification() {
 
 #[test]
 fn object_key_shape() {
+    let now = Utc::now();
+    let first =
+        build_object_key("backups", "backup_019bc52d210975349fdb51be1fc8c6a4", now).unwrap();
+    let second =
+        build_object_key("backups", "backup_019bc52d210975349fdb51be1fc8c6a5", now).unwrap();
+    assert_ne!(first, second);
     let at = Utc.with_ymd_and_hms(2026, 8, 1, 12, 30, 0).unwrap();
     let key = build_object_key("production/backups", "backup_abc", at).unwrap();
     assert_eq!(

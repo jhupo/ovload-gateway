@@ -40,17 +40,38 @@ mod level_tests {
         let public_ids: Vec<String> = catalog.public_models().into_iter().map(|m| m.id).collect();
         assert_eq!(public_ids, vec!["alpha", "independent-high", "plain"]);
         // Unified base model resolves by effort (defaulting to medium).
-        assert_eq!(catalog.resolve_upstream_model("alpha", None), Some("alpha-medium"));
-        assert_eq!(catalog.resolve_upstream_model("alpha", Some("high")), Some("alpha-high"));
-        assert_eq!(catalog.resolve_upstream_model("alpha", Some("extra_high")), Some("alpha-xhigh"));
+        assert_eq!(
+            catalog.resolve_upstream_model("alpha", None),
+            Some("alpha-medium")
+        );
+        assert_eq!(
+            catalog.resolve_upstream_model("alpha", Some("high")),
+            Some("alpha-high")
+        );
+        assert_eq!(
+            catalog.resolve_upstream_model("alpha", Some("extra_high")),
+            Some("alpha-xhigh")
+        );
         assert_eq!(catalog.resolve_upstream_model("alpha", Some("max")), None);
         // Exact variant ID still resolves when matching or switching within the same family.
-        assert_eq!(catalog.resolve_upstream_model("alpha-high", None), Some("alpha-high"));
-        assert_eq!(catalog.resolve_upstream_model("alpha-high", Some("high")), Some("alpha-high"));
-        assert_eq!(catalog.resolve_upstream_model("alpha-high", Some("low")), Some("alpha-low"));
+        assert_eq!(
+            catalog.resolve_upstream_model("alpha-high", None),
+            Some("alpha-high")
+        );
+        assert_eq!(
+            catalog.resolve_upstream_model("alpha-high", Some("high")),
+            Some("alpha-high")
+        );
+        assert_eq!(
+            catalog.resolve_upstream_model("alpha-high", Some("low")),
+            Some("alpha-low")
+        );
         assert_eq!(catalog.resolve_upstream_model("plain", None), Some("plain"));
         assert_eq!(catalog.resolve_upstream_model("plain", Some("low")), None);
-        assert_eq!(catalog.resolve_upstream_model("independent-high", Some("high")), None);
+        assert_eq!(
+            catalog.resolve_upstream_model("independent-high", Some("high")),
+            None
+        );
     }
 }
 
@@ -155,11 +176,15 @@ impl GeminiCatalogSnapshot {
         let mut grouped = std::collections::BTreeMap::new();
         for model in &self.models {
             let mut publish = |id: &str, label: &str, operation| {
-                grouped.entry(id.to_owned()).or_insert_with(|| GeminiPublicCatalogModel {
-                    id: id.to_owned(),
-                    display_name: label.to_owned(),
-                    operations: Default::default(),
-                }).operations.insert(operation);
+                grouped
+                    .entry(id.to_owned())
+                    .or_insert_with(|| GeminiPublicCatalogModel {
+                        id: id.to_owned(),
+                        display_name: label.to_owned(),
+                        operations: Default::default(),
+                    })
+                    .operations
+                    .insert(operation);
             };
             if model.text_generation {
                 if let (Some(parent), Some(_)) = (&model.pricing_parent, &model.thinking_level) {
@@ -177,8 +202,13 @@ impl GeminiCatalogSnapshot {
     }
 
     pub(crate) fn image_model(&self, id: &str) -> Option<&GeminiCatalogModel> {
-        let index = self.models.binary_search_by(|model| model.id.as_str().cmp(id)).ok()?;
-        self.models.get(index).filter(|model| model.image_generation)
+        let index = self
+            .models
+            .binary_search_by(|model| model.id.as_str().cmp(id))
+            .ok()?;
+        self.models
+            .get(index)
+            .filter(|model| model.image_generation)
     }
 
     #[must_use]
@@ -211,7 +241,8 @@ impl GeminiCatalogSnapshot {
                     .models
                     .iter()
                     .find(|m| {
-                        m.text_generation && m.pricing_parent.as_deref() == Some(parent)
+                        m.text_generation
+                            && m.pricing_parent.as_deref() == Some(parent)
                             && m.thinking_level.as_deref() == Some(level)
                     })
                     .map(|m| m.id.as_str());
@@ -223,7 +254,9 @@ impl GeminiCatalogSnapshot {
             .models
             .iter()
             .filter(|m| {
-                m.text_generation && m.pricing_parent.as_deref() == Some(requested_model) && m.thinking_level.is_some()
+                m.text_generation
+                    && m.pricing_parent.as_deref() == Some(requested_model)
+                    && m.thinking_level.is_some()
             })
             .collect();
         if family_variants.is_empty() {

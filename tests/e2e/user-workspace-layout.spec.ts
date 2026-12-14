@@ -1,62 +1,94 @@
 import { expect, test } from '../../web/node_modules/@playwright/test'
+import { mockCustomerUsage } from './customer-usage-fixture'
+import { mockWorkspaceSession } from './workspace-fixture'
 
-for (const width of [1440, 390]) {
-  test(`user header persists and nested subscription tabs stay horizontal at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 1000 })
-    await page.addInitScript(() => {
-      sessionStorage.setItem('ovload.admin-preview', 'active')
-      localStorage.setItem('i18nextLng', 'en')
-    })
-    await page.emulateMedia({ reducedMotion: 'no-preference' })
-    await page.goto('/user/settings')
+for (const width of [1440, 768, 390, 320]) {
+  test(`customer header persists and subscription tabs stay horizontal at ${width}px`, async ({ page }) => {
+    await mockWorkspaceSession(page, 'customer')
+    await mockCustomerUsage(page)
+    await page.route('**/api/v1/commerce/records?*', (route) => route.fulfill({
+      json: { records: [], total: 0 },
+    }))
+    await page.route('**/api/v1/api-keys?*', (route) => route.fulfill({
+      json: { items: [], total: 0, page: 1 },
+    }))
+    await page.route('**/api/v1/api-key-groups', (route) => route.fulfill({ json: { items: [] } }))
+    await page.setViewportSize({ width, height: 900 })
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' })
+    await page.route('**/api/v1/payments/config', (route) => route.fulfill({ json: {
+      enabled: false, subscriptionEnabled: false, methods: [], minAmount: '1', maxAmount: '500',
+      dailyLimit: '500', rechargeMultiplier: '1', feeRate: '0', tiers: [], userOffers: [],
+    } }))
+    await page.route('**/api/v1/commerce/orders?*', (route) => route.fulfill({
+      json: { orders: [], total: 0 },
+    }))
+    await page.goto('/user/recharge')
+    await expect(page.getByText('Recharge and subscriptions are currently closed')).toBeVisible()
+    await expect(page.locator('main#content')).toHaveAttribute('data-layout', 'fixed')
     const header = page.getByTestId('user-workspace-header')
     const originalHeader = await header.elementHandle()
-    const originalHeaderTop = (await header.boundingBox())!.y
-    const settings = page.getByRole('tablist', { name: 'Settings', exact: true })
-    const originalSettings = await settings.elementHandle()
-    const animation = page.evaluate(async () => {
-      const samples: string[] = []
-      const start = performance.now()
-      while (performance.now() - start < 1200) {
-        const indicator = document.querySelector('[data-slot=tabs-active-background]')
-        if (indicator) samples.push(getComputedStyle(indicator).transform)
-        await new Promise(requestAnimationFrame)
-      }
-      return samples
-    })
-    await page.getByRole('tab', { name: 'My subscriptions', exact: true }).click()
+    const billing = page.getByRole('navigation', { name: 'Recharge / Subscribe', exact: true })
+    const subscriptions = billing.getByRole('link', { name: 'My subscriptions', exact: true })
+    const orders = billing.getByRole('link', { name: 'My orders', exact: true })
+    const initialPosition = await billing.boundingBox()
+    await orders.click()
+    const orderDialog = page.getByRole('dialog', { name: 'My orders', exact: true })
+    await expect(orderDialog).toBeVisible()
+    await expect(page).toHaveURL(/\/user\/orders$/)
+    if (width >= 1024) {
+      await expect(page.locator('[data-slot=sidebar-inner] a[href="/user/recharge"]')).toHaveAttribute('data-active', 'true')
+    }
+    await page.goBack()
+    await expect(orderDialog).toHaveCount(0)
+    await expect(orders).toBeFocused()
+    await expect.poll(async () => (await billing.boundingBox())?.y).toBe(initialPosition?.y)
+    await subscriptions.click()
+    const dialog = page.getByRole('dialog', { name: 'My subscriptions', exact: true })
+    await expect(dialog).toBeVisible()
     await expect(page).toHaveURL(/\/user\/subscriptions$/)
-    expect(await originalSettings!.evaluate((element) => element.isConnected)).toBe(true)
-    expect((await animation).some((transform) => transform !== 'none' && transform !== 'matrix(1, 0, 0, 1, 0, 0)')).toBe(true)
     const views = page.getByRole('tablist', { name: 'Subscription views', exact: true })
     await expect(views).toHaveAttribute('aria-orientation', 'horizontal')
     await expect(views).toHaveCSS('flex-direction', 'row')
-    const current = await views.getByRole('tab', { name: /Current subscriptions/ }).boundingBox()
-    const history = await views.getByRole('tab', { name: /Subscription history/ }).boundingBox()
+    const current = await views.getByRole('tab', { name: 'Current subscriptions', exact: true }).boundingBox()
+    const history = await views.getByRole('tab', { name: 'Subscription history', exact: true }).boundingBox()
     expect(Math.abs(current!.y - history!.y)).toBeLessThan(2)
     expect(history!.x).toBeGreaterThan(current!.x)
+    const track = await views.boundingBox()
+    expect(history!.y + history!.height).toBeLessThanOrEqual(track!.y + track!.height)
+    await expect(page.getByRole('combobox', { name: 'Rows per page' })).toBeInViewport({ ratio: 1 })
 
-    for (const name of ['API keys', 'Dashboard', 'Channel status']) {
-      if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click()
-      const navigation = width === 390 ? page.getByRole('dialog') : page.locator('[data-slot=sidebar-inner]')
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(subscriptions).toBeFocused()
+    await expect(page).toHaveURL(/\/user\/recharge$/)
+    for (const name of ['API keys', 'Dashboard']) {
+      if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click()
+      const navigation = width < 1024 ? page.getByRole('dialog') : page.locator('[data-slot=sidebar-inner]')
       await navigation.getByRole('link', { name, exact: true }).click()
       await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
       await expect(page.locator('header')).toHaveCount(1)
       expect(await originalHeader!.evaluate((element) => element.isConnected)).toBe(true)
-      const theme = header.getByRole('button', { name: 'Toggle theme', exact: true })
-      const language = header.getByRole('button', { name: 'Language', exact: true })
-      const account = header.getByRole('button', { name: 'My account', exact: true })
-      await expect(theme).toBeVisible()
-      await expect(language).toBeVisible()
-      const boxes = await Promise.all([theme.boundingBox(), language.boundingBox(), account.boundingBox()])
-      expect(boxes[0]!.x).toBeGreaterThan(width - 180)
-      expect(boxes[0]!.x).toBeLessThan(boxes[1]!.x)
-      expect(boxes[1]!.x).toBeLessThan(boxes[2]!.x)
-      expect((await header.boundingBox())!.y).toBe(originalHeaderTop)
+      await expect(header.getByRole('button', { name: 'Toggle theme', exact: true })).toBeVisible()
+      await expect(header.getByRole('button', { name: 'Language', exact: true })).toBeVisible()
+      await expect(header.getByRole('button', { name: 'My account', exact: true })).toBeVisible()
     }
+    await page.goto('/user/developer')
+    const quickStart = page.locator('#quick-start')
+    const protocols = quickStart.getByRole('tab')
+    await expect(protocols).toHaveCount(4)
+    for (const protocol of await protocols.all()) {
+      await protocol.click()
+      await expect(protocol).toHaveAttribute('aria-selected', 'true')
+      const tabs = await quickStart.getByRole('tablist').boundingBox()
+      const button = await protocol.boundingBox()
+      const panel = await quickStart.getByRole('tabpanel').boundingBox()
+      expect(button!.y + button!.height).toBeLessThanOrEqual(tabs!.y + tabs!.height)
+      expect(panel!.y).toBeGreaterThanOrEqual(tabs!.y + tabs!.height)
+    }
+    await header.getByRole('button', { name: 'Toggle theme', exact: true }).click()
+    await expect(page.locator('html')).toHaveClass(/(?:^|\s)dark(?:\s|$)/)
     await header.getByRole('button', { name: 'Language', exact: true }).click()
     await page.getByRole('menuitem', { name: '中文', exact: true }).click()
     await expect(header.getByRole('button', { name: '语言', exact: true })).toBeVisible()
-    await header.getByRole('button', { name: '切换主题', exact: true }).click()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }

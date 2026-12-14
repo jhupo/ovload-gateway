@@ -15,7 +15,9 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
 
 use ovload_admin::model::backup::{BackupError, code};
-use ovload_admin::ports::backup::{DatabaseDumpPort, DumpArtifact, DumpRequest, StagedArtifact};
+use ovload_admin::ports::backup::{
+    BackupDownload, DatabaseDumpPort, DumpArtifact, DumpRequest, StagedArtifact,
+};
 
 use super::{archive::ArchiveWriter, snapshot::BusinessSnapshot, staging::StagingArea};
 
@@ -27,6 +29,7 @@ pub struct PgDumpAdapter {
     database_url: String,
     /// 数据库密码，仅通过 `PGPASSWORD` 注入
     database_password: String,
+    downloads: Arc<tokio::sync::Semaphore>,
 }
 
 impl PgDumpAdapter {
@@ -43,6 +46,7 @@ impl PgDumpAdapter {
             pool,
             database_url: database_url.into(),
             database_password: database_password.into(),
+            downloads: Arc::new(tokio::sync::Semaphore::new(1)),
         }
     }
 }
@@ -50,8 +54,9 @@ impl PgDumpAdapter {
 #[async_trait]
 impl DatabaseDumpPort for PgDumpAdapter {
     async fn dump(&self, request: DumpRequest) -> Result<DumpArtifact, BackupError> {
-        self.staging
-            .ensure_capacity()
+        let archive_limit = self
+            .staging
+            .archive_limit()
             .map_err(|_| staging_space_exhausted())?;
         let partial = self.staging.partial_path(&request.backup_id);
         let final_path = self.staging.final_path(&request.backup_id);
@@ -70,7 +75,7 @@ impl DatabaseDumpPort for PgDumpAdapter {
         let file = options
             .open(&partial)
             .map_err(|_| pg_dump_failed("无法创建暂存文件"))?;
-        let _partial_cleanup = PartialArchive(partial.clone());
+        let _partial_cleanup = TemporaryArchive(partial.clone());
         let snapshot = tokio::select! {
             biased;
             _ = request.cancellation.cancelled() => return Err(cancelled()),
@@ -98,7 +103,7 @@ impl DatabaseDumpPort for PgDumpAdapter {
                 .stdout
                 .take()
                 .ok_or_else(|| pg_dump_failed("无法读取 pg_dump 输出"))?;
-            let mut writer = ArchiveWriter::new(file, self.staging.max_archive_bytes());
+            let mut writer = ArchiveWriter::new(file, archive_limit);
             writer
                 .write_all(snapshot.restore_preamble().as_bytes())
                 .await
@@ -149,6 +154,39 @@ impl DatabaseDumpPort for PgDumpAdapter {
         })
     }
 
+    async fn export(&self, backup_id: &str) -> Result<BackupDownload, BackupError> {
+        let permit = self.downloads.clone().try_acquire_owned().map_err(|_| {
+            BackupError::new(code::ACTIVE_TASK_CONFLICT, "已有备份正在下载".to_owned())
+        })?;
+        let artifact = self
+            .dump(DumpRequest {
+                backup_id: backup_id.to_owned(),
+                cancellation: ovload_core::lifecycle::CancellationToken::new(),
+            })
+            .await?;
+        // 打开后立即解除文件名绑定，断开连接或进程退出时由系统回收归档。
+        let archive = TemporaryArchive(artifact.path);
+        let file =
+            std::fs::File::open(&archive.0).map_err(|_| pg_dump_failed("无法打开下载归档"))?;
+        drop(archive);
+        let content = futures::stream::try_unfold(
+            (tokio::fs::File::from_std(file), permit),
+            |(mut file, permit)| async move {
+                let mut chunk = vec![0; 64 * 1024];
+                let count = file.read(&mut chunk).await?;
+                if count == 0 {
+                    return Ok(None);
+                }
+                chunk.truncate(count);
+                Ok(Some((chunk, (file, permit))))
+            },
+        );
+        Ok(BackupDownload {
+            size_bytes: artifact.size_bytes,
+            content: Box::pin(content),
+        })
+    }
+
     async fn inspect_staging(
         &self,
         backup_id: &str,
@@ -178,13 +216,13 @@ impl DatabaseDumpPort for PgDumpAdapter {
     }
 }
 
-// 只拥有未完成路径；完整归档必须留给恢复流程，不能随导出 future 析构删除
-struct PartialArchive(PathBuf);
+// 仅清理未完成的导出和一次性下载，上传任务的完整归档留给恢复流程。
+struct TemporaryArchive(PathBuf);
 
-impl Drop for PartialArchive {
+impl Drop for TemporaryArchive {
     fn drop(&mut self) {
         if let Err(error) = super::staging::remove_if_exists(&self.0) {
-            tracing::warn!(error = %error, "清理未完成备份归档失败");
+            tracing::warn!(error = %error, "清理临时备份归档失败");
         }
     }
 }

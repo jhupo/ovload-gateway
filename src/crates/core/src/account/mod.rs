@@ -20,7 +20,7 @@ mod store;
 
 pub use error::CredentialError;
 pub use model::*;
-pub(crate) use selection::{cache_affinity_account, smart_score};
 pub use selection::*;
+pub(crate) use selection::{cache_affinity_account, smart_score};
 pub use smart_scheduling::{SmartSchedulingConfig, SmartSchedulingConfigError};
 pub use store::ProviderAccountStore;

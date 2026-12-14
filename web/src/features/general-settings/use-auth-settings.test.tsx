@@ -23,7 +23,6 @@ const initial: AuthSettings = {
   default_customer_concurrency: 100,
   default_customer_rpm: 6000,
   gift_usd: '0',
-  agreement: { enabled: false, mode: 'modal', updated: '', documents: [] },
 }
 
 function Harness() {
@@ -51,11 +50,11 @@ function Harness() {
         onClick={() =>
           settings.setDraft({
             ...settings.draft!,
-            agreement: { ...settings.draft!.agreement, enabled: true },
+            default_user_concurrency: 0,
           })
         }
       >
-        Enable terms
+        Set invalid concurrency
       </button>
       <button onClick={() => void settings.save()}>Save</button>
       <button onClick={() => void settings.load()}>Reload</button>
@@ -108,9 +107,9 @@ describe('authentication settings persistence', () => {
       .toHaveTextContent('"dirty":false')
   })
 
-  it('rejects enabled agreements without documents before sending a request', async () => {
+  it('rejects invalid concurrency before sending a request', async () => {
     const view = await setup()
-    await userEvent.click(view.getByRole('button', { name: 'Enable terms' }))
+    await userEvent.click(view.getByRole('button', { name: 'Set invalid concurrency' }))
     await userEvent.click(
       view.getByRole('button', { name: 'Save', exact: true })
     )
@@ -118,7 +117,7 @@ describe('authentication settings persistence', () => {
     expect(api.update).not.toHaveBeenCalled()
     await expect
       .element(view.getByLabelText('State'))
-      .toHaveTextContent('"agreement":')
+      .toHaveTextContent('"defaultConcurrency":')
   })
 
   it('preserves the draft and allows retry when a failed save did not change the server', async () => {

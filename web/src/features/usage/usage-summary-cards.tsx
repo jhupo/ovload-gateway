@@ -1,5 +1,5 @@
 import { Activity, Coins, FileText, Timer } from 'lucide-react'
-import { motion } from 'motion/react'
+import { MetricCard } from '@/components/metric-card'
 import { useTranslation } from 'react-i18next'
 import type { UsageSummary } from '@/api/observability'
 import { formatUsd } from '@/lib/usd'
@@ -93,56 +93,23 @@ export function UsageSummaryCards({
   ]
 
   return (
-    <section
+    <dl
       aria-label={t('adminObservability.periodTotals')}
       className='grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4'
     >
-      {cards.map(({ key, label, icon: Icon, tone, value, unit, detail }, idx) => (
-        <motion.article
+      {cards.map(({ key, label, icon: Icon, tone, value, unit, detail }) => (
+        <MetricCard
           key={key}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, delay: idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
-          className='group flex min-w-0 flex-col justify-between rounded-xl border border-border/70 bg-card p-3 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-border hover:shadow-md sm:grid sm:min-h-[88px] sm:grid-cols-[36px_minmax(0,1fr)] sm:items-stretch sm:gap-3 sm:p-4'
-        >
-          <div className='flex items-center gap-2 sm:contents'>
-            <div
-              className={`inline-flex size-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105 sm:size-9 ${tone}`}
-            >
-              <Icon className='size-4 sm:size-[18px]' aria-hidden='true' />
-            </div>
-            <span className='block truncate text-xs leading-none font-semibold text-muted-foreground sm:hidden'>
-              {label}
-            </span>
-          </div>
-          <div className='mt-2 flex min-w-0 flex-col justify-between sm:mt-0'>
-            <span className='hidden text-xs leading-none font-semibold text-muted-foreground sm:block'>
-              {label}
-            </span>
-            {loading && !data ? (
-              <Skeleton className='my-1.5 h-6 w-20 sm:my-2 sm:w-24' />
-            ) : (
-              <strong
-                className='my-1.5 block truncate font-mono text-xl leading-none font-extrabold tracking-tight tabular-nums sm:my-2 sm:text-2xl'
-                title={unit ? `${value} ${unit}` : value}
-              >
-                {value}
-                {unit && (
-                  <span className='ml-0.5 font-sans text-xs font-semibold text-muted-foreground sm:text-sm'>
-                    {unit}
-                  </span>
-                )}
-              </strong>
-            )}
-            <span
-              className='block truncate text-[11px] leading-none text-muted-foreground/80 tabular-nums sm:text-xs'
-              title={detail}
-            >
-              {detail}
-            </span>
-          </div>
-        </motion.article>
+          reveal
+          label={label}
+          icon={<Icon />}
+          iconClassName={tone}
+          value={loading && !data ? (
+            <Skeleton className='my-1.5 h-6 w-20 max-w-full motion-reduce:animate-none sm:w-24' />
+          ) : !data ? '—' : unit ? `${value} ${unit}` : value}
+          detail={data ? detail : '—'}
+        />
       ))}
-    </section>
+    </dl>
   )
 }

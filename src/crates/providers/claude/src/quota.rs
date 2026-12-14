@@ -114,7 +114,10 @@ impl ClaudeProvider {
             }) {
                 let value = Value::Object(snapshot.quota.expose_to_provider().clone());
                 if value.get("native_quota_version") == Some(&json!(1)) {
-                    return project_claude_quota(&value["usage"], Some(snapshot.observed_at.into()));
+                    return project_claude_quota(
+                        &value["usage"],
+                        Some(snapshot.observed_at.into()),
+                    );
                 }
             }
             return Ok(ProviderQuota {
@@ -144,8 +147,8 @@ impl ClaudeProvider {
         let credential = ClaudeCredential::decode(loaded.credential.expose_to_provider())
             .map_err(|_| fail(ProviderAdminErrorKind::BadGateway))?;
 
-        let mut url =
-            endpoint(&credential, "messages").map_err(|_| fail(ProviderAdminErrorKind::BadGateway))?;
+        let mut url = endpoint(&credential, "messages")
+            .map_err(|_| fail(ProviderAdminErrorKind::BadGateway))?;
         url.set_path("/api/oauth/usage");
         let client = account_client(&account, &url)
             .await

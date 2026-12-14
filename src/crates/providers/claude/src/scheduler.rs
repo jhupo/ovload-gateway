@@ -11,9 +11,7 @@ use ovload_core::account::{
 };
 use ovload_core::concurrency::CapacityWait;
 use ovload_core::engine::AttemptContext;
-use ovload_core::engine::provider::{
-    AccountScheduler, ProviderRequest, ScheduledProviderAttempt,
-};
+use ovload_core::engine::provider::{AccountScheduler, ProviderRequest, ScheduledProviderAttempt};
 use ovload_core::engine::upstream_adapter::UpstreamAdapterSelection;
 use ovload_core::error::{ProviderError, ProviderErrorKind};
 use ovload_core::operation::Operation;

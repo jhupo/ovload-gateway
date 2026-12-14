@@ -253,10 +253,11 @@ function SidebarMenuCollapsedDropdown({
 }
 
 function checkIsActive(href: string, item: NavItem, mainNav = false) {
+  const path = href.split(/[?#]/)[0].replace(/\/$/, '') || '/'
+  const pages = item.items ?? item.pages
   return (
-    href === item.url ||
-    href.split('?')[0] === item.url ||
-    !!item?.items?.filter((i) => i.url === href).length ||
+    path === item.url ||
+    pages?.some((page) => page.url === path) ||
     (mainNav &&
       href.split('/')[1] !== '' &&
       href.split('/')[1] === item?.url?.split('/')[1])

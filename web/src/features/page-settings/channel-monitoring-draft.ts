@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { errorCategories } from '@/features/channels/data'
+import { errorCategories } from '@/api/contracts/channel-errors'
 
 export const thresholdKeys = [
   'samples',
@@ -11,7 +11,7 @@ export const thresholdKeys = [
   'cacheWarning',
   'cacheCritical',
 ] as const
-export type ThresholdKey = (typeof thresholdKeys)[number]
+type ThresholdKey = (typeof thresholdKeys)[number]
 const integer = (min: number, max: number) =>
   z
     .string()

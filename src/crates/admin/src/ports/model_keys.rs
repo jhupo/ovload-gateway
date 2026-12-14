@@ -6,9 +6,9 @@ use ovload_core::policy::ClientApiKeyId;
 use crate::model::{
     identity_access::{IdentityResult, IdentitySession},
     model_keys::{
-        AssignPendingModelKey, ModelKeyGroup, ModelKeyOwner, ModelKeyPage, ModelKeyRecord,
-        ModelKeyWrite, NewModelKey, PendingModelKeyPage, RevokeModelKey, RotateModelKey,
-        SetModelKeyGroupGrant, UpdateModelKey,
+        AssignPendingModelKey, ModelKeyGroup, ModelKeyListQuery, ModelKeyOwner, ModelKeyPage,
+        ModelKeyRecord, ModelKeyWrite, NewModelKey, PendingModelKeyPage, RevokeModelKey,
+        RotateModelKey, SetModelKeyGroupGrant, UpdateModelKey,
     },
 };
 
@@ -17,25 +17,8 @@ pub trait ModelKeyStore: Send + Sync {
     async fn list(
         &self,
         actor: &IdentitySession,
-        owner: ModelKeyOwner,
-        cursor: Option<ClientApiKeyId>,
-        limit: u16,
+        query: ModelKeyListQuery,
     ) -> IdentityResult<ModelKeyPage>;
-    async fn list_filtered(
-        &self,
-        actor: &IdentitySession,
-        owner: ModelKeyOwner,
-        cursor: Option<ClientApiKeyId>,
-        limit: u16,
-        search: &str,
-        statuses: &[String],
-    ) -> IdentityResult<ModelKeyPage> {
-        if search.is_empty() && statuses.is_empty() {
-            self.list(actor, owner, cursor, limit).await
-        } else {
-            Err(crate::model::identity_access::IdentityError::Unavailable)
-        }
-    }
     async fn get(
         &self,
         actor: &IdentitySession,

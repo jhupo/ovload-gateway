@@ -84,10 +84,3 @@ export type ChannelMonitoringDraft = {
   groupIds: string[]
   ignoredErrors: string[]
 }
-
-export type Agreement = {
-  enabled: boolean
-  mode: 'modal' | 'checkbox'
-  updated: string
-  documents: { id: string; title: string; slug: string; content: string }[]
-}

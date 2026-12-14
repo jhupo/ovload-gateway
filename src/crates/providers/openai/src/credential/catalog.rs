@@ -164,14 +164,22 @@ impl CodexCredentialCatalogSnapshot {
     pub(crate) fn image_catalog_accounts(&self) -> BTreeMap<&str, BTreeSet<ProviderAccountId>> {
         let mut accounts = BTreeMap::<&str, BTreeSet<ProviderAccountId>>::new();
         for (scope, catalog) in &self.scope_catalogs {
-            if scope.as_str() == "plan:free" { continue; }
+            if scope.as_str() == "plan:free" {
+                continue;
+            }
             for model in catalog.models.iter().filter(|model| is_image_model(model)) {
-                accounts.entry(model).or_default().extend(catalog.accounts.iter().cloned());
+                accounts
+                    .entry(model)
+                    .or_default()
+                    .extend(catalog.accounts.iter().cloned());
             }
         }
         if !self.paid_image_accounts.is_empty() {
             for &model in crate::transport::usage::IMAGE_MODELS {
-                accounts.entry(model).or_default().extend(self.paid_image_accounts.iter().cloned());
+                accounts
+                    .entry(model)
+                    .or_default()
+                    .extend(self.paid_image_accounts.iter().cloned());
             }
         }
         accounts
@@ -622,9 +630,12 @@ impl CodexCredentialCatalogService {
     async fn fetch_catalog(&self) -> Result<FetchedCatalog, CodexCredentialCatalogError> {
         let accounts = self.repository.list_for_provider().await?;
         let groups = catalog_candidates_by_scope(accounts)?;
-        let paid_image_accounts = groups.values().flatten().filter(|account| {
-            paid_oauth_images(account.authentication_kind(), account.plan_type())
-        }).map(|account| account.id().clone()).collect();
+        let paid_image_accounts = groups
+            .values()
+            .flatten()
+            .filter(|account| paid_oauth_images(account.authentication_kind(), account.plan_type()))
+            .map(|account| account.id().clone())
+            .collect();
         let client = CodexBackendClient::new(
             self.http.clone(),
             self.base_url.clone(),
@@ -984,8 +995,12 @@ pub(crate) fn is_image_model(model: &str) -> bool {
 
 pub(crate) fn paid_oauth_images(authentication: &str, plan: Option<&str>) -> bool {
     authentication == super::CODEX_AUTHENTICATION_KIND_OAUTH
-        && plan.is_some_and(|plan| matches!(plan.trim().to_ascii_lowercase().as_str(),
-            "plus" | "pro" | "team" | "business" | "enterprise"))
+        && plan.is_some_and(|plan| {
+            matches!(
+                plan.trim().to_ascii_lowercase().as_str(),
+                "plus" | "pro" | "team" | "business" | "enterprise"
+            )
+        })
 }
 
 fn catalog_candidates_by_scope(
@@ -1084,7 +1099,8 @@ fn same_catalog(
     left: &CodexCredentialCatalogSnapshot,
     right: &CodexCredentialCatalogSnapshot,
 ) -> bool {
-    left.models == right.models && left.scope_catalogs == right.scope_catalogs
+    left.models == right.models
+        && left.scope_catalogs == right.scope_catalogs
         && left.paid_image_accounts == right.paid_image_accounts
 }
 

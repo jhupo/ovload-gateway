@@ -34,13 +34,13 @@ impl IdentityLifecycleStore for super::plugins::TestPluginPorts {
     ) -> IdentityResult<()> {
         Ok(())
     }
+    async fn consent_policy(&self) -> IdentityResult<ovload_admin::model::legal::ConsentPolicy> {
+        Ok(ovload_admin::model::legal::ConsentPolicy::Disabled)
+    }
+
     async fn registration_policy(&self) -> IdentityResult<RegistrationPolicy> {
         Ok(RegistrationPolicy {
             revision: 1,
-            agreement: LoginAgreement {
-                mode: "modal".into(),
-                ..LoginAgreement::default()
-            },
             gift_usd: "0".into(),
             enabled_providers: vec![],
             registration_enabled: false,

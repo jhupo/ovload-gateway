@@ -1,8 +1,8 @@
 //! Provider、模型目录、精确模型映射与请求级候选计划
 
 mod catalog;
-mod pricing;
 pub mod extensions;
+mod pricing;
 pub mod request_settings;
 pub mod snapshot;
 

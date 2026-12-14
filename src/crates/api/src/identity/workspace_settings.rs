@@ -1,11 +1,11 @@
-//! Feature/page configuration and public visibility flags.
+//! Feature/page configuration and workspace visibility.
 
 use super::{extract::IdentityRequest, wire::IdentityHttpError};
 use crate::auth::SessionState;
 use axum::{
     Json, Router,
     extract::{
-        DefaultBodyLimit, Path, Query, State,
+        DefaultBodyLimit, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
     http::header,
@@ -14,22 +14,34 @@ use axum::{
 };
 use ovload_admin::model::{
     identity_access::{IdentityAudience, IdentityError},
-    workspace_settings::{ChannelStatusWindow, WorkspaceSettings, WorkspaceSettingsKind},
+    workspace_settings::{
+        ChannelStatusWindow, FeatureSettings, UpdateFeatureSettings, WorkspaceSettings,
+        WorkspaceSettingsKind,
+    },
 };
 use serde::Deserialize;
 
 pub(super) fn router<S: SessionState + Clone + Send + Sync + 'static>(
     audience: IdentityAudience,
 ) -> Router<S> {
-    let base = Router::new().route("/channel-status", get(channel_status::<S>));
+    let base = Router::new()
+        .route("/channel-status", get(channel_status::<S>))
+        .route("/workspace/visibility", get(workspace_visibility::<S>));
     match audience {
-        IdentityAudience::Customer => base.route("/workspace/visibility", get(public_get::<S>)),
-        IdentityAudience::Management => base.route(
-            "/workspace/settings/{kind}",
-            get(management_get::<S>)
-                .patch(update::<S>)
-                .layer(DefaultBodyLimit::max(256 * 1024 + 1024)),
-        ),
+        IdentityAudience::Customer => base,
+        IdentityAudience::Management => base
+            .route(
+                "/workspace/settings/features",
+                get(features_get::<S>)
+                    .patch(features_update::<S>)
+                    .layer(DefaultBodyLimit::max(800 * 1024)),
+            )
+            .route(
+                "/workspace/settings/pages",
+                get(management_get::<S>)
+                    .patch(update::<S>)
+                    .layer(DefaultBodyLimit::max(256 * 1024 + 1024)),
+            ),
     }
 }
 
@@ -67,23 +79,30 @@ fn metadata(settings: WorkspaceSettings) -> Response {
         .into_response()
 }
 
-async fn public_get<S: SessionState>(
+async fn workspace_visibility<S: SessionState>(
     State(state): State<S>,
     request: IdentityRequest,
 ) -> Result<Response, IdentityHttpError> {
+    let session = match request.access {
+        Some(_) => Some(
+            request
+                .authenticate(state.admin_services().identity())
+                .await?,
+        ),
+        None => None,
+    };
     let flags = state
         .admin_services()
         .site_settings()
-        .workspace_visibility()
+        .workspace_visibility(session.as_ref())
         .await
         .map_err(|e| request.error(e))?;
-    Ok(Json(flags).into_response())
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(flags)).into_response())
 }
 
 async fn management_get<S: SessionState>(
     State(state): State<S>,
     request: IdentityRequest,
-    Path(kind): Path<WorkspaceSettingsKind>,
 ) -> Result<Response, IdentityHttpError> {
     let session = request
         .authenticate(state.admin_services().identity())
@@ -91,7 +110,7 @@ async fn management_get<S: SessionState>(
     let result = state
         .admin_services()
         .site_settings()
-        .workspace_get(&session, kind)
+        .workspace_get(&session, WorkspaceSettingsKind::Pages)
         .await
         .map_err(|e| request.error(e))?;
     Ok(metadata(result))
@@ -106,7 +125,6 @@ struct Input {
 async fn update<S: SessionState>(
     State(state): State<S>,
     request: IdentityRequest,
-    Path(kind): Path<WorkspaceSettingsKind>,
     payload: Result<Json<Input>, JsonRejection>,
 ) -> Result<Response, IdentityHttpError> {
     request.require_csrf()?;
@@ -117,8 +135,59 @@ async fn update<S: SessionState>(
     let result = state
         .admin_services()
         .site_settings()
-        .workspace_update(&session, kind, request.revision()?, input.values)
+        .workspace_update(
+            &session,
+            WorkspaceSettingsKind::Pages,
+            request.revision()?,
+            input.values,
+        )
         .await
         .map_err(|e| request.error(e))?;
     Ok(metadata(result))
+}
+
+fn features_response(settings: FeatureSettings) -> Response {
+    (
+        [
+            (header::ETAG, format!("\"{}\"", settings.settings.revision)),
+            (header::CACHE_CONTROL, String::from("private, no-store")),
+        ],
+        Json(settings),
+    )
+        .into_response()
+}
+
+async fn features_get<S: SessionState>(
+    State(state): State<S>,
+    request: IdentityRequest,
+) -> Result<Response, IdentityHttpError> {
+    let session = request
+        .authenticate(state.admin_services().identity())
+        .await?;
+    state
+        .admin_services()
+        .application_settings()
+        .feature_settings(&session, None)
+        .await
+        .map(features_response)
+        .map_err(|error| request.error(error))
+}
+
+async fn features_update<S: SessionState>(
+    State(state): State<S>,
+    request: IdentityRequest,
+    payload: Result<Json<UpdateFeatureSettings>, JsonRejection>,
+) -> Result<Response, IdentityHttpError> {
+    request.require_csrf()?;
+    let Json(update) = payload.map_err(|_| request.error(IdentityError::Invalid))?;
+    let session = request
+        .authenticate(state.admin_services().identity())
+        .await?;
+    state
+        .admin_services()
+        .application_settings()
+        .feature_settings(&session, Some((request.revision()?, update)))
+        .await
+        .map(features_response)
+        .map_err(|error| request.error(error))
 }

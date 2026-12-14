@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { MonitoringSnapshot } from '@/api/monitoring'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { TelemetryChart, type ChartPalette } from '@/components/telemetry-chart'
+import { TelemetryChart, telemetryLine, type ChartPalette } from '@/components/telemetry-chart'
 
 export function ProviderThroughput({ data }: { data?: MonitoringSnapshot }) {
   const { t, i18n } = useTranslation()
@@ -79,26 +79,8 @@ export function ProviderThroughput({ data }: { data?: MonitoringSnapshot }) {
             },
           ],
           series: [
-            {
-              id: 'provider-qps',
-              name: 'QPS',
-              type: 'line',
-              data: qps,
-              smooth: 0.38,
-              areaStyle: { color: palette.colors[0], opacity: 0.06 },
-              showSymbol: false,
-              lineStyle: { width: 2, color: palette.colors[0] },
-            },
-            {
-              id: 'provider-tps',
-              name: tpsUnit,
-              type: 'line',
-              yAxisIndex: 1,
-              data: tps,
-              smooth: 0.38,
-              showSymbol: false,
-              lineStyle: { width: 2, color: palette.colors[2] },
-            },
+            telemetryLine('provider-qps', 'QPS', qps, palette.colors[0], { area: true }),
+            telemetryLine('provider-tps', tpsUnit, tps, palette.colors[2], { yAxisIndex: 1 }),
           ],
         }
       : {
@@ -142,26 +124,8 @@ export function ProviderThroughput({ data }: { data?: MonitoringSnapshot }) {
             },
           ],
           series: [
-            {
-              id: 'provider-latency',
-              name: latencyLabel,
-              type: 'line',
-              data: latencyMs,
-              smooth: 0.35,
-              connectNulls: true,
-              showSymbol: false,
-              lineStyle: { width: 2, color: palette.colors[0] },
-            },
-            {
-              id: 'provider-ttft',
-              name: ttftLabel,
-              type: 'line',
-              data: firstTokenMs,
-              smooth: 0.35,
-              connectNulls: true,
-              showSymbol: false,
-              lineStyle: { width: 2, color: palette.colors[1] },
-            },
+            telemetryLine('provider-latency', latencyLabel, latencyMs, palette.colors[0]),
+            telemetryLine('provider-ttft', ttftLabel, firstTokenMs, palette.colors[1]),
             {
               id: 'provider-failed',
               name: failedLabel,
@@ -231,7 +195,7 @@ export function ProviderThroughput({ data }: { data?: MonitoringSnapshot }) {
           value={mode}
           onValueChange={(v) => setMode(v as 'throughput' | 'latency')}
         >
-          <TabsList className='h-7'>
+          <TabsList>
             <TabsTrigger value='throughput' className='px-2.5 text-xs'>
               QPS / TPS
             </TabsTrigger>
@@ -246,7 +210,6 @@ export function ProviderThroughput({ data }: { data?: MonitoringSnapshot }) {
           option={trend}
           label={t('monitoring.throughput.chartLabel')}
           className='h-full min-h-0'
-          updateDuration={280}
         />
         <div className='pointer-events-none absolute inset-0 flex items-center justify-center'>
           {!points.length && (

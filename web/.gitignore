@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+legal-renderer-dist
 *.local
 
 .env
@@ -28,6 +29,10 @@ dist-ssr
 
 # Test coverage
 /coverage
+
+# Local QA output
+/output/
+/.tanstack/
 
 # Vitest artifacts (browser screenshots/attachments)
 **/__screenshots__/

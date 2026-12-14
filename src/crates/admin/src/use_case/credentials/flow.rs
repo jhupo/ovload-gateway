@@ -54,12 +54,17 @@ impl ProviderCredentials {
         command: ImportCredentials,
     ) -> Result<crate::model::provider_credentials::ProviderModels, AdminError> {
         let reservation = super::super::import_proxy_binding(
-            self.proxies.as_ref(), command.outbound_proxy_id.as_deref(),
-        ).await?;
-        self.provider.preview_import_models(PrepareCredentialImport {
-            document: command.document,
-            default_outbound_proxy: reservation.as_ref().map(|r| r.binding.proxy.clone()),
-        }).await.map_err(|error| map_provider_error(error, "preview account models"))
+            self.proxies.as_ref(),
+            command.outbound_proxy_id.as_deref(),
+        )
+        .await?;
+        self.provider
+            .preview_import_models(PrepareCredentialImport {
+                document: command.document,
+                default_outbound_proxy: reservation.as_ref().map(|r| r.binding.proxy.clone()),
+            })
+            .await
+            .map_err(|error| map_provider_error(error, "preview account models"))
     }
 
     pub async fn import_document(

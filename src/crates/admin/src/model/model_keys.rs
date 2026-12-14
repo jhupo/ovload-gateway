@@ -5,8 +5,10 @@ use ovload_core::{
     access::{TenantId, UserId},
     policy::{ClientApiKeyId, RateLimits},
     routing::AccountGroupId,
+    time::DeploymentTimeZone,
 };
 use secrecy::SecretString;
+use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelKeyOwner {
@@ -34,8 +36,62 @@ pub struct ModelKeyRecord {
 
 #[derive(Debug, Clone)]
 pub struct ModelKeyPage {
-    pub items: Vec<ModelKeyRecord>,
-    pub next_cursor: Option<ClientApiKeyId>,
+    pub items: Vec<ModelKeyListItem>,
+    pub total: u64,
+    pub page: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ModelKeyListItem {
+    pub record: ModelKeyRecord,
+    pub label: Option<String>,
+    pub group_name: Option<String>,
+    pub group_platform: Option<String>,
+    pub retail_multiplier_bps: Option<i32>,
+    pub billing: ModelKeyBilling,
+    pub today_usd: String,
+    pub lifetime_usd: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelKeyBilling {
+    Wallet,
+    Subscription,
+}
+
+impl ModelKeyBilling {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Wallet => "wallet",
+            Self::Subscription => "subscription",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelKeySort {
+    #[default]
+    CreatedAt,
+    Name,
+    Concurrency,
+    ExpiresAt,
+    Status,
+}
+
+#[derive(Debug)]
+pub struct ModelKeyListQuery {
+    pub owner: ModelKeyOwner,
+    pub page: u32,
+    pub size: u16,
+    pub search: String,
+    pub statuses: Vec<String>,
+    pub groups: Vec<AccountGroupId>,
+    pub billing: Option<ModelKeyBilling>,
+    pub sort: ModelKeySort,
+    pub descending: bool,
+    pub timezone: DeploymentTimeZone,
 }
 
 #[derive(Debug)]

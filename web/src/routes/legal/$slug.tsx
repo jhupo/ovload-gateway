@@ -1,11 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { LegalDocumentPage } from '@/features/legal/legal-document-page'
+import { loadLegalPage } from '@/features/legal/query'
 
 export const Route = createFileRoute('/legal/$slug')({
-  component: LegalRoute,
+  loaderDeps: ({ search }) => ({ lang: search.lang }),
+  loader: ({ params, deps, context }) => loadLegalPage(context.queryClient, { ...params, ...deps }),
 })
-
-function LegalRoute() {
-  const { slug } = Route.useParams()
-  return <LegalDocumentPage slug={slug} />
-}

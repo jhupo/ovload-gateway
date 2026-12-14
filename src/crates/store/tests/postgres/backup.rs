@@ -54,7 +54,8 @@ fn storage_command(endpoint: &str) -> UpdateBackupStorageCommand {
     }
 }
 
-async fn enable_verified_schedule(repository: &PgBackupRepository) -> BackupSettings {
+pub(super) async fn enable_storage(db: &TestDatabase) {
+    let repository = PgBackupRepository::new(db.pool.clone());
     let (settings, _) = repository
         .update_storage_settings(storage_command("https://one.example.com"), &context())
         .await
@@ -63,6 +64,19 @@ async fn enable_verified_schedule(repository: &PgBackupRepository) -> BackupSett
         .record_verification(settings.storage_revision, Utc::now())
         .await
         .expect("verify storage");
+    let enabled = sqlx::query(
+        "update backup_settings set storage_enabled=true, storage_revision=storage_revision+1
+         where id=1 and last_verified_at is not null",
+    )
+    .execute(&db.pool)
+    .await
+    .expect("enable verified storage");
+    assert_eq!(enabled.rows_affected(), 1);
+}
+
+async fn enable_verified_schedule(db: &TestDatabase) -> BackupSettings {
+    enable_storage(db).await;
+    let repository = PgBackupRepository::new(db.pool.clone());
     repository
         .update_schedule_settings(
             UpdateBackupScheduleCommand {
@@ -86,7 +100,7 @@ async fn storage_rotation_pauses_schedule_and_rejects_stale_verification() {
         return;
     };
     let repository = PgBackupRepository::new(db.pool.clone());
-    let before = enable_verified_schedule(&repository).await;
+    let before = enable_verified_schedule(&db).await;
     let mut command = storage_command("https://one.example.com");
     command.secret_access_key = Some(SecretString::from("rotated-secret"));
     let (after, _) = repository
@@ -131,7 +145,7 @@ async fn unchanged_storage_preserves_verification_schedule_and_revision() {
         return;
     };
     let repository = PgBackupRepository::new(db.pool.clone());
-    let before = enable_verified_schedule(&repository).await;
+    let before = enable_verified_schedule(&db).await;
     let revision: i64 = sqlx::query_scalar("select config_revision from runtime_settings")
         .fetch_one(&db.pool)
         .await
@@ -168,6 +182,7 @@ async fn backup_lifecycle_transitions_through_deleting_and_hard_delete() {
     let Some(db) = TestDatabase::create("backup_lifecycle").await else {
         return;
     };
+    enable_storage(&db).await;
     let repository = PgBackupRepository::new(db.pool.clone());
 
     let record = repository
@@ -247,6 +262,7 @@ async fn active_task_unique_index_blocks_second_queued() {
     let Some(db) = TestDatabase::create("backup_active_conflict").await else {
         return;
     };
+    enable_storage(&db).await;
     let repository = PgBackupRepository::new(db.pool.clone());
 
     repository
@@ -303,7 +319,7 @@ async fn scheduled_insert_dedupes_by_logical_time() {
     };
     let repository = PgBackupRepository::new(db.pool.clone());
 
-    let settings = enable_verified_schedule(&repository).await;
+    let settings = enable_verified_schedule(&db).await;
     let at = chrono::DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).unwrap();
     let next = Some(at + chrono::Duration::days(1));
     assert!(
@@ -354,6 +370,7 @@ async fn storage_identity_is_locked_once_records_exist() {
     let Some(db) = TestDatabase::create("backup_storage_identity").await else {
         return;
     };
+    enable_storage(&db).await;
     let repository = PgBackupRepository::new(db.pool.clone());
 
     repository
@@ -409,32 +426,7 @@ async fn schedule_update_persists_cursor_and_clears_on_disable() {
     };
     let repository = PgBackupRepository::new(db.pool.clone());
 
-    // 启用计划前必须先配置存储并通过连接测试（DB 约束要求）
-    repository
-        .update_storage_settings(storage_command("https://one.example.com"), &context())
-        .await
-        .expect("configure storage");
-    let settings = repository.load_settings().await.expect("load settings");
-    repository
-        .record_verification(settings.storage_revision, Utc::now())
-        .await
-        .expect("verify storage");
-
-    let enabled = repository
-        .update_schedule_settings(
-            UpdateBackupScheduleCommand {
-                schedule_enabled: true,
-                cron_expression: "0 2 * * *".to_owned(),
-
-                retention_days: 7,
-                retention_count: 5,
-            },
-            Some(Utc::now() + chrono::Duration::hours(1)),
-            &context(),
-            Default::default(),
-        )
-        .await
-        .expect("enable schedule");
+    let enabled = enable_verified_schedule(&db).await;
     assert!(enabled.schedule_enabled);
     assert!(enabled.next_run_at.is_some());
 
@@ -465,7 +457,7 @@ async fn scheduled_insert_rejects_changed_schedule_and_stale_timezone_rebase() {
         return;
     };
     let repository = PgBackupRepository::new(db.pool.clone());
-    let old = enable_verified_schedule(&repository).await;
+    let old = enable_verified_schedule(&db).await;
     let next = Utc::now() + chrono::Duration::hours(2);
     for (mutation, expected_cursor) in [
         (
@@ -528,6 +520,7 @@ async fn manual_backup_mutations_roll_back_when_their_audit_cannot_be_written() 
     let Some(db) = TestDatabase::create("backup_atomic_audit").await else {
         return;
     };
+    enable_storage(&db).await;
     let repository = PgBackupRepository::new(db.pool.clone());
     let seed = seed(&"d".repeat(32), BackupTriggerKind::Manual, None);
     let backup_id = seed.id.clone();

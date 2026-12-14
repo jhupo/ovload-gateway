@@ -21,7 +21,6 @@ import {
 } from '@/components/ui/select'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import {
   OverviewCards,
@@ -86,10 +85,11 @@ function DashboardContent() {
   useErrorToast(metrics.error?.message, 'dashboard-metrics')
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
-      <Main id='content' className='flex-1'>
+      <Header fixed className='bg-background' />
+      <Main
+        fixed
+        className='gap-3 pt-3 [&>[data-slot=page-heading]]:pb-3 lg:overflow-y-auto lg:pt-4 lg:pb-3'
+      >
         <div
           data-slot='page-heading'
           data-testid='dashboard-heading-row'
@@ -98,7 +98,7 @@ function DashboardContent() {
           <h1 className='text-2xl font-semibold'>{t('dashboard.title')}</h1>
           <div
             data-testid='dashboard-filters'
-            className='flex items-center gap-2'
+            className='flex max-w-full items-center gap-2'
           >
             <Select
               value={range}
@@ -112,7 +112,7 @@ function DashboardContent() {
             >
               <SelectTrigger
                 aria-label={t('dashboard.range')}
-                className='h-8 w-36'
+                className='h-8 min-w-0 max-sm:w-auto sm:w-36'
               >
                 <SelectValue />
               </SelectTrigger>
@@ -162,14 +162,14 @@ function DashboardContent() {
           </div>
         </div>
         {!canRead ? (
-          <p role='alert'>{t('adminObservability.forbidden')}</p>
+          <RequestErrorToast persistent message={t('adminObservability.forbidden')} />
         ) : (
           <div
             data-testid='dashboard-content'
-            className='space-y-4 sm:space-y-5'
+            className='flex min-w-0 flex-1 flex-col gap-3'
           >
             {summary.isError && (
-              <QueryError
+              <RequestErrorToast
                 message={summary.error.message}
                 retry={() => void summary.refetch()}
               />
@@ -180,8 +180,9 @@ function DashboardContent() {
               averageLatency={metrics.data?.averageLatencyMs}
             />
             <Card
+              effect='highlight'
               data-testid='analytics-card'
-              className='min-w-0 gap-4 overflow-hidden border-border/60 bg-card p-4 shadow-sm transition-[border-color,box-shadow] duration-150 hover:border-foreground/15 hover:shadow-md motion-reduce:transition-none dark:shadow-black/30 dark:hover:shadow-black/50'
+              className='min-w-0 gap-2 p-3 sm:px-4 lg:flex-1'
             >
               <div className='flex flex-wrap items-center justify-between gap-3'>
                 <h2 className='text-sm font-semibold'>
@@ -207,7 +208,7 @@ function DashboardContent() {
                 </Select>
               </div>
               {trend.isError && (
-                <QueryError
+                <RequestErrorToast
                   message={trend.error.message}
                   retry={() => void trend.refetch()}
                 />
@@ -236,14 +237,4 @@ function DashboardContent() {
       </Main>
     </>
   )
-}
-
-function QueryError({
-  message,
-  retry,
-}: {
-  message: string
-  retry: () => void
-}) {
-  return <RequestErrorToast message={message} retry={retry} />
 }

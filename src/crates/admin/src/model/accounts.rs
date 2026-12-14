@@ -287,7 +287,9 @@ pub enum AccountConnectionTestEvent {
     Content {
         text: String,
     },
-    Image { url: String },
+    Image {
+        url: String,
+    },
     Completed,
     Failed {
         probe_id: String,

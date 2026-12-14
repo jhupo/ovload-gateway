@@ -117,7 +117,9 @@ const fn is_public_v4(v4: Ipv4Addr) -> bool {
         && o[0] < 224
 }
 
-pub(crate) fn build_custom_ca_client(mut builder: reqwest::ClientBuilder) -> Result<Client, ProviderError> {
+pub(crate) fn build_custom_ca_client(
+    mut builder: reqwest::ClientBuilder,
+) -> Result<Client, ProviderError> {
     if let Ok(path) = std::env::var("OVLOAD_SSL_CERT_FILE")
         && !path.trim().is_empty()
     {
@@ -223,7 +225,9 @@ pub(crate) async fn account_client(
     let key = sha256_hex(&cache_hasher.finalize());
     let now = Instant::now();
     {
-        let mut guard = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((expires_at, last_used, client)) = guard.get_mut(&key)
             && *expires_at > now
         {
@@ -233,7 +237,9 @@ pub(crate) async fn account_client(
     }
 
     let client = build_custom_ca_client(builder)?;
-    let mut guard = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut guard = pool
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.retain(|_, (expires_at, _, _)| *expires_at > now);
     if guard.len() >= MAX_CACHED_CLIENTS
         && let Some(oldest) = guard
@@ -261,7 +267,11 @@ pub(crate) fn status_error(status: reqwest::StatusCode) -> ProviderError {
 }
 
 pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
+    let value = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
     value
         .parse::<u64>()
         .ok()
@@ -281,7 +291,8 @@ pub(crate) async fn bounded_body(
     let mut stream = response.bytes_stream();
     let mut out = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
+        let chunk =
+            chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
         if chunk.len() > limit.saturating_sub(out.len()) {
             return Err(protocol_sent());
         }
@@ -406,7 +417,10 @@ pub(crate) async fn fetch_models(
         }
         let client = account_client(account, &url).await?;
         let mut headers = build_claude_headers(profile_state, None, credential)?;
-        headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("application/json"));
+        headers.insert(
+            reqwest::header::ACCEPT,
+            HeaderValue::from_static("application/json"),
+        );
         let response = client
             .get(url)
             .headers(headers)
@@ -433,8 +447,9 @@ pub(crate) async fn fetch_models(
             }
             return Err(failure);
         }
-        let document: Value = serde_json::from_slice(&bounded_body(response, 2 * 1024 * 1024).await?)
-            .map_err(|_| protocol_sent())?;
+        let document: Value =
+            serde_json::from_slice(&bounded_body(response, 2 * 1024 * 1024).await?)
+                .map_err(|_| protocol_sent())?;
         let rows = document
             .get("data")
             .and_then(Value::as_array)

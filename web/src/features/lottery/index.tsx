@@ -10,15 +10,17 @@ import { Card } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
+import { EmptyState } from '@/components/empty-state'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
+import { QueryState } from '@/components/query-state'
 import { RoundsTable } from './rounds-table'
 
 export function Lottery() {
@@ -51,6 +53,7 @@ export function Lottery() {
     }
   }
   const { t, i18n } = useTranslation()
+  const english = i18n.language.startsWith('en')
   const user = useUserWorkspace()
   const tr = (key: string) => t(`lottery.${key}`)
   const reward = (cents: number) =>
@@ -67,9 +70,7 @@ export function Lottery() {
   return (
     <>
       {!user && (
-        <Header fixed className='bg-background'>
-          <ProfileDropdown />
-        </Header>
+        <Header fixed className='bg-background' />
       )}
       <Main id='content' className='@container/lottery flex-1'>
         <div
@@ -95,48 +96,39 @@ export function Lottery() {
               {current && <Badge variant='outline'>#{current.id}</Badge>}
             </div>
             {!current ? (
-              <div role='status' className='space-y-3 p-5 text-sm text-muted-foreground'>
-                {state.error ? <>
-                  <p>{state.error.message}</p>
-                  <Button variant='outline' onClick={() => void state.refresh()}>{t('identity.retry')}</Button>
-                </> : state.isPending ? t('common.loading') : tr('noActiveRound')}
+              <div className='p-5'>
+                {state.isPending ? <QueryState /> : state.data && (
+                  <EmptyState
+                    title={tr('noActiveRound')}
+                    description={english ? 'Check this page for the next round.' : '下一轮活动开始后可在此查看。'}
+                  />
+                )}
               </div>
             ) : <div className='flex flex-1 flex-col gap-5 p-4 sm:p-5'>
-              <dl className='flex items-start justify-between gap-3'>
+              <dl className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
                 {(
                   [
                     [
                       'reward',
-                      current ? reward(current.rewardCents) : '—',
+                      reward(current.rewardCents),
                     ],
-                    ['winners', current ? current.winnerCount : '—'],
-                    ['target', current ? current.participantTarget : '—'],
+                    ['winners', current.winnerCount],
+                    ['target', current.participantTarget],
                     [
                       'eligibility',
-                      current
-                        ? new Intl.NumberFormat(i18n.language, {
-                            style: 'currency',
-                            currency: 'CNY',
-                            maximumFractionDigits: 2,
-                          }).format(current.minimumRechargeCents / 100)
-                        : '—',
+                      new Intl.NumberFormat(i18n.language, {
+                        style: 'currency',
+                        currency: 'CNY',
+                        maximumFractionDigits: 2,
+                      }).format(current.minimumRechargeCents / 100),
                     ],
                   ] as const
-                ).map(([key, val], idx) => (
-                  <div
-                    key={key}
-                    className={
-                      idx === 0
-                        ? 'min-w-0 space-y-1.5 text-left'
-                        : idx === 3
-                          ? 'min-w-0 space-y-1.5 text-right'
-                          : 'min-w-0 space-y-1.5 text-center'
-                    }
-                  >
-                    <dt className='truncate text-xs text-muted-foreground'>
+                ).map(([key, val]) => (
+                  <div key={key} className='min-w-0 space-y-1.5'>
+                    <dt className='text-xs wrap-anywhere text-muted-foreground'>
                       {tr(key)}
                     </dt>
-                    <dd className='text-base font-semibold tabular-nums sm:text-xl'>
+                    <dd className='text-base font-semibold wrap-anywhere tabular-nums sm:text-xl'>
                       {val}
                     </dd>
                   </div>
@@ -188,11 +180,8 @@ export function Lottery() {
               </h2>
             </div>
             <ul className='divide-y' data-testid='recent-winners-list'>
-              {recentWinners.map((winner, index) => (
+              {recentWinners.map((winner) => (
                 <li key={winner.id} className='flex items-center gap-3 py-4'>
-                  <span className='w-5 text-xs text-muted-foreground tabular-nums'>
-                    {String(index + 1).padStart(2, '0')}
-                  </span>
                   <span className='flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-medium uppercase'>
                     {winner.name.slice(0, 1)}
                   </span>
@@ -204,9 +193,12 @@ export function Lottery() {
                   </span>
                 </li>
               ))}
-              {!recentWinners.length && (
-                <li className='py-12 text-center text-sm text-muted-foreground'>
-                  {t('data_table.no_results')}
+              {state.data && !recentWinners.length && (
+                <li className='py-10'>
+                  <EmptyState
+                    title={t('data_table.no_results')}
+                    description={english ? 'Winners appear here after a draw.' : '开奖后，中奖名单会显示在这里。'}
+                  />
                 </li>
               )}
             </ul>
@@ -252,9 +244,12 @@ export function Lottery() {
                 </div>
               </li>
             ))}
-            {!personalWinnings.length && (
-              <li className='col-span-full py-8 text-center text-sm text-muted-foreground'>
-                {t('data_table.no_results')}
+            {state.data && !personalWinnings.length && (
+              <li className='col-span-full py-8'>
+                <EmptyState
+                  title={t('data_table.no_results')}
+                  description={english ? 'Your awards appear here after a successful draw.' : '中奖后，奖励记录会显示在这里。'}
+                />
               </li>
             )}
           </ul>
@@ -272,7 +267,9 @@ export function Lottery() {
               {tr('pastRounds')}
             </h2>
           </div>
-          <RoundsTable />
+          {(!state.isError || state.data) && (
+            <RoundsTable rounds={state.data?.rounds ?? []} loading={state.isPending} />
+          )}
         </section>
       </Main>
       <Dialog
@@ -284,6 +281,7 @@ export function Lottery() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{tr('verificationTitle')}</DialogTitle>
+            <DialogDescription className='sr-only'>{tr('verificationImage')}</DialogDescription>
           </DialogHeader>
           {challenge && (
             <img

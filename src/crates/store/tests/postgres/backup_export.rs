@@ -79,6 +79,23 @@ async fn business_backup_restores_core_state_and_usage_without_request_history()
         .execute(&database.pool)
         .await
         .unwrap();
+    // 即使没有启用 S3，下载也应可用，断开下载后立即释放并发名额与临时文件。
+    let download = adapter.export("direct").await.unwrap();
+    assert!(!staging.final_path("direct").exists());
+    assert!(matches!(adapter.export("parallel").await, Err(error)
+        if error.code() == ovload_admin::model::backup::code::ACTIVE_TASK_CONFLICT));
+    drop(download);
+    let mut download = adapter.export("retry").await.unwrap();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = futures::TryStreamExt::try_next(&mut download.content)
+        .await
+        .unwrap()
+    {
+        bytes.extend_from_slice(&chunk);
+    }
+    assert_eq!(bytes.len() as u64, download.size_bytes);
+    assert!(bytes.starts_with(&[0x1f, 0x8b]));
+    assert!(!staging.final_path("retry").exists());
     for (backup_id, expected_requests, expected_tokens) in
         [("first", 9, 1140), ("second", 10, 1260)]
     {

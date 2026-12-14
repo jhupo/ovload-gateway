@@ -23,6 +23,7 @@ import {
   SelectItem,
   SelectValue,
 } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import { RequestErrorToast } from '@/components/request-error-toast'
 
 export function LogControls({
@@ -86,7 +87,7 @@ export function LogControls({
           if (!v && !busy) setOpen(null)
         }}
       >
-        <DialogContent>
+        <DialogContent className={open === 'config' ? 'flex h-52 flex-col' : undefined}>
           <DialogHeader>
             <DialogTitle>
               {tr(open === 'cleanup' ? 'cleanup' : 'settings')}
@@ -95,6 +96,12 @@ export function LogControls({
               {tr('title')}
             </DialogDescription>
           </DialogHeader>
+          {open === 'config' && config.isPending && (
+            <div role='status' aria-label={t('common.loading')} className='grid grid-cols-2 gap-3'>
+              <Skeleton className='h-14' />
+              <Skeleton className='h-14' />
+            </div>
+          )}
           {open === 'config' && config.isError && (
             <RequestErrorToast
               message={config.error.message}

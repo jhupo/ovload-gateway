@@ -10,12 +10,11 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { ApiError } from '@/api/errors'
 import {
   gatewaySettingsApi,
   type GatewaySettingsSnapshot,
+  type GatewaySettingsUpdate,
 } from '@/api/gateway-settings'
-import { PlatformPreflightError } from '@/api/platform-client'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -24,7 +23,7 @@ import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
+import { MobileSettingsActions } from '@/components/settings-actions'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { AccountProtectionSettings } from './account-protection-settings'
@@ -41,7 +40,11 @@ import {
 import { GatewayField } from './fields'
 import { PricingSettings } from './pricing-settings'
 import { RequestProfileSettings } from './request-profile-settings'
-import { reconcileGatewayRevision } from './revision'
+import {
+  matchesGatewaySubmission,
+  rebaseGatewayDraft,
+  reconcileGatewayRevision,
+} from './revision'
 import { SchedulingSettings } from './scheduling-settings'
 
 const gatewayTabs = [
@@ -74,6 +77,16 @@ export function GatewaySettings() {
   )
 }
 
+type RevisionCheck =
+  | { kind: 'unknown'; submission: GatewaySettingsUpdate }
+  | { kind: 'rejected' }
+  | { kind: 'pricing' }
+
+type SaveReview =
+  | { kind: 'ready' }
+  | { kind: 'needs-check'; check: RevisionCheck }
+  | { kind: 'conflict'; latest: GatewaySettingsSnapshot }
+
 function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
   const { t } = useTranslation()
   const tr = (key: string) => t('gatewaySettings.' + key)
@@ -84,12 +97,9 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
   const [loading, setLoading] = useState(canManage)
   const [pending, setPending] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
-  const [conflict, setConflict] = useState(false)
-  const [saveUnconfirmed, setSaveUnconfirmed] = useState(false)
+  const [review, setReview] = useState<SaveReview>({ kind: 'ready' })
   const [pricingDirty, setPricingDirty] = useState(false)
   const [pricingPending, setPricingPending] = useState(false)
-  const [localInvalid, setLocalInvalid] = useState(false)
-  const [formGeneration, setFormGeneration] = useState(0)
   const [discard, setDiscard] = useState<
     GatewayTab | 'reload' | 'reset' | null
   >(null)
@@ -100,46 +110,18 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
   const gatewayDirty =
     !!draft && JSON.stringify(saved) !== JSON.stringify(draft)
   const busy = loading || pending || pricingPending
-  const dirty = gatewayDirty || pricingDirty || localInvalid
-  const hasDraft = draft !== null
+  const dirty = gatewayDirty || pricingDirty || review.kind !== 'ready'
   const blocker = useBlocker({
-    shouldBlockFn: () =>
-      dirty ||
-      pending ||
-      pricingPending ||
-      !!formRef.current?.querySelector(
-        '[data-local-invalid="true"][data-local-draft="true"]'
-      ),
+    shouldBlockFn: () => dirty || pending || pricingPending,
     enableBeforeUnload: dirty || pending || pricingPending,
     withResolver: true,
   })
-  useEffect(() => {
-    const form = formRef.current
-    if (!form) return
-    const observer = new MutationObserver(() =>
-      setLocalInvalid(
-        !!form.querySelector(
-          '[data-local-invalid="true"][data-local-draft="true"]'
-        )
-      )
-    )
-    observer.observe(form, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['data-local-invalid', 'data-local-draft'],
-    })
-    return () => observer.disconnect()
-  }, [tab, hasDraft, formGeneration])
   const applySnapshot = useCallback((snapshot: GatewaySettingsSnapshot) => {
     const next = gatewayDraft(snapshot)
     setSaved(next)
     setDraft(next)
-    setLocalInvalid(false)
-    setConflict(false)
-    setSaveUnconfirmed(false)
+    setReview({ kind: 'ready' })
     setErrors({})
-    setFormGeneration((value) => value + 1)
   }, [])
   const reload = useCallback(async () => {
     loadController.current?.abort()
@@ -187,25 +169,79 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
     setDraft((current) => current && { ...current, [key]: value })
     setErrors((current) => ({ ...current, [key]: undefined }))
   }
+  async function checkRevision(
+    check: RevisionCheck,
+    signal: AbortSignal,
+    owner: string | undefined
+  ) {
+    try {
+      const latest = await gatewaySettingsApi.load(signal)
+      if (signal.aborted || useIdentitySession.getState().session?.id !== owner)
+        return
+      if (!saved || !draft) {
+        applySnapshot(latest)
+        setLoadFailed(false)
+        return
+      }
+      if (
+        check.kind === 'unknown' &&
+        matchesGatewaySubmission(saved, check.submission, latest)
+      ) {
+        applySnapshot(latest)
+        toast.success(real('saved'))
+        return
+      }
+      if (latest.configRevision < saved.configRevision) {
+        setReview({ kind: 'needs-check', check })
+        setTab('basic')
+        return
+      }
+      const refreshed =
+        check.kind === 'pricing' ||
+        (check.kind === 'unknown' && latest.configRevision === saved.configRevision)
+          ? reconcileGatewayRevision(saved, draft, latest)
+          : null
+      if (refreshed) {
+        setSaved(refreshed.saved)
+        setDraft(refreshed.draft)
+        setReview({ kind: 'ready' })
+        if (check.kind === 'unknown')
+          toast.info(real('saveNotApplied'))
+      } else {
+        setReview({ kind: 'conflict', latest })
+        setTab('basic')
+      }
+    } catch {
+      if (!signal.aborted && useIdentitySession.getState().session?.id === owner) {
+        setReview({ kind: 'needs-check', check })
+        setTab('basic')
+      }
+    }
+  }
+  async function verify(check: RevisionCheck) {
+    if (saveController.current) return
+    const controller = new AbortController()
+    const owner = useIdentitySession.getState().session?.id
+    saveController.current = controller
+    setPending(true)
+    setReview({ kind: 'needs-check', check })
+    try {
+      await checkRevision(check, controller.signal, owner)
+    } finally {
+      if (!controller.signal.aborted) setPending(false)
+      if (saveController.current === controller) saveController.current = null
+    }
+  }
   async function save() {
     if (
       !draft ||
       !canManage ||
       busy ||
       saveController.current ||
-      conflict ||
-      loadFailed ||
-      saveUnconfirmed
+      review.kind !== 'ready' ||
+      loadFailed
     )
       return
-    const invalid = formRef.current?.querySelector<HTMLElement>(
-      '[data-local-invalid="true"]'
-    )
-    if (invalid) {
-      invalid.focus()
-      toast.error(real('checkFields'))
-      return
-    }
     const issues = gatewayErrors(draft)
     setErrors(issues)
     const field = Object.keys(issues)[0] as GatewayFieldName | undefined
@@ -236,77 +272,47 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
       return
     }
     const controller = new AbortController()
+    const owner = useIdentitySession.getState().session?.id
     saveController.current = controller
     setPending(true)
     try {
-      const result = await gatewaySettingsApi.replace(
-        gatewayReplacement(draft),
-        controller.signal
-      )
-      if (controller.signal.aborted) return
-      const next = gatewayDraft(result)
-      setSaved(next)
-      setDraft(next)
-      setErrors({})
-      toast.success(real('saved'))
-    } catch (error) {
-      if (controller.signal.aborted) return
-      const stale = error instanceof ApiError && error.status === 409
-      setConflict(stale)
-      const rejected =
-        error instanceof PlatformPreflightError ||
-        (error instanceof ApiError && [400, 422].includes(error.status))
-      setSaveUnconfirmed(!stale && !rejected)
-      toast.error(
-        error instanceof PlatformPreflightError
-          ? error.message
-          : real(stale ? 'conflict' : rejected ? 'checkFields' : 'saveFailed'),
-        {
-          id: 'gateway-settings-save',
-          description:
-            rejected && error instanceof Error ? error.message : undefined,
+      const submission = gatewayReplacement(draft)
+      const result = await gatewaySettingsApi.replace(submission, controller.signal)
+      if (controller.signal.aborted || useIdentitySession.getState().session?.id !== owner)
+        return
+      switch (result.kind) {
+        case 'committed':
+          applySnapshot(result.snapshot)
+          toast.success(real('saved'))
+          break
+        case 'rejected':
+          if ([409, 412].includes(result.error.status)) {
+            const check = { kind: 'rejected' } as const
+            setReview({ kind: 'needs-check', check })
+            await checkRevision(check, controller.signal, owner)
+            break
+          }
+          toast.error(result.error.message, { id: 'gateway-settings-save' })
+          break
+        case 'unsent':
+          toast.error(
+            result.error instanceof Error ? result.error.message : real('saveNotApplied'),
+            { id: 'gateway-settings-save' }
+          )
+          break
+        case 'unknown': {
+          const check = { kind: 'unknown', submission } as const
+          setReview({ kind: 'needs-check', check })
+          await checkRevision(check, controller.signal, owner)
+          break
         }
-      )
+      }
     } finally {
       if (!controller.signal.aborted) setPending(false)
       if (saveController.current === controller) saveController.current = null
     }
   }
-  function canSwitchTabs() {
-    if (busy) return false
-    const invalid = formRef.current?.querySelector<HTMLElement>(
-      '[data-local-invalid="true"][data-local-draft="true"]'
-    )
-    if (!invalid) return true
-    invalid.focus()
-    toast.error(real('checkFields'))
-    return false
-  }
-
-  const controlsDisabled = !canManage || !draft || busy
-  async function pricingWritten() {
-    try {
-      const snapshot = await gatewaySettingsApi.load()
-      if (!saved || !draft) {
-        applySnapshot(snapshot)
-        setLoadFailed(false)
-        return
-      }
-      const refreshed = reconcileGatewayRevision(saved, draft, snapshot)
-      if (!refreshed) {
-        setConflict(true)
-        toast.error(real('conflict'))
-        return
-      }
-      setSaved(refreshed.saved)
-      setDraft(refreshed.draft)
-      setConflict(false)
-      setSaveUnconfirmed(false)
-    } catch {
-      setSaveUnconfirmed(true)
-      toast.warning(real('saveFailed'))
-    }
-  }
+  const controlsDisabled = !canManage || !draft || busy || review.kind !== 'ready'
   const numbers = (...keys: NumericField[]) => (
     <div className={fieldGrid}>
       {keys.map((name) => (
@@ -334,7 +340,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
         aria-label={real('reload')}
         title={real('reload')}
         onClick={() => {
-          if (gatewayDirty || localInvalid) setDiscard('reload')
+          if (gatewayDirty || review.kind !== 'ready') setDiscard('reload')
           else void reload()
         }}
       >
@@ -344,7 +350,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
       <Button
         type='button'
         variant='outline'
-        disabled={(!gatewayDirty && !localInvalid) || busy}
+        disabled={!gatewayDirty || busy || review.kind !== 'ready'}
         aria-label={tr('reset')}
         title={tr('reset')}
         onClick={() => setDiscard('reset')}
@@ -358,7 +364,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
         aria-label={pending ? real('saving') : tr('save')}
         title={pending ? real('saving') : tr('save')}
         disabled={
-          !gatewayDirty || busy || conflict || loadFailed || saveUnconfirmed
+          !gatewayDirty || controlsDisabled || loadFailed
         }
       >
         <Save className='size-4' />
@@ -370,9 +376,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
   )
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
@@ -389,7 +393,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
           fillContent={tab === 'modelPricing'}
           value={tab}
           onValueChange={(value) => {
-            if (!isGatewayTab(value) || value === tab || !canSwitchTabs())
+            if (!isGatewayTab(value) || value === tab || busy || review.kind !== 'ready')
               return
             if (pricingDirty) setDiscard(value)
             else setTab(value)
@@ -413,17 +417,17 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
               <PricingSettings
                 onDirtyChange={setPricingDirty}
                 onPendingChange={setPricingPending}
-                onWritten={pricingWritten}
+                onWritten={() => verify({ kind: 'pricing' })}
               />
             ) : tab === 'clientProfiles' ? (
               canManage ? (
                 <RequestProfileSettings />
               ) : (
-                <div role='status'>{real('forbidden')}</div>
+                <RequestErrorToast persistent message={real('forbidden')} />
               )
             ) : (
               <>
-                {!canManage && <div role='status'>{real('forbidden')}</div>}
+                {!canManage && <RequestErrorToast persistent message={real('forbidden')} />}
                 {canManage && !draft && !loadFailed && (
                   <div role='status'>{real('loading')}</div>
                 )}
@@ -433,14 +437,31 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                     retry={() => void reload()}
                   />
                 )}
-                {conflict && (
-                  <div role='alert' className='text-sm text-destructive'>
-                    {real('conflict')}
-                  </div>
+                {review.kind === 'needs-check' && (
+                  <RequestErrorToast
+                    message={real('saveFailed')}
+                    retryLabel={real('checkSave')}
+                    retry={() => verify(review.check)}
+                    busy={busy}
+                  />
+                )}
+                {review.kind === 'conflict' && (
+                  <RequestErrorToast
+                    message={t('realGatewaySettings.conflict', { revision: review.latest.configRevision })}
+                    retryLabel={real('reviewChanges')}
+                    busy={!saved || !draft || busy}
+                    retry={() => {
+                      if (!saved || !draft) return
+                      const latest = review.latest
+                      setSaved(gatewayDraft(latest))
+                      setDraft(rebaseGatewayDraft(saved, draft, latest))
+                      setErrors({})
+                      setReview({ kind: 'ready' })
+                    }}
+                  />
                 )}
 
                 <form
-                  key={formGeneration}
                   id='gateway-settings-form'
                   ref={formRef}
                   noValidate
@@ -479,12 +500,9 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
         </TabsVertical>
       </Main>
       {tab === 'basic' && (
-        <div
-        data-slot='mobile-action-bar'
-        className='fixed inset-x-0 bottom-0 z-20 grid grid-cols-3 gap-2 border-t border-border/80 bg-background/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] backdrop-blur-xl supports-[backdrop-filter]:bg-background/80 md:hidden [&>button]:min-w-0'
-      >
+        <MobileSettingsActions className='z-20 grid grid-cols-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] [&>button]:min-w-0'>
           {actions}
-        </div>
+        </MobileSettingsActions>
       )}
       <ConfirmDialog
         open={discard !== null || blocker.status === 'blocked'}
@@ -505,8 +523,6 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
           else if (discard === 'reset') {
             setDraft(saved)
             setErrors({})
-            setLocalInvalid(false)
-            setFormGeneration((value) => value + 1)
           } else if (discard) setTab(discard)
           setDiscard(null)
         }}

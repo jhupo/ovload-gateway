@@ -117,8 +117,24 @@ async fn concurrent_price_edits_preserve_other_models_and_sync_preserves_manual_
             .unwrap();
     assert_eq!(frozen_pricing["openai"]["model-a"].multiplier_bps, 20000);
     let frozen_model = &frozen_pricing["openai"]["model-a"];
-    assert_eq!(frozen_model.operation_cost("search").unwrap().total().amount().canonical(), "0.0246913578");
-    assert_eq!(frozen_model.operation_cost("realtime").unwrap().total().amount().canonical(), "0");
+    assert_eq!(
+        frozen_model
+            .operation_cost("search")
+            .unwrap()
+            .total()
+            .amount()
+            .canonical(),
+        "0.0246913578"
+    );
+    assert_eq!(
+        frozen_model
+            .operation_cost("realtime")
+            .unwrap()
+            .total()
+            .amount()
+            .canonical(),
+        "0"
+    );
     assert_eq!(frozen_pricing["openai"]["model-a"].bands, pricing.bands);
 
     settings
@@ -137,8 +153,24 @@ async fn concurrent_price_edits_preserve_other_models_and_sync_preserves_manual_
     assert_eq!(restored_pricing["openai"]["model-b"], pricing);
     assert_eq!(frozen_pricing["openai"]["model-a"].multiplier_bps, 20000);
     let frozen_model = &frozen_pricing["openai"]["model-a"];
-    assert_eq!(frozen_model.operation_cost("search").unwrap().total().amount().canonical(), "0.0246913578");
-    assert_eq!(frozen_model.operation_cost("realtime").unwrap().total().amount().canonical(), "0");
+    assert_eq!(
+        frozen_model
+            .operation_cost("search")
+            .unwrap()
+            .total()
+            .amount()
+            .canonical(),
+        "0.0246913578"
+    );
+    assert_eq!(
+        frozen_model
+            .operation_cost("realtime")
+            .unwrap()
+            .total()
+            .amount()
+            .canonical(),
+        "0"
+    );
     let audits: i64 = sqlx::query_scalar("select count(*) from admin_audit_events where action in ('pricing.update', 'pricing.sync')")
         .fetch_one(&database.pool).await.unwrap();
     assert_eq!(audits, 6);
@@ -233,7 +265,13 @@ async fn deleting_pricing_removes_both_layers_and_preserves_other_models_and_fro
     .await
     .unwrap();
     assert_eq!(audits, 2);
-    settings.sync_pricing(serde_json::from_value(json!({"openai":{"shared":value}})).unwrap(), &context).await.unwrap();
+    settings
+        .sync_pricing(
+            serde_json::from_value(json!({"openai":{"shared":value}})).unwrap(),
+            &context,
+        )
+        .await
+        .unwrap();
     let restored = settings.load_pricing().await.unwrap();
     assert!(!restored.overrides["openai"].contains_key("shared"));
     assert!(restored.synced["openai"].contains_key("shared"));
@@ -297,7 +335,10 @@ async fn legacy_price_keys_read_as_one_family_and_are_rewritten_on_mutation() {
         .unwrap();
     let pricing = serde_json::to_value(&snapshot.settings).unwrap()["pricing"].clone();
     assert_eq!(pricing["openai"]["shared"]["multiplierBps"], 12000);
-    assert_eq!(pricing["openai"]["shared"]["bands"]["standard"]["input"], "1");
+    assert_eq!(
+        pricing["openai"]["shared"]["bands"]["standard"]["input"],
+        "1"
+    );
     assert_eq!(pricing["openai"]["masked"]["deleted"], true);
 
     settings
@@ -313,13 +354,21 @@ async fn legacy_price_keys_read_as_one_family_and_are_rewritten_on_mutation() {
         .unwrap();
     let (sqlx::types::Json(synced), sqlx::types::Json(overrides)) = sqlx::query_as::<
         _,
-        (sqlx::types::Json<serde_json::Value>, sqlx::types::Json<serde_json::Value>),
-    >("select pricing_synced_json, pricing_overrides_json from runtime_settings where id = 1")
+        (
+            sqlx::types::Json<serde_json::Value>,
+            sqlx::types::Json<serde_json::Value>,
+        ),
+    >(
+        "select pricing_synced_json, pricing_overrides_json from runtime_settings where id = 1",
+    )
     .fetch_one(&database.pool)
     .await
     .unwrap();
     assert_eq!(synced, serde_json::to_value(&stored.synced).unwrap());
-    assert_eq!(overrides, json!({"openai": {"masked": ModelPriceOverride::deleted()}}));
+    assert_eq!(
+        overrides,
+        json!({"openai": {"masked": ModelPriceOverride::deleted()}})
+    );
     drop(settings);
     drop(bundle);
     database.close().await;

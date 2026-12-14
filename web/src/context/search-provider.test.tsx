@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, type RenderResult } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
 import { SearchProvider } from '@/context/search-provider'
+import { CommandMenu } from '@/components/command-menu'
 
 const COMMAND_MENU_PLACEHOLDER = 'Type a command or search...'
 
@@ -27,11 +28,19 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 vi.mock('@/context/theme-provider', () => ({
   useTheme: () => ({ setTheme: mocks.setTheme }),
 }))
+vi.mock('@/hooks/use-workspace-settings', () => ({
+  useWorkspaceVisibility: () => ({
+    data: { securityAudit: true, recharge: true, referral: true, channelStatus: true, lottery: true },
+  }),
+}))
+vi.mock('@/lib/route-authority', () => ({
+  canOpenManagementPath: () => true,
+}))
 
 type ShortcutModifier = 'Control' | 'Meta'
 
 async function renderWithSearchProvider() {
-  return await render(<SearchProvider>{null}</SearchProvider>)
+  return await render(<SearchProvider><CommandMenu /></SearchProvider>)
 }
 
 /**
@@ -183,9 +192,12 @@ describe('SearchProvider and CommandMenu', () => {
     await expect
       .element(screen.getByText('My subscriptions'))
       .toBeInTheDocument()
-    for (const title of ['My orders', 'Redeem', 'Referral Rewards']) {
+    for (const title of ['My orders', 'Redeem']) {
       await expect.element(screen.getByText(title)).toBeInTheDocument()
     }
+    await expect
+      .element(screen.getByRole('option', { name: 'Referral Rewards', exact: true }))
+      .toBeInTheDocument()
     await userEvent.click(
       screen.getByRole('option', { name: 'Settings Profile' })
     )

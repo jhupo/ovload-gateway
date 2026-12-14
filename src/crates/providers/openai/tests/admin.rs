@@ -307,9 +307,7 @@ async fn initialized_provider_keeps_thread_spawn_transport_conversations_distinc
 
 #[tokio::test]
 async fn copying_builtin_prices_keeps_cache_read_and_write_fallback_costs() {
-    use provider_openai::transport::{
-        OpenAiBillingUsage, openai_billing_breakdown_with_override,
-    };
+    use provider_openai::transport::{OpenAiBillingUsage, openai_billing_breakdown_with_override};
     let config = valid_config();
     let bundle = provider_openai::initialize(config.config.clone(), provider_ports())
         .await
@@ -326,11 +324,19 @@ async fn copying_builtin_prices_keeps_cache_read_and_write_fallback_costs() {
         "gpt-6-sol",
         "gpt-6-luna",
     ] {
-        assert_eq!(prices[model].bands.keys().map(String::as_str).collect::<Vec<_>>(), ["standard"]);
+        assert_eq!(
+            prices[model]
+                .bands
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["standard"]
+        );
         for tier in [None, Some("priority"), Some("flex"), Some("ultrafast")] {
             for input in [100, 272_001] {
                 let usage = OpenAiBillingUsage::new(input, 10, 20, 15);
-                let inherited = openai_billing_breakdown_with_override(model, usage, tier, None).unwrap();
+                let inherited =
+                    openai_billing_breakdown_with_override(model, usage, tier, None).unwrap();
                 let copied = openai_billing_breakdown_with_override(
                     model,
                     usage,
@@ -349,8 +355,13 @@ async fn copying_builtin_prices_keeps_cache_read_and_write_fallback_costs() {
     for model in ["gpt-6.2-sol", "gpt-6.1-sol"] {
         let rates = &prices[model].bands["standard"];
         assert_eq!(
-            [rates.input, rates.output, rates.cache_read, rates.cache_write]
-                .map(|rate| rate.ticks_per_token()),
+            [
+                rates.input,
+                rates.output,
+                rates.cache_read,
+                rates.cache_write
+            ]
+            .map(|rate| rate.ticks_per_token()),
             [20_000, 100_000, 1_000, 25_000],
         );
     }
@@ -385,7 +396,10 @@ async fn openai_admin_provider_exposes_live_wire_profile_and_validated_billing()
         .resolve_request_profile(&selection)
         .expect("effective profile");
     assert_eq!(effective.expose_to_provider()["client_kind"], "cli");
-    assert_eq!(effective.expose_to_provider()["codex_version"], profile.version);
+    assert_eq!(
+        effective.expose_to_provider()["codex_version"],
+        profile.version
+    );
     let billing = admin
         .calculated_billing(&ProviderBillingInput {
             upstream_model_id: "gpt-4o".to_owned(),

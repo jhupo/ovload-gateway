@@ -1,27 +1,33 @@
-import { Navigate, Outlet, useLocation } from '@tanstack/react-router'
+import { Navigate, Outlet, useMatches } from '@tanstack/react-router'
 import { getCookie } from '@/lib/cookies'
 import { managementHomePath } from '@/lib/route-authority'
 import { cn } from '@/lib/utils'
 import { workspacePathEnabled } from '@/lib/workspace-visibility'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
+import { CommandMenu } from '@/components/command-menu'
 import { useWorkspaceVisibility } from '@/hooks/use-workspace-settings'
+import { Skeleton } from '@/components/ui/skeleton'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { AppSidebar } from '@/components/layout/app-sidebar'
 import { SkipToMain } from '@/components/skip-to-main'
+import { QueryState } from '@/components/query-state'
+import { Main } from './main'
 
 type AuthenticatedLayoutProps = {
+  pending?: boolean
   children?: React.ReactNode
 }
 
-export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
+export function AuthenticatedLayout({ children, pending = false }: AuthenticatedLayoutProps) {
   const defaultOpen = getCookie('sidebar_state') !== 'false'
   return (
     <SearchProvider>
+      {!pending && <CommandMenu />}
       <LayoutProvider>
         <SidebarProvider defaultOpen={defaultOpen}>
-          <SkipToMain />
-          <AppSidebar />
+          {!pending && <SkipToMain />}
+          <AppSidebar pending={pending} />
           <SidebarInset
             className={cn(
               // Set content container, so we can use container queries
@@ -40,7 +46,11 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
               data-slot='workspace-route'
               className='flex min-h-0 flex-1 flex-col'
             >
-              <WorkspaceGate>{children ?? <Outlet />}</WorkspaceGate>
+              {pending ? (
+                <WorkspacePending />
+              ) : (
+                <WorkspaceGate>{children ?? <Outlet />}</WorkspaceGate>
+              )}
             </div>
           </SidebarInset>
         </SidebarProvider>
@@ -49,13 +59,54 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
   )
 }
 
+export function PendingWorkspaceLayout() {
+  return <AuthenticatedLayout pending />
+}
+
+function WorkspacePending() {
+  return (
+    <>
+      <div aria-hidden='true' className='border-b pt-[env(safe-area-inset-top,0px)]'>
+        <div className='flex h-16 items-center justify-end gap-3 px-4 sm:px-6'>
+          <Skeleton className='me-auto size-7 lg:hidden' />
+          <Skeleton className='size-6 rounded-full' />
+          <Skeleton className='size-6 rounded-full' />
+          <Skeleton className='size-9 rounded-full' />
+        </div>
+      </div>
+      <Main fixed>
+        <div data-slot='page-heading' className='flex h-15 items-center justify-between'>
+          <Skeleton className='h-7 w-1/3 max-w-44' />
+          <Skeleton className='h-9 w-20' />
+        </div>
+        <div className='flex items-center gap-3'>
+          <Skeleton className='h-9 w-1/2 max-w-64' />
+          <Skeleton className='h-9 w-20' />
+        </div>
+        <div className='min-h-0 overflow-hidden rounded-md border bg-card'>
+          <QueryState />
+        </div>
+      </Main>
+    </>
+  )
+}
+
 function WorkspaceGate({ children }: { children: React.ReactNode }) {
-  const path = useLocation({
-    select: (location) => location.pathname.replace(/\/$/, ''),
+  // During redirects the URL can change before the old outlet unmounts. Gate the rendered match.
+  const path = useMatches({
+    select: (matches) => matches.at(-1)?.pathname.replace(/\/$/, '') ?? '',
   })
   const visibility = useWorkspaceVisibility()
+  const requiresVisibility = !workspacePathEnabled(path, undefined)
+  if (requiresVisibility && (visibility.isError || !visibility.data)) {
+    if (!visibility.isError) return <WorkspacePending />
+    return (
+      <Main>
+        <QueryState error={visibility.error} busy={visibility.isFetching} retry={visibility.refetch} />
+      </Main>
+    )
+  }
   if (!workspacePathEnabled(path, visibility.data)) {
-    if (!visibility.data) return null
     return (
       <Navigate
         to={

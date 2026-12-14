@@ -25,6 +25,8 @@ deploy/**
 **/dist
 **/test-results
 **/playwright-report
+web/output/
+web/.tanstack/
 **/__pycache__
 **/*.log
 **/*.key

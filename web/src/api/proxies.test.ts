@@ -1,12 +1,11 @@
+import { seedIdentitySession } from '@/test-utils/identity-session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useIdentitySession } from '@/stores/identity-session'
 import { proxies, type ProxyRecord } from './proxies'
 
 describe('proxy API conditional writes', () => {
   beforeEach(() =>
-    useIdentitySession
-      .getState()
-      .setSession({
+    seedIdentitySession({
         id: 'operator-session',
         audience: 'management',
         tenant_id: null,

@@ -254,6 +254,7 @@ impl AdminTestFixture {
             },
             stores,
             ovload_admin::AdminRuntimePorts {
+                legal_renderer: None,
                 timezone,
                 service_middleware: std::sync::Arc::new(|| None),
                 plugin_preparation: plugin_ports.clone(),

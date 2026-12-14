@@ -698,7 +698,8 @@ fn client_profile_preview_view(
     mut profile: serde_json::Map<String, serde_json::Value>,
     time: crate::time::TimePresenter,
 ) -> serde_json::Map<String, serde_json::Value> {
-    if let Some(serde_json::Value::Object(effective_profile)) = profile.get_mut("effectiveProfile") {
+    if let Some(serde_json::Value::Object(effective_profile)) = profile.get_mut("effectiveProfile")
+    {
         insert_profile_times(effective_profile, time);
     }
     insert_profile_times(&mut profile, time);

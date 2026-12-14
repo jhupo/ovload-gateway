@@ -3,7 +3,7 @@ use super::*;
 use chrono::{DateTime, Utc};
 
 // A revoked explicit grant overrides a public group, just as it does for model keys.
-const AUDIENCE: &str = "(cardinality(a.group_ids)=0 or exists (select 1 from account_groups g left join model_key_group_grants mg on mg.account_group_id=g.id and mg.user_id=u.id and mg.tenant_id=u.tenant_id where g.id=any(a.group_ids) and g.enabled and coalesce(mg.granted,g.visibility='public')))";
+const AUDIENCE: &str = "matches_announcement_groups(u.id,u.tenant_id,a.group_ids)";
 
 pub(super) async fn list(
     tx: &mut Transaction<'_, Postgres>,
@@ -17,7 +17,7 @@ pub(super) async fn list(
         }
     };
     let sql = format!("select coalesce(jsonb_agg(v order by created_at desc),'[]') from (
-      select a.created_at, jsonb_build_object('id',a.id,'title',a.title,'content',a.content,'status',a.status,'delivery',a.delivery,'groupIds',a.group_ids,'startsAt',a.starts_at,'endsAt',a.ends_at,'createdAt',a.created_at,'updatedAt',a.updated_at,'revision',a.revision,
+      select a.created_at, jsonb_build_object('id',a.id,'title',a.title,'content',a.content,'status',a.status,'delivery',a.delivery,'syncMail',a.sync_mail,'groupIds',a.group_ids,'startsAt',a.starts_at,'endsAt',a.ends_at,'createdAt',a.created_at,'updatedAt',a.updated_at,'revision',a.revision,
       'read',exists(select 1 from announcement_reads r where r.announcement_id=a.id and r.user_id=$1 and r.revision=a.revision),
       'readership',case when $1::uuid is null then (select jsonb_build_object('recipients',count(*),'read',count(*) filter (where exists(select 1 from announcement_reads r where r.announcement_id=a.id and r.user_id=u.id and r.revision=a.revision))) from identity_users u join identity_tenants t on t.id=u.tenant_id where u.status='active' and t.status='active' and {AUDIENCE}) else null end) v
       from announcements a where $1::uuid is null or (a.status='published' and (a.starts_at is null or a.starts_at<=clock_timestamp()) and (a.ends_at is null or a.ends_at>clock_timestamp()) and exists(select 1 from identity_users u where u.id=$1 and {AUDIENCE}))
@@ -45,6 +45,10 @@ pub(super) async fn save(
         status: String,
         delivery: String,
         group_ids: Vec<String>,
+        #[serde(default)]
+        sync_mail: bool,
+        mail_count: Option<i64>,
+        request_id: Option<Uuid>,
         starts_at: Option<DateTime<Utc>>,
         ends_at: Option<DateTime<Utc>>,
     }
@@ -74,11 +78,14 @@ pub(super) async fn save(
     if groups != draft.group_ids.len() as i64 {
         return Err(IdentityError::Invalid);
     }
-    let target = id.unwrap_or_else(Uuid::now_v7);
+    if draft.sync_mail {
+        management(tx, session, Permission::IdentityUsersRead).await?;
+    }
+    let target = id.or(draft.request_id).unwrap_or_else(Uuid::now_v7);
     let sql = if id.is_some() {
-        "update announcements set title=$2,content=$3,status=$4,delivery=$5,group_ids=$6,starts_at=$7,ends_at=$8,revision=revision+1,updated_at=clock_timestamp() where id=$1 and revision=$10 and $9::uuid is not null"
+        "update announcements set sync_mail=$11,title=$2,content=$3,status=$4,delivery=$5,group_ids=$6,starts_at=$7,ends_at=$8,revision=revision+1,updated_at=clock_timestamp() where id=$1 and revision=$10 and $9::uuid is not null"
     } else {
-        "insert into announcements(id,title,content,status,delivery,group_ids,starts_at,ends_at,created_by) select $1,$2,$3,$4,$5,$6,$7,$8,$9 where $10::bigint is null"
+        "insert into announcements(id,title,content,status,delivery,group_ids,starts_at,ends_at,created_by,sync_mail) select $1,$2,$3,$4,$5,$6,$7,$8,$9,$11 where $10::bigint is null on conflict(id) do nothing"
     };
     let changed = sqlx::query(sql)
         .bind(target)
@@ -91,12 +98,14 @@ pub(super) async fn save(
         .bind(draft.ends_at)
         .bind(actor)
         .bind(revision)
+        .bind(draft.sync_mail)
         .execute(&mut **tx)
         .await
         .map_err(db_error)?;
     if changed.rows_affected() != 1 {
         return Err(IdentityError::Conflict);
     }
+    mail::sync_announcement(tx, actor, target, draft.mail_count).await?;
     audit(tx, session, actor, target, "announcement.saved").await?;
     Ok(json!({"id":target}))
 }
@@ -117,6 +126,7 @@ pub(super) async fn delete(
     if changed.rows_affected() != 1 {
         return Err(IdentityError::Conflict);
     }
+    mail::sync_announcement(tx, actor, id, None).await?;
     audit(tx, session, actor, id, "announcement.deleted").await?;
     Ok(json!({"id":id}))
 }

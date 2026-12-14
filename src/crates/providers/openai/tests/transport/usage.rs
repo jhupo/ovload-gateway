@@ -982,7 +982,8 @@ fn multiplier_only_scales_builtin_standard_for_any_tier() {
     for tier in [None, Some("priority"), Some("flex"), Some("ultrafast")] {
         for input in [100, 272_001] {
             let usage = billing_usage(input, 10, 20, 5);
-            let original = openai_billing_breakdown_with_override("gpt-6-astra", usage, None, None).unwrap();
+            let original =
+                openai_billing_breakdown_with_override("gpt-6-astra", usage, None, None).unwrap();
             let adjusted =
                 openai_billing_breakdown_with_override("gpt-6-astra", usage, tier, Some(&custom))
                     .unwrap();
@@ -1009,6 +1010,14 @@ fn multiplier_only_scales_builtin_standard_for_any_tier() {
 fn deleted_price_never_falls_back_to_builtin_or_zero_cost() {
     let deleted = ModelPriceOverride::deleted();
     for tier in [None, Some("priority"), Some("flex")] {
-        assert!(provider_openai::transport::openai_billing_breakdown_with_override("gpt-5.4", OpenAiBillingUsage::new(1000, 100, 0, 0), tier, Some(&deleted)).is_none());
+        assert!(
+            provider_openai::transport::openai_billing_breakdown_with_override(
+                "gpt-5.4",
+                OpenAiBillingUsage::new(1000, 100, 0, 0),
+                tier,
+                Some(&deleted)
+            )
+            .is_none()
+        );
     }
 }

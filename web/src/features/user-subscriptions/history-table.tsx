@@ -1,3 +1,4 @@
+import { useCallback, useMemo, type ReactNode } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Eye } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -8,6 +9,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
+import { RecordSummary } from '@/components/record-summary'
 import type {
   ServerTableState,
   ServerFilters,
@@ -22,17 +24,21 @@ export function SubscriptionHistory({
   server,
   onFilterChange,
   filters,
+  loading,
+  error,
 }: {
   records: UserSubscription[]
   onDetails: (record: UserSubscription, trigger: HTMLElement) => void
   server: ServerTableState
   filters: ServerFilters
   onFilterChange: (filters: ServerFilters) => void
+  loading: boolean
+  error: ReactNode
 }) {
   const { t } = useTranslation()
-  const tr = (key: string) => t(`userSubscriptions.${key}`)
+  const tr = useCallback((key: string) => t(`userSubscriptions.${key}`), [t])
   const format = useSubscriptionFormat()
-  const columns: ColumnDef<UserSubscription>[] = [
+  const columns = useMemo<ColumnDef<UserSubscription>[]>(() => [
     {
       accessorKey: 'plan',
       enableHiding: false,
@@ -57,9 +63,9 @@ export function SubscriptionHistory({
     },
     {
       accessorKey: 'startsAt',
-      meta: { label: tr('startsAt') },
+      meta: { label: t('userSubscriptions.startsAt') },
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('startsAt')} />
+        <DataTableColumnHeader column={column} title={t('userSubscriptions.startsAt')} />
       ),
       cell: ({ row }) => (
         <time
@@ -72,9 +78,9 @@ export function SubscriptionHistory({
     },
     {
       accessorKey: 'expiresAt',
-      meta: { label: tr('expiresAt') },
+      meta: { label: t('userSubscriptions.expiresAt') },
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('expiresAt')} />
+        <DataTableColumnHeader column={column} title={t('userSubscriptions.expiresAt')} />
       ),
       cell: ({ row }) => (
         <time
@@ -112,6 +118,7 @@ export function SubscriptionHistory({
     },
     {
       id: 'details',
+      meta: { rowActions: true },
       enableHiding: false,
       header: () => <span className='sr-only'>{tr('details')}</span>,
       cell: ({ row }) => (
@@ -132,19 +139,40 @@ export function SubscriptionHistory({
         </Tooltip>
       ),
     },
-  ]
+  ], [format, onDetails, t, tr])
   return (
     <DataTableFrame
+      viewportClassName='flex-1'
       className='min-h-0 flex-1'
       data={records}
       columns={columns}
+      loading={loading}
+      error={error}
+      mobile={(record) => (
+        <RecordSummary
+          title={record.plan}
+          description={<time dateTime={record.expiresAt}>{format.date(record.expiresAt)}</time>}
+          status={<SubscriptionStatusBadge status={personalSubscriptionStatus(record)} />}
+          action={
+            <Button
+              type='button'
+              size='icon'
+              variant='ghost'
+              className='size-11'
+              data-subscription-detail={record.id}
+              aria-label={`${tr('details')} · ${record.id}`}
+              onClick={(event) => onDetails(record, event.currentTarget)}
+            >
+              <Eye aria-hidden='true' />
+            </Button>
+          }
+        />
+      )}
       label={tr('history')}
       searchPlaceholder={tr('search')}
-      searchText={(r) => `${r.plan} ${r.id}`}
+
       initialVisibility={{ id: false }}
-      server={server}
-      onFilterChange={onFilterChange}
-      filterState={filters}
+      source={{ kind: 'page', page: server, onFilterChange: onFilterChange, filterState: filters }}
       facetedFilters={[
         {
           columnId: 'status',

@@ -15,11 +15,14 @@ type IdentityState = {
   profile: CustomerProfile | ManagementProfile | null
   grants: PermissionGrant[]
   sessionExpired: boolean
-  setSession: (session: IdentitySession) => void
   setProfile: (profile: CustomerProfile | ManagementProfile) => void
   clear: () => void
   invalidateSession: (expectedId: string | undefined) => boolean
   restore: (audience: Audience) => Promise<IdentitySession>
+  initialize: (
+    request: () => Promise<IdentitySession>,
+    beforeCommit: () => void
+  ) => Promise<IdentitySession>
   refreshProfile: () => Promise<void>
   refreshPermissions: () => Promise<void>
 }
@@ -27,6 +30,7 @@ type IdentityState = {
 let restoreInFlight:
   | { audience: Audience; promise: Promise<IdentitySession> }
   | undefined
+let signInInFlight: { epoch: number; promise: Promise<IdentitySession> } | undefined
 let identityEpoch = 0
 const audienceHintKey = 'ovload.last-audience'
 
@@ -38,17 +42,39 @@ function rememberAudience(audience: Audience) {
   }
 }
 
+async function loadSnapshot(session: IdentitySession, audience: Audience) {
+  const [{ data: profile }, permissions] = await Promise.all([
+    apiRequest<CustomerProfile | ManagementProfile>(audience, '/profile'),
+    audience === 'management'
+      ? apiRequest<{ items: PermissionGrant[] }>(audience, '/session/permissions')
+      : undefined,
+  ])
+  const grants = permissions?.data.items ?? []
+  const ownsProfile = audience === 'management'
+    ? 'username' in profile && profile.id === session.principal_id
+    : 'tenant_id' in profile &&
+      profile.id === session.user_id &&
+      profile.tenant_id === session.tenant_id
+  if (
+    session.audience !== audience ||
+    !ownsProfile ||
+    grants.some((grant) => grant.principal_id !== session.principal_id)
+  ) {
+    throw new ApiError(503, 'identity.unavailable', 'Invalid session owner')
+  }
+  return { session, profile, grants, sessionExpired: false }
+}
+
+function checkEpoch(fence: number) {
+  if (identityEpoch !== fence)
+    throw new ApiError(409, 'identity.session_changed', 'Session changed')
+}
+
 export const useIdentitySession = create<IdentityState>((set, get) => ({
   session: null,
   profile: null,
   grants: [],
   sessionExpired: false,
-  setSession: (session) => {
-    rememberAudience(session.audience)
-    identityEpoch++
-    restoreInFlight = undefined
-    set({ session, profile: null, grants: [], sessionExpired: false })
-  },
   setProfile: (profile) => set({ profile }),
   clear: () => {
     identityEpoch++
@@ -63,47 +89,24 @@ export const useIdentitySession = create<IdentityState>((set, get) => ({
     return true
   },
   restore: (audience) => {
+    const signIn = signInInFlight
+    if (signIn?.epoch === identityEpoch) {
+      return signIn.promise.then((session) => {
+        checkEpoch(signIn.epoch)
+        if (session.audience !== audience) {
+          throw new ApiError(401, 'identity.unauthorized', 'No session for this audience')
+        }
+        return session
+      })
+    }
     if (restoreInFlight?.audience === audience) return restoreInFlight.promise
     const fence = ++identityEpoch
     const promise = apiRequest<IdentitySession>(audience, '/session')
       .then(async ({ data }) => {
-        if (identityEpoch !== fence)
-          throw new ApiError(401, 'identity.unauthorized', 'Session changed')
-        const [{ data: profile }, { data: permissions }] = await Promise.all([
-          apiRequest<CustomerProfile | ManagementProfile>(audience, '/profile'),
-          audience === 'management'
-            ? apiRequest<{ items: PermissionGrant[] }>(
-                audience,
-                '/session/permissions'
-              )
-            : Promise.resolve({ data: { items: [] as PermissionGrant[] } }),
-        ])
-        if (identityEpoch !== fence)
-          throw new ApiError(401, 'identity.unauthorized', 'Session changed')
-        const ownsProfile =
-          audience === 'management'
-            ? 'username' in profile && profile.id === data.principal_id
-            : 'tenant_id' in profile &&
-              profile.id === data.user_id &&
-              profile.tenant_id === data.tenant_id
-        if (
-          data.audience !== audience ||
-          !ownsProfile ||
-          permissions.items.some(
-            (grant) => grant.principal_id !== data.principal_id
-          )
-        )
-          throw new ApiError(
-            503,
-            'identity.unavailable',
-            'Invalid session owner'
-          )
-        set({
-          session: data,
-          profile,
-          grants: permissions.items,
-          sessionExpired: false,
-        })
+        checkEpoch(fence)
+        const snapshot = await loadSnapshot(data, audience)
+        checkEpoch(fence)
+        set(snapshot)
         rememberAudience(data.audience)
         return data
       })
@@ -111,6 +114,24 @@ export const useIdentitySession = create<IdentityState>((set, get) => ({
         if (restoreInFlight?.promise === promise) restoreInFlight = undefined
       })
     restoreInFlight = { audience, promise }
+    return promise
+  },
+  initialize: (request, beforeCommit) => {
+    const fence = ++identityEpoch
+    restoreInFlight = undefined
+    const promise = (async () => {
+      const session = await request()
+      checkEpoch(fence)
+      const snapshot = await loadSnapshot(session, session.audience)
+      checkEpoch(fence)
+      beforeCommit()
+      set(snapshot)
+      rememberAudience(session.audience)
+      return session
+    })().finally(() => {
+      if (signInInFlight?.epoch === fence) signInInFlight = undefined
+    })
+    signInInFlight = { epoch: fence, promise }
     return promise
   },
   refreshProfile: async () => {
@@ -188,6 +209,8 @@ export async function restoreBrowserSession(): Promise<IdentitySession | null> {
     preferred === 'management' ? 'customer' : 'management',
   ]
   for (const audience of audiences) {
+    const signIn = signInInFlight
+    if (signIn?.epoch === identityEpoch) return signIn.promise.catch(() => null)
     try {
       return await useIdentitySession.getState().restore(audience)
     } catch (error) {

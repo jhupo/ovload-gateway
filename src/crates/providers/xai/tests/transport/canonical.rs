@@ -1641,7 +1641,11 @@ fn decoder_should_omit_client_details_for_unstructured_failures() {
 fn deleted_price_never_falls_back_to_builtin_or_zero_cost() {
     let deleted = ovload_core::metering::ModelPriceOverride::deleted();
     for tier in ["default", "priority"] {
-        let events = pricing_events_with_override(serde_json::json!({"service_tier":tier,"output":[],"usage":{"input_tokens":100,"output_tokens":10,"input_tokens_details":{"cached_tokens":20}}}), None, Some(deleted.clone()));
+        let events = pricing_events_with_override(
+            serde_json::json!({"service_tier":tier,"output":[],"usage":{"input_tokens":100,"output_tokens":10,"input_tokens_details":{"cached_tokens":20}}}),
+            None,
+            Some(deleted.clone()),
+        );
         assert_eq!(calculated_cost_ticks(&events), None);
     }
 }

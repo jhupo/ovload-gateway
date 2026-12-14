@@ -1,5 +1,8 @@
-import type { GatewaySettingsSnapshot } from '@/api/gateway-settings'
-import { gatewayDraft, type GatewayDraft } from './draft'
+import type {
+  GatewaySettingsSnapshot,
+  GatewaySettingsUpdate,
+} from '@/api/gateway-settings'
+import { gatewayDraft, gatewayReplacement, type GatewayDraft } from './draft'
 
 function equalValues(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true
@@ -23,6 +26,36 @@ function equalValues(left: unknown, right: unknown): boolean {
         equalValues(leftFields[key], rightFields[key])
     )
   )
+}
+
+export function matchesGatewaySubmission(
+  saved: GatewayDraft,
+  submission: GatewaySettingsUpdate,
+  snapshot: GatewaySettingsSnapshot
+): boolean {
+  if (snapshot.configRevision <= submission.configRevision) return false
+  const base = new Map<string, unknown>(Object.entries(gatewayReplacement(saved)))
+  const received = new Map<string, unknown>(Object.entries(snapshot))
+  return Object.entries(submission).every(([field, value]) =>
+    field === 'configRevision' ||
+    equalValues(value, base.get(field)) ||
+    equalValues(value, received.get(field))
+  )
+}
+
+export function rebaseGatewayDraft(
+  saved: GatewayDraft,
+  draft: GatewayDraft,
+  snapshot: GatewaySettingsSnapshot
+): GatewayDraft {
+  const next = gatewayDraft(snapshot)
+  const fields = Object.keys(saved) as (keyof GatewayDraft)[]
+  function retainChangedField<K extends keyof GatewayDraft>(field: K) {
+    if (field !== 'configRevision' && !equalValues(saved[field], draft[field]))
+      next[field] = draft[field]
+  }
+  fields.forEach(retainChangedField)
+  return next
 }
 
 export function reconcileGatewayRevision(

@@ -35,7 +35,8 @@ pub(crate) struct CaptureLayer(pub Arc<Capture>);
 struct Fields(serde_json::Map<String, Value>);
 impl Visit for Fields {
     fn record_u64(&mut self, field: &Field, value: u64) {
-        if matches!(field.name(), "http_status" | "upstream_status") && (100..=599).contains(&value) {
+        if matches!(field.name(), "http_status" | "upstream_status") && (100..=599).contains(&value)
+        {
             self.0.insert(field.name().into(), json!(value));
         } else if field.name() == "credential_revision" {
             self.0.insert(field.name().into(), json!(value));
@@ -177,7 +178,9 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for CaptureLayer {
         event.record(&mut fields);
         let now = Utc::now();
         let seq = self.0.sequence.fetch_add(1, Ordering::Relaxed);
-        let request_id = fields.0.get("request_id")
+        let request_id = fields
+            .0
+            .get("request_id")
             .or_else(|| fields.0.get("model_request_id"))
             .or_else(|| fields.0.get("probe_id"));
         let row = json!({"id":format!("{}-{}-{seq}",now.timestamp_nanos_opt().unwrap_or_default(),std::process::id()),"occurredAt":now,"level":level,"component":meta.target(),"message":fields.0.get("message").and_then(Value::as_str).unwrap_or(meta.name()),"requestId":request_id,"provider":fields.0.get("provider").or_else(||fields.0.get("provider_kind")),"accountId":fields.0.get("account_id"),"fields":fields.0});
@@ -249,15 +252,13 @@ impl RuntimeMonitoring for ProcessMetrics {
                 None => None,
             }
         });
-        let load_avg = std::fs::read_to_string("/proc/loadavg")
-            .ok()
-            .and_then(|s| {
-                let mut iter = s.split_whitespace();
-                let l1 = iter.next()?.parse::<f64>().ok()?;
-                let l5 = iter.next()?.parse::<f64>().ok()?;
-                let l15 = iter.next()?.parse::<f64>().ok()?;
-                Some([l1, l5, l15])
-            });
+        let load_avg = std::fs::read_to_string("/proc/loadavg").ok().and_then(|s| {
+            let mut iter = s.split_whitespace();
+            let l1 = iter.next()?.parse::<f64>().ok()?;
+            let l5 = iter.next()?.parse::<f64>().ok()?;
+            let l15 = iter.next()?.parse::<f64>().ok()?;
+            Some([l1, l5, l15])
+        });
         let cpu_cores = std::thread::available_parallelism().ok().map(|n| n.get());
         let mem = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
         let memory = |key: &str| {

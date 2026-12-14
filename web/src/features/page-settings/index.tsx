@@ -1,20 +1,20 @@
 import { useRef, useState } from 'react'
-import { useBlocker } from '@tanstack/react-router'
 import { Gift, HeartPulse, Save } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { type PageSettingsValues } from '@/api/workspace-settings'
 import { useIdentitySession } from '@/stores/identity-session'
-import { useWorkspaceSettings } from '@/hooks/use-workspace-settings'
+import { usePageSettings } from '@/hooks/use-workspace-settings'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
-import { ConfirmDialog } from '@/components/confirm-dialog'
+import { SettingsDiscardDialog } from '@/components/settings-discard-dialog'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
+import { MobileSettingsActions } from '@/components/settings-actions'
 import { SettingsControlCard } from '@/components/settings-control-card'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
+import { QueryState } from '@/components/query-state'
 import {
   channelMonitoringErrors,
   defaultChannelMonitoring,
@@ -37,7 +37,7 @@ function PageSettingsContent() {
   const [tab, setTab] = useState('channelMonitoring')
   const [resetOpen, setResetOpen] = useState(false)
   const monitoringRef = useRef<HTMLFormElement>(null)
-  const settings = useWorkspaceSettings<PageSettingsDraft>('pages', {
+  const settings = usePageSettings<PageSettingsDraft>({
     channelStatusEnabled: true,
     lotteryEnabled: true,
     monitoring: defaultChannelMonitoring(),
@@ -49,11 +49,6 @@ function PageSettingsContent() {
   } = settings.draft
   const [validation, setValidation] = useState<Record<string, string>>({})
   const dirty = settings.dirty
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
-    enableBeforeUnload: dirty,
-    withResolver: true,
-  })
   function saveDraft() {
     const issues = channelMonitoringErrors(monitoring)
     setValidation(issues)
@@ -67,15 +62,28 @@ function PageSettingsContent() {
       )
       return
     }
-    settings.save()
+    void settings.save().catch(() => undefined)
   }
 
+  const actions = (
+    <>
+      <Button
+        variant='outline'
+        disabled={!dirty}
+        onClick={() => setResetOpen(true)}
+      >
+        {t('generalSettings.reset')}
+      </Button>
+      <Button disabled={!dirty || settings.blocked} onClick={saveDraft}>
+        <Save aria-hidden='true' className='size-4' />
+        {t('generalSettings.save')}
+      </Button>
+    </>
+  )
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
-      <Main id='content' fixed>
+      <Header fixed className='bg-background' />
+      <Main id='content' fixed className='pb-24 md:pb-6'>
         <div
           data-slot='page-heading'
           className='flex flex-wrap items-center gap-3'
@@ -83,23 +91,12 @@ function PageSettingsContent() {
           <h1 className='text-2xl font-semibold tracking-tight'>
             {t('pageSettings.title')}
           </h1>
-          {
-            <div className='ms-auto hidden gap-2 md:flex'>
-              <Button
-                variant='outline'
-                disabled={!dirty}
-                onClick={() => setResetOpen(true)}
-              >
-                {t('generalSettings.reset')}
-              </Button>
-              <Button disabled={!dirty || settings.blocked} onClick={saveDraft}>
-                <Save aria-hidden='true' className='size-4' />
-                {t('generalSettings.save')}
-              </Button>
-            </div>
-          }
+          <div className='ms-auto hidden gap-2 md:flex'>{actions}</div>
         </div>
-        <TabsVertical
+        {settings.saveError && (
+          <QueryState error={settings.saveError} retry={saveDraft} busy={settings.saving} />
+        )}
+        {!settings.ready ? <QueryState variant='form' error={settings.error} retry={settings.refetch} busy={settings.fetching} /> : <TabsVertical
           value={tab}
           onValueChange={setTab}
           label={t('pageSettings.title')}
@@ -180,50 +177,19 @@ function PageSettingsContent() {
               )}
             </fieldset>
           </div>
-        </TabsVertical>
+        </TabsVertical>}
       </Main>
-      {
-        <div
-        data-slot='mobile-action-bar'
-        className='fixed inset-x-0 bottom-0 z-40 flex gap-2 border-t border-border/80 bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] backdrop-blur-xl supports-[backdrop-filter]:bg-background/80 md:hidden'
-      >
-          <Button
-            className='flex-1'
-            variant='outline'
-            disabled={!dirty}
-            onClick={() => setResetOpen(true)}
-          >
-            {t('generalSettings.reset')}
-          </Button>
-          <Button
-            className='flex-1'
-            disabled={!dirty || settings.blocked}
-            onClick={saveDraft}
-          >
-            <Save aria-hidden='true' className='size-4' />
-            {t('generalSettings.save')}
-          </Button>
-        </div>
-      }
-      <ConfirmDialog
-        open={resetOpen || blocker.status === 'blocked'}
-        onOpenChange={(open) => {
-          if (!open) {
-            setResetOpen(false)
-            blocker.reset?.()
-          }
-        }}
+      <MobileSettingsActions>{actions}</MobileSettingsActions>
+      <SettingsDiscardDialog
         title={t('generalSettings.discard')}
-        desc={<span className='sr-only'>{t('generalSettings.discard')}</span>}
-        cancelBtnText={t('generalSettings.cancel')}
+        cancelText={t('generalSettings.cancel')}
         confirmText={t('generalSettings.discardAction')}
-        handleConfirm={() => {
-          if (blocker.status === 'blocked') blocker.proceed()
-          else {
-            settings.reset()
-            setValidation({})
-            setResetOpen(false)
-          }
+        dirty={dirty}
+        resetOpen={resetOpen}
+        onResetOpenChange={setResetOpen}
+        onDiscard={() => {
+          settings.reset()
+          setValidation({})
         }}
       />
     </>

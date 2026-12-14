@@ -79,7 +79,10 @@ fn parse_cli_version(body: &[u8]) -> Result<String, &'static str> {
     }
     let release: Release =
         serde_json::from_slice(body).map_err(|_| "Antigravity CLI release JSON invalid")?;
-    let version = release.tag_name.strip_prefix('v').unwrap_or(&release.tag_name);
+    let version = release
+        .tag_name
+        .strip_prefix('v')
+        .unwrap_or(&release.tag_name);
     let mut components = version.split('.');
     if release.draft
         || release.prerelease
@@ -140,7 +143,9 @@ pub(crate) fn user_agent_for_preset(preset: &str) -> &'static str {
 pub(crate) fn resolve_user_agent(selection: Option<&OpaqueProviderData>) -> &'static str {
     selection
         .and_then(|value| parse(value).ok())
-        .map_or(UA_WINDOWS_X64, |parsed| user_agent_for_preset(&parsed.preset))
+        .map_or(UA_WINDOWS_X64, |parsed| {
+            user_agent_for_preset(&parsed.preset)
+        })
 }
 
 #[must_use]
@@ -196,8 +201,8 @@ mod tests {
             UA_LINUX_X64
         );
         assert!(parse(&object(json!({ "preset": "unknown" }))).is_err());
-        let preview_doc = preview(&defaults(), &CliReleaseSnapshot::default())
-            .expect("default preview");
+        let preview_doc =
+            preview(&defaults(), &CliReleaseSnapshot::default()).expect("default preview");
         assert_eq!(
             preview_doc.expose_to_provider()["userAgent"],
             UA_WINDOWS_X64
@@ -206,21 +211,23 @@ mod tests {
 
     #[test]
     fn official_release_observation_keeps_the_bundled_version_and_build_together() {
-        let latest_version = parse_cli_version(
-            br#"{"tag_name":"v1.5.25","draft":false,"prerelease":false}"#,
-        )
-        .expect("stable release");
-        assert!(parse_cli_version(
-            br#"{"tag_name":"v1.6.0-rc.1","draft":false,"prerelease":true}"#
-        )
-        .is_err());
+        let latest_version =
+            parse_cli_version(br#"{"tag_name":"v1.5.25","draft":false,"prerelease":false}"#)
+                .expect("stable release");
+        assert!(
+            parse_cli_version(br#"{"tag_name":"v1.6.0-rc.1","draft":false,"prerelease":true}"#)
+                .is_err()
+        );
         let release = CliReleaseSnapshot {
             latest_version: Some(latest_version),
             ..Default::default()
         };
         let preview = preview(&defaults(), &release).expect("default preview");
         assert_eq!(preview.expose_to_provider()["latestVersion"], "1.5.25");
-        assert_eq!(preview.expose_to_provider()["cliVersion"], DEFAULT_AGY_CLI_VERSION);
+        assert_eq!(
+            preview.expose_to_provider()["cliVersion"],
+            DEFAULT_AGY_CLI_VERSION
+        );
         assert_eq!(preview.expose_to_provider()["userAgent"], UA_WINDOWS_X64);
     }
 }

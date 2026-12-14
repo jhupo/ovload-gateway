@@ -8,8 +8,8 @@ import { useSettingsGroups } from '@/hooks/use-settings-options'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ConfigurationSection } from '@/components/configuration-section'
-import { errorCategories } from '@/features/channels/data'
-import { SettingsSelectionTable } from '@/features/feature-settings/settings-selection-table'
+import { errorCategories } from '@/api/contracts/channel-errors'
+import { SettingsSelectionTable } from '@/components/settings-selection-table'
 import {
   thresholdKeys,
   type ChannelMonitoringDraft,

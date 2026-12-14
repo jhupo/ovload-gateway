@@ -1,44 +1,25 @@
 import { useRef } from 'react'
-import type {
-  Order,
-  Plan,
-  Redemption,
-  RedemptionCode,
-  Subscription,
-} from '@/api/contracts/commerce'
-import { useEngagement } from './use-engagement'
+import { useQuery, type QueryKey } from '@tanstack/react-query'
+import { commercePageKey, commercePlansKey, readCommercePlans } from '@/api/commerce'
+import type { CommerceCommand, CommerceScope, Plan } from '@/api/contracts/commerce'
+import { useIdentitySession } from '@/stores/identity-session'
+import { useEngagementCommand } from './use-engagement'
 
-export type CommerceUser = {
-  id: string
-  username: string
-  email: string
-  status: string
-}
-export type Redeemed = {
-  id: string
-  code: string
-  type: RedemptionCode['type']
-  value: number
-  planName: string
-  at: string
-}
-export type Commerce = {
-  history?: Redemption[]
-  plans: Plan[]
-  records: Subscription[]
-  users: CommerceUser[]
-  codes: RedemptionCode[]
-  orders: Order[]
-  redemptions: Redeemed[]
-}
-const empty: Commerce = {
-  plans: [],
-  records: [],
-  users: [],
-  codes: [],
-  orders: [],
-  redemptions: [],
-}
+const subscriptionPages = ['plans', 'subscriptions', 'subscribers', 'records'] as const
+const commercePagesByAction = {
+  save_plan: subscriptionPages,
+  delete_plan: subscriptionPages,
+  assign: subscriptionPages,
+  adjust: subscriptionPages,
+  reset_quota: subscriptionPages,
+  revoke: subscriptionPages,
+  redeem: ['redemptions', 'records'],
+  generate: ['codes'],
+  update_code: ['codes'],
+  delete_code: ['codes', 'code-history'],
+} satisfies Record<CommerceCommand['action'], readonly CommerceScope[]>
+
+type CommerceEnvelope = { op: 'commerce'; key: string; command: CommerceCommand }
 
 export function planDocument(plan: Plan) {
   const {
@@ -49,25 +30,41 @@ export function planDocument(plan: Plan) {
   } = plan
   return document
 }
-export function useCommerce(scope = 'none') {
+
+export function useCommercePlans() {
+  const session = useIdentitySession((state) => state.session)
+  const audience = session?.audience ?? 'customer'
+  return useQuery({
+    queryKey: commercePlansKey(audience, session?.id),
+    queryFn: ({ signal }) => readCommercePlans(audience, signal),
+    enabled: !!session,
+    staleTime: 30_000,
+    retry: false,
+  })
+}
+
+export function useCommerceCommand(toastMutationError = true) {
+  const owner = useIdentitySession((state) => state.session?.id)
   const pendingKeys = useRef(new Map<string, string>())
-  const { data, execute, busy, refresh, isPending, isError, error } =
-    useEngagement<Commerce>(`commerce-${scope}`, scope !== 'none')
+  const command = useEngagementCommand<CommerceEnvelope>((session, { command }) => {
+    const keys: QueryKey[] = commercePagesByAction[command.action].map((scope) =>
+      commercePageKey(session.audience, session.id, scope)
+    )
+    if (command.action === 'save_plan' || command.action === 'delete_plan')
+      keys.push(commercePlansKey(session.audience, session.id))
+    if (command.action === 'redeem')
+      keys.push(['customer-wallet', session.id])
+    return keys
+  }, toastMutationError)
   return {
-    ...(data ?? empty),
-    isPending,
-    isError,
-    error,
-    ready: scope === 'none' || !!data,
-    busy: busy || (scope !== 'none' && !data),
-    refresh,
-    execute: async (command: Record<string, unknown>) => {
-      const signature = JSON.stringify(command)
+    busy: command.busy,
+    execute: async (body: CommerceCommand) => {
+      const signature = JSON.stringify([owner, body])
       const key = pendingKeys.current.get(signature) ?? crypto.randomUUID()
       pendingKeys.current.set(signature, key)
-      const result = await execute({ op: 'commerce', key, command })
-      pendingKeys.current.delete(signature)
-      return result
+      await command.execute({ op: 'commerce', key, command: body })
+      if (pendingKeys.current.get(signature) === key)
+        pendingKeys.current.delete(signature)
     },
   }
 }

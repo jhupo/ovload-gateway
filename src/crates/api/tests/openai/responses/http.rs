@@ -3482,7 +3482,10 @@ async fn chat_json_uses_existing_commit_and_usage_once() {
     assert_eq!(body["object"], "chat.completion");
     assert_eq!(body["model"], "model-a");
     assert_eq!(body["choices"][0]["message"]["content"], "synthetic answer");
-    assert_eq!(body["choices"][0]["message"]["reasoning_content"], "Check the facts");
+    assert_eq!(
+        body["choices"][0]["message"]["reasoning_content"],
+        "Check the facts"
+    );
     assert!(!body.to_string().contains("opaque"));
     assert_eq!(
         body["usage"],
@@ -3602,10 +3605,22 @@ async fn chat_stream_keeps_internal_prelude_uncommitted_until_first_wire_frame()
     ];
     let reasoning = json!({"type":"reasoning","id":"rs_test","summary":[{"type":"summary_text","text":"visible summary"}],"encrypted_content":"opaque"});
     for (kind, mut data) in [
-        ("response.output_item.added", json!({"output_index":0,"item":{"type":"reasoning","id":"rs_test","summary":[]}})),
-        ("response.reasoning_summary_part.added", json!({"output_index":0,"item_id":"rs_test","summary_index":0,"part":{"type":"summary_text","text":""}})),
-        ("response.reasoning_summary_text.delta", json!({"output_index":0,"item_id":"rs_test","summary_index":0,"delta":"visible summary"})),
-        ("response.output_item.done", json!({"output_index":0,"item":reasoning})),
+        (
+            "response.output_item.added",
+            json!({"output_index":0,"item":{"type":"reasoning","id":"rs_test","summary":[]}}),
+        ),
+        (
+            "response.reasoning_summary_part.added",
+            json!({"output_index":0,"item_id":"rs_test","summary_index":0,"part":{"type":"summary_text","text":""}}),
+        ),
+        (
+            "response.reasoning_summary_text.delta",
+            json!({"output_index":0,"item_id":"rs_test","summary_index":0,"delta":"visible summary"}),
+        ),
+        (
+            "response.output_item.done",
+            json!({"output_index":0,"item":reasoning}),
+        ),
     ] {
         data["type"] = json!(kind);
         steps.push(NextStep::Event(delivery_provider(

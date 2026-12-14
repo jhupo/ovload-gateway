@@ -581,7 +581,7 @@ pub(super) fn compile_model_capabilities(model: &CodexCatalogModel) -> ProviderM
         BTreeSet::from([OperationKind::Generate, OperationKind::ProviderHttp]),
         None,
     )
-        .with_upstream_feature_validation();
+    .with_upstream_feature_validation();
     ProviderModelCapabilities::new(model.request_model().clone(), capabilities)
         .with_presentation(codex_model_presentation(model))
 }

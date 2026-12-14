@@ -1,12 +1,13 @@
+import { RequestErrorToast } from '@/components/request-error-toast'
 import { useEffect, useState } from 'react'
+import { useColumnVisibility } from '@/components/data-table/use-column-visibility'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import {
-  type ColumnDef,
   type ColumnFiltersState,
   type PaginationState,
   type SortingState,
-  type VisibilityState,
   flexRender,
   getCoreRowModel,
   useReactTable,
@@ -16,9 +17,7 @@ import {
   CircleCheck,
   CirclePause,
   Layers,
-  MoreHorizontal,
   Pencil,
-  Trash2,
   Plus,
   RefreshCw,
 } from 'lucide-react'
@@ -31,47 +30,32 @@ import {
   type UpstreamAccount,
 } from '@/api/upstream-accounts'
 import { allows, useIdentitySession } from '@/stores/identity-session'
-import { accountProviders, isAccountPlatform } from '@/lib/upstream-platforms'
-import { cn } from '@/lib/utils'
+import { accountProviders } from '@/lib/upstream-platforms'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   DataTableBulkActions,
-  DataTableColumnHeader,
   DataTableFrame,
   DataTablePagination,
   DataTableToolbar,
 } from '@/components/data-table'
+import { DataTableRows } from '@/components/data-table/rows'
+import { MetricContent } from '@/components/metric-card'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
-import { RequestErrorToast } from '@/components/request-error-toast'
+import { QueryState } from '@/components/query-state'
 import { AccountBatchEditor } from './batch-editor'
 import { AccountConcurrencyDialog } from './concurrency-dialog'
 import { AccountConnectionTest } from './connection-test'
 import { AccountDetails } from './details'
 import { AccountEditor } from './editor'
 import { AccountOnboarding } from './onboarding'
-import { accountPanels, type AccountPanel } from './panels'
+import type { AccountPanel } from './panels'
+import { accountColumns } from './columns'
 import {
   AccountCapacityButton,
   AccountGroups,
@@ -90,13 +74,16 @@ type Command = {
   owner: string
 }
 const route = getRouteApi('/_authenticated/accounts/')
+
 function focusAccount(id?: string) {
-  requestAnimationFrame(() =>
-    (
-      document.getElementById(`account-actions-${id}`) ??
-      document.getElementById('account-add')
-    )?.focus()
-  )
+  requestAnimationFrame(() => {
+    const actions = id
+      ? document.querySelectorAll<HTMLElement>(`[data-account-actions="${CSS.escape(id)}"]`)
+      : []
+    const visibleAction = Array.from(actions).find((action) => action.getClientRects().length)
+    const target = visibleAction ?? document.getElementById('account-add')
+    target?.focus()
+  })
 }
 export function Accounts() {
   const owner = useIdentitySession((state) => state.session?.id)
@@ -106,7 +93,7 @@ function AccountsContent() {
   const routeSearch = route.useSearch()
   const navigate = route.useNavigate()
   const { t, i18n } = useTranslation()
-  const tr = (key: string) => t(`upstreamAccounts.${key}`)
+  const tr = (key: string, values?: { name: string }) => t(`upstreamAccounts.${key}`, values)
   const owner = useIdentitySession((state) => state.session?.id)
   useIdentitySession((state) => state.grants)
   const canRead = allows('provider_accounts.read')
@@ -125,11 +112,11 @@ function AccountsContent() {
       : []),
   ]
   const [sorting, setSorting] = useState<SortingState>([])
-  const [visibility, setVisibility] = useState<VisibilityState>({
-    capacity: false,
-    planType: true,
-    expiresAt: true,
-  })
+  const compact = useIsMobile(1280)
+  const { columnVisibility, onColumnVisibilityChange, frameRef } = useColumnVisibility(
+    { capacity: false },
+    compact ? undefined : { expiresAt: 1340, lastUsedAt: 1190, usage: 1080 }
+  )
   const search = routeSearch.query
   const [editor, setEditor] = useState<UpstreamAccount | null>(null)
   const [onboarding, setOnboarding] = useState<{
@@ -227,7 +214,7 @@ function AccountsContent() {
     },
   })
   const send = (action: Command['action'], account: UpstreamAccount) => {
-    if (owner && !mutation.isPending)
+    if (owner && !mutation.isPending && !directory.isRefetchError)
       mutation.mutate({ action, account, owner })
   }
   const date = (value: string | null, timeZone?: 'UTC') =>
@@ -242,18 +229,6 @@ function AccountsContent() {
     value === null
       ? tr('unknown')
       : new Intl.NumberFormat(i18n.language).format(value)
-  const pinnedColumnClass = (id: string) => {
-    if (id === 'select')
-      return 'sticky left-0 z-10 w-9 min-w-9 max-w-9'
-    if (id === 'identity')
-      return cn(
-        'sticky z-10 w-36 min-w-36 max-w-40 border-r',
-        canManage ? 'left-9' : 'left-0'
-      )
-    if (id === 'actions')
-      return 'sticky right-0 z-10 w-12 min-w-12 border-l px-2 text-end'
-    return undefined
-  }
   const renderQuota = (
     account: UpstreamAccount,
     side: 'right' | 'bottom',
@@ -264,217 +239,28 @@ function AccountsContent() {
         account={account}
         side={side}
         capacity={
-          visibility.capacity === false && (
+          columnVisibility.capacity === false && (
             <AccountCapacityButton account={account} onOpen={setConcurrency} />
           )
         }
       />
     </div>
   )
-  const columns: ColumnDef<UpstreamAccount>[] = [
-    ...(canManage
-      ? [
-          {
-            id: 'select',
-            enableSorting: false,
-            enableHiding: false,
-            header: ({ table }) => (
-              <Checkbox
-                aria-label={tr('selectPage')}
-                checked={
-                  table.getIsAllPageRowsSelected() ||
-                  (table.getIsSomePageRowsSelected() && 'indeterminate')
-                }
-                onCheckedChange={(checked) =>
-                  table.toggleAllPageRowsSelected(!!checked)
-                }
-              />
-            ),
-            cell: ({ row }) => (
-              <Checkbox
-                aria-label={t('upstreamAccounts.selectAccount', {
-                  name: row.original.name,
-                })}
-                checked={row.getIsSelected()}
-                onCheckedChange={(checked) => row.toggleSelected(!!checked)}
-              />
-            ),
-          } satisfies ColumnDef<UpstreamAccount>,
-        ]
-      : []),
-    {
-      id: 'identity',
-      header: tr('account'),
-      enableSorting: false,
-      cell: ({ row: { original: a } }) => (
-        <div className='min-w-0 text-left'>
-          <AccountIdentity account={a} />
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'provider',
-      header: tr('provider'),
-      enableSorting: false,
-      cell: ({ row }) => <AccountProvider account={row.original} />,
-    },
-    {
-      accessorKey: 'status',
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('status')} />
-      ),
-      cell: ({ row }) => <AccountStatus account={row.original} />,
-    },
-    {
-      id: 'planType',
-      accessorKey: 'planType',
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('plan')} />
-      ),
-      cell: ({ row }) => <AccountPlan account={row.original} />,
-    },
-    {
-      id: 'groups',
-      header: tr('groups'),
-      enableSorting: false,
-      cell: ({ row }) => <AccountGroups account={row.original} />,
-    },
-    {
-      id: 'capacity',
-      header: tr('capacity'),
-      enableSorting: false,
-      cell: ({ row }) => (
-        <AccountCapacityButton account={row.original} onOpen={setConcurrency} />
-      ),
-    },
-    {
-      id: 'quota',
-      header: tr('quotaWindow'),
-      enableSorting: false,
-      cell: ({ row }) => renderQuota(row.original, 'right'),
-    },
-    {
-      id: 'usage',
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('tokens')} />
-      ),
-      cell: ({ row }) => <QuotaSummary account={row.original} />,
-    },
-    {
-      id: 'lastUsedAt',
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('lastUsed')} />
-      ),
-      cell: ({ row }) => (
-        <span className='text-xs text-muted-foreground tabular-nums'>
-          {date(row.original.usage.lastUsedAt)}
-        </span>
-      ),
-    },
-    {
-      id: 'expiresAt',
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('expires')} />
-      ),
-      cell: ({ row }) => (
-        <span className='text-xs text-muted-foreground tabular-nums'>
-          {date(row.original.accessTokenExpiresAt)}
-        </span>
-      ),
-    },
-    {
-      id: 'actions',
-      enableHiding: false,
-      enableSorting: false,
-      header: () => <span className='sr-only'>{tr('actions')}</span>,
-      cell: ({ row: { original: a } }) => (
-        <div className='flex justify-end'>
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                size='icon'
-                variant='ghost'
-                className='size-8 text-muted-foreground shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
-                aria-label={tr('moreActions')}
-                title={tr('moreActions')}
-                id={`account-actions-${a.id}`}
-              >
-                <MoreHorizontal className='size-4' aria-hidden='true' />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align='end' className='w-44'>
-              {canManage && (
-                <DropdownMenuItem
-                  disabled={mutation.isPending}
-                  onSelect={() => setEditor(a)}
-                >
-                  <Pencil className='size-4' aria-hidden='true' />
-                  {tr('edit')}
-                </DropdownMenuItem>
-              )}
-              {accountPanels(a).map((panel) => (
-                <DropdownMenuItem
-                  key={panel}
-                  onSelect={() => showDetail(a, panel)}
-                >
-                  {t(`accounts.${panel}`)}
-                </DropdownMenuItem>
-              ))}
-              {canManage && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => setTesting(a)}>
-                    {tr('testConnection')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={mutation.isPending}
-                    onSelect={() => send('toggle', a)}
-                  >
-                    {tr(a.enabled ? 'disable' : 'enable')}
-                  </DropdownMenuItem>
-                  {a.authenticationKind === 'oauth' &&
-                    isAccountPlatform(a.provider) && (
-                      <DropdownMenuItem
-                        disabled={mutation.isPending}
-                        onSelect={() => setOnboarding({ account: a })}
-                      >
-                        {tr('reauthorize')}
-                      </DropdownMenuItem>
-                    )}
-                  {a.authenticationKind === 'oauth' && a.hasRefreshToken && (
-                    <DropdownMenuItem
-                      disabled={mutation.isPending}
-                      onSelect={() => send('refresh', a)}
-                    >
-                      {tr('refreshCredential')}
-                    </DropdownMenuItem>
-                  )}
-                  {a.authenticationKind === 'oauth' &&
-                    a.capabilities.quotaRefresh && (
-                      <DropdownMenuItem
-                        disabled={mutation.isPending}
-                        onSelect={() => send('quota', a)}
-                      >
-                        {tr('refreshQuota')}
-                      </DropdownMenuItem>
-                    )}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant='destructive'
-                    disabled={mutation.isPending}
-                    onSelect={() => setDeleting(a)}
-                  >
-                    <Trash2 className='size-4' aria-hidden='true' />
-                    {tr('delete')}
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      ),
-    },
-  ]
+  const columns = accountColumns({
+    canManage,
+    pending: mutation.isPending || directory.isRefetchError,
+    tr,
+    panelLabel: (panel) => t('accounts.' + panel),
+    date,
+    renderQuota: (account) => renderQuota(account, 'right'),
+    onCapacity: setConcurrency,
+    onEdit: setEditor,
+    onTest: setTesting,
+    onReauthorize: (account) => setOnboarding({ account }),
+    onDetail: showDetail,
+    onDelete: setDeleting,
+    send,
+  })
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data: directory.data?.items ?? [],
@@ -493,11 +279,11 @@ function AccountsContent() {
       pagination,
       sorting,
       columnFilters: filters,
-      columnVisibility: visibility,
+      columnVisibility,
       globalFilter: search,
     },
     onPaginationChange: setPagination,
-    onColumnVisibilityChange: setVisibility,
+    onColumnVisibilityChange,
     onSortingChange: (update) => {
       setSorting(update)
       setPagination((current) => ({ ...current, pageIndex: 0 }))
@@ -531,9 +317,7 @@ function AccountsContent() {
   })
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'
@@ -564,57 +348,38 @@ function AccountsContent() {
           </div>
         </div>
         {canRead && (
-          <div className='grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4'>
-            {(
-              [
-                { key: 'total', icon: Layers },
-                { key: 'normal', icon: CircleCheck },
-                { key: 'limited', icon: CirclePause },
-                { key: 'attention', icon: CircleAlert },
-              ] as const
-            ).map(({ key, icon: Icon }) => (
-              // ai-design-check-ignore-next-line no-style-overrides -- Existing account summary cards retain their established compact layout.
-              <Card key={key} className='gap-0 rounded-lg py-0 shadow-sm'>
-                <CardContent className='p-3 sm:p-5'>
-                  <div className='flex items-center justify-between gap-2'>
-                    <span className='text-xs font-medium text-muted-foreground'>
-                      {t(`accounts.summary.${key}`)}
-                    </span>
-                    <Icon className='size-4 text-muted-foreground' />
-                  </div>
-                  <div className='mt-2 flex items-end justify-between gap-3 sm:mt-3'>
-                    <span className='text-2xl leading-none font-semibold tabular-nums sm:text-3xl'>
-                      {directory.isPending ? (
-                        <Skeleton className='h-7 w-12 sm:h-8' />
-                      ) : summary ? (
-                        number(summary[key])
-                      ) : (
-                        '—'
-                      )}
-                    </span>
-                    <span className='text-xs text-muted-foreground tabular-nums'>
-                      {summary && summary.total > 0
-                        ? `${Math.round((summary[key] / summary.total) * 100)}%`
-                        : ''}
-                    </span>
-                  </div>
-                  <div className='mt-4 hidden h-1 overflow-hidden rounded-full bg-muted sm:block'>
-                    {summary && (
-                      <div
-                        className='h-full rounded-full bg-primary/60'
-                        style={{
-                          width: `${summary.total ? (summary[key] / summary.total) * 100 : 0}%`,
-                        }}
-                      />
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+          <dl className='grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4'>
+            {([
+              { key: 'total', icon: Layers },
+              { key: 'normal', icon: CircleCheck },
+              { key: 'limited', icon: CirclePause },
+              { key: 'attention', icon: CircleAlert },
+            ] as const).map(({ key, icon: Icon }) => {
+              const share = summary?.total ? (summary[key] / summary.total) * 100 : null
+              return (
+                <Card key={key} className='min-w-0 gap-2 p-3 shadow-none sm:p-4'>
+                  <MetricContent
+                    label={t('accounts.summary.' + key)}
+                    value={directory.isPending
+                      ? <Skeleton className='h-7 w-12 sm:h-8' />
+                      : summary ? number(summary[key]) : '—'}
+                    icon={<Icon />}
+                  />
+                  {share !== null && (
+                    <dd className='flex items-center gap-2 text-xs text-muted-foreground tabular-nums'>
+                      <div className='hidden h-1 flex-1 overflow-hidden rounded-full bg-muted sm:block' aria-hidden='true'>
+                        <div className='h-full rounded-full bg-primary/60' style={{ width: share + '%' }} />
+                      </div>
+                      {Math.round(share)}%
+                    </dd>
+                  )}
+                </Card>
+              )
+            })}
+          </dl>
         )}
         {!canRead ? (
-          <p role='alert'>{tr('forbidden')}</p>
+          <RequestErrorToast persistent message={tr('forbidden')} />
         ) : (
           <div className='flex min-h-0 min-w-0 flex-1 flex-col gap-4'>
             {routeSearch.group !== 'all' && (
@@ -659,85 +424,37 @@ function AccountsContent() {
                 },
               ]}
             />
+            {directory.isRefetchError && (
+              <QueryState error={directory.error} retry={directory.refetch} busy={directory.isFetching} />
+            )}
             <DataTableFrame
+              frameRef={frameRef}
               table={table}
-              data={directory.data?.items ?? []}
-              columns={columns}
               label={tr('title')}
               loading={directory.isPending}
-              error={
-                directory.isError ? (
-                  <RequestErrorToast
-                    message={directory.error.message}
-                    retry={() => void directory.refetch()}
-                  />
-                ) : undefined
-              }
+              error={directory.isLoadingError ? (
+                <QueryState error={directory.error} retry={directory.refetch} />
+              ) : undefined}
               empty={tr('empty')}
               viewportClassName='@container'
               pagination={
                 <DataTablePagination table={table} className='shrink-0' />
               }
-            >
+              renderRows={() => (
               <>
-                <Table
-                  aria-label={tr('title')}
-                  className='hidden min-w-[60rem] xl:table'
-                >
-                  <TableHeader>
-                    {table.getHeaderGroups().map((group) => (
-                      <TableRow key={group.id}>
-                        {group.headers.map((header) => (
-                          <TableHead
-                            key={header.id}
-                            className={cn(
-                              'sticky top-0 z-10 h-10 bg-card px-2.5 text-xs',
-                              pinnedColumnClass(header.column.id),
-                              ['select', 'identity', 'actions'].includes(
-                                header.column.id
-                              ) && 'z-20 bg-card'
-                            )}
-                          >
-                            {flexRender(
-                              header.column.columnDef.header,
-                              header.getContext()
-                            )}
-                          </TableHead>
-                        ))}
-                      </TableRow>
-                    ))}
-                  </TableHeader>
-                  <TableBody>
-                    {table.getRowModel().rows.map((row) => (
-                      <TableRow
-                        key={row.id}
-                        data-state={row.getIsSelected() ? 'selected' : undefined}
-                        className='group/row bg-card hover:bg-muted data-[state=selected]:bg-muted'
-                      >
-                        {row.getVisibleCells().map((cell) => {
-                          const pinned = pinnedColumnClass(cell.column.id)
-                          return (
-                            <TableCell
-                              key={cell.id}
-                              className={cn(
-                                'px-2.5 py-2.5 whitespace-nowrap',
-                                pinned &&
-                                  'bg-card transition-colors duration-150 group-hover/row:bg-muted group-data-[state=selected]/row:bg-muted',
-                                pinned
-                              )}
-                            >
-                              {flexRender(
-                                cell.column.columnDef.cell,
-                                cell.getContext()
-                              )}
-                            </TableCell>
-                          )
-                        })}
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <DataTableRows
+                  table={table}
+                  label={tr('title')}
+                  loading={directory.isPending}
+                  containerClassName='hidden xl:block'
+                  className='min-w-full'
+                  stickyHeader
+                  headClassName='h-10 bg-card px-2.5 text-xs'
+                  cellClassName='px-2.5 py-2.5 whitespace-nowrap'
+                  rowClassName='bg-card hover:bg-muted data-[state=selected]:bg-muted'
+                />
                 <div className='divide-y xl:hidden'>
+                  {directory.isPending && <QueryState />}
                   {table.getRowModel().rows.map((row) => (
                     <article
                       key={row.id}
@@ -812,8 +529,9 @@ function AccountsContent() {
                   ))}
                 </div>
               </>
-            </DataTableFrame>
-            {canManage && directory.data && (
+              )}
+            />
+            {canManage && directory.data && !directory.isRefetchError && (
               <DataTableBulkActions table={table} entityName={tr('account')}>
                 <Button
                   size='sm'

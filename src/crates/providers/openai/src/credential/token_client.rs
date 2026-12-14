@@ -670,7 +670,8 @@ impl AuthorizationCodeExchanger for OpenAiTokenClient {
             let region_blocked = serde_json::from_slice::<serde_json::Value>(&body)
                 .ok()
                 .is_some_and(|body| {
-                    body.pointer("/error/code").and_then(serde_json::Value::as_str)
+                    body.pointer("/error/code")
+                        .and_then(serde_json::Value::as_str)
                         == Some("unsupported_country_region_territory")
                         || body.get("error").and_then(serde_json::Value::as_str)
                             == Some("unsupported_country_region_territory")

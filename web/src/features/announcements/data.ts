@@ -6,6 +6,7 @@ export type Announcement = {
   title: string
   content: string
   status: 'draft' | 'published' | 'archived'
+  syncMail: boolean
   delivery: 'silent' | 'popup'
   groupIds: string[]
   startsAt: string | null
@@ -13,7 +14,7 @@ export type Announcement = {
   createdAt: string
   readership: { recipients: number; read: number } | null
 }
-export type AnnouncementStatus = Announcement['status'] | 'scheduled'
+type AnnouncementStatus = Announcement['status'] | 'scheduled'
 export function announcementStatus(
   item: Announcement,
   now: number

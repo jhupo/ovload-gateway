@@ -512,21 +512,48 @@ fn image_generation_routes_by_operation_capability() {
     let openai = ProviderKind::new("openai").unwrap();
     let gemini = ProviderKind::new("gemini").unwrap();
     let directory = Arc::new(RuntimeAccountDirectory::new(BTreeMap::from([
-        (ProviderAccountId::new("acct_openai").unwrap(), RuntimeAccount::new(openai.clone(), BTreeSet::new())),
-        (ProviderAccountId::new("acct_gemini").unwrap(), RuntimeAccount::new(gemini.clone(), BTreeSet::new())),
+        (
+            ProviderAccountId::new("acct_openai").unwrap(),
+            RuntimeAccount::new(openai.clone(), BTreeSet::new()),
+        ),
+        (
+            ProviderAccountId::new("acct_gemini").unwrap(),
+            RuntimeAccount::new(gemini.clone(), BTreeSet::new()),
+        ),
     ])));
     let snapshot = RuntimeSnapshot::new(
-        ConfigRevision::new(1).unwrap(), settings(), vec![openai, gemini.clone()],
-        vec![model("openai", "shared-image", capabilities()), model("gemini", "shared-image", ModelCapabilities::new([OperationKind::GenerateImage].into(), None))],
+        ConfigRevision::new(1).unwrap(),
+        settings(),
+        vec![openai, gemini.clone()],
+        vec![
+            model("openai", "shared-image", capabilities()),
+            model(
+                "gemini",
+                "shared-image",
+                ModelCapabilities::new([OperationKind::GenerateImage].into(), None),
+            ),
+        ],
         Vec::new(),
-    ).unwrap().with_account_directory(directory);
+    )
+    .unwrap()
+    .with_account_directory(directory);
     let scope = snapshot.all_account_scope();
     let model = PublicModelId::new("shared-image").unwrap();
     assert!(snapshot.routes_image_model(&model, &scope));
-    let plan = snapshot.plan(&model, &image_operation(), scope, &RoutingContext::default()).unwrap();
+    let plan = snapshot
+        .plan(
+            &model,
+            &image_operation(),
+            scope,
+            &RoutingContext::default(),
+        )
+        .unwrap();
     assert_eq!(plan.candidates().len(), 1);
     assert_eq!(plan.candidates()[0].provider(), &gemini);
-    assert_eq!(plan.candidates()[0].upstream_model().unwrap().as_str(), "shared-image");
+    assert_eq!(
+        plan.candidates()[0].upstream_model().unwrap().as_str(),
+        "shared-image"
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use axum::{
     Json, Router,
     extract::{
-        ConnectInfo, DefaultBodyLimit, Path, Query, State,
+        ConnectInfo, Path, Query, State,
         rejection::{ExtensionRejection, JsonRejection, PathRejection, QueryRejection},
     },
     http::{StatusCode, header},
@@ -49,9 +49,7 @@ pub(super) fn router<S: SessionState + Clone + Send + Sync + 'static>(
             .route("/users/{id}", patch(update_customer::<S>))
             .route(
                 "/auth/settings",
-                get(management_policy::<S>)
-                    .patch(update_policy::<S>)
-                    .layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+                get(management_policy::<S>).patch(update_policy::<S>),
             ),
     }
 }
@@ -60,7 +58,7 @@ pub(super) fn router<S: SessionState + Clone + Send + Sync + 'static>(
 #[serde(deny_unknown_fields)]
 struct RegistrationInput {
     invitation_code: Option<String>,
-    consent_revision: Option<u64>,
+    consent: Option<ovload_admin::model::legal::ConsentSubmission>,
     email: String,
     display_name: String,
     password: String,
@@ -122,7 +120,10 @@ async fn public_policy<S: SessionState>(
         .identity_lifecycle()
         .oauth_providers()
         .await
-        .map_err(|e| request.error(e))?;
+        .unwrap_or_else(|_| {
+            tracing::warn!("customer OAuth availability could not be loaded");
+            Vec::new()
+        });
     let oauth_providers: Vec<_> = value
         .enabled_providers
         .into_iter()
@@ -133,7 +134,26 @@ async fn public_policy<S: SessionState>(
         .identity_lifecycle()
         .mail_available()
         .await;
-    Ok(Json(json!({"mail_available":mail_available,"oauth_available":oauth_available,"oauth_providers":oauth_providers,"revision":value.revision,"agreement":value.agreement,"registration_enabled":value.registration_enabled,"verification_required":value.verification_required,"recovery_enabled":value.recovery_enabled})).into_response())
+    let consent = state
+        .admin_services()
+        .identity_lifecycle()
+        .consent_policy()
+        .await
+        .map_err(|error| request.error(error))?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({
+            "mail_available": mail_available,
+            "oauth_available": oauth_available,
+            "oauth_providers": oauth_providers,
+            "revision": value.revision,
+            "consent": consent,
+            "registration_enabled": value.registration_enabled,
+            "verification_required": value.verification_required,
+            "recovery_enabled": value.recovery_enabled,
+        })),
+    )
+        .into_response())
 }
 async fn register<S: SessionState>(
     State(state): State<S>,
@@ -150,7 +170,7 @@ async fn register<S: SessionState>(
         .register(
             ovload_admin::model::identity_lifecycle::RegistrationInput {
                 invitation_code: value.invitation_code,
-                consent_revision: value.consent_revision,
+                consent: value.consent,
                 email: value.email,
                 display_name: value.display_name,
                 password: SecretString::from(value.password),

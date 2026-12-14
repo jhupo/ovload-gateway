@@ -165,11 +165,13 @@ impl Provider for GrokBuildProvider {
     ) -> Result<ovload_core::account::OpaqueProviderData, ProviderError> {
         crate::transport::client_profile::GrokClientProfileSelection::parse(configuration)
             .map_err(|_| {
-                provider_error(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent)
+                provider_error(
+                    ProviderErrorKind::InvalidRequest,
+                    UpstreamSendState::NotSent,
+                )
             })?;
-        crate::transport::client_profile::object(&self.wire_profile.snapshot()).map_err(|_| {
-            provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
-        })
+        crate::transport::client_profile::object(&self.wire_profile.snapshot())
+            .map_err(|_| provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))
     }
 
     fn name(&self) -> &'static str {

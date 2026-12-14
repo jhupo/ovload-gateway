@@ -34,7 +34,7 @@ pub fn defaults(kind: &str) -> IdentityResult<Value> {
             json!({"smtpHost":"","smtpPort":"587","smtpUsername":"","smtpUseTls":true,"senderEmail":"","senderName":"","templates":{}}),
         ),
         "payment" => Ok(
-            json!({"version":1,"enabled":false,"wechatEnabled":false,"wechatAppId":"","wechatMchId":"","wechatMerchantSerial":"","wechatPublicKeyId":"","balanceEnabled":true,"minAmount":"1","maxAmount":"10000","dailyLimit":"50000","orderTimeout":"30","maxPending":"3","rechargeMultiplier":"1","subscriptionRate":"0","feeRate":"0","cancelLimitEnabled":false,"cancelMax":"10","cancelWindow":"1","cancelUnit":"day","cancelMode":"rolling","forceQr":false,"mobileDeepLink":false,"alipayAppId":"","alipaySellerId":"","alipayMode":"qrcode","userOffers":[],"tiers":[]}),
+            json!({"version":1,"simulation":false,"enabled":false,"wechatEnabled":false,"wechatH5":false,"wechatAppId":"","wechatMchId":"","wechatMerchantSerial":"","wechatPublicKeyId":"","balanceEnabled":true,"subscriptionEnabled":false,"minAmount":"1","maxAmount":"10000","dailyLimit":"50000","orderTimeout":"30","maxPending":"3","rechargeMultiplier":"1","subscriptionRate":"0","feeRate":"0","cancelLimitEnabled":false,"cancelMax":"10","cancelWindow":"1","cancelUnit":"day","cancelMode":"rolling","forceQr":false,"mobileDeepLink":false,"alipayAppId":"","alipaySellerId":"","alipayMode":"qrcode","userOffers":[],"tiers":[]}),
         ),
         "audit" => Ok(json!({})),
         _ => Err(IdentityError::Invalid),
@@ -160,9 +160,13 @@ pub struct MailSettings {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PaymentSettings {
     pub version: u8,
+    #[serde(default)]
+    pub simulation: bool,
     pub enabled: bool,
     #[serde(default)]
     pub wechat_enabled: bool,
+    #[serde(default)]
+    pub wechat_h5: bool,
     #[serde(default)]
     pub wechat_app_id: String,
     #[serde(default)]
@@ -172,6 +176,7 @@ pub struct PaymentSettings {
     #[serde(default)]
     pub wechat_public_key_id: String,
     pub balance_enabled: bool,
+    pub subscription_enabled: bool,
     pub min_amount: String,
     pub max_amount: String,
     pub daily_limit: String,
@@ -245,7 +250,12 @@ impl PaymentSettings {
             (&self.order_timeout, 1, 1440, 0),
             (&self.max_pending, 1, 100, 0),
             (&self.recharge_multiplier, 1, 1000000, 2),
-            (&self.subscription_rate, 0, 1000000, 2),
+            (
+                &self.subscription_rate,
+                i64::from(self.subscription_enabled),
+                1000000,
+                2,
+            ),
             (&self.fee_rate, 0, 10000, 2),
             (&self.cancel_max, 1, 10000, 0),
             (&self.cancel_window, 1, 10000, 0),
@@ -265,7 +275,8 @@ impl PaymentSettings {
                 return Err(IdentityError::Invalid);
             }
         }
-        if self.wechat_enabled
+        if !self.simulation
+            && self.wechat_enabled
             && (!self.wechat_app_id.starts_with("wx")
                 || self.wechat_app_id.len() != 18
                 || !self
@@ -309,10 +320,46 @@ impl PaymentSettings {
         {
             return Err(IdentityError::Invalid);
         }
-        if self.enabled && (self.alipay_app_id.is_empty() || self.alipay_seller_id.is_empty()) {
+        if !self.simulation
+            && self.enabled
+            && (self.alipay_app_id.is_empty() || self.alipay_seller_id.is_empty())
+        {
             return Err(IdentityError::Invalid);
         }
         Ok(())
+    }
+    pub fn methods(&self) -> Vec<&'static str> {
+        let mut methods = Vec::new();
+        if self.enabled {
+            methods.push("alipay");
+        }
+        if self.wechat_enabled {
+            methods.push("wechat");
+        }
+        methods
+    }
+    fn fee(&self, amount: i64) -> IdentityResult<i64> {
+        i64::try_from((i128::from(amount) * i128::from(minor(&self.fee_rate, 2)?) + 9999) / 10000)
+            .map_err(|_| IdentityError::Invalid)
+    }
+    pub fn subscription_quote(&self, price_cents: i64) -> IdentityResult<Value> {
+        if !self.subscription_enabled {
+            return Err(IdentityError::Unavailable);
+        }
+        let rate = minor(&self.subscription_rate, 2)?;
+        if rate <= 0 || !(1..=999_999_999).contains(&price_cents) {
+            return Err(IdentityError::Invalid);
+        }
+        // Round the converted price to the nearest fen before applying the fee.
+        let amount = (price_cents * rate + 50) / 100;
+        if amount == 0 {
+            return Err(IdentityError::Invalid);
+        }
+        let fee = self.fee(amount)?;
+        if amount + fee > 999_999_999_999 {
+            return Err(IdentityError::Invalid);
+        }
+        Ok(json!({"amountCny":money(amount), "feeCny":money(fee), "totalCny":money(amount+fee)}))
     }
     pub fn quote(&self, amount: i64, user: uuid::Uuid) -> IdentityResult<Value> {
         if amount <= 0
@@ -345,12 +392,10 @@ impl PaymentSettings {
             .checked_div(10000)
             .and_then(|n| i64::try_from(n).ok())
             .ok_or(IdentityError::Invalid)?;
-        let fee = i64::try_from(
-            (i128::from(amount) * i128::from(minor(&self.fee_rate, 2)?) + 9999) / 10000,
-        )
-        .map_err(|_| IdentityError::Invalid)?;
+        let fee = self.fee(amount)?;
+        let bonus_credit = credit - amount * minor(&self.recharge_multiplier, 2)? * 100;
         Ok(
-            json!({"amountCny":money(amount),"feeCny":money(fee),"totalCny":money(amount+fee),"creditUsd":format!("{}.{:06}",credit/1000000,credit%1000000),"bonusPercent":money(bonus)}),
+            json!({"amountCny":money(amount),"feeCny":money(fee),"totalCny":money(amount+fee),"creditUsd":format!("{}.{:06}",credit/1000000,credit%1000000),"bonusPercent":money(bonus),"bonusUsd":format!("{}.{:06}",bonus_credit/1000000,bonus_credit%1000000)}),
         )
     }
 }
@@ -358,6 +403,23 @@ impl PaymentSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn subscription_price_uses_only_the_plan_rate_and_payment_fee() {
+        let mut settings: PaymentSettings =
+            serde_json::from_value(defaults("payment").unwrap()).unwrap();
+        assert!(settings.subscription_quote(999).is_err());
+        settings.subscription_enabled = true;
+        assert!(settings.validate().is_err());
+        settings.subscription_rate = "7.25".into();
+        settings.balance_enabled = false;
+        settings.max_amount = "2".into();
+        settings.fee_rate = "0.5".into();
+        settings.validate().unwrap();
+        assert_eq!(
+            settings.subscription_quote(999).unwrap(),
+            json!({"amountCny":"72.43", "feeCny":"0.37", "totalCny":"72.80"})
+        );
+    }
     #[test]
     fn recharge_rounding_and_customer_offers_preserve_money() {
         let user = uuid::Uuid::new_v4();

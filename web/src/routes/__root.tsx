@@ -5,22 +5,27 @@ import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import { Toaster } from '@/components/ui/sonner'
 import { NavigationProgress } from '@/components/navigation-progress'
 import { DatabaseRestoreProgress } from '@/features/data-backup/restore-progress'
-import { pendingDatabaseRestore } from '@/features/data-backup/restore-state'
+import { pendingDatabaseRestore } from '@/lib/database-restore'
 import { GeneralError } from '@/features/errors/general-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
+import { ForbiddenError } from '@/features/errors/forbidden'
+import { ApiError } from '@/api/errors'
 
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient
 }>()({
   component: () => {
     const restore = pendingDatabaseRestore()
-    if (restore) return <DatabaseRestoreProgress job={restore} />
     return (
       <>
-        <NavigationProgress />
-        <Outlet />
-        <Toaster duration={5000} position='bottom-right' richColors />
-        {import.meta.env.VITE_DEVTOOLS === 'true' && (
+        {restore ? <DatabaseRestoreProgress job={restore} /> : (
+          <>
+            <NavigationProgress />
+            <Outlet />
+          </>
+        )}
+        <Toaster duration={5000} richColors />
+        {!restore && import.meta.env.VITE_DEVTOOLS === 'true' && (
           <>
             <ReactQueryDevtools buttonPosition='bottom-left' />
             <TanStackRouterDevtools position='bottom-right' />
@@ -30,5 +35,6 @@ export const Route = createRootRouteWithContext<{
     )
   },
   notFoundComponent: NotFoundError,
-  errorComponent: GeneralError,
+  errorComponent: (props) => props.error instanceof ApiError && props.error.status === 403
+    ? <ForbiddenError /> : <GeneralError />,
 })

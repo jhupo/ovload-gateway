@@ -158,7 +158,8 @@ where
     )
     .map_err(map_wire_error)?;
     let filter = usage_command(&query, state.admin_services().timezone())
-        .map_err(map_wire_error)?.filter;
+        .map_err(map_wire_error)?
+        .filter;
     let result = state
         .admin_services()
         .observability()
@@ -192,7 +193,8 @@ where
     )
     .map_err(map_wire_error)?;
     let filter = usage_command(&query, state.admin_services().timezone())
-        .map_err(map_wire_error)?.filter;
+        .map_err(map_wire_error)?
+        .filter;
     let result = state
         .admin_services()
         .observability()

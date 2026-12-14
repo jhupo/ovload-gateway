@@ -692,14 +692,14 @@ pub(crate) fn cache_affinity_account<'a>(
                 .get("contents")?
                 .as_array()?
                 .iter()
-                .find(|turn| {
-                    turn.get("role").and_then(serde_json::Value::as_str) != Some("model")
-                })?
+                .find(|turn| turn.get("role").and_then(serde_json::Value::as_str) != Some("model"))?
                 .get("parts")?
                 .as_array()?
                 .iter()
                 .find_map(|part| {
-                    part.get("text")?.as_str().filter(|text| !text.trim().is_empty())
+                    part.get("text")?
+                        .as_str()
+                        .filter(|text| !text.trim().is_empty())
                 })
                 .map(|text| ("gemini", &text[..text.floor_char_boundary(1024)])),
             _ => None,
@@ -727,7 +727,9 @@ impl AccountSelector {
         selection: Option<AccountSelection<'_>>,
     ) -> bool {
         let Some(preferred) = context.preferred_account.as_ref().and_then(|id| {
-            candidates.iter().find(|candidate| candidate.account.id() == id)
+            candidates
+                .iter()
+                .find(|candidate| candidate.account.id() == id)
         }) else {
             return false;
         };
@@ -738,7 +740,8 @@ impl AccountSelector {
         }) {
             return false;
         }
-        self.scheduling_blocker(preferred, context) == Some(AccountSchedulingBlocker::ConcurrencyLimit)
+        self.scheduling_blocker(preferred, context)
+            == Some(AccountSchedulingBlocker::ConcurrencyLimit)
     }
 
     /// 策略同时约束立即选号与等待，候选保留仅因本地容量受阻的账号

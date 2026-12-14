@@ -10,7 +10,10 @@ fn deleted_price_masks_lower_layers_without_becoming_free() {
         "multiplierBps":10000,"bands":{"standard":{"input":"1","output":"2","cacheRead":"0","cacheWrite":"0"}}
     }}})).unwrap();
     let mut deleted = base.clone();
-    deleted.get_mut("openai").unwrap().insert("model".into(), ModelPriceOverride::deleted());
+    deleted
+        .get_mut("openai")
+        .unwrap()
+        .insert("model".into(), ModelPriceOverride::deleted());
     let masked = merge_pricing(base.clone(), &deleted);
     assert!(masked["openai"]["model"].deleted);
     assert!(masked["openai"]["model"].bands.is_empty());
@@ -63,7 +66,8 @@ fn stored_legacy_bands_are_read_without_becoming_standard_rates() {
     }))
     .unwrap();
     assert!(pricing.validate().is_err());
-    let legacy = PricingOverrides::from([("openai_api".into(), [("model".into(), pricing)].into())]);
+    let legacy =
+        PricingOverrides::from([("openai_api".into(), [("model".into(), pricing)].into())]);
     let normalized = ovload_core::metering::standardize_pricing(legacy);
     assert!(normalized["openai"]["model"].validate().is_ok());
     assert!(!normalized["openai"]["model"].has_base_price());
@@ -76,7 +80,8 @@ fn synced_standard_and_manual_fees_merge_with_the_manual_multiplier() {
     }}})).unwrap();
     let manual: PricingOverrides = serde_json::from_value(json!({"openai":{"model":{
         "multiplierBps":12345, "searchCallUsd":"0.1", "bands":{}
-    }}})).unwrap();
+    }}}))
+    .unwrap();
     let effective = merge_pricing(synced.clone(), &manual);
     let model = &effective["openai"]["model"];
     assert_eq!(model.multiplier_bps, 12345);
@@ -84,7 +89,10 @@ fn synced_standard_and_manual_fees_merge_with_the_manual_multiplier() {
         model.bands["standard"],
         synced["openai"]["model"].bands["standard"]
     );
-    assert_eq!(model.search_call_usd, manual["openai"]["model"].search_call_usd);
+    assert_eq!(
+        model.search_call_usd,
+        manual["openai"]["model"].search_call_usd
+    );
     assert_eq!(model.bands.len(), 1);
 }
 

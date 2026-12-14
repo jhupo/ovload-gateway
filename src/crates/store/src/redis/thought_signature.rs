@@ -30,7 +30,10 @@ impl RedisThoughtSignatureRepository {
         let fp = resource_fingerprint("thought signature call_id", tool_call_id).map_err(|_| {
             ProviderStoreError::new(ProviderStoreErrorKind::InvalidData, "thought_signature.key")
         })?;
-        Ok(format!("{}:gemini:thought-sig:v2:call:{fp}", self.namespace))
+        Ok(format!(
+            "{}:gemini:thought-sig:v2:call:{fp}",
+            self.namespace
+        ))
     }
 
     fn text_digest_key(&self, session_text_digest: &str) -> Result<String, ProviderStoreError> {
@@ -41,7 +44,10 @@ impl RedisThoughtSignatureRepository {
                     "thought_signature.key",
                 )
             })?;
-        Ok(format!("{}:gemini:thought-sig:v2:text:{fp}", self.namespace))
+        Ok(format!(
+            "{}:gemini:thought-sig:v2:text:{fp}",
+            self.namespace
+        ))
     }
 }
 

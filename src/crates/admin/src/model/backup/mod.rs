@@ -320,7 +320,7 @@ pub struct BackupRecord {
     pub error_message: Option<String>,
     pub started_at: Option<DateTime<Utc>>,
     pub completed_at: Option<DateTime<Utc>>,
-    /// 创建时确定的过期时间；手工和计划备份均可设置，到期自动清理
+    /// 手动备份和失败记录的清理时间；成功的计划备份按保留策略清理
     pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -528,11 +528,13 @@ pub fn build_download_file_name(backup_id: &str) -> String {
     format!("codex-proxy-rs_{}.sql.gz", short_backup_id(backup_id))
 }
 
-/// 截取备份 id 的可读短标识：去掉 `backup_` 前缀，最多保留 8 位 hex
+/// UUIDv7 的前缀是时间戳。同一秒的备份使用随机尾部区分对象。
 #[must_use]
 fn short_backup_id(backup_id: &str) -> String {
     let hex = backup_id.strip_prefix("backup_").unwrap_or(backup_id);
-    hex.get(..8).unwrap_or(hex).to_owned()
+    hex.get(hex.len().saturating_sub(16)..)
+        .unwrap_or(hex)
+        .to_owned()
 }
 
 /// 规范化并校验对象 prefix

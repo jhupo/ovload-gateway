@@ -1113,10 +1113,7 @@ async fn catalog_transport_should_advertise_official_grok_104_wire_headers_and_c
         .await
         .expect("billing response");
 
-    let received = server
-        .received_requests()
-        .await
-        .expect("received requests");
+    let received = server.received_requests().await.expect("received requests");
     assert_eq!(received.len(), 1);
     let hdr = |name: &str| {
         received[0]

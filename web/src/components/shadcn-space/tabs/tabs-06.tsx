@@ -1,7 +1,6 @@
 'use client'
 
 import {
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -12,6 +11,7 @@ import { LayoutGroup, motion, useReducedMotion } from 'motion/react'
 import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import { TabsUnderlineList } from './tabs-05'
 
 type VerticalTabsProps = {
   value: string
@@ -37,27 +37,10 @@ export default function TabsVertical({
   const id = useId()
   const mobile = useIsMobile()
   const reduced = useReducedMotion()
-  const list = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     content.current?.scrollTo({ top: 0, left: 0, behavior: 'instant' })
   }, [value])
-  useEffect(() => {
-    if (!mobile || !list.current) return
-    const active = list.current.querySelector<HTMLElement>(
-      '[data-state=active]'
-    )
-    if (!active) return
-    const container = list.current.getBoundingClientRect()
-    const tab = active.getBoundingClientRect()
-    const offset =
-      tab.left < container.left
-        ? tab.left - container.left
-        : tab.right > container.right
-          ? tab.right - container.right
-          : 0
-    if (offset) list.current.scrollLeft += offset
-  }, [value, mobile, items])
   return (
     <Tabs
       value={value}
@@ -74,58 +57,58 @@ export default function TabsVertical({
           navigationClassName
         )}
       >
-        <LayoutGroup id={id}>
-          <TabsList
-            ref={list}
-            aria-label={label}
-            className='no-scrollbar inline-flex h-auto w-fit max-w-full shrink-0 justify-start gap-0.5 overflow-x-auto overflow-y-hidden rounded-xl border border-border/50 bg-muted/50 p-1 data-[orientation=horizontal]:h-auto md:flex md:w-full md:flex-col md:gap-1.5 md:overflow-visible md:rounded-none md:border-0 md:bg-transparent md:p-0'
-          >
-            {items.map((tab) => {
-              const Icon = tab.icon
-              const active = value === tab.id
-              return (
-                <TabsTrigger
-                  key={tab.id}
-                  value={tab.id}
-                  disabled={tab.disabled}
-                  className={cn(
-                    'relative min-h-9 w-auto flex-none cursor-pointer justify-center gap-2 rounded-lg border-0 bg-transparent px-3.5 py-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground shadow-none transition-[color,transform] duration-100 after:hidden hover:text-foreground active:scale-[0.98] motion-reduce:active:scale-100 data-[state=active]:border-transparent data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none md:min-h-10 md:w-full md:justify-start md:gap-3 md:px-4 md:py-2 md:hover:bg-muted/50 md:data-[state=active]:text-primary dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-transparent',
-                    active && 'text-foreground md:text-primary'
-                  )}
-                >
-                  <Icon aria-hidden='true' className='relative z-10 size-4' />
-                  <span className='relative z-10'>{tab.label}</span>
-                  {active && (
-                    <motion.div
-                      data-slot='tabs-active-background'
-                      layoutId={id + '-bg'}
-                      className='pointer-events-none absolute inset-0 z-0 rounded-lg bg-background shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-border/60 md:bg-primary/10 md:shadow-none md:ring-0 dark:bg-card md:dark:bg-primary/12'
-                      initial={false}
-                      transition={
-                        reduced
-                          ? { duration: 0 }
-                          : { type: 'spring', bounce: 0, duration: 0.32 }
-                      }
-                    />
-                  )}
-                  {active && (
-                    <motion.div
-                      data-slot='tabs-active-indicator'
-                      layoutId={id + '-indicator'}
-                      className='pointer-events-none absolute top-1/4 bottom-1/4 left-0 z-10 hidden w-1 rounded-r-full bg-primary md:block'
-                      initial={false}
-                      transition={
-                        reduced
-                          ? { duration: 0 }
-                          : { type: 'spring', bounce: 0, duration: 0.32 }
-                      }
-                    />
-                  )}
-                </TabsTrigger>
-              )
-            })}
-          </TabsList>
-        </LayoutGroup>
+        {mobile ? (
+          <TabsUnderlineList value={value} label={label} items={items} />
+        ) : (
+          <LayoutGroup id={id}>
+            <TabsList
+              aria-label={label}
+              className='hidden h-auto w-full flex-col justify-start gap-1.5 rounded-none bg-transparent p-0 md:flex'
+            >
+              {items.map((tab) => {
+                const Icon = tab.icon
+                const active = value === tab.id
+                return (
+                  <TabsTrigger
+                    key={tab.id}
+                    value={tab.id}
+                    disabled={tab.disabled}
+                    className='relative min-h-10 w-full flex-none cursor-pointer justify-start gap-3 rounded-lg border-0 bg-transparent px-4 py-2 text-sm font-medium whitespace-nowrap text-muted-foreground shadow-none transition-[color,transform] duration-100 after:hidden hover:bg-muted/50 hover:text-foreground active:scale-[0.98] data-[state=active]:border-transparent data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none motion-reduce:active:scale-100 dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-transparent'
+                  >
+                    <Icon aria-hidden='true' className='relative z-10 size-4' />
+                    <span className='relative z-10'>{tab.label}</span>
+                    {active && (
+                      <motion.div
+                        data-slot='tabs-active-background'
+                        layoutId={id + '-bg'}
+                        className='pointer-events-none absolute inset-0 z-0 rounded-lg bg-primary/10 dark:bg-primary/12'
+                        initial={false}
+                        transition={
+                          reduced
+                            ? { duration: 0 }
+                            : { type: 'spring', bounce: 0, duration: 0.32 }
+                        }
+                      />
+                    )}
+                    {active && (
+                      <motion.div
+                        data-slot='tabs-active-indicator'
+                        layoutId={id + '-indicator'}
+                        className='pointer-events-none absolute top-1/4 bottom-1/4 left-0 z-10 w-1 rounded-r-full bg-primary'
+                        initial={false}
+                        transition={
+                          reduced
+                            ? { duration: 0 }
+                            : { type: 'spring', bounce: 0, duration: 0.32 }
+                        }
+                      />
+                    )}
+                  </TabsTrigger>
+                )
+              })}
+            </TabsList>
+          </LayoutGroup>
+        )}
       </div>
       <div
         ref={content}

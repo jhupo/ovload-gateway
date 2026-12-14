@@ -6,7 +6,6 @@ export const lotteryFields = [
   'participantTarget',
   'minimumRecharge',
 ] as const
-export type LotteryField = (typeof lotteryFields)[number]
 
 export function usdCents(value: string): number | null {
   if (!/^\d{1,7}(?:\.\d{1,2})?$/.test(value.trim())) return null
@@ -68,18 +67,4 @@ export function lotteryErrors(draft: LotteryDraft): Record<string, string> {
             : 'invalidDraft',
         ])
       )
-}
-
-export function normalizeLottery(draft: LotteryDraft): LotteryDraft {
-  const decimal = (value: string) => {
-    const cents = usdCents(value)!
-    return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`
-  }
-  return {
-    ...draft,
-    reward: decimal(draft.reward),
-    minimumRecharge: decimal(draft.minimumRecharge),
-    winnerCount: String(Number(draft.winnerCount)),
-    participantTarget: String(Number(draft.participantTarget)),
-  }
 }

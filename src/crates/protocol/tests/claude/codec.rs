@@ -63,7 +63,11 @@ fn prompt_cache_breakpoints_never_exceed_four_and_skip_thinking_blocks() {
     assert_eq!(payload["tools"][1]["cache_control"]["type"], "ephemeral");
     assert_eq!(payload["system"][0]["cache_control"]["type"], "ephemeral");
     // Final block is `thinking`, so it must never receive `cache_control`.
-    assert!(payload["messages"][1]["content"][0].get("cache_control").is_none());
+    assert!(
+        payload["messages"][1]["content"][0]
+            .get("cache_control")
+            .is_none()
+    );
 
     let count_req = as_map(json!({
         "model": "claude-sonnet-4-5",

@@ -6,7 +6,7 @@ import { apiRequest } from '@/api/client'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import type { QuickLoginConfig } from '@/lib/login-providers'
 
-export type SecurityValues = {
+type SecurityValues = {
   accessTokenMinutes: number
   refreshTokenDays: number
   stepUpVerification: boolean

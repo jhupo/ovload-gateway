@@ -17,6 +17,7 @@ mod identity_security;
 pub mod image_asset;
 pub mod import_tasks;
 pub mod key_usage;
+pub mod legal;
 pub mod management_security;
 pub mod model_keys;
 pub mod observability;

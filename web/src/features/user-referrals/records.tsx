@@ -1,26 +1,139 @@
-import { type ColumnDef } from '@tanstack/react-table'
+import { useState, type ComponentProps } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import type { ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import { useEngagement, type ReferralState } from '@/hooks/use-engagement'
+import {
+  referralRebateStatus,
+  type ReferralCursor,
+  type ReferralHistoryKind,
+  type ReferralHistoryPage,
+} from '@/api/contracts/engagement'
+import { readReferralHistory, referralKeys } from '@/api/referrals'
 import { useRecordFormat } from '@/hooks/use-record-format'
 import { Badge } from '@/components/ui/badge'
-import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
+import { DataTableFrame } from '@/components/data-table'
+import { CursorPagination } from '@/components/data-table/pagination'
+import type { ServerFilters } from '@/components/data-table/server-state'
+import { EmptyState } from '@/components/empty-state'
+import { QueryState } from '@/components/query-state'
+import { RecordFields, RecordSummary } from '@/components/record-summary'
 
-export function InvitationRecords() {
-  const { data, isPending } = useEngagement<ReferralState>('referrals')
-  const personalInvitations = (data?.invitations ?? []).map((r) => ({
-    ...r,
-    invitee: r.inviteeName,
-  }))
+type SessionProps = { sessionId: string | undefined; active: boolean }
+
+type HistoryRecord<K extends ReferralHistoryKind> =
+  ReferralHistoryPage<K>['items'][number]
+
+function ReferralHistory<K extends ReferralHistoryKind>({
+  sessionId,
+  active,
+  kind,
+  columns,
+  mobile,
+  facetedFilters,
+  searchPlaceholder,
+}: SessionProps & {
+  kind: K
+  columns: ColumnDef<HistoryRecord<NoInfer<K>>>[]
+} & Pick<
+    ComponentProps<typeof DataTableFrame<HistoryRecord<NoInfer<K>>>>,
+    'mobile' | 'facetedFilters' | 'searchPlaceholder'
+  >) {
+  const { t } = useTranslation()
+  const [filters, setFilters] = useState<ServerFilters>({ search: '', columns: [] })
+  const [cursors, setCursors] = useState<ReferralCursor[]>([])
+  const [pageSize, setPageSize] = useState(10)
+  const statuses = referralRebateStatus
+    .array()
+    .safeParse(filters.columns.find(({ id }) => id === 'status')?.value)
+  const status =
+    statuses.success && statuses.data.length === 1
+      ? statuses.data[0]
+      : undefined
+  const search = Array.from(filters.search.trim()).slice(0, 100).join('')
+  const cursor = cursors.at(-1)
+  const query = useQuery({
+    queryKey: [
+      ...referralKeys.history(sessionId, kind),
+      search,
+      status,
+      pageSize,
+      cursor,
+    ],
+    queryFn: ({ signal }) =>
+      readReferralHistory({ sessionId, kind, search, status, cursor, pageSize, signal }),
+    enabled: active && !!sessionId,
+    refetchInterval: 15000,
+  })
+  return (
+    <>
+      {query.isRefetchError && (
+        <QueryState
+          error={query.error}
+          retry={query.refetch}
+          busy={query.isFetching}
+        />
+      )}
+      <DataTableFrame<HistoryRecord<K>>
+        data={query.data?.items ?? []}
+        columns={columns}
+        source={{
+          kind: 'cursor',
+          pagination: { pageIndex: cursors.length, pageSize },
+          filterState: filters,
+          onFilterChange: (next) => {
+            setFilters(next)
+            setCursors([])
+          },
+        }}
+        loading={query.isPending}
+        error={
+          query.isLoadingError ? (
+            <QueryState
+              error={query.error}
+              retry={query.refetch}
+              busy={query.isFetching}
+            />
+          ) : undefined
+        }
+        empty={<EmptyState title={t('data_table.no_results')} />}
+        className='gap-3 max-sm:[&_[data-slot=table-filters]>input]:min-w-32 max-sm:[&_[data-slot=table-filters]>input]:flex-1 [&_[data-slot=table-filters]>input]:text-ellipsis [&_td]:px-2 [&_td]:py-2.5 [&_td]:wrap-anywhere [&_th]:px-2 [&_th]:wrap-anywhere [&_th]:whitespace-normal'
+        mobile={mobile}
+        label={t(`personalReferrals.${kind}`)}
+        searchPlaceholder={searchPlaceholder}
+        facetedFilters={facetedFilters}
+        pagination={
+          <CursorPagination
+            cursors={cursors}
+            nextCursor={query.data?.nextCursor}
+            onCursorsChange={setCursors}
+            pageSize={pageSize}
+            onPageSizeChange={setPageSize}
+            disabled={query.isPending}
+          />
+        }
+      />
+    </>
+  )
+}
+
+type Invitation = HistoryRecord<'invitations'>
+type Rebate = HistoryRecord<'rebates'>
+type Transfer = HistoryRecord<'transfers'>
+
+export function InvitationRecords(props: SessionProps) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`personalReferrals.${key}`)
   const format = useRecordFormat()
-  const columns: ColumnDef<(typeof personalInvitations)[number]>[] = [
+  const registered = t('personalReferrals.registered')
+  const columns: ColumnDef<Invitation>[] = [
     {
       accessorKey: 'invitee',
       enableHiding: false,
       header: tr('invitee'),
       cell: ({ row }) => (
-        <span className='font-medium'>{row.original.invitee}</span>
+        <span className='font-medium wrap-anywhere'>
+          {row.original.invitee}
+        </span>
       ),
     },
     {
@@ -28,17 +141,18 @@ export function InvitationRecords() {
       meta: { label: tr('invitationId') },
       header: tr('invitationId'),
       cell: ({ row }) => (
-        <span className='font-mono text-xs text-muted-foreground'>
+        <span
+          title={row.original.id}
+          className='block truncate font-mono text-xs text-muted-foreground select-all'
+        >
           {row.original.id}
         </span>
       ),
     },
     {
       accessorKey: 'registeredAt',
-      meta: { label: tr('registered') },
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('registered')} />
-      ),
+      meta: { label: registered },
+      header: registered,
       cell: ({ row }) => (
         <time
           dateTime={row.original.registeredAt}
@@ -50,47 +164,73 @@ export function InvitationRecords() {
     },
   ]
   return (
-    <DataTableFrame
-      data={personalInvitations}
-      loading={isPending && !data}
+    <ReferralHistory
+      {...props}
+      kind='invitations'
       columns={columns}
-      label={tr('invitations')}
+      mobile={(record) => (
+        <>
+          <RecordSummary
+            title={record.invitee}
+            description={
+              <time dateTime={record.registeredAt}>
+                {format.date(record.registeredAt)}
+              </time>
+            }
+          />
+          <RecordFields fields={[[tr('invitationId'), record.id]]} />
+        </>
+      )}
       searchPlaceholder={tr('searchInvitations')}
-      searchText={(record) => `${record.invitee} ${record.id}`}
-      initialSorting={[{ id: 'registeredAt', desc: true }]}
     />
   )
 }
 
-export function RebateRecords() {
-  const { data, isPending } = useEngagement<ReferralState>('referrals')
-  const personalRebates = (data?.rebates ?? []).map((r) => ({
-    ...r,
-    invitee: r.inviteeName,
-  }))
+export function RebateRecords(props: SessionProps) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`personalReferrals.${key}`)
   const format = useRecordFormat()
-  const columns: ColumnDef<(typeof personalRebates)[number]>[] = [
+  const recorded = t('personalReferrals.time')
+  const statusBadge = (status: Rebate['status']) => (
+    <Badge
+      variant='outline'
+      className={`border-transparent font-normal ${status === 'frozen' ? 'bg-badge-warning text-badge-warning-foreground' : 'bg-badge-success text-badge-success-foreground'}`}
+    >
+      {tr(status)}
+    </Badge>
+  )
+  const amount = (cents: number) => (
+    <span className='font-medium text-emerald-600 tabular-nums dark:text-emerald-400'>
+      +{format.money(cents)}
+    </span>
+  )
+  const columns: ColumnDef<Rebate>[] = [
     {
       accessorKey: 'id',
       enableHiding: false,
+      size: 130,
       header: tr('rebateId'),
       cell: ({ row }) => (
-        <span className='font-mono text-xs'>{row.original.id}</span>
+        <span
+          title={row.original.id}
+          className='block truncate font-mono text-xs select-all'
+          dir='rtl'
+        >
+          <bdi>{row.original.id}</bdi>
+        </span>
       ),
     },
     {
       accessorKey: 'invitee',
-      meta: { label: tr('invitee') },
+      size: 153,
+      meta: { label: tr('invitee'), tdClassName: 'wrap-anywhere' },
       header: tr('invitee'),
     },
     {
       accessorKey: 'purchaseCents',
-      meta: { label: tr('purchase') },
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('purchase')} />
-      ),
+      size: 122,
+      meta: { label: tr('purchase'), className: 'text-end' },
+      header: tr('purchase'),
       cell: ({ row }) => (
         <span className='tabular-nums'>
           {format.money(row.original.purchaseCents)}
@@ -99,37 +239,23 @@ export function RebateRecords() {
     },
     {
       accessorKey: 'rebateCents',
-      meta: { label: tr('rebate') },
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('rebate')} />
-      ),
-      cell: ({ row }) => (
-        <span className='font-medium tabular-nums'>
-          +{format.money(row.original.rebateCents)}
-        </span>
-      ),
+      size: 111,
+      meta: { label: tr('rebate'), className: 'text-end' },
+      header: tr('rebate'),
+      cell: ({ row }) => amount(row.original.rebateCents),
     },
     {
       accessorKey: 'status',
-      meta: { label: tr('status') },
+      size: 103,
+      meta: { label: tr('status'), className: 'text-center' },
       header: tr('status'),
-      filterFn: (row, id, values: string[]) =>
-        values.includes(row.getValue(id)),
-      cell: ({ row }) => (
-        <Badge
-          variant='outline'
-          className={`border-transparent font-normal ${row.original.status === 'frozen' ? 'bg-badge-warning text-badge-warning-foreground' : 'bg-badge-success text-badge-success-foreground'}`}
-        >
-          {tr(row.original.status)}
-        </Badge>
-      ),
+      cell: ({ row }) => statusBadge(row.original.status),
     },
     {
       accessorKey: 'createdAt',
-      meta: { label: tr('time') },
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('time')} />
-      ),
+      size: 178,
+      meta: { label: recorded },
+      header: recorded,
       cell: ({ row }) => (
         <time
           dateTime={row.original.createdAt}
@@ -141,19 +267,41 @@ export function RebateRecords() {
     },
   ]
   return (
-    <DataTableFrame
-      data={personalRebates}
-      loading={isPending && !data}
+    <ReferralHistory
+      {...props}
+      kind='rebates'
       columns={columns}
-      label={tr('rebates')}
+      mobile={(record) => (
+        <>
+          <RecordSummary
+            title={record.invitee}
+            description={
+              <time dateTime={record.createdAt}>
+                {format.date(record.createdAt)}
+              </time>
+            }
+            action={
+              <div className='flex flex-col items-end gap-1'>
+                {amount(record.rebateCents)}
+                {statusBadge(record.status)}
+              </div>
+            }
+          />
+          <RecordFields
+            fields={[
+              [tr('rebateId'), record.id],
+              [tr('purchase'), format.money(record.purchaseCents)],
+            ]}
+          />
+        </>
+      )}
       searchPlaceholder={tr('searchRebates')}
-      searchText={(record) => `${record.invitee} ${record.id}`}
-      initialSorting={[{ id: 'createdAt', desc: true }]}
       facetedFilters={[
         {
           columnId: 'status',
+          selectionMode: 'single',
           title: tr('status'),
-          options: ['frozen', 'released'].map((value) => ({
+          options: referralRebateStatus.options.map((value) => ({
             value,
             label: tr(value),
           })),
@@ -163,27 +311,30 @@ export function RebateRecords() {
   )
 }
 
-export function TransferRecords() {
-  const { data, isPending } = useEngagement<ReferralState>('referrals')
-  const personalTransfers = data?.withdrawals ?? []
+export function TransferRecords(props: SessionProps) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`personalReferrals.${key}`)
   const format = useRecordFormat()
-  const columns: ColumnDef<(typeof personalTransfers)[number]>[] = [
+  const recorded = t('personalReferrals.time')
+  const columns: ColumnDef<Transfer>[] = [
     {
       accessorKey: 'id',
       enableHiding: false,
       header: tr('transferId'),
       cell: ({ row }) => (
-        <span className='font-mono text-xs'>{row.original.id}</span>
+        <span
+          title={row.original.id}
+          className='block truncate font-mono text-xs select-all'
+          dir='rtl'
+        >
+          <bdi>{row.original.id}</bdi>
+        </span>
       ),
     },
     {
       accessorKey: 'amountCents',
-      meta: { label: tr('transferAmount') },
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('transferAmount')} />
-      ),
+      meta: { label: tr('transferAmount'), className: 'text-end' },
+      header: tr('transferAmount'),
       cell: ({ row }) => (
         <span className='font-medium tabular-nums'>
           {format.money(row.original.amountCents)}
@@ -192,10 +343,9 @@ export function TransferRecords() {
     },
     {
       accessorKey: 'createdAt',
-      meta: { label: tr('time') },
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('time')} />
-      ),
+      size: 178,
+      meta: { label: recorded },
+      header: recorded,
       cell: ({ row }) => (
         <time
           dateTime={row.original.createdAt}
@@ -207,14 +357,24 @@ export function TransferRecords() {
     },
   ]
   return (
-    <DataTableFrame
-      data={personalTransfers}
-      loading={isPending && !data}
+    <ReferralHistory
+      {...props}
+      kind='transfers'
       columns={columns}
-      label={tr('transfers')}
+      mobile={(record) => (
+        <>
+          <RecordSummary
+            title={format.money(record.amountCents)}
+            description={
+              <time dateTime={record.createdAt}>
+                {format.date(record.createdAt)}
+              </time>
+            }
+          />
+          <RecordFields fields={[[tr('transferId'), record.id]]} />
+        </>
+      )}
       searchPlaceholder={tr('searchTransfers')}
-      searchText={(record) => record.id}
-      initialSorting={[{ id: 'createdAt', desc: true }]}
     />
   )
 }

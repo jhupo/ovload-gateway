@@ -210,10 +210,8 @@ async fn backend_http_should_send_only_codex_response_headers() {
     let expected_user_agent = profile_snapshot.user_agent();
     let expected_core_version = profile_snapshot.codex_version;
     let client = CodexBackendClient::new(
-        provider_openai::build_reqwest_client_with_custom_ca(
-            reqwest::Client::builder().no_proxy(),
-        )
-        .expect("HTTP client"),
+        provider_openai::build_reqwest_client_with_custom_ca(reqwest::Client::builder().no_proxy())
+            .expect("HTTP client"),
         format!("http://{address}"),
         profile,
     );

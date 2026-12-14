@@ -1,59 +1,54 @@
 import { expect, test } from '../../web/node_modules/@playwright/test'
+import { mockWorkspaceSession } from './workspace-fixture'
 
-for (const locale of ['en', 'zh']) {
-  for (const width of [1440, 390]) {
-    test(`settings content stays aligned when profile actions unmount: ${locale}, ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 })
-      await page.addInitScript((language) => {
-        sessionStorage.setItem('ovload.admin-preview', 'active')
-        localStorage.setItem('i18nextLng', language)
-      }, locale)
-      await page.emulateMedia({ reducedMotion: 'reduce' })
-      await page.goto('/user/settings')
-      const heading = page.locator('main > [data-slot=page-heading]')
-      const navigation = page.getByRole('tablist', { name: locale === 'en' ? 'Settings' : '设置', exact: true })
-      await expect(heading.getByRole('button', { name: locale === 'en' ? 'Save' : '保存', exact: true })).toBeVisible()
-      await page.evaluate(() => document.fonts.ready)
-      const original = await heading.boundingBox()
-      const tabPosition = await navigation.boundingBox()
-      const tabs = locale === 'en'
-        ? ['My subscriptions', 'My orders', 'Redeem', 'Profile']
-        : ['我的订阅', '我的订单', '兑换', '个人资料']
-      for (const name of tabs) {
-        await navigation.getByRole('tab', { name, exact: true }).click()
-        await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
-        await expect.poll(async () => (await heading.boundingBox())?.height).toBe(original!.height)
-        expect((await navigation.boundingBox())!.y).toBe(tabPosition!.y)
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-        expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true)
-        const content = page.locator('[class*="@container/profile"]').locator('..')
-        await content.evaluate((element) => { element.scrollTop = element.scrollHeight })
-        await expect.poll(() => content.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1)
-        expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true)
-      }
-    })
-  }
-}
-
-test('CNY purchase prices and OVL quotas remain separate across the user flow', async ({ page }) => {
-  await page.addInitScript(() => {
-    sessionStorage.setItem('ovload.admin-preview', 'active')
-    localStorage.setItem('i18nextLng', 'en')
-  })
+test('recharge keeps the CNY payment distinct from the USD balance and credit', async ({ page }) => {
+  const session = await mockWorkspaceSession(page, 'customer')
+  await page.route('**/api/v1/billing/balance', (route) => route.fulfill({ json: {
+    tenant_id: session.tenant_id, currency: 'USD', scale: 10, settled_usd: '39.12', held_usd: '0', available_usd: '39.12',
+  } }))
+  await page.route('**/api/v1/payments/config', (route) => route.fulfill({ json: {
+    enabled: true, subscriptionEnabled: false, methods: ['alipay'], minAmount: '1', maxAmount: '500', dailyLimit: '500',
+    rechargeMultiplier: '1', feeRate: '0', tiers: [], userOffers: [],
+  } }))
+  await page.route('**/api/v1/payments', (route) => route.fulfill({ json: {
+    amountCny: '10', feeCny: '0', totalCny: '10', creditUsd: '7', bonusUsd: '0', bonusPercent: '0',
+  } }))
   await page.goto('/user/recharge')
+  await page.getByRole('textbox', { name: 'Custom amount · CNY' }).fill('10')
   const summary = page.getByTestId('recharge-order-summary')
-  await expect(summary.getByTestId('recharge-balance')).toHaveText('OVL 39.12')
-  await expect(summary.getByTestId('recharge-payment-total')).toHaveText(/CNY\s10\.00/)
-  await expect(summary.getByTestId('recharge-credit')).toHaveText('OVL 10.00')
-  await expect(page.locator('main')).not.toContainText('USD')
-  await page.getByRole('tab', { name: 'Subscription plans', exact: true }).click()
-  const plan = page.getByTestId('available-plan').first()
-  await expect(plan).toContainText(/CNY\s29\.00/)
-  await expect(plan).toContainText('OVL 100.00')
-  await page.goto('/user/subscriptions')
-  await expect(page.locator('main')).toContainText(/CNY\s59\.00/)
-  await expect(page.locator('main')).toContainText('OVL')
-  await expect(page.locator('main')).not.toContainText('USD')
-  await page.goto('/user/settings')
-  await expect(page.getByTestId('profile-summary')).toContainText('OVL 39.12')
+  await expect(page.getByTestId('recharge-balance')).toHaveText(/\$39\.12/)
+  await expect(summary.getByTestId('recharge-payment-total')).toHaveText(/(?:CNY|CN¥|¥)\s*10\.00/)
+  await expect(summary.getByTestId('recharge-credit')).toHaveText(/\$7\.00/)
+  await expect(summary).toContainText('USD')
 })
+
+for (const [locale, width] of [['en', 1440], ['zh', 390]] as const) {
+  test(`settings navigation stays aligned as action controls change in ${locale} at ${width}px`, async ({ page }) => {
+    await mockWorkspaceSession(page, 'customer', [], locale)
+    await page.setViewportSize({ width, height: 900 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.route('**/api/v1/commerce/redemptions?*', (route) => route.fulfill({
+      json: { redemptions: [], total: 0 },
+    }))
+    await page.goto('/user/settings')
+    const heading = page.locator('main > [data-slot=page-heading]')
+    const navigation = page.getByRole('navigation', { name: locale === 'en' ? 'Settings' : '设置', exact: true })
+    await expect(navigation).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const original = await heading.boundingBox()
+    const tabPosition = await navigation.boundingBox()
+    if (!original || !tabPosition) throw new Error('Settings layout did not render')
+    await expect(navigation.getByRole('link')).toHaveCount(2)
+    await expect(page.locator('a[href="/user/orders"], a[href="/user/subscriptions"]')).toHaveCount(0)
+    const tabs = locale === 'en' ? ['Redeem', 'Profile'] : ['兑换', '个人资料']
+    for (const [index, name] of tabs.entries()) {
+      const link = navigation.getByRole('link', { name, exact: true })
+      await link.click()
+      await expect(link).toHaveAttribute('aria-current', 'page')
+      await expect(page).toHaveURL(new RegExp('/user/' + ['redeem', 'settings'][index] + '/?$'))
+      await expect.poll(async () => (await heading.boundingBox())?.height).toBe(original.height)
+      await expect.poll(async () => (await navigation.boundingBox())?.y).toBe(tabPosition.y)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    }
+  })
+}

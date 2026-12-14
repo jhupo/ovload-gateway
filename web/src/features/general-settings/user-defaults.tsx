@@ -3,7 +3,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ConfigurationSection } from '@/components/configuration-section'
 
-export type UserDefaults = {
+type UserDefaults = {
   defaultBalance: string
   defaultConcurrency: string
   defaultRpm: string

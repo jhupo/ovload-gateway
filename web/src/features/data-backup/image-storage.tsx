@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { RequestErrorToast } from '@/components/request-error-toast'
+import { QueryState } from '@/components/query-state'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import { BackupField } from './fields'
 
@@ -110,24 +110,33 @@ export function ImageStorageSettings({
       <ConfigurationSection
         title={t('dataBackup.asyncStorageTitle')}
         action={
+          settings &&
           values && (
-            <SwitchLabeled
-              size='sm'
-              containedMotion
-              checked={values.enabled}
-              disabled={disabled || pending}
-              aria-label={t('dataBackup.enableAsyncStorage')}
-              onCheckedChange={(value) => change('enabled', value)}
-            />
+            <div className='flex items-center gap-3'>
+              <Badge variant='outline'>
+                {tr(settings.verified ? 'verified' : 'unverified')}
+              </Badge>
+              <SwitchLabeled
+                size='sm'
+                containedMotion
+                checked={values.enabled}
+                disabled={disabled || pending}
+                aria-label={t('dataBackup.enableAsyncStorage')}
+                onCheckedChange={(value) => change('enabled', value)}
+              />
+            </div>
           )
         }
       >
-        {query.isError && <RequestErrorToast message={query.error.message} />}
+        {!settings && (
+          <QueryState
+            error={query.error}
+            retry={query.refetch}
+            busy={query.isFetching}
+          />
+        )}
         {settings && values && (
           <form onSubmit={save} className='space-y-4'>
-            <Badge variant='outline'>
-              {tr(settings.verified ? 'verified' : 'unverified')}
-            </Badge>
             <fieldset
               disabled={disabled || pending}
               className='grid min-w-0 gap-4 @lg/backup:grid-cols-2'

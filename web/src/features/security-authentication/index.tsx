@@ -28,7 +28,7 @@ import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
+import { MobileSettingsActions } from '@/components/settings-actions'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { SettingsControlCard } from '@/components/settings-control-card'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
@@ -100,9 +100,7 @@ function SecurityWorkspace() {
   if (!values)
     return (
       <>
-        <Header fixed>
-          <ProfileDropdown />
-        </Header>
+        <Header fixed />
         <Main>
           <h1 className='text-2xl font-semibold'>{tr('title')}</h1>
           {settings.query.isError && (
@@ -357,11 +355,29 @@ function SecurityWorkspace() {
       </div>
     ),
   }
+  const actions = (
+    <>
+      <Button
+        variant='outline'
+        disabled={settings.pending || !settings.dirty}
+        onClick={settings.reset}
+      >
+        {tr('reset')}
+      </Button>
+      <Button
+        disabled={
+          settings.pending || !settings.dirty || !settings.canManage
+        }
+        onClick={() => void settings.save()}
+      >
+        <Save aria-hidden='true' className='size-4' />
+        {tr('save')}
+      </Button>
+    </>
+  )
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <ConfirmDialog
         open={revoke}
         onOpenChange={setRevoke}
@@ -444,24 +460,7 @@ function SecurityWorkspace() {
               {tr('title')}
             </h1>
           </div>
-          <div className='hidden shrink-0 gap-2 md:flex'>
-            <Button
-              variant='outline'
-              disabled={settings.pending || !settings.dirty}
-              onClick={settings.reset}
-            >
-              {tr('reset')}
-            </Button>
-            <Button
-              disabled={
-                settings.pending || !settings.dirty || !settings.canManage
-              }
-              onClick={() => void settings.save()}
-            >
-              <Save aria-hidden='true' className='size-4' />
-              {tr('save')}
-            </Button>
-          </div>
+          <div className='hidden shrink-0 gap-2 md:flex'>{actions}</div>
         </div>
         <TabsVertical
           value={tab}
@@ -499,27 +498,7 @@ function SecurityWorkspace() {
           </div>
         </TabsVertical>
       </Main>
-      <div
-        data-slot='mobile-action-bar'
-        className='fixed inset-x-0 bottom-0 z-40 flex gap-2 border-t border-border/80 bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] backdrop-blur-xl supports-[backdrop-filter]:bg-background/80 md:hidden'
-      >
-        <Button
-          className='flex-1'
-          variant='outline'
-          disabled={settings.pending || !settings.dirty}
-          onClick={settings.reset}
-        >
-          {tr('reset')}
-        </Button>
-        <Button
-          className='flex-1'
-          disabled={settings.pending || !settings.dirty || !settings.canManage}
-          onClick={() => void settings.save()}
-        >
-          <Save aria-hidden='true' className='size-4' />
-          {tr('save')}
-        </Button>
-      </div>
+      <MobileSettingsActions>{actions}</MobileSettingsActions>
     </>
   )
 }

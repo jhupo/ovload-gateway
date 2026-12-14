@@ -276,6 +276,7 @@ async fn connect(
         site_settings.clone(),
         Arc::new(postgres::PgProfileAvatarStore::new(pool.clone())),
     )
+    .with_legal(Arc::new(postgres::PgLegalStore::new(pool.clone())))
     .with_commerce(commerce)
     .with_application_settings(Arc::new(
         postgres::application_settings::PgApplicationSettings::new(
@@ -342,7 +343,10 @@ async fn connect(
         redis_connection.clone(),
         REDIS_NAMESPACE,
     )?);
-    let gemini_metadata = Arc::new(postgres::PgGeminiAccountMetadataRepository::new(pool.clone(), credential_cipher));
+    let gemini_metadata = Arc::new(postgres::PgGeminiAccountMetadataRepository::new(
+        pool.clone(),
+        credential_cipher,
+    ));
     let provider_ports = ProviderStorePorts::new(
         account_store,
         provider_leases,

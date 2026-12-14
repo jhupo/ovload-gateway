@@ -3,6 +3,7 @@ import {
   privacyPolicySchema,
   requestLocationSchema,
 } from './contracts/codex'
+import { ApiError } from './errors'
 import { platformRequest } from './platform-client'
 
 const uint = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
@@ -17,8 +18,7 @@ function safeJsonNumbers(value: unknown): boolean {
   return true
 }
 const preservedJson = z.json().refine(safeJsonNumbers)
-export const requestProfileSchema = z.record(z.string(), preservedJson)
-export type RequestProfile = z.infer<typeof requestProfileSchema>
+const requestProfileSchema = z.record(z.string(), preservedJson)
 export const schedulingWeightNames = [
   'loadWeight',
   'quotaWeight',
@@ -42,7 +42,6 @@ export const smartSchedulingSchema = z
     queueWeight: weight,
   })
   .refine((value) => Object.values(value).some((weight) => weight > 0))
-export type SmartScheduling = z.infer<typeof smartSchedulingSchema>
 
 // Read metadata separately; writes only include changed provider configurations.
 export const gatewaySettingsSchema = z.object({
@@ -106,6 +105,14 @@ const gatewaySettingsUpdateSchema = gatewaySettingsSchema
   })
 export type GatewaySettingsUpdate = z.infer<typeof gatewaySettingsUpdateSchema>
 
+type GatewayWriteResult =
+  | { kind: 'committed'; snapshot: GatewaySettingsSnapshot }
+  | { kind: 'unsent'; error: unknown }
+  | { kind: 'rejected'; error: ApiError }
+  | { kind: 'unknown'; error: unknown }
+
+const rejectionStatuses = [400, 401, 403, 404, 409, 412, 413, 415, 422, 429]
+
 export const gatewaySettingsApi = {
   load: async (signal?: AbortSignal): Promise<GatewaySettingsSnapshot> =>
     gatewaySettingsSchema.parse(
@@ -114,14 +121,25 @@ export const gatewaySettingsApi = {
   replace: async (
     settings: GatewaySettingsUpdate,
     signal?: AbortSignal
-  ): Promise<GatewaySettingsSnapshot> => {
-    const body = gatewaySettingsUpdateSchema.parse(settings)
-    return gatewaySettingsSchema.parse(
-      await platformRequest<unknown>('/settings/update', {
+  ): Promise<GatewayWriteResult> => {
+    let delivered = false
+    try {
+      const body = gatewaySettingsUpdateSchema.parse(settings)
+      const data = await platformRequest<unknown>('/settings/update', {
         method: 'POST',
         body,
         signal,
+        onDelivery: (phase) => { delivered = phase === 'dispatched' },
       })
-    )
+      const snapshot = gatewaySettingsSchema.parse(data)
+      if (snapshot.configRevision <= body.configRevision)
+        throw new Error('Gateway write response did not advance the revision')
+      return { kind: 'committed', snapshot }
+    } catch (error) {
+      if (!delivered) return { kind: 'unsent', error }
+      if (error instanceof ApiError && rejectionStatuses.includes(error.status))
+        return { kind: 'rejected', error }
+      return { kind: 'unknown', error }
+    }
   },
 }

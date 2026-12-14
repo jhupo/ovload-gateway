@@ -10,6 +10,7 @@ import {
 } from '@/api/account-groups'
 import { customersApi, type CustomerSummary } from '@/api/customers'
 import { allows, useIdentitySession } from '@/stores/identity-session'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -57,6 +58,7 @@ export function GroupOverrides({
   group,
   pending,
   writable,
+  saveDisabled,
   onClose,
   restoreFocus,
   onSave,
@@ -64,6 +66,7 @@ export function GroupOverrides({
   group: AccountGroup
   pending: boolean
   writable: boolean
+  saveDisabled: boolean
   onClose: () => void
   restoreFocus: () => void
   onSave: (fields: GroupFields) => void
@@ -176,8 +179,6 @@ export function GroupOverrides({
             <PopoverTrigger asChild>
               <Button
                 variant='outline'
-                role='combobox'
-                aria-expanded={open}
                 disabled={
                   pending ||
                   !writable ||
@@ -196,6 +197,7 @@ export function GroupOverrides({
             >
               <Command shouldFilter={false}>
                 <CommandInput
+                  aria-label={t('groups.user_search')}
                   placeholder={t('groups.user_search')}
                   value={search}
                   onValueChange={(value) => {
@@ -205,9 +207,9 @@ export function GroupOverrides({
                 />
                 <CommandList>
                   <CommandEmpty>
-                    {users.isFetching
-                      ? t('common.loading')
-                      : t('data_table.no_results')}
+                    {users.isFetching ? (
+                      <Skeleton role='status' aria-label={t('common.loading')} className='mx-3 h-4 w-2/3' />
+                    ) : t('data_table.no_results')}
                   </CommandEmpty>
                   {users.data?.items.map((user) => {
                     const selected = rows.some(
@@ -316,7 +318,7 @@ export function GroupOverrides({
             <Button variant='outline' disabled={pending} onClick={close}>
               {t('common.cancel')}
             </Button>
-            <Button disabled={pending || !writable || !dirty} onClick={save}>
+            <Button disabled={pending || saveDisabled || !dirty} onClick={save}>
               {t('groups.save')}
             </Button>
           </DialogFooter>

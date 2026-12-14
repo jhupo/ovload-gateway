@@ -8,7 +8,7 @@ import {
   canOpenManagementPath,
   managementHomePath,
 } from '@/lib/route-authority'
-import { AuthenticatedLayout } from '@/components/layout/authenticated-layout'
+import { AuthenticatedLayout, PendingWorkspaceLayout } from '@/components/layout/authenticated-layout'
 
 export const Route = createFileRoute('/_authenticated')({
   beforeLoad: async ({ location }) => {
@@ -37,9 +37,12 @@ export const Route = createFileRoute('/_authenticated')({
         throw new ApiError(403, 'identity.forbidden', 'Permission denied')
     } catch (error) {
       if (error instanceof ApiError && error.status === 401)
-        throw redirect({ to: '/sign-in', replace: true })
+        throw redirect({ to: '/sign-in', search: { returnTo: location.href }, replace: true })
       throw error
     }
   },
   component: AuthenticatedLayout,
+  pendingMs: 200,
+  pendingMinMs: 0,
+  pendingComponent: PendingWorkspaceLayout,
 })

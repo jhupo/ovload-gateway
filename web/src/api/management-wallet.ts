@@ -72,8 +72,7 @@ const creditPageSchema = z
   })
   .strict()
 
-export type WalletCreditEntry = z.infer<typeof creditEntrySchema>
-export type WalletCreditPage = z.infer<typeof creditPageSchema>
+type WalletCreditPage = z.infer<typeof creditPageSchema>
 
 export function requireWalletOwner(ownerId: string | undefined) {
   const session = sessionPort().getSession()

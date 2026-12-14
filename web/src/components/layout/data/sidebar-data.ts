@@ -24,6 +24,7 @@ import {
   DatabaseBackup,
   HeartPulse,
   Mail,
+  FileText,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useIdentitySession } from '@/stores/identity-session'
@@ -199,6 +200,11 @@ export function useSidebarData(): SidebarData {
                 title: t('generalSettings.title'),
                 url: '/general-settings',
                 icon: Settings,
+              },
+              {
+                title: t('legalSettings.title'),
+                url: '/legal-settings',
+                icon: FileText,
               },
               {
                 title: t('featureSettings.title'),

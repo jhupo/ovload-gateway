@@ -206,6 +206,7 @@ pub enum AdminConfigError {
 /// 字段全部私有；调用方经 accessor 直接调用能力，不需要命名内部 `use_case` 模块
 #[derive(Clone)]
 pub struct AdminServices {
+    legal: Option<Arc<dyn ports::legal::LegalStore>>,
     monitoring: Option<(
         Arc<dyn ports::monitoring::MonitoringStore>,
         Arc<dyn ports::monitoring::RuntimeMonitoring>,
@@ -246,6 +247,10 @@ pub struct AdminServices {
 }
 
 impl AdminServices {
+    pub fn legal(&self) -> Option<Arc<dyn ports::legal::LegalStore>> {
+        self.legal.clone()
+    }
+
     pub fn with_monitoring(
         mut self,
         store: Arc<dyn ports::monitoring::MonitoringStore>,
@@ -437,6 +442,7 @@ impl AdminBundle {
 
 /// 组合根提供给控制面的运行能力；与配置和存储端口分别传入
 pub struct AdminRuntimePorts {
+    pub legal_renderer: Option<Arc<dyn ports::legal::LegalRenderer>>,
     pub timezone: ovload_core::time::DeploymentTimeZone,
     pub service_middleware: public_service::PlanSource,
     pub plugin_preparation: Arc<dyn ports::plugins::PluginPreparation>,
@@ -488,6 +494,7 @@ async fn initialize_inner(
     plugin_accounts: Option<Arc<dyn PluginAccountAccess>>,
 ) -> Result<AdminBundle, AdminError> {
     let AdminRuntimePorts {
+        legal_renderer,
         timezone,
         service_middleware,
         plugin_preparation,
@@ -542,8 +549,7 @@ async fn initialize_inner(
     );
     let backup_ports = store.backup();
     let backups = Arc::new(DefaultBackupService::new(
-        backup_ports.repository(),
-        backup_ports.object_store(),
+        &backup_ports,
         store.auth(),
         snapshot.clone(),
         timezone,
@@ -591,6 +597,7 @@ async fn initialize_inner(
     public_services.register_usage_data(&usage_data)?;
     let images = Arc::new(use_case::image_asset::ImageAssetProcessor::new());
     let services = AdminServices {
+        legal: store.legal(),
         monitoring: None,
         application_settings: Arc::new(
             use_case::application_settings::ApplicationSettingsService::new(
@@ -747,6 +754,31 @@ async fn initialize_inner(
         )
         .map_err(|_| AdminError::internal("invalid notification worker"))?,
     ));
+    if let (Some(store), Some(renderer)) = (services.legal(), legal_renderer) {
+        let id = WorkerId::try_new(WorkerKind::LegalPublication, "admin")
+            .map_err(|_| AdminError::internal("invalid legal worker ID"))?;
+        let schedule = WorkerSchedule::try_new(
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            Duration::from_secs(30),
+            Duration::from_secs(190),
+            Duration::from_secs(10),
+        )
+        .map_err(|_| AdminError::internal("invalid legal worker schedule"))?;
+        let lease = WorkerLeaseRequest::try_new(id.clone(), Duration::from_secs(190))
+            .map_err(|_| AdminError::internal("invalid legal worker lease"))?;
+        worker_contributions.push(WorkerContribution::Registration(
+            WorkerRegistration::try_new(
+                id,
+                WorkerRunnable::Scheduled {
+                    schedule,
+                    lease: Some(lease),
+                    task: Box::new(use_case::legal::PublicationTask { store, renderer }),
+                },
+            )
+            .map_err(|_| AdminError::internal("invalid legal worker registration"))?,
+        ));
+    }
     Ok(AdminBundle {
         services,
         worker_contributions,
@@ -844,11 +876,7 @@ pub fn initialize_accounts(
     probe: Arc<dyn AccountProbe>,
 ) -> Arc<dyn AccountsService> {
     Arc::new(DefaultAccountsService::new(
-        store,
-        timezone,
-        providers,
-        snapshot,
-        probe,
+        store, timezone, providers, snapshot, probe,
     ))
 }
 

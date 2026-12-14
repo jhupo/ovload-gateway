@@ -1,4 +1,6 @@
+import { useMemo } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
+import type { TFunction } from 'i18next'
 import { Globe2, LockKeyhole, Grid2X2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AccountGroup } from '@/api/account-groups'
@@ -11,12 +13,15 @@ import { Badge } from '@/components/ui/badge'
 import { DataTableColumnHeader } from '@/components/data-table'
 import { MetricList } from '@/components/data-table/metric-list'
 import { retailMultiplierText } from '../data/retail-multiplier'
-import { GroupActions, type GroupActionsOptions } from './group-actions'
+import { GroupActions } from './group-actions'
 
-export function useGroupsColumns(
-  actions: GroupActionsOptions
-): ColumnDef<AccountGroup>[] {
+export function useGroupsColumns() {
   const { t, i18n } = useTranslation()
+  const language = i18n.language
+  return useMemo(() => groupColumns(t, language), [t, language])
+}
+
+function groupColumns(t: TFunction, language: string): ColumnDef<AccountGroup>[] {
   const unknown = t('featureAvailability.unknown')
   return [
     {
@@ -25,7 +30,7 @@ export function useGroupsColumns(
         <DataTableColumnHeader column={column} title={t('groups.name')} />
       ),
       cell: ({ row }) => (
-        <div className='w-44'>
+        <div className='w-32 @5xl:w-44'>
           <span
             className='flex items-center gap-2 truncate font-medium text-foreground'
             title={row.original.name}
@@ -43,7 +48,7 @@ export function useGroupsColumns(
         </div>
       ),
       enableHiding: false,
-      meta: { label: t('groups.name'), className: 'min-w-48' },
+      meta: { label: t('groups.name'), className: 'min-w-36' },
     },
     {
       id: 'platform',
@@ -63,7 +68,7 @@ export function useGroupsColumns(
                 .join(', ') || t('channelGroups.none')}
         </span>
       ),
-      meta: { label: t('groups.platform'), className: 'min-w-28' },
+      meta: { label: t('groups.platform'), className: 'min-w-24' },
     },
     {
       id: 'multiplier',
@@ -112,7 +117,7 @@ export function useGroupsColumns(
           ))}
         </MetricList>
       ),
-      meta: { label: t('groups.accounts'), className: 'min-w-28' },
+      meta: { label: t('groups.accounts'), className: 'min-w-24' },
     },
     {
       id: 'capacity',
@@ -135,7 +140,7 @@ export function useGroupsColumns(
           </Badge>
         )
       },
-      meta: { label: t('groups.capacity'), className: 'min-w-32' },
+      meta: { label: t('groups.capacity'), className: 'min-w-24' },
     },
     {
       id: 'usage',
@@ -153,13 +158,13 @@ export function useGroupsColumns(
               <dd
                 className={`text-start tabular-nums ${index === 0 ? 'font-medium text-foreground' : 'text-muted-foreground'}`}
               >
-                {formatUsd(value, i18n.language)}
+                {formatUsd(value, language)}
               </dd>
             </div>
           ))}
         </MetricList>
       ),
-      meta: { label: t('groups.usage'), className: 'min-w-40' },
+      meta: { label: t('groups.usage'), className: 'min-w-32' },
     },
     {
       id: 'status',
@@ -186,10 +191,10 @@ export function useGroupsColumns(
     {
       id: 'actions',
       header: () => <span className='sr-only'>{t('groups.actions')}</span>,
-      cell: ({ row }) => <GroupActions group={row.original} {...actions} />,
+      cell: GroupActions,
       enableHiding: false,
       enableSorting: false,
-      meta: { label: t('groups.actions'), className: 'w-12 min-w-12' },
+      meta: { label: t('groups.actions'), className: 'w-12 min-w-12', rowActions: true },
     },
   ]
 }

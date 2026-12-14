@@ -64,7 +64,7 @@ impl IdentityService {
         password: SecretString,
         source: IpAddr,
         previous_token: Option<String>,
-        consent_revision: Option<u64>,
+        consent: Option<crate::model::legal::ConsentSubmission>,
     ) -> IdentityResult<IdentitySessionGrant> {
         // Budget keys are digests, never persistent plaintext email addresses.
         let login = match audience {
@@ -96,7 +96,7 @@ impl IdentityService {
         self.finish_password_login(
             credential.ok_or(IdentityError::Unauthorized)?,
             previous_token,
-            consent_revision,
+            consent,
         )
         .await
     }
@@ -109,7 +109,7 @@ impl IdentityService {
         password: SecretString,
         source: IpAddr,
         previous_tokens: [Option<String>; 2],
-        consent_revision: Option<u64>,
+        consent: Option<crate::model::legal::ConsentSubmission>,
     ) -> IdentityResult<IdentitySessionGrant> {
         let login = login.trim().to_owned();
         let customer_login = login.to_lowercase();
@@ -164,7 +164,7 @@ impl IdentityService {
         self.finish_password_login(
             credential.ok_or(IdentityError::Unauthorized)?,
             previous_token,
-            consent_revision,
+            consent,
         )
         .await
     }
@@ -173,7 +173,7 @@ impl IdentityService {
         &self,
         credential: IdentityCredential,
         previous_token: Option<String>,
-        consent_revision: Option<u64>,
+        consent: Option<crate::model::legal::ConsentSubmission>,
     ) -> IdentityResult<IdentitySessionGrant> {
         let audience = match credential.owner {
             IdentityOwner::Customer { .. } => IdentityAudience::Customer,
@@ -202,8 +202,8 @@ impl IdentityService {
                 )),
         };
         let (grant, mut command) = issue_session(session, previous_session)?;
-        command.consent_revision = if audience == IdentityAudience::Customer {
-            consent_revision
+        command.consent = if audience == IdentityAudience::Customer {
+            consent.map(|value| (value, crate::model::legal::ConsentChannel::Password))
         } else {
             None
         };
@@ -214,7 +214,7 @@ impl IdentityService {
     pub(crate) async fn external_session(
         &self,
         credential: crate::model::identity_access::IdentityCredential,
-        consent_revision: Option<u64>,
+        consent: Option<crate::model::legal::ConsentSubmission>,
     ) -> IdentityResult<IdentitySessionGrant> {
         if !matches!(credential.owner, IdentityOwner::Customer { .. }) {
             return Err(IdentityError::Forbidden);
@@ -229,7 +229,7 @@ impl IdentityService {
                 )),
         };
         let (grant, mut command) = issue_session(session, None)?;
-        command.consent_revision = consent_revision;
+        command.consent = consent.map(|value| (value, crate::model::legal::ConsentChannel::OAuth));
         self.store.create_session(command).await?;
         Ok(grant)
     }
@@ -413,7 +413,7 @@ fn issue_session(
     let access_token = random_token();
     let csrf_token = IdentityService::csrf_token(&access_token)?;
     let command = NewIdentitySession {
-        consent_revision: None,
+        consent: None,
         session: session.clone(),
         access_digest: token_digest(&access_token)?,
         csrf_digest: token_digest(&csrf_token)?,

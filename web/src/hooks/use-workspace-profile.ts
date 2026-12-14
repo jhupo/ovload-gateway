@@ -6,7 +6,7 @@ import {
 } from '@/api/profile-avatar'
 import { useIdentitySession } from '@/stores/identity-session'
 
-export function profileAvatarQueryKey(
+function profileAvatarQueryKey(
   audience: string | null | undefined,
   ownerId: string | null | undefined
 ) {

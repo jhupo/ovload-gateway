@@ -1,3 +1,4 @@
+import { seedIdentitySession } from '@/test-utils/identity-session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
@@ -40,7 +41,7 @@ async function screen() {
 
 describe('profile editing', () => {
   beforeEach(() => {
-    useIdentitySession.getState().setSession(session)
+    seedIdentitySession(session)
     useIdentitySession.getState().setProfile(profile)
     vi.stubGlobal(
       'fetch',
@@ -150,7 +151,7 @@ describe('profile editing', () => {
       view.getByLabelText('Current password', { exact: true }),
       'synthetic-current'
     )
-    useIdentitySession.getState().setSession({
+    seedIdentitySession({
       ...session,
       id: 'another-session',
       user_id: 'another-user',

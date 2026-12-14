@@ -277,19 +277,49 @@ impl ProviderAdmin for OpenAiAdminProvider {
     fn connection_test_kind(&self, model: &str, authentication: &str) -> Option<&'static str> {
         crate::connection_test::kind(model, authentication)
     }
-    fn connection_test_kind_for_account(&self, account: &AccountRecord, model: &str) -> Option<&'static str> {
+    fn connection_test_kind_for_account(
+        &self,
+        account: &AccountRecord,
+        model: &str,
+    ) -> Option<&'static str> {
         let kind = self.connection_test_kind(model, &account.authentication_kind)?;
-        if kind == "image" && account.plan_type.as_deref().is_some_and(|plan| plan.trim().eq_ignore_ascii_case("free")) {
+        if kind == "image"
+            && account
+                .plan_type
+                .as_deref()
+                .is_some_and(|plan| plan.trim().eq_ignore_ascii_case("free"))
+        {
             return None;
         }
         Some(kind)
     }
 
-    fn extra_connection_test_models(&self, account: &AccountRecord) -> Vec<ovload_admin::model::accounts::AccountTestModel> {
-        if !crate::credential::paid_oauth_images(&account.authentication_kind, account.plan_type.as_deref()) { return Vec::new(); }
-        crate::transport::usage::IMAGE_MODELS.iter().map(|id| ovload_admin::model::accounts::AccountTestModel { id: (*id).to_owned(), label: (*id).to_owned(), kind: "image", compact: false }).collect()
+    fn extra_connection_test_models(
+        &self,
+        account: &AccountRecord,
+    ) -> Vec<ovload_admin::model::accounts::AccountTestModel> {
+        if !crate::credential::paid_oauth_images(
+            &account.authentication_kind,
+            account.plan_type.as_deref(),
+        ) {
+            return Vec::new();
+        }
+        crate::transport::usage::IMAGE_MODELS
+            .iter()
+            .map(|id| ovload_admin::model::accounts::AccountTestModel {
+                id: (*id).to_owned(),
+                label: (*id).to_owned(),
+                kind: "image",
+                compact: false,
+            })
+            .collect()
     }
-    fn connection_test_images(&self, wire: &[ovload_core::event::ProtocolWireEvent]) -> Vec<String> { crate::connection_test::images(wire) }
+    fn connection_test_images(
+        &self,
+        wire: &[ovload_core::event::ProtocolWireEvent],
+    ) -> Vec<String> {
+        crate::connection_test::images(wire)
+    }
     async fn connection_test_operation(
         &self,
         upstream_model: &UpstreamModelId,
@@ -1613,9 +1643,14 @@ pub(crate) fn reconstruct_calculated_billing(
         input.cache_write_input_tokens.unwrap_or_default(),
     );
     let tier = input.service_tier.as_deref();
-    let standard = || crate::transport::usage::openai_billing_breakdown_with_override(
-        &input.upstream_model_id, usage, tier, None,
-    );
+    let standard = || {
+        crate::transport::usage::openai_billing_breakdown_with_override(
+            &input.upstream_model_id,
+            usage,
+            tier,
+            None,
+        )
+    };
     let historical = || openai_billing_breakdown(&input.upstream_model_id, usage, tier);
     // Use the stored total to verify any reconstructed breakdown.
     let matches_total = |breakdown: &ovload_core::metering::CalculatedCostBreakdown| {
@@ -1642,9 +1677,7 @@ pub(crate) fn reconstruct_calculated_billing(
         input_price_per_million: currency_cost(breakdown.input_price_per_million())?,
         output_price_per_million: currency_cost(breakdown.output_price_per_million())?,
         cache_read_price_per_million: currency_cost(breakdown.cache_read_price_per_million())?,
-        cache_write_price_per_million: currency_cost(
-            breakdown.cache_write_price_per_million(),
-        )?,
+        cache_write_price_per_million: currency_cost(breakdown.cache_write_price_per_million())?,
         service_tier: breakdown.service_tier().map(str::to_owned),
         multiplier_percent: breakdown.multiplier_percent(),
     }))
@@ -1806,8 +1839,14 @@ fn map_oauth_error(error: CodexOAuthAdminError) -> ProviderAdminError {
         Error::InvalidInput => (Kind::Invalid, "OpenAI 授权参数不合法，请重新发起授权"),
         Error::CallbackRejected => (Kind::Invalid, "OpenAI 授权回调校验失败，请重新发起授权"),
         Error::TokenRejected => (Kind::Invalid, "OpenAI 拒绝了授权码，请重新发起授权"),
-        Error::RegionBlocked => (Kind::BadGateway, "OpenAI 不支持当前服务器或代理的出口地区，请返回上一步选择可用的出站代理后重新授权"),
-        Error::AccessDenied => (Kind::BadGateway, "OpenAI 拒绝了授权服务访问（HTTP 403），请检查出站代理后重新授权"),
+        Error::RegionBlocked => (
+            Kind::BadGateway,
+            "OpenAI 不支持当前服务器或代理的出口地区，请返回上一步选择可用的出站代理后重新授权",
+        ),
+        Error::AccessDenied => (
+            Kind::BadGateway,
+            "OpenAI 拒绝了授权服务访问（HTTP 403），请检查出站代理后重新授权",
+        ),
         Error::Credential => (Kind::Invalid, "OpenAI 授权返回的凭据不完整或无效"),
         Error::NotFound | Error::FlowExpired => (
             Kind::NotFound,

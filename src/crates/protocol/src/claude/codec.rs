@@ -28,9 +28,11 @@ pub fn validate_messages_request(body: &Map<String, Value>) -> Result<(), Protoc
     }
 
     if let Some(thinking) = body.get("thinking") {
-        let obj = thinking.as_object().ok_or(ProtocolClaudeError::InvalidRequest(
-            "thinking must be an object",
-        ))?;
+        let obj = thinking
+            .as_object()
+            .ok_or(ProtocolClaudeError::InvalidRequest(
+                "thinking must be an object",
+            ))?;
         match obj.get("type").and_then(Value::as_str) {
             Some("enabled") => {
                 if let Some(budget) = obj.get("budget_tokens")
@@ -50,12 +52,9 @@ pub fn validate_messages_request(body: &Map<String, Value>) -> Result<(), Protoc
         }
     }
 
-    let messages = body
-        .get("messages")
-        .and_then(Value::as_array)
-        .ok_or(ProtocolClaudeError::InvalidRequest(
-            "messages array is required",
-        ))?;
+    let messages = body.get("messages").and_then(Value::as_array).ok_or(
+        ProtocolClaudeError::InvalidRequest("messages array is required"),
+    )?;
     if messages.is_empty() || messages.len() > 4_096 {
         return Err(ProtocolClaudeError::InvalidRequest(
             "messages must contain between 1 and 4096 entries",
@@ -63,9 +62,11 @@ pub fn validate_messages_request(body: &Map<String, Value>) -> Result<(), Protoc
     }
 
     for message in messages {
-        let obj = message.as_object().ok_or(ProtocolClaudeError::InvalidRequest(
-            "each message must be an object",
-        ))?;
+        let obj = message
+            .as_object()
+            .ok_or(ProtocolClaudeError::InvalidRequest(
+                "each message must be an object",
+            ))?;
         match obj.get("role").and_then(Value::as_str) {
             Some("user" | "assistant") => {}
             _ => {
@@ -105,12 +106,9 @@ pub fn validate_count_tokens_request(body: &Map<String, Value>) -> Result<(), Pr
     {
         return Err(ProtocolClaudeError::InvalidRequest("model is required"));
     }
-    let messages = body
-        .get("messages")
-        .and_then(Value::as_array)
-        .ok_or(ProtocolClaudeError::InvalidRequest(
-            "messages array is required",
-        ))?;
+    let messages = body.get("messages").and_then(Value::as_array).ok_or(
+        ProtocolClaudeError::InvalidRequest("messages array is required"),
+    )?;
     if messages.is_empty() || messages.len() > 4_096 {
         return Err(ProtocolClaudeError::InvalidRequest(
             "messages must contain between 1 and 4096 entries",

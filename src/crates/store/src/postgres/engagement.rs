@@ -1,7 +1,9 @@
 //! Promotional operations use the same authority locks and wallet ledger as billing.
 mod announcements;
-mod commerce;
+pub(super) mod commerce;
 mod commerce_pages;
+mod mail;
+pub(super) mod referrals;
 use super::{
     identity::{access, db_error},
     workspace_settings,
@@ -83,14 +85,25 @@ pub(super) async fn view(
             sqlx::query_scalar("select coalesce((select document from management_test_datasets where id='ui-preview'),'{}'::jsonb)")
                 .fetch_one(&mut *tx).await.map_err(db_error)?
         }
+        "mail-preference" => {
+            let (_, user) = customer(session)?;
+            let enabled: bool = sqlx::query_scalar(
+                "select not exists(select 1 from mail_opt_outs where user_id=$1)",
+            )
+            .bind(user)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
+            json!({"enabled":enabled})
+        }
         "announcements" => announcements::list(&mut tx, session).await?,
         "audit" => {
             management(&mut tx, session, Permission::SecuritySettingsManage).await?;
             sqlx::query_scalar("select coalesce(jsonb_agg(record order by created_at desc),'[]') from (select record,created_at from content_audit_records where expires_at>clock_timestamp() order by created_at desc limit 500) r").fetch_one(&mut *tx).await.map_err(db_error)?
         }
-        "referrals" => referrals(&mut tx, session, None).await?,
+        "referrals" => management_referrals(&mut tx, session, None).await?,
         value if value.starts_with("referrals-") => {
-            referrals(
+            management_referrals(
                 &mut tx,
                 session,
                 Some(value[10..].parse().map_err(|_| IdentityError::Invalid)?),
@@ -155,32 +168,19 @@ pub(super) async fn commerce_command(
     Ok(result)
 }
 
-async fn referrals(
+async fn management_referrals(
     tx: &mut Transaction<'_, Postgres>,
     session: &IdentitySession,
     requested: Option<Uuid>,
 ) -> IdentityResult<Value> {
-    if requested.is_some() {
-        management(tx, session, Permission::BillingRead).await?;
-    }
-    let user = match session.owner {
-        IdentityOwner::Customer { user_id, .. } => Some(user_id.as_uuid()),
-        _ => {
-            management(tx, session, Permission::BillingRead).await?;
-            requested
-        }
-    };
+    management(tx, session, Permission::BillingRead).await?;
+    let user = requested;
     let settings = workspace_settings::load(tx, WorkspaceSettingsKind::Features, false)
         .await?
         .values["referral"]
         .clone();
-    let mut summary: Value = if let Some(user) = user {
-        sqlx::query_scalar("select jsonb_build_object('code',a.code,'invited',(select count(*) from referral_invitations where inviter_id=a.user_id),'total',(select coalesce(sum(amount_usd),0)::text from referral_rebates where inviter_id=a.user_id),'available',((select coalesce(sum(amount_usd),0) from referral_rebates where inviter_id=a.user_id and available_at<=clock_timestamp())-(select coalesce(sum(amount_usd),0) from referral_transfers where user_id=a.user_id))::text,'frozen',(select coalesce(sum(amount_usd),0)::text from referral_rebates where inviter_id=a.user_id and available_at>clock_timestamp())) from referral_accounts a where user_id=$1")
-            .bind(user).fetch_one(&mut **tx).await.map_err(db_error)?
-    } else {
-        json!({})
-    };
-    if let Some(user) = user {
+    let summary = if let Some(user) = user {
+        let (code, invited, total, available, frozen) = referrals::balances(tx, user).await?;
         let rewarded: i64 = sqlx::query_scalar(
             "select count(distinct invitee_id) from referral_rebates where inviter_id=$1",
         )
@@ -188,25 +188,17 @@ async fn referrals(
         .fetch_one(&mut **tx)
         .await
         .map_err(db_error)?;
-        summary["rewarded"] = json!(rewarded);
-    }
+        json!({"code":code,"invited":invited,"total":total,"available":available,"frozen":frozen,"rewarded":rewarded})
+    } else {
+        json!({})
+    };
     let invitations: Value = sqlx::query_scalar("select coalesce(jsonb_agg(v),'[]') from (select jsonb_build_object('id',i.invitee_id,'user',jsonb_build_object('id',a.id,'name',a.display_name,'email',a.email),'invitee',jsonb_build_object('id',u.id,'name',u.display_name,'email',u.email),'at',i.created_at,'code',i.code,'registeredAt',i.created_at,'inviteeName',u.display_name) v from referral_invitations i join identity_users u on u.id=i.invitee_id join identity_users a on a.id=i.inviter_id where ($1::uuid is null or i.inviter_id=$1) order by i.created_at desc limit 500) s")
         .bind(user).fetch_one(&mut **tx).await.map_err(db_error)?;
     let rebates: Value = sqlx::query_scalar("select coalesce(jsonb_agg(v),'[]') from (select jsonb_build_object('id',r.id,'user',jsonb_build_object('id',a.id,'name',a.display_name,'email',a.email),'invitee',jsonb_build_object('id',u.id,'name',u.display_name,'email',u.email),'inviteeName',u.display_name,'at',r.created_at,'createdAt',r.created_at,'availableAt',r.available_at,'rate',r.rate::text,'amount',round(r.amount_usd*100)::bigint,'rebateCents',round(r.amount_usd*100)::bigint,'credited',round(c.amount_usd*100)::bigint,'purchaseCents',round(c.amount_usd*100)::bigint,'paid',round(c.paid_cny*100)::bigint,'status',case when r.available_at>clock_timestamp() then 'frozen' else 'released' end) v from referral_rebates r join confirmed_recharges c on c.id=r.recharge_id join identity_users u on u.id=r.invitee_id join identity_users a on a.id=r.inviter_id where ($1::uuid is null or r.inviter_id=$1) order by r.created_at desc limit 500) s")
         .bind(user).fetch_one(&mut **tx).await.map_err(db_error)?;
     let transfers: Value = sqlx::query_scalar("select coalesce(jsonb_agg(v),'[]') from (select jsonb_build_object('id',r.id,'user',jsonb_build_object('id',u.id,'name',u.display_name,'email',u.email),'at',r.created_at,'createdAt',r.created_at,'amount',round(r.amount_usd*100)::bigint,'amountCents',round(r.amount_usd*100)::bigint,'balance',round(r.wallet_balance_after_usd*100)::bigint,'available',0,'frozen',round(r.frozen_usd*100)::bigint,'total',round(r.total_usd*100)::bigint) v from referral_transfers r join identity_users u on u.id=r.user_id where ($1::uuid is null or r.user_id=$1) order by r.created_at desc limit 500) s")
         .bind(user).fetch_one(&mut **tx).await.map_err(db_error)?;
-    let rate = settings["overrides"]
-        .as_array()
-        .and_then(|a| {
-            a.iter().find(|x| {
-                Some(x["userId"].as_str().unwrap_or_default().to_owned())
-                    == user.map(|v| v.to_string())
-            })
-        })
-        .and_then(|r| r["rate"].as_str())
-        .filter(|v| !v.is_empty())
-        .unwrap_or(settings["rate"].as_str().unwrap_or("0"));
+    let rate = referrals::rate(&settings, user);
     Ok(
         json!({"summary":summary,"rate":rate,"freezeHours":settings["freezeHours"],"enabled":settings["enabled"],"invitations":invitations,"rebates":rebates,"withdrawals":transfers}),
     )
@@ -261,6 +253,21 @@ pub(super) async fn command(
     access::lock_session(&mut tx, session).await?;
     let result = match command {
         EngagementCommand::Commerce { .. } => return Err(IdentityError::Invalid),
+        EngagementCommand::Mail { command } => mail::execute(&mut tx, session, command).await?,
+        EngagementCommand::MailPreference { enabled } => {
+            let (_, user) = customer(session)?;
+            let sql = if enabled {
+                "delete from mail_opt_outs where user_id=$1"
+            } else {
+                "insert into mail_opt_outs(user_id) values($1) on conflict do nothing"
+            };
+            sqlx::query(sql)
+                .bind(user)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            json!({"enabled":enabled})
+        }
         EngagementCommand::SaveAnnouncement {
             id,
             revision,

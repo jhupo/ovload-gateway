@@ -37,7 +37,11 @@ fn chat_metadata_is_ignored_only_for_the_active_response_before_completion() {
     malformed["metadata"] = Value::Null;
     assert!(event(&mut converter, malformed).is_err());
     emit_content(&mut converter);
-    event(&mut converter, json!({"type":"response.completed","response":completed()})).unwrap();
+    event(
+        &mut converter,
+        json!({"type":"response.completed","response":completed()}),
+    )
+    .unwrap();
     assert!(event(&mut converter, metadata).is_err());
     converter.push(DONE_SSE_FRAME.as_bytes()).unwrap();
     converter.finish().unwrap();
@@ -165,18 +169,22 @@ fn streamed_reasoning_is_separate_from_text_and_does_not_expose_ciphertext() {
     emit_content(&mut converter);
     let encrypted =
         json!({"type":"reasoning","summary":[],"encrypted_content":"secret-ciphertext"});
-    assert!(event(
-        &mut converter,
-        json!({"type":"response.output_item.added","output_index":2,"item":encrypted}),
-    )
-    .unwrap()
-    .is_empty());
-    assert!(event(
-        &mut converter,
-        json!({"type":"response.output_item.done","output_index":2,"item":encrypted}),
-    )
-    .unwrap()
-    .is_empty());
+    assert!(
+        event(
+            &mut converter,
+            json!({"type":"response.output_item.added","output_index":2,"item":encrypted}),
+        )
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+        event(
+            &mut converter,
+            json!({"type":"response.output_item.done","output_index":2,"item":encrypted}),
+        )
+        .unwrap()
+        .is_empty()
+    );
     let visible =
         json!({"type":"reasoning","summary":[{"type":"summary_text","text":"Check the facts"}]});
     event(&mut converter, json!({"type":"response.output_item.added","output_index":3,"item":{"type":"reasoning","summary":[]}})).unwrap();

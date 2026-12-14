@@ -64,7 +64,10 @@ async fn proxy_location_is_shared_preserved_cleared_and_removed_with_binding() {
             .unwrap()
             .unwrap();
         assert_eq!(projected.request_location(), Some(&location));
-        assert_eq!(projected.outbound_proxy().unwrap().ip_family(), ProxyIpFamily::Ipv4Only);
+        assert_eq!(
+            projected.outbound_proxy().unwrap().ip_family(),
+            ProxyIpFamily::Ipv4Only
+        );
     }
     let directory = accounts.list_accounts().await.unwrap();
     assert_eq!(directory.len(), 2);

@@ -1,3 +1,4 @@
+import { FieldError } from '@/components/field-layout'
 import { useRef, useState, type RefObject } from 'react'
 import {
   Check,
@@ -51,7 +52,7 @@ import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { SettingsControlCard } from '@/components/settings-control-card'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
-import { UserIdentity } from '@/features/users/components/user-identity'
+import { UserIdentity } from '@/components/user-identity'
 import {
   overrideErrors,
   type ReferralDraft,
@@ -236,7 +237,7 @@ export function ReferralSettings({
                 <TableHead className='hidden @lg/referral:table-cell'>
                   {t('referralSettings.dedicatedRate')}
                 </TableHead>
-                <TableHead className='w-24 pe-4'>
+                <TableHead rowActions className='w-24'>
                   <span className='sr-only'>
                     {t('referralSettings.actions')}
                   </span>
@@ -287,8 +288,8 @@ export function ReferralSettings({
                     <TableCell className='hidden tabular-nums @lg/referral:table-cell'>
                       {rate}
                     </TableCell>
-                    <TableCell className='pe-3'>
-                      <div className='flex justify-end gap-1'>
+                    <TableCell rowActions>
+                      <div className='flex justify-end gap-0.5'>
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button
@@ -528,9 +529,7 @@ function OverrideEditor({
                 </PopoverContent>
               </Popover>
               {errors.userId && (
-                <p id='referral-user-error' className='text-xs text-destructive'>
-                  {t('referralSettings.' + errors.userId)}
-                </p>
+                <FieldError id='referral-user-error'>{t('referralSettings.' + errors.userId)}</FieldError>
               )}
             </div>
             <div className='space-y-2'>
@@ -552,9 +551,7 @@ function OverrideEditor({
                 onChange={(event) => change('invitationCode', event.target.value)}
               />
               {errors.invitationCode && (
-                <p id='referral-code-error' className='text-xs text-destructive'>
-                  {t('referralSettings.' + errors.invitationCode)}
-                </p>
+                <FieldError id='referral-code-error'>{t('referralSettings.' + errors.invitationCode)}</FieldError>
               )}
             </div>
             <div className='space-y-2'>
@@ -579,12 +576,7 @@ function OverrideEditor({
                 onChange={(event) => change('rate', event.target.value)}
               />
               {errors.rate && (
-                <p
-                  id='referral-override-rate-error'
-                  className='text-xs text-destructive'
-                >
-                  {t('referralSettings.' + errors.rate)}
-                </p>
+                <FieldError id='referral-override-rate-error'>{t('referralSettings.' + errors.rate)}</FieldError>
               )}
             </div>
           </div>

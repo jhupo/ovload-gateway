@@ -8,14 +8,14 @@ use uuid::Uuid;
 
 use super::{
     identity::CustomerUserRecord,
-    identity_access::{IdentityCredential, IdentityError, IdentityResult},
+    identity_access::{IdentityCredential, IdentityError, IdentityResult, IdentitySessionGrant},
+    legal::ConsentSubmission,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegistrationPolicy {
     pub revision: u64,
-    pub agreement: LoginAgreement,
     pub gift_usd: String,
     pub enabled_providers: Vec<String>,
     pub registration_enabled: bool,
@@ -31,7 +31,6 @@ pub struct RegistrationPolicy {
 impl RegistrationPolicy {
     pub fn validate(&self) -> IdentityResult<()> {
         version(self.revision)?;
-        self.agreement.validate()?;
         if self.enabled_providers.len() > 3
             || self.enabled_providers.windows(2).any(|p| p[0] >= p[1])
             || self
@@ -74,62 +73,31 @@ impl RegistrationPolicy {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LoginAgreement {
-    pub enabled: bool,
-    pub mode: String,
-    pub updated: String,
-    pub documents: Vec<AgreementDocument>,
+pub struct StartCustomerOAuth {
+    pub provider: String,
+    pub email: Option<String>,
+    pub display_name: Option<String>,
+    pub consent: Option<ConsentSubmission>,
+    pub invitation_code: Option<String>,
+    pub return_to: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgreementDocument {
-    pub id: String,
-    pub title: String,
-    pub slug: String,
-    pub content: String,
-}
-impl LoginAgreement {
-    pub fn validate(&self) -> IdentityResult<()> {
-        if !matches!(self.mode.as_str(), "modal" | "checkbox")
-            || self.documents.len() > 10
-            || (self.enabled && self.documents.is_empty())
-            || (!self.updated.is_empty()
-                && chrono::NaiveDate::parse_from_str(&self.updated, "%Y-%m-%d").is_err())
-        {
-            return Err(IdentityError::Invalid);
-        }
-        let mut ids = std::collections::HashSet::new();
-        let mut slugs = std::collections::HashSet::new();
-        for d in &self.documents {
-            text(&d.title, 80)?;
-            if d.id.is_empty()
-                || d.id.len() > 80
-                || !ids.insert(&d.id)
-                || !slugs.insert(&d.slug)
-                || d.slug.is_empty()
-                || d.slug.len() > 80
-                || !d
-                    .slug
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
-                || d.content.trim().is_empty()
-                || d.content.chars().count() > 30000
-                || d.content
-                    .chars()
-                    .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-            {
-                return Err(IdentityError::Invalid);
-            }
-        }
-        Ok(())
-    }
+
+pub enum CustomerOAuthCompletion {
+    SignedIn {
+        grant: IdentitySessionGrant,
+        return_to: Option<String>,
+    },
+    VerifyEmail,
+    AgreementChanged {
+        return_to: Option<String>,
+        registration: bool,
+        invitation_code: Option<String>,
+    },
 }
 
 pub struct RegistrationInput {
     pub invitation_code: Option<String>,
-    pub consent_revision: Option<u64>,
+    pub consent: Option<ConsentSubmission>,
     pub email: String,
     pub display_name: String,
     pub password: SecretString,
@@ -138,7 +106,7 @@ pub struct RegistrationInput {
 pub struct PreparedRegistration {
     pub invitation_code: Option<String>,
     pub external_identity: Option<(String, String)>,
-    pub consent_revision: Option<u64>,
+    pub consent: Option<ConsentSubmission>,
     pub email: String,
     pub display_name: String,
     pub password_hash: SecretString,

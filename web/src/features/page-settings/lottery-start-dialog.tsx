@@ -1,3 +1,4 @@
+import { toast } from 'sonner'
 import { useRef, useState } from 'react'
 import { Play, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -27,7 +28,7 @@ export function LotteryStartDialog({
   const { t } = useTranslation()
   const [rules, setRules] = useState(initial)
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const state = useEngagement<LotteryState>('lottery')
+  const state = useEngagement<LotteryState>('lottery', false)
   const key = useRef(crypto.randomUUID())
   const [discard, setDiscard] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
@@ -75,7 +76,13 @@ export function LotteryStartDialog({
               event.preventDefault()
               const validation = lotteryErrors(rules)
               setErrors(validation)
-              if (Object.keys(validation).length || state.busy) return
+              const first = Object.values(validation)[0]
+              if (first) {
+                toast.error(t('lotterySettings.' + first), { id: 'lottery-validation' })
+                requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+                return
+              }
+              if (state.busy) return
               try {
                 await state.execute({
                   op: 'start_lottery',

@@ -101,7 +101,7 @@ pub trait BackupRepository: Send + Sync {
     /// 读取等待完成墓碑的记录（status = deleting）
     async fn list_pending_deletions(&self, limit: u32) -> AdminStoreResult<Vec<BackupRecord>>;
 
-    /// 读取 `expires_at` 已到期且非活跃的记录（completed/failed），供保留清理
+    /// 读取已到期的手动成功记录与所有失败记录，成功的定时备份由保留策略处理
     async fn list_expired_records(&self, limit: u32) -> AdminStoreResult<Vec<BackupRecord>>;
 
     /// 原子领取最旧的 queued 任务并迁移到 dumping；无任务返回 `None`
@@ -152,12 +152,20 @@ pub trait DatabaseDumpPort: Send + Sync {
     /// 取消时终止子进程并清理部分文件
     async fn dump(&self, request: DumpRequest) -> Result<DumpArtifact, BackupError>;
 
+    /// 生成一次性下载，读取结束或客户端断开后自动释放暂存空间。
+    async fn export(&self, backup_id: &str) -> Result<BackupDownload, BackupError>;
+
     /// 检查暂存目录是否存在完整归档
     async fn inspect_staging(&self, backup_id: &str)
     -> Result<Option<StagedArtifact>, BackupError>;
 
     /// 清理暂存目录中该备份的全部文件
     async fn cleanup_staging(&self, backup_id: &str) -> Result<(), BackupError>;
+}
+
+pub struct BackupDownload {
+    pub size_bytes: u64,
+    pub content: futures::stream::BoxStream<'static, std::io::Result<Vec<u8>>>,
 }
 
 /// 一次 `pg_dump` 请求
@@ -417,6 +425,10 @@ struct UnavailableDumpPort;
 
 #[async_trait]
 impl DatabaseDumpPort for UnavailableDumpPort {
+    async fn export(&self, _backup_id: &str) -> Result<BackupDownload, BackupError> {
+        Err(disabled_infra())
+    }
+
     async fn dump(&self, _request: DumpRequest) -> Result<DumpArtifact, BackupError> {
         Err(disabled_infra())
     }

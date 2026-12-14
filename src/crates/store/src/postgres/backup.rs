@@ -470,7 +470,7 @@ impl BackupRepository for PgBackupRepository {
                from backup_records
               where expires_at is not null
                 and expires_at <= $1
-                and status in ('completed', 'failed')
+                and (status = 'failed' or (status = 'completed' and trigger_kind = 'manual'))
               order by created_at, id
               limit $2",
         )
@@ -906,12 +906,14 @@ fn backup_record_from_row(row: &sqlx::postgres::PgRow) -> AdminStoreResult<Backu
         .map(u64::try_from)
         .transpose()
         .map_err(|source| store_invalid("size_bytes").with_source(source))?;
+    let trigger_kind = BackupTriggerKind::parse(decode(row.try_get::<&str, _>("trigger_kind"))?)
+        .ok_or_else(|| store_invalid("trigger_kind"))?;
+    let status = BackupStatus::parse(decode(row.try_get::<&str, _>("status"))?)
+        .ok_or_else(|| store_invalid("status"))?;
     Ok(BackupRecord {
         id: decode(row.try_get("id"))?,
-        trigger_kind: BackupTriggerKind::parse(decode(row.try_get::<&str, _>("trigger_kind"))?)
-            .ok_or_else(|| store_invalid("trigger_kind"))?,
-        status: BackupStatus::parse(decode(row.try_get::<&str, _>("status"))?)
-            .ok_or_else(|| store_invalid("status"))?,
+        trigger_kind,
+        status,
         scheduled_at: decode(row.try_get("scheduled_at"))?,
         object_key: decode(row.try_get("object_key"))?,
         size_bytes,
@@ -922,7 +924,13 @@ fn backup_record_from_row(row: &sqlx::postgres::PgRow) -> AdminStoreResult<Backu
         error_message: decode(row.try_get("error_message"))?,
         started_at: decode(row.try_get("started_at"))?,
         completed_at: decode(row.try_get("completed_at"))?,
-        expires_at: decode(row.try_get("expires_at"))?,
+        expires_at: if trigger_kind == BackupTriggerKind::Scheduled
+            && status == BackupStatus::Completed
+        {
+            None
+        } else {
+            decode(row.try_get("expires_at"))?
+        },
         created_at: decode(row.try_get("created_at"))?,
         updated_at: decode(row.try_get("updated_at"))?,
     })

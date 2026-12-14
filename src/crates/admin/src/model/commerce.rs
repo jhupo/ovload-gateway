@@ -56,10 +56,6 @@ pub enum CommerceCommand {
     Redeem {
         code: String,
     },
-    Purchase {
-        plan_id: Uuid,
-        revision: i64,
-    },
 }
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]

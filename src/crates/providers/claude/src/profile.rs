@@ -97,7 +97,10 @@ pub(crate) fn parse(value: &OpaqueProviderData) -> Result<ProfileSelection, ()> 
     ) {
         return Err(());
     }
-    match (profile.version_mode.as_str(), profile.cli_version.as_deref()) {
+    match (
+        profile.version_mode.as_str(),
+        profile.cli_version.as_deref(),
+    ) {
         ("latest", None) => {}
         ("fixed", Some(ver)) if ver.len() <= 64 && semver::Version::parse(ver).is_ok() => {}
         _ => return Err(()),

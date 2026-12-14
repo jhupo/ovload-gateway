@@ -5,6 +5,7 @@ mod wechat;
 use super::{
     ProviderCredentialCipher,
     identity::{access, db_error},
+    workspace_settings,
 };
 use crate::JsonObject;
 use ovload_admin::{
@@ -13,6 +14,7 @@ use ovload_admin::{
         identity_access::{
             IdentityError, IdentityManagementActor, IdentityOwner, IdentityResult, IdentitySession,
         },
+        workspace_settings::{FeatureSettings, UpdateFeatureSettings, WorkspaceSettingsKind},
     },
     ports::application_settings::ApplicationSettingsStore,
 };
@@ -115,6 +117,103 @@ impl PgApplicationSettings {
 }
 #[async_trait::async_trait]
 impl ApplicationSettingsStore for PgApplicationSettings {
+    async fn feature_settings(
+        &self,
+        session: &IdentitySession,
+        update: Option<(u64, UpdateFeatureSettings)>,
+    ) -> IdentityResult<FeatureSettings> {
+        let kind = WorkspaceSettingsKind::Features;
+        if let Some((_, update)) = &update {
+            kind.validate(&update.values)?;
+        }
+        let IdentityOwner::Management(principal_id) = session.owner else {
+            return Err(IdentityError::Forbidden);
+        };
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        sqlx::query("set local statement_timeout='5s'")
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        Self::authorize(&mut tx, session).await?;
+        let mut settings = workspace_settings::load(&mut tx, kind, true).await?;
+        let mut audit = self.read(&mut tx, "audit", update.is_some()).await?;
+        if let Some((revision, update)) = update {
+            if settings.revision != revision || audit.revision != update.credentials_revision {
+                return Err(IdentityError::Conflict);
+            }
+            let nodes = update.values["audit"]["shared"]["endpoints"]
+                .as_array()
+                .ok_or(IdentityError::Invalid)?;
+            let has_node = |id: &str| nodes.iter().any(|node| node["id"].as_str() == Some(id));
+            let secrets = audit
+                .secrets
+                .as_object_mut()
+                .ok_or(IdentityError::Unavailable)?;
+            let before = secrets.clone();
+            secrets.retain(|id, _| has_node(id));
+            for (id, secret) in update.audit_secrets {
+                match secret {
+                    None => {
+                        secrets.remove(&id);
+                    }
+                    Some(value)
+                        if !value.is_empty()
+                            && value.len() <= 16384
+                            && !value.contains('\0')
+                            && has_node(&id) =>
+                    {
+                        secrets.insert(id, Value::String(value));
+                    }
+                    Some(_) => return Err(IdentityError::Invalid),
+                }
+            }
+            let changed = secrets != &before;
+            if changed {
+                let changed_keys = before
+                    .keys()
+                    .chain(secrets.keys())
+                    .filter(|key| before.get(*key) != secrets.get(*key))
+                    .collect::<std::collections::BTreeSet<_>>();
+                let changed_keys = json!(changed_keys);
+                let credentials = self.seal("audit", &audit.secrets)?;
+                let next: i64 = sqlx::query_scalar(
+                    "update application_settings set credentials=$1,revision=revision+1,updated_at=clock_timestamp() where kind='audit' returning revision",
+                ).bind(credentials).fetch_one(&mut *tx).await.map_err(db_error)?;
+                audit.revision = u64::try_from(next).map_err(|_| IdentityError::Unavailable)?;
+                sqlx::query(
+                    "insert into identity_audit_events(actor_kind,actor_id,session_id,action,target_kind,metadata) values('management_principal',$1,$2,'application_settings.updated','application_settings',$3)",
+                ).bind(principal_id.as_uuid()).bind(session.id.to_string())
+                    .bind(json!({"kind":"audit","revision":next,"changedSecrets":changed_keys}))
+                    .execute(&mut *tx).await.map_err(db_error)?;
+            }
+            settings = workspace_settings::update_in(
+                &mut tx,
+                IdentityManagementActor {
+                    principal_id,
+                    session_id: session.id,
+                    authority_generation: session.authority_generation,
+                },
+                kind,
+                revision,
+                update.values,
+            )
+            .await?;
+        }
+        let has_audit_secrets = audit
+            .secrets
+            .as_object()
+            .ok_or(IdentityError::Unavailable)?
+            .keys()
+            .map(|id| (id.clone(), true))
+            .collect();
+        tx.commit().await.map_err(db_error)?;
+        Ok(FeatureSettings {
+            settings,
+            credentials_revision: audit.revision,
+            has_audit_secrets,
+        })
+    }
+
     async fn backup_storage(
         &self,
         s: &IdentitySession,
@@ -146,7 +245,23 @@ impl ApplicationSettingsStore for PgApplicationSettings {
         &self,
     ) -> IdentityResult<Option<(uuid::Uuid, uuid::Uuid, String, String, Value)>> {
         let lease = uuid::Uuid::now_v7();
-        let row=sqlx::query("update integration_mail_outbox set lease=$1,attempts=attempts+1,next_attempt_at=clock_timestamp()+interval '60 seconds' where id=(select id from integration_mail_outbox where delivered_at is null and next_attempt_at<=clock_timestamp() and attempts<12 order by next_attempt_at for update skip locked limit 1) returning id,email,purpose,variables").bind(lease).fetch_optional(&self.pool).await.map_err(db_error)?;
+        let row=sqlx::query(r#"
+            with candidate as (
+                select o.id,c.subject,c.body,u.display_name,c.announcement_id,
+                    (o.campaign_id is not null and (u.id is null or c.cancelled_at is not null
+                    or coalesce(c.expires_at<=now(),false) or not matches_announcement_groups(u.id,u.tenant_id,c.group_ids))) as skip
+                from integration_mail_outbox o
+                left join mail_campaigns c on c.id=o.campaign_id
+                left join mail_subscribers u on u.id=o.user_id and u.email=o.email
+                where o.delivered_at is null and not o.skipped and o.next_attempt_at<=now() and o.attempts<12
+                order by (o.campaign_id is not null),o.next_attempt_at,o.id for update of o skip locked limit 1
+            ), claimed as (
+                update integration_mail_outbox o set lease=case when not c.skip then $1::uuid end,
+                    skipped=c.skip,attempts=attempts+1,next_attempt_at=now()+interval '60 seconds'
+                from candidate c where o.id=c.id returning o.id,o.email,o.purpose,o.skipped,
+                    case when o.campaign_id is null then o.variables else jsonb_build_object(
+                       'subject',c.subject,'body',c.body,'recipient_name',c.display_name,'announcement',c.announcement_id is not null) end as variables
+            ) select * from claimed where not skipped"#).bind(lease).fetch_optional(&self.pool).await.map_err(db_error)?;
         Ok(row.map(|r| {
             (
                 r.get("id"),
@@ -157,8 +272,13 @@ impl ApplicationSettingsStore for PgApplicationSettings {
             )
         }))
     }
-    async fn finish_mail(&self, id: uuid::Uuid, lease: uuid::Uuid, ok: bool) -> IdentityResult<()> {
-        sqlx::query("update integration_mail_outbox set delivered_at=case when $3 then clock_timestamp() else null end,lease=null,next_attempt_at=clock_timestamp()+make_interval(secs=>least(3600,30*power(2,least(attempts,7)))::double precision) where id=$1 and lease=$2").bind(id).bind(lease).bind(ok).execute(&self.pool).await.map_err(db_error)?;
+    async fn finish_mail(
+        &self,
+        id: uuid::Uuid,
+        lease: uuid::Uuid,
+        failure: Option<&str>,
+    ) -> IdentityResult<()> {
+        sqlx::query("update integration_mail_outbox set failure=case when $3 then null else $4 end, delivered_at=case when $3 then clock_timestamp() else null end,lease=null,next_attempt_at=clock_timestamp()+make_interval(secs=>least(3600,30*power(2,least(attempts,7)))::double precision) where id=$1 and lease=$2").bind(id).bind(lease).bind(failure.is_none()).bind(failure).execute(&self.pool).await.map_err(db_error)?;
         Ok(())
     }
     async fn load(
@@ -200,12 +320,6 @@ impl ApplicationSettingsStore for PgApplicationSettings {
                     "wechatApiV3Key",
                 ]
                 .contains(&key.as_str()),
-                "audit" => {
-                    key.len() <= 64
-                        && key
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-                }
                 _ => false,
             };
             if !allowed {
@@ -245,32 +359,22 @@ impl ApplicationSettingsStore for PgApplicationSettings {
             {
                 return Err(IdentityError::Invalid);
             }
-            if values["wechatEnabled"] == true
+            let live = values["simulation"] != true;
+            if live
+                && values["wechatEnabled"] == true
                 && wechat::SECRET_NAMES
                     .iter()
                     .any(|name| d.secrets[*name].as_str().is_none())
             {
                 return Err(IdentityError::Invalid);
             }
-            if values["enabled"] == true
+            if live
+                && values["enabled"] == true
                 && ["privateKey", "publicKey"]
                     .iter()
                     .any(|k| d.secrets[*k].as_str().is_none_or(str::is_empty))
             {
                 return Err(IdentityError::Invalid);
-            }
-        }
-        if kind == "audit" {
-            for key in d
-                .secrets
-                .as_object()
-                .ok_or(IdentityError::Unavailable)?
-                .keys()
-            {
-                let exists:bool=sqlx::query_scalar("select exists(select 1 from workspace_settings w,jsonb_array_elements(w.values->'audit'->'shared'->'endpoints') n where w.kind='features' and n->>'id'=$1)").bind(key).fetch_one(&mut *tx).await.map_err(db_error)?;
-                if !exists && input.get(key).is_some() {
-                    return Err(IdentityError::Invalid);
-                }
             }
         }
         if kind == "payment" {
@@ -375,8 +479,9 @@ impl ApplicationSettingsStore for PgApplicationSettings {
         s: &IdentitySession,
         input: Value,
         origin: &str,
+        payer_ip: Option<std::net::IpAddr>,
     ) -> IdentityResult<Value> {
-        payments::command(self, s, input, origin).await
+        payments::command(self, s, input, origin, payer_ip).await
     }
     async fn wechat_notification(
         &self,

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { allows } from '@/stores/identity-session'
 import { formatUsd } from '@/lib/usd'
 import { useUserWallet, useUserWalletCredits } from '@/hooks/use-user-wallet'
+import { QueryState } from '@/components/query-state'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -95,7 +96,8 @@ export function UserBalanceDialog({
     >
       <DialogContent
         showCloseButton={false}
-        className='flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[34rem]'
+        fixedHeight
+        className='gap-0 overflow-hidden p-0 sm:max-w-[34rem]'
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           restoreFocus()
@@ -128,7 +130,7 @@ export function UserBalanceDialog({
             {t('users.balance_for', { name: user.username })}
           </DialogDescription>
         </DialogHeader>
-        <div className='min-h-0 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6'>
+        <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6'>
           <div className='flex items-center justify-between gap-4 rounded-lg border bg-muted/30 p-4'>
             <dl className='min-w-0'>
               <dt className='text-xs text-muted-foreground'>
@@ -221,7 +223,7 @@ export function UserBalanceDialog({
                 {!history.canRead ? (
                   t('identity.permissionRequired')
                 ) : history.isPending ? (
-                  t('identity.loading')
+                  <QueryState />
                 ) : history.error ? (
                   <RequestErrorToast
                     message={history.error.message}

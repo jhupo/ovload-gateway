@@ -2,15 +2,16 @@ import { type Row } from '@tanstack/react-table'
 import { ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { UserIdentity } from '@/components/user-identity'
 import { type User } from '../data/schema'
 import { UserActions } from './user-actions'
 import { UserBalance } from './user-balance'
-import { UserIdentity } from './user-identity'
 import { UserStatusLabel } from './user-labels'
 import { UserTimes } from './user-times'
 
@@ -22,6 +23,15 @@ export function UserMobileRow({ row }: { row: Row<User> }) {
     <Collapsible asChild>
       <li data-testid='user-row' className='group/user min-w-0 px-3 py-4'>
         <div className='flex min-w-0 items-start justify-between gap-2'>
+          {visible.has('select') && (
+            <Checkbox
+              className='mt-2'
+              aria-label={t('campaign.selectUser', { name: user.username })}
+              disabled={!row.getCanSelect()}
+              checked={row.getIsSelected()}
+              onCheckedChange={(v) => row.toggleSelected(v === true)}
+            />
+          )}
           <div className='min-w-0 flex-1'>
             <UserIdentity user={user} />
           </div>

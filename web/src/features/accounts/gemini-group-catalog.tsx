@@ -1,8 +1,8 @@
+import { RequestErrorToast } from '@/components/request-error-toast'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { upstreamAccounts, type GroupCatalogDiagnostics, type UpstreamAccount } from '@/api/upstream-accounts'
-import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 export function GeminiGroupCatalog({ account, owner }: { account: UpstreamAccount; owner: string }) {
@@ -32,17 +32,14 @@ export function GeminiGroupCatalog({ account, owner }: { account: UpstreamAccoun
       </div>
       {!group ? <p className='text-sm'>{t('upstreamAccounts.groupCatalogUnbound')}</p>
         : query.isError ? (
-          <div className='flex items-center gap-2 text-sm' role='alert'>
-            <span>{query.error.message}</span>
-            <Button size='sm' variant='outline' onClick={() => void query.refetch()}>{t('common.retry')}</Button>
-          </div>
+          <RequestErrorToast message={query.error.message} retry={query.refetch} busy={query.isFetching} />
         ) : query.data ? <GroupCatalogResult result={query.data} />
         : <p role='status' className='text-sm'>{t('upstreamAccounts.loading')}</p>}
     </section>
   )
 }
 
-export function GroupCatalogResult({ result }: { result: GroupCatalogDiagnostics }) {
+function GroupCatalogResult({ result }: { result: GroupCatalogDiagnostics }) {
   const { t } = useTranslation()
   const state = !result.groupEnabled ? 'groupCatalogDisabled'
     : !result.accountInScope ? 'groupCatalogOutside'

@@ -1,6 +1,7 @@
 import type { IdentitySession } from './types'
+import { ApiError } from './errors'
 
-export type SessionPort = {
+type SessionPort = {
   getSession: () => IdentitySession | null
   invalidateSession: (expectedId: string | undefined) => boolean
 }
@@ -22,4 +23,9 @@ export function installSessionPort(next: SessionPort): () => void {
 
 export function sessionPort(): SessionPort {
   return port
+}
+
+export function assertSessionOwner(expectedId: string | undefined) {
+  if (expectedId && port.getSession()?.id !== expectedId)
+    throw new ApiError(401, 'identity.unauthorized', 'Session changed', undefined, expectedId)
 }

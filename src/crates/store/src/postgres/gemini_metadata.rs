@@ -73,7 +73,9 @@ impl GeminiAccountMetadataPort for PgGeminiAccountMetadataRepository {
                 cloudaicompanion_project: row
                     .try_get("cloudaicompanion_project")
                     .map_err(|_| read_invalid())?,
-                onboarding_state: row.try_get("onboarding_state").map_err(|_| read_invalid())?,
+                onboarding_state: row
+                    .try_get("onboarding_state")
+                    .map_err(|_| read_invalid())?,
                 google_one_ai_credits_available: row
                     .try_get("google_one_ai_credits_available")
                     .map_err(|_| read_invalid())?,

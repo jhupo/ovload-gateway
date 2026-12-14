@@ -389,8 +389,7 @@ async fn preferred_wait_uses_only_primary_capacity_and_rechecks_eligibility() {
                 let selected = pending.await.unwrap();
                 assert_eq!(selected.account_id(), &second);
                 assert!(
-                    started.elapsed().abs_diff(Duration::from_secs(3))
-                        < Duration::from_millis(150),
+                    started.elapsed().abs_diff(Duration::from_secs(3)) < Duration::from_millis(150),
                     "{scenario}: {:?}",
                     started.elapsed(),
                 );
@@ -402,8 +401,7 @@ async fn preferred_wait_uses_only_primary_capacity_and_rechecks_eligibility() {
                     CredentialSelectionError::QueueRejected(QueueRejection::Timeout)
                 ));
                 assert!(
-                    started.elapsed().abs_diff(Duration::from_secs(5))
-                        < Duration::from_millis(150),
+                    started.elapsed().abs_diff(Duration::from_secs(5)) < Duration::from_millis(150),
                     "{scenario}: {:?}",
                     started.elapsed(),
                 );

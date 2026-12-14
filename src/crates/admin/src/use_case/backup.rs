@@ -21,7 +21,9 @@ use crate::model::{
     },
 };
 use crate::ports::{
-    backup::{BackupObjectStorePort, BackupRepository},
+    backup::{
+        BackupDownload, BackupObjectStorePort, BackupRepository, BackupStorePorts, DatabaseDumpPort,
+    },
     store::AuthStore,
 };
 
@@ -33,6 +35,8 @@ const DOWNLOAD_TTL: Duration = Duration::from_secs(5 * 60);
 /// API 消费的备份管理服务
 #[async_trait]
 pub trait BackupService: Send + Sync {
+    async fn export(&self, context: &MutationContext) -> Result<BackupDownload, AdminError>;
+
     async fn load_settings(&self) -> Result<BackupSettings, AdminError>;
 
     async fn update_storage(
@@ -79,6 +83,7 @@ pub trait BackupService: Send + Sync {
 pub(crate) struct DefaultBackupService {
     timezone: ovload_core::time::DeploymentTimeZone,
     repository: Arc<dyn BackupRepository>,
+    dump: Arc<dyn DatabaseDumpPort>,
     object_store: Arc<dyn BackupObjectStorePort>,
     auth: Arc<dyn AuthStore>,
     snapshot: Arc<dyn SnapshotControl>,
@@ -87,16 +92,16 @@ pub(crate) struct DefaultBackupService {
 impl DefaultBackupService {
     #[must_use]
     pub(crate) fn new(
-        repository: Arc<dyn BackupRepository>,
-        object_store: Arc<dyn BackupObjectStorePort>,
+        ports: &BackupStorePorts,
         auth: Arc<dyn AuthStore>,
         snapshot: Arc<dyn SnapshotControl>,
         timezone: ovload_core::time::DeploymentTimeZone,
     ) -> Self {
         Self {
             timezone,
-            repository,
-            object_store,
+            repository: ports.repository(),
+            dump: ports.dump(),
+            object_store: ports.object_store(),
             auth,
             snapshot,
         }
@@ -105,6 +110,14 @@ impl DefaultBackupService {
 
 #[async_trait]
 impl BackupService for DefaultBackupService {
+    async fn export(&self, context: &MutationContext) -> Result<BackupDownload, AdminError> {
+        let id = crate::model::backup::new_backup_id();
+        let download = self.dump.export(&id).await.map_err(map_backup_error)?;
+        self.append_audit(context, MutationAuditOperation::BackupExport, &id, vec![])
+            .await?;
+        Ok(download)
+    }
+
     async fn load_settings(&self) -> Result<BackupSettings, AdminError> {
         self.repository
             .load_settings()
@@ -132,15 +145,18 @@ impl BackupService for DefaultBackupService {
         context: &MutationContext,
         command: UpdateBackupScheduleCommand,
     ) -> Result<BackupSettings, AdminError> {
-        if command.schedule_enabled
-            && !self
+        if command.retention_days > 36_500 {
+            return Err(AdminError::bad_request("备份保留期不能超过 36500 天"));
+        }
+        if command.schedule_enabled {
+            let settings = self
                 .repository
                 .load_settings()
                 .await
-                .map_err(|error| map_store_error(error, "backup settings"))?
-                .storage_enabled
-        {
-            return Err(AdminError::bad_request("备份存储已停用"));
+                .map_err(|error| map_store_error(error, "backup settings"))?;
+            if !settings.storage_enabled || !settings.storage_verified() {
+                return Err(AdminError::bad_request("请先验证并启用备份存储"));
+            }
         }
         let schedule =
             crate::backup::policy::BackupSchedule::parse(&command.cron_expression, self.timezone)
@@ -182,12 +198,14 @@ impl BackupService for DefaultBackupService {
             .test_connection(&config)
             .await
             .map_err(map_backup_error)?;
-        if result.ok {
-            let _ = self
+        if result.ok
+            && !self
                 .repository
                 .record_verification(config.storage_revision, Utc::now())
                 .await
-                .map_err(|error| map_store_error(error, "backup settings"))?;
+                .map_err(|error| map_store_error(error, "backup settings"))?
+        {
+            return Err(AdminError::conflict("存储配置已修改，请重新测试"));
         }
         self.append_audit(
             context,
@@ -255,10 +273,10 @@ impl BackupService for DefaultBackupService {
         backup_id: &str,
     ) -> Result<DownloadUrlResult, AdminError> {
         let record = self.require_record(backup_id).await?;
-        if record.status != BackupStatus::Completed {
-            return Err(AdminError::conflict(
-                "只有 completed 的备份才能创建下载地址",
-            ));
+        if record.status != BackupStatus::Completed
+            || record.expires_at.is_some_and(|at| at <= Utc::now())
+        {
+            return Err(AdminError::conflict("只能下载未过期且已完成的备份"));
         }
         let settings = self
             .repository

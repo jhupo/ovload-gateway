@@ -549,13 +549,7 @@ pub fn openai_billing_breakdown(
     usage: OpenAiBillingUsage,
     service_tier: Option<&str>,
 ) -> Option<CalculatedCostBreakdown> {
-    openai_billing_breakdown_with_context(
-        model,
-        usage,
-        service_tier,
-        true,
-        None,
-    )
+    openai_billing_breakdown_with_context(model, usage, service_tier, true, None)
 }
 
 /// 使用请求开始时冻结的价格覆盖，不读取管理存储
@@ -566,13 +560,7 @@ pub fn openai_billing_breakdown_with_override(
     service_tier: Option<&str>,
     pricing: Option<&ovload_core::metering::ModelPriceOverride>,
 ) -> Option<CalculatedCostBreakdown> {
-    openai_billing_breakdown_with_context(
-        model,
-        usage,
-        service_tier,
-        false,
-        pricing,
-    )
+    openai_billing_breakdown_with_context(model, usage, service_tier, false, pricing)
 }
 
 fn openai_billing_breakdown_with_context(
@@ -716,7 +704,10 @@ pub(crate) fn pricing_catalog()
         .iter()
         .filter_map(|rule| {
             let pricing = rule.pricing;
-            Some((rule.model.to_owned(), entry(pricing.standard, pricing.cache_write_percent)?))
+            Some((
+                rule.model.to_owned(),
+                entry(pricing.standard, pricing.cache_write_percent)?,
+            ))
         })
         .collect();
     for &(alias, canonical) in PRICING_ALIASES {
@@ -822,7 +813,11 @@ pub(crate) fn image_calculated_cost(
         CalculatedCostAmounts::new(
             usd_money(amounts.input_ticks.checked_sub(image.input_ticks)?)?,
             usd_money(amounts.output_ticks)?,
-            usd_money(amounts.cache_read_ticks.checked_sub(image.cache_read_ticks)?)?,
+            usd_money(
+                amounts
+                    .cache_read_ticks
+                    .checked_sub(image.cache_read_ticks)?,
+            )?,
             usd_money(0)?,
             total,
             total,
@@ -846,9 +841,11 @@ pub(crate) fn image_calculated_cost(
             cache_read_price_per_million: usd_price_per_million(rates.cache_read_ticks)?,
         });
     }
-    Some(breakdown
-        .with_custom_multiplier(custom.map_or(10_000, |p| p.multiplier_bps))?
-        .calculated_cost())
+    Some(
+        breakdown
+            .with_custom_multiplier(custom.map_or(10_000, |p| p.multiplier_bps))?
+            .calculated_cost(),
+    )
 }
 
 fn model_pricing(model: &str) -> Option<ModelPricing> {
@@ -1037,7 +1034,10 @@ const PRICING_ALIASES: &[(&str, &str)] = &[
 ];
 
 fn pricing_model_name(model: &str) -> &str {
-    PRICING_ALIASES.iter().find(|(alias, _)| *alias == model).map_or(model, |(_, canonical)| *canonical)
+    PRICING_ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == model)
+        .map_or(model, |(_, canonical)| *canonical)
 }
 
 fn model_matches_rule(model: &str, rule: &str) -> bool {

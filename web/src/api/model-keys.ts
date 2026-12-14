@@ -1,12 +1,12 @@
+import { queryOptions } from '@tanstack/react-query'
 import { apiRequest } from './client'
-import type { Page } from './types'
 
 export type ModelKey = {
   id: string
   tenant_id: string
   user_id: string
   group_id: string
-  billing_source: 'wallet'
+  billing_source: 'wallet' | 'subscription'
   name: string
   prefix: string
   enabled: boolean
@@ -18,12 +18,31 @@ export type ModelKey = {
   updated_at: string
 }
 export type ModelKeyGroup = { id: string; name: string }
+export type ListedModelKey = ModelKey & {
+  label: string | null
+  group_name: string | null
+  group_platform: string | null
+  retail_multiplier_bps: number | null
+  today_usd: string
+  lifetime_usd: string
+}
 export type ModelKeyInput = Pick<ModelKey, 'name' | 'limits' | 'expires_at'>
 export type IssuedModelKey = {
   key: ModelKey
   secret: string | null
   secret_disclosed: boolean
   replayed: boolean
+}
+
+export const modelKeyGroupsKey = ['model-key-groups'] as const
+
+export function modelKeyGroupsQuery(sessionId: string | undefined) {
+  return queryOptions({
+    queryKey: [...modelKeyGroupsKey, sessionId],
+    queryFn: ({ signal }) => modelKeys.groups(signal),
+    enabled: !!sessionId,
+    retry: false,
+  })
 }
 
 export function effectiveKeyGroups(tenant: string, user: string, signal?: AbortSignal) {
@@ -40,11 +59,9 @@ export function grantKeyGroup(tenant: string, user: string, group: string, reaso
 }
 
 export const modelKeys = {
-  list: (cursor?: string, signal?: AbortSignal, search = '', statuses = '') =>
-    apiRequest<Page<ModelKey>>(
-      'customer',
-      `/api-keys?limit=50${search ? '&q=' + encodeURIComponent(search) : ''}${statuses ? '&status=' + encodeURIComponent(statuses) : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
-      { signal }
+  list: (params: URLSearchParams, signal?: AbortSignal) =>
+    apiRequest<{ items: ListedModelKey[]; total: number; page: number }>(
+      'customer', `/api-keys?${params}`, { signal }
     ).then(({ data }) => data),
   groups: (signal?: AbortSignal) =>
     apiRequest<{ items: ModelKeyGroup[] }>('customer', '/api-key-groups', {

@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { FieldLayout, fieldControlProps } from '@/components/field-layout'
 import {
   Select,
   SelectContent,
@@ -36,8 +36,9 @@ export function PaymentField({
   const { t } = useTranslation()
   const id = useId()
   const text = label ?? t('paymentSettings.' + name)
+  const message = error && t('paymentSettings.' + error, { field: text })
   const props = {
-    id,
+    ...fieldControlProps(id, message),
     name,
     value,
     placeholder,
@@ -47,23 +48,15 @@ export function PaymentField({
     onChange: (
       event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
     ) => onChange(event.target.value),
-    'aria-invalid': !!error,
-    'aria-describedby': error ? id + '-error' : undefined,
   }
   return (
-    <div className='min-w-0 space-y-2'>
-      <Label htmlFor={id}>{text}</Label>
+    <FieldLayout id={id} label={text} error={message}>
       {multiline ? (
         <Textarea {...props} rows={4} />
       ) : (
         <Input {...props} inputMode={numeric ? 'decimal' : undefined} />
       )}
-      {error && (
-        <span id={id + '-error'} className='sr-only'>
-          {t('paymentSettings.' + error, { field: text })}
-        </span>
-      )}
-    </div>
+    </FieldLayout>
   )
 }
 export function PaymentSelect({
@@ -80,8 +73,7 @@ export function PaymentSelect({
   const { t } = useTranslation()
   const id = useId()
   return (
-    <div className='min-w-0 space-y-2'>
-      <Label htmlFor={id}>{t('paymentSettings.' + name)}</Label>
+    <FieldLayout id={id} label={t('paymentSettings.' + name)}>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger
           id={id}
@@ -98,7 +90,7 @@ export function PaymentSelect({
           ))}
         </SelectContent>
       </Select>
-    </div>
+    </FieldLayout>
   )
 }
 export function PaymentToggle({

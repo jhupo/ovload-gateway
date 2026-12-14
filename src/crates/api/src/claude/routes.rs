@@ -22,21 +22,22 @@ use ovload_core::{
         AuthenticatedClient, ClientTransport, ExecutionRequestMetadata, PreparedExecutionRequest,
         StartedExecution,
     },
-    event::{ProviderEvent, ProtocolWireEvent},
+    event::{ProtocolWireEvent, ProviderEvent},
     operation::{GenerateRequest, Operation, ProtocolPayload, RawJsonPayload, TokenCountRequest},
     routing::PublicModelId,
 };
 use ovload_protocol::claude::{
     ANTHROPIC_BETA_HEADER, ProtocolClaudeError,
-    codec::{
-        MAX_MESSAGES_BODY_BYTES, validate_count_tokens_request, validate_messages_request,
-    },
+    codec::{MAX_MESSAGES_BODY_BYTES, validate_count_tokens_request, validate_messages_request},
 };
 use serde_json::{Map, Value};
 
 use crate::{
     ApiState,
-    openai::{auth::ClientApiKeyAuthError, middleware::PendingExecution, service::OpenAiService, with_model_request_id},
+    openai::{
+        auth::ClientApiKeyAuthError, middleware::PendingExecution, service::OpenAiService,
+        with_model_request_id,
+    },
     request_context::request_client_context,
 };
 
@@ -329,7 +330,11 @@ async fn deliver_json_response(started: StartedExecution) -> Response {
     let mut execution = PendingExecution::new(started.session);
     let Some(session) = execution.session_mut() else {
         return with_model_request_id(
-            anthropic_error(StatusCode::BAD_GATEWAY, "api_error", "Execution session lost"),
+            anthropic_error(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                "Execution session lost",
+            ),
             &request_id,
         );
     };
@@ -356,7 +361,10 @@ async fn deliver_json_response(started: StartedExecution) -> Response {
         return with_model_request_id(response, &request_id);
     };
 
-    if let Err(error) = session.commit_downstream(Some(StatusCode::OK.as_u16())).await {
+    if let Err(error) = session
+        .commit_downstream(Some(StatusCode::OK.as_u16()))
+        .await
+    {
         let response = engine_error(&error);
         let response = execution.record_response_status(response).await;
         execution.cancel_and_finalize().await;
@@ -411,7 +419,9 @@ fn encode_claude_sse_wire(wire: ProtocolWireEvent) -> Option<Bytes> {
         .map(str::to_owned)
         .unwrap_or_else(|| "message".to_owned());
     let data = serde_json::to_string(&wire.into_data()).ok()?;
-    Some(Bytes::from(format!("event: {event_type}\ndata: {data}\n\n")))
+    Some(Bytes::from(format!(
+        "event: {event_type}\ndata: {data}\n\n"
+    )))
 }
 
 async fn deliver_sse_messages(started: StartedExecution) -> Response {
@@ -424,7 +434,11 @@ async fn deliver_sse_messages(started: StartedExecution) -> Response {
             Some(session) => session.next_event().await,
             None => {
                 return with_model_request_id(
-                    anthropic_error(StatusCode::BAD_GATEWAY, "api_error", "Execution session lost"),
+                    anthropic_error(
+                        StatusCode::BAD_GATEWAY,
+                        "api_error",
+                        "Execution session lost",
+                    ),
                     &request_id,
                 );
             }
@@ -464,11 +478,18 @@ async fn deliver_sse_messages(started: StartedExecution) -> Response {
 
     let Some(session) = execution.session_mut() else {
         return with_model_request_id(
-            anthropic_error(StatusCode::BAD_GATEWAY, "api_error", "Execution session lost"),
+            anthropic_error(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                "Execution session lost",
+            ),
             &request_id,
         );
     };
-    if let Err(error) = session.commit_downstream(Some(StatusCode::OK.as_u16())).await {
+    if let Err(error) = session
+        .commit_downstream(Some(StatusCode::OK.as_u16()))
+        .await
+    {
         let response = engine_error(&error);
         let response = execution.record_response_status(response).await;
         execution.cancel_and_finalize().await;

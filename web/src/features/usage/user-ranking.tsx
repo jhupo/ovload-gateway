@@ -39,7 +39,7 @@ export function UserRanking({
       ).then((r) => r.data.items),
     retry: false,
   })
-  useErrorToast(result.error?.message, 'usage-ranking')
+  useErrorToast(result.isRefetchError ? result.error.message : undefined, 'usage-ranking')
   const rows = (result.data ?? []).map((row, index) => ({
     ...row,
     id: `${row.tenant_id}:${row.user_id}`,
@@ -108,7 +108,7 @@ export function UserRanking({
       <div className='tabular-nums'>{field.cell(row.original)}</div>
     ),
   }))
-  if (!result.data)
+  if (result.isLoadingError)
     return <QueryState error={result.error} retry={result.refetch} />
   return (
     <div
@@ -117,6 +117,7 @@ export function UserRanking({
     >
       <DataTableFrame
         data={rows}
+        loading={result.isPending}
         columns={columns}
         label={tr('ranking')}
         mobile={(row) => (

@@ -1,3 +1,4 @@
+import { seedIdentitySession } from '@/test-utils/identity-session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useIdentitySession } from '@/stores/identity-session'
 import { backups } from './backups'
@@ -22,9 +23,7 @@ const wire = {
 }
 describe('backup API credential boundary', () => {
   beforeEach(() =>
-    useIdentitySession
-      .getState()
-      .setSession({
+    seedIdentitySession({
         id: 'operator-session',
         audience: 'management',
         tenant_id: null,
@@ -37,6 +36,17 @@ describe('backup API credential boundary', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     useIdentitySession.getState().clear()
+  })
+
+  it('rejects an error page or an empty response instead of downloading it', async () => {
+    for (const response of [
+      new Response('<html>Unavailable</html>', { headers: { 'Content-Type': 'text/html' } }),
+      new Response('', { headers: { 'Content-Type': 'application/gzip' } }),
+      Response.json({ code: 40901 }, { status: 409 }),
+    ]) {
+      vi.stubGlobal('fetch', vi.fn(async () => response))
+      await expect(backups.export(new AbortController().signal)).rejects.toThrow()
+    }
   })
 
   it('consumes the credential-presence settings contract', async () => {

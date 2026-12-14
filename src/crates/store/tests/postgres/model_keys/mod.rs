@@ -7,15 +7,154 @@ use fixture::KeyFixture;
 use ovload_admin::{
     model::{
         identity_access::IdentityError,
-        model_keys::{NewModelKey, RevokeModelKey, RotateModelKey},
+        model_keys::{
+            ModelKeyBilling, ModelKeyListQuery, ModelKeySort, NewModelKey, RevokeModelKey,
+            RotateModelKey,
+        },
     },
     ports::model_keys::ModelKeyStore as _,
 };
 use ovload_core::{
     engine::authentication::{ModelKeyAuthority as _, ModelKeyAuthorityError, model_key_digest},
     policy::{ClientApiKeyId, RateLimits},
+    time::DeploymentTimeZone,
 };
 use ovload_store::postgres::PgModelKeyStore;
+
+#[tokio::test]
+async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
+    let Some(database) = TestDatabase::create("model_key_pages").await else {
+        return;
+    };
+    let fixture = KeyFixture::new(&database.pool).await;
+    let other = KeyFixture::new(&database.pool).await;
+    sqlx::query("update account_groups set platform = 'gemini' where id = $1")
+        .bind(fixture.group.as_str())
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    for (id, enabled) in [("key_alpha", true), ("key_beta", false), ("key_gamma", true)] {
+        fixture.insert_key(&database.pool, id, id, enabled).await;
+    }
+    other
+        .insert_key(&database.pool, "key_other", "other", true)
+        .await;
+    for (id, days, charge, state) in [
+        ("req_key_today", 0, 2, "wallet"),
+        ("req_key_previous", 2, 3, "wallet"),
+        ("req_key_pending", 0, 8, "pending"),
+    ] {
+        sqlx::query(
+            "insert into model_requests (
+                id, client_api_key_ref, operation, client_transport, started_at, outcome,
+                completed_at, tenant_id, user_id, key_generation, user_generation,
+                tenant_generation, request_observation_json
+            ) values (
+                $1, 'key_alpha', 'responses', 'http_sse', now() - make_interval(days => $2),
+                'failed', now(), $3, $4, 1, 1, 1,
+                '{\"request\":{\"configRevision\":1,\"protocol\":\"openai\",\"endpoint\":\"/v1/responses\",\"compact\":false},
+                  \"routing\":{\"scope\":\"all\",\"groupRefs\":[],\"groupNamesSnapshot\":[]}}'::jsonb
+            )",
+        )
+        .bind(id)
+        .bind(days)
+        .bind(fixture.owner.tenant_id.as_uuid())
+        .bind(fixture.owner.user_id.as_uuid())
+        .execute(&database.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into commerce_execution_charges
+                (request_id, key_id, tenant_id, user_id, amount_usd, completed_at, state)
+             values ($1, 'key_alpha', $2, $3, $4::integer, now(), $5)",
+        )
+        .bind(id)
+        .bind(fixture.owner.tenant_id.as_uuid())
+        .bind(fixture.owner.user_id.as_uuid())
+        .bind(charge)
+        .bind(state)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    }
+
+    let store = PgModelKeyStore::new(database.pool.clone());
+    let query = |page| ModelKeyListQuery {
+        owner: fixture.owner,
+        page,
+        size: 1,
+        search: "SK_FIX".to_owned(),
+        statuses: vec!["active".to_owned()],
+        groups: vec![fixture.group.clone()],
+        billing: Some(ModelKeyBilling::Wallet),
+        sort: ModelKeySort::Name,
+        descending: true,
+        timezone: DeploymentTimeZone::default(),
+    };
+    let first = store.list(&fixture.session, query(1)).await.unwrap();
+    assert_eq!((first.page, first.total), (1, 2));
+    assert_eq!(first.items[0].record.name, "key_gamma");
+    assert_eq!(first.items[0].lifetime_usd, "0");
+
+    let last = store.list(&fixture.session, query(99)).await.unwrap();
+    assert_eq!((last.page, last.total), (2, 2));
+    let key = &last.items[0];
+    assert_eq!(key.record.name, "key_alpha");
+    assert_eq!(key.group_name.as_deref(), Some(fixture.group.as_str()));
+    assert_eq!(key.group_platform.as_deref(), Some("gemini"));
+    assert_eq!(key.retail_multiplier_bps, Some(10_000));
+    assert!(matches!(key.billing, ModelKeyBilling::Wallet));
+    assert_eq!(key.today_usd, "2.0000000000");
+    assert_eq!(key.lifetime_usd, "5.0000000000");
+
+    let empty = store
+        .list(
+            &fixture.session,
+            ModelKeyListQuery {
+                groups: vec![other.group.clone()],
+                ..query(2)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((empty.page, empty.total), (1, 0));
+    assert!(empty.items.is_empty());
+    let subscription_query = || ModelKeyListQuery {
+        billing: Some(ModelKeyBilling::Subscription),
+        ..query(1)
+    };
+    let no_subscription = store
+        .list(&fixture.session, subscription_query())
+        .await
+        .unwrap();
+    assert_eq!(no_subscription.total, 0);
+
+    let plan = uuid::Uuid::new_v4();
+    sqlx::query("insert into commerce_plans(id, document) values ($1, '{}')")
+        .bind(plan)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into commerce_subscriptions(id, tenant_id, user_id, plan_id, plan, ends_at)
+         values (gen_random_uuid(), $1, $2, $3,
+                 '{\"unlimited\":{\"daily\":true,\"weekly\":true,\"monthly\":true}}', now() + interval '1 day')",
+    )
+    .bind(fixture.owner.tenant_id.as_uuid())
+    .bind(fixture.owner.user_id.as_uuid())
+    .bind(plan)
+    .execute(&database.pool)
+    .await
+    .unwrap();
+    let subscription = store
+        .list(&fixture.session, subscription_query())
+        .await
+        .unwrap();
+    assert_eq!(subscription.total, 2);
+    assert!(matches!(subscription.items[0].billing, ModelKeyBilling::Subscription));
+    assert_eq!(store.list(&fixture.session, query(1)).await.unwrap().total, 0);
+    database.close().await;
+}
 
 fn create(fixture: &KeyFixture, id: &str, secret: &str) -> NewModelKey {
     NewModelKey {
@@ -178,7 +317,7 @@ async fn pinned_identity_cannot_outlive_user_suspension_or_generation_change() {
         .authenticate(model_key_digest("generation secret"))
         .await
         .unwrap();
-    sqlx::query("update identity_users set status='suspended',revision=revision+1 where id=$1")
+    sqlx::query("update identity_users set status='suspended',revision=revision+1,authority_generation=authority_generation+1 where id=$1")
         .bind(fixture.owner.user_id.as_uuid())
         .execute(&database.pool)
         .await
@@ -187,7 +326,7 @@ async fn pinned_identity_cannot_outlive_user_suspension_or_generation_change() {
         store.revalidate(&identity).await,
         Err(ModelKeyAuthorityError::InvalidKey)
     ));
-    sqlx::query("update identity_users set status='active',revision=revision+1 where id=$1")
+    sqlx::query("update identity_users set status='active',revision=revision+1,authority_generation=authority_generation+1 where id=$1")
         .bind(fixture.owner.user_id.as_uuid())
         .execute(&database.pool)
         .await

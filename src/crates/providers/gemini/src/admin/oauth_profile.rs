@@ -127,7 +127,8 @@ impl GeminiAdminProvider {
         initial: &ProviderAccount,
         account: &mut ProviderAccount,
         force: bool,
-    ) -> Result<(CredentialRevision, ProviderAccount, Client, GoogleUserInfo), ProfileReadError> {
+    ) -> Result<(CredentialRevision, ProviderAccount, Client, GoogleUserInfo), ProfileReadError>
+    {
         let (latest, envelope) = self
             .provider
             .refresh_profile_credential(account.clone(), force)
@@ -162,8 +163,7 @@ impl GeminiAdminProvider {
             .upstream_user_id()
             .is_some_and(|subject| subject != info.id.as_str())
         {
-            RpcFailure::new("userinfo", None, "subject_mismatch")
-                .warn(Some(account_id.as_str()));
+            RpcFailure::new("userinfo", None, "subject_mismatch").warn(Some(account_id.as_str()));
             return Err(admin_err(ProviderAdminErrorKind::Conflict).into());
         }
         Ok((initial.revision(), account.clone(), client, info))

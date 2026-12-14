@@ -29,12 +29,12 @@ pub(super) async fn view_selected(
         }
     };
     let plans: Value = if scope == "all" || scope == "plans" || scope == "subscriptions" {
-        sqlx::query_scalar("select coalesce(jsonb_agg((case when $1 then document else document-'notes' end)||jsonb_build_object('id',id,'revision',revision,'subscriberCount',case when $1 then (select count(distinct s.user_id) from commerce_subscriptions s where s.plan_id=commerce_plans.id and not s.revoked and s.starts_at<=now() and s.ends_at>now()) else 0 end) order by (document->>'sort')::int,id),'[]') from commerce_plans where not deleted and ($1 or document->>'published'='true') and ($2::uuid[] is null or id=any($2))").bind(user.is_none()).bind(if scope == "plans" { selected } else { None }).fetch_one(&mut **tx).await.map_err(db_error)?
+        sqlx::query_scalar("select coalesce(jsonb_agg((case when $1 then document else document||jsonb_build_object('notes','') end)||jsonb_build_object('id',id,'revision',revision,'subscriberCount',case when $1 then (select count(distinct s.user_id) from commerce_subscriptions s where s.plan_id=commerce_plans.id and not s.revoked and s.starts_at<=now() and s.ends_at>now()) else 0 end) order by (document->>'sort')::int,id),'[]') from commerce_plans where not deleted and ($1 or document->>'published'='true') and ($2::uuid[] is null or id=any($2))").bind(user.is_none()).bind(if scope == "plans" { selected } else { None }).fetch_one(&mut **tx).await.map_err(db_error)?
     } else {
         json!([])
     };
     let records: Value = if scope == "all" || scope == "records" || scope == "subscriptions" {
-        sqlx::query_scalar("select coalesce(jsonb_agg(v order by starts_at desc),'[]') from (select starts_at,jsonb_build_object('id',id,'revision',revision,'userId',user_id,'plan',case when $1::uuid is null then plan else plan-'notes' end,'start',starts_at,'end',ends_at,'revoked',revoked,'notes',case when $1::uuid is null then notes else '' end,'dailyUsed',commerce_subscription_used(id,'daily')*100,'weeklyUsed',commerce_subscription_used(id,'weekly')*100,'monthlyUsed',commerce_subscription_used(id,'monthly')*100) v from commerce_subscriptions where ($1::uuid is null or user_id=$1) and ($2::text is null or plan->>'id'=$2) and ($3::uuid[] is null or id=any($3))) s").bind(user).bind(plan_id).bind(selected).fetch_one(&mut **tx).await.map_err(db_error)?
+        sqlx::query_scalar("select coalesce(jsonb_agg(v order by starts_at desc),'[]') from (select starts_at,jsonb_build_object('id',id,'revision',revision,'userId',user_id,'plan',case when $1::uuid is null then plan else plan||jsonb_build_object('notes','') end,'start',starts_at,'end',ends_at,'revoked',revoked,'notes',case when $1::uuid is null then notes else '' end,'dailyUsed',commerce_subscription_used(id,'daily')*100,'weeklyUsed',commerce_subscription_used(id,'weekly')*100,'monthlyUsed',commerce_subscription_used(id,'monthly')*100) v from commerce_subscriptions where ($1::uuid is null or user_id=$1) and ($2::text is null or plan->>'id'=$2) and ($3::uuid[] is null or id=any($3))) s").bind(user).bind(plan_id).bind(selected).fetch_one(&mut **tx).await.map_err(db_error)?
     } else {
         json!([])
     };
@@ -99,10 +99,13 @@ async fn owner(tx: &mut Transaction<'_, Postgres>, user: Uuid) -> IdentityResult
         .map_err(db_error)?;
     Ok(tenant)
 }
-async fn plan(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> IdentityResult<Value> {
+pub(in crate::postgres) async fn plan(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> IdentityResult<Value> {
     sqlx::query_scalar("select document||jsonb_build_object('id',id,'revision',revision) from commerce_plans where id=$1 and not deleted and document->>'published'='true' for share").bind(id).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or(IdentityError::Conflict)
 }
-async fn assign(
+pub(in crate::postgres) async fn assign(
     tx: &mut Transaction<'_, Postgres>,
     tenant: Uuid,
     user: Uuid,
@@ -132,10 +135,7 @@ pub(super) async fn command(
     command: CommerceCommand,
 ) -> IdentityResult<Value> {
     key(&idempotency)?;
-    let personal = matches!(
-        command,
-        CommerceCommand::Redeem { .. } | CommerceCommand::Purchase { .. }
-    );
+    let personal = matches!(command, CommerceCommand::Redeem { .. });
     let actor = if personal {
         customer(session)?.1
     } else {
@@ -346,28 +346,6 @@ pub(super) async fn command(
                 sqlx::query("update identity_tenants set max_concurrency=greatest(max_concurrency,(select max_concurrency from identity_users where id=$2)),revision=revision+1 where id=$1").bind(tenant).bind(user).execute(&mut **tx).await.map_err(db_error)?;
             }
             json!({"id":redemption,"type":kind,"value":value})
-        }
-        CommerceCommand::Purchase { plan_id, revision } => {
-            let (tenant, user) = customer(session)?;
-            owner(tx, user).await?;
-            let p = plan(tx, plan_id).await?;
-            if p["revision"] != revision {
-                return Err(IdentityError::Conflict);
-            }
-            let cents = p["priceCents"].as_i64().ok_or(IdentityError::Invalid)?;
-            let payable:bool=sqlx::query_scalar("select exists(select 1 from commerce_execution_charges where tenant_id=$1 and state='pending')").bind(tenant).fetch_one(&mut **tx).await.map_err(db_error)?;
-            if payable {
-                return Err(IdentityError::Conflict);
-            }
-            let available:bool=sqlx::query_scalar("select balance_usd-held_usd >= $2::bigint::numeric/100 from identity_tenant_wallets where tenant_id=$1").bind(tenant).bind(cents).fetch_one(&mut **tx).await.map_err(db_error)?;
-            if !available {
-                return Err(IdentityError::Conflict);
-            }
-            let subscription = assign(tx, tenant, user, plan_id, p, "").await?;
-            let id = Uuid::now_v7();
-            sqlx::query("insert into commerce_purchases(id,tenant_id,user_id,subscription_id,amount_usd) values($1,$2,$3,$4,$5::bigint::numeric/100)").bind(id).bind(tenant).bind(user).bind(subscription).bind(cents).execute(&mut **tx).await.map_err(db_error)?;
-            sqlx::query("insert into wallet_ledger_entries(id,tenant_id,direction,entry_kind,amount_usd,source_id,idempotency_key) values($1,$2,'debit','subscription_purchase',$3::bigint::numeric/100,$4,$5)").bind(Uuid::now_v7()).bind(tenant).bind(cents).bind(id).bind(format!("subscription:{id}")).execute(&mut **tx).await.map_err(db_error)?;
-            json!({"id":id,"subscriptionId":subscription})
         }
     };
     sqlx::query("insert into commerce_commands(actor_id,idempotency_key,request,result) values($1,$2,$3,$4)").bind(actor).bind(idempotency).bind(&request).bind(&result).execute(&mut **tx).await.map_err(db_error)?;

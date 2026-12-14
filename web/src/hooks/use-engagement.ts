@@ -1,14 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { apiRequest } from '@/api/client'
 import { useIdentitySession } from '@/stores/identity-session'
+import type { IdentitySession } from '@/api/types'
 import type {
-  InvitationRecord,
-  LedgerRow,
   LotteryRound,
   LotteryWinner,
-  RebateRecord,
-  TransferRecord,
 } from '@/api/contracts/engagement'
 import { useErrorToast } from './use-error-toast'
 
@@ -32,32 +29,14 @@ export type LotteryState = {
   personalWinnings: Pick<LotteryRound, 'id' | 'rewardCents' | 'drawnAt'>[]
   rounds: LotteryRound[]
 }
-export type ReferralState = {
-  enabled: boolean
-  rate: string
-  freezeHours: string
-  summary: {
-    code: string
-    available: string
-    frozen: string
-    total: string
-    invited: number
-    rewarded: number
-  }
-  invitations: (LedgerRow &
-    Omit<InvitationRecord, 'invitee'> & { inviteeName: string })[]
-  rebates: (LedgerRow &
-    Omit<RebateRecord, 'invitee'> & {
-      inviteeName: string
-      rate: string
-      status: 'frozen' | 'released'
-    })[]
-  withdrawals: (LedgerRow & TransferRecord)[]
-}
-export function useEngagement<T>(view: string, enabled = true) {
-  const session = useIdentitySession((s) => s.session)
+export function useEngagementQuery<T>(
+  view: string,
+  enabled = true,
+  interval: number | false = 15000,
+  staleTime = 0
+) {
+  const session = useIdentitySession((state) => state.session)
   const audience = session?.audience ?? 'customer'
-  const client = useQueryClient()
   const query = useQuery({
     queryKey: ['engagement', audience, session?.id, view],
     queryFn: async ({ signal }) =>
@@ -69,33 +48,54 @@ export function useEngagement<T>(view: string, enabled = true) {
         )
       ).data,
     enabled: !!session && enabled,
-    refetchInterval: /^commerce-(records|subscriptions)/.test(view)
-      ? 30000
-      : view.startsWith('commerce-')
-        ? false
-        : 15000,
-    staleTime: view.startsWith('commerce-') ? 30000 : 0,
+    refetchInterval: interval,
+    staleTime,
     retry: false,
   })
-  useErrorToast(query.error?.message, `engagement-${view}`)
+  useErrorToast(enabled ? query.error?.message : undefined, `engagement-${view}`, {
+    retry: query.refetch,
+    busy: query.isFetching,
+  })
+  return query
+}
+
+export function useEngagementCommand<T extends Record<string, unknown>>(
+  invalidationKeys: (session: IdentitySession, body: T) => readonly QueryKey[],
+  toastMutationError = true
+) {
+  const session = useIdentitySession((state) => state.session)
+  const client = useQueryClient()
   const mutation = useMutation({
-    mutationFn: async (body: Record<string, unknown>) =>
-      (
-        await apiRequest<unknown>(audience, '/engagement', {
+    mutationFn: async (body: T) => {
+      if (!session || useIdentitySession.getState().session?.id !== session.id)
+        throw new Error('Session changed')
+      return (
+        await apiRequest<unknown>(session.audience, '/engagement', {
           method: 'POST',
           body,
         })
-      ).data,
-    onSuccess: async () => {
-      if (useIdentitySession.getState().session?.id !== session?.id) return
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['engagement'] }),
-        client.invalidateQueries({ queryKey: ['management-wallet'] }),
-        client.invalidateQueries({ queryKey: ['wallet'] }),
-        client.invalidateQueries({ queryKey: ['customer-wallet'] }),
-      ])
+      ).data
     },
-    onError: (e) => toast.error(e.message),
+    onSuccess: async (_, body) => {
+      if (!session || useIdentitySession.getState().session?.id !== session.id) return
+      await Promise.all(invalidationKeys(session, body).map((queryKey) => client.invalidateQueries({ queryKey })))
+    },
+    onError: toastMutationError ? (error) => {
+      if (useIdentitySession.getState().session?.id === session?.id)
+        toast.error(error.message)
+    } : undefined,
+  })
+  return { execute: mutation.mutateAsync, busy: mutation.isPending }
+}
+
+export function useEngagement<T>(view: string, enabled = true) {
+  const query = useEngagementQuery<T>(view, enabled)
+  const command = useEngagementCommand((session, body) => {
+    if (body.op === 'lottery_challenge') return []
+    const keys: QueryKey[] = [['engagement', session.audience, session.id, view]]
+    if (session.audience === 'customer' && body.op === 'join_lottery')
+      keys.push(['customer-wallet', session.id])
+    return keys
   })
   return {
     data: query.data,
@@ -104,7 +104,6 @@ export function useEngagement<T>(view: string, enabled = true) {
     error: query.error,
     isFetching: query.isFetching,
     refresh: query.refetch,
-    execute: mutation.mutateAsync,
-    busy: mutation.isPending,
+    ...command,
   }
 }

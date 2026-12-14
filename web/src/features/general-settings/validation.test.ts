@@ -47,11 +47,10 @@ const auth: AuthSettings = {
   default_customer_concurrency: 100,
   default_customer_rpm: 6000,
   gift_usd: '1.2500000000',
-  agreement: { enabled: false, mode: 'modal', updated: '', documents: [] },
 }
 
-describe('registration and agreement settings validation', () => {
-  it('accepts exact USD amounts, defaults and optional agreements', () => {
+describe('registration settings validation', () => {
+  it('accepts exact USD amounts and defaults', () => {
     expect(authSettingsErrors(auth, 'example.com')).toEqual({})
   })
 
@@ -72,46 +71,5 @@ describe('registration and agreement settings validation', () => {
       defaultRpm: 'defaultRpmError',
       emailWhitelist: 'emailWhitelistError',
     })
-  })
-
-  it('requires valid documents before enabling agreements', () => {
-    expect(
-      authSettingsErrors(
-        { ...auth, agreement: { ...auth.agreement, enabled: true } },
-        ''
-      )
-    ).toEqual({ agreement: 'agreementError' })
-    const document = {
-      id: 'terms',
-      title: 'Terms',
-      slug: 'terms',
-      content: '# Terms\n\nBody',
-    }
-    const enabled = { ...auth.agreement, enabled: true, documents: [document] }
-    expect(authSettingsErrors({ ...auth, agreement: enabled }, '')).toEqual({})
-    expect(
-      authSettingsErrors(
-        {
-          ...auth,
-          agreement: {
-            ...enabled,
-            documents: [document, { ...document, id: 'duplicate' }],
-          },
-        },
-        ''
-      )
-    ).toEqual({ agreement: 'slugError' })
-    expect(
-      authSettingsErrors(
-        {
-          ...auth,
-          agreement: {
-            ...enabled,
-            documents: [{ ...document, content: '   ' }],
-          },
-        },
-        ''
-      )
-    ).toEqual({ agreement: 'agreementError' })
   })
 })

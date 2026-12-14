@@ -209,7 +209,11 @@ async fn non_v1_claude_messages_routes_match_v1_auth_and_validation() {
     bad_req
         .headers_mut()
         .insert("x-api-key", RAW_KEY.parse().expect("header"));
-    let bad = app.clone().oneshot(bad_req).await.expect("bad /messages response");
+    let bad = app
+        .clone()
+        .oneshot(bad_req)
+        .await
+        .expect("bad /messages response");
     assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
     let bad_json = response_json(bad).await;
     assert_eq!(bad_json["type"], "error");

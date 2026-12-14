@@ -2,7 +2,10 @@
 
 use ovload_admin::{
     model::{
-        identity_access::{IdentityError, IdentityManagementActor, IdentityResult},
+        engagement::{ReferralHistoryPage, ReferralHistoryQuery, ReferralSummary},
+        identity_access::{
+            IdentityError, IdentityManagementActor, IdentityResult, IdentitySession,
+        },
         identity_lifecycle::version,
         image_asset::ImageAsset,
         site_settings::{SiteSettings, UpdateSiteSettings},
@@ -60,6 +63,16 @@ impl SiteSettingsStore for PgSiteSettingsStore {
     ) -> IdentityResult<serde_json::Value> {
         super::engagement::command(&self.pool, session, command).await
     }
+    async fn referral_summary(&self, session: &IdentitySession) -> IdentityResult<ReferralSummary> {
+        super::engagement::referrals::summary(&self.pool, session).await
+    }
+    async fn referral_history(
+        &self,
+        session: &IdentitySession,
+        query: ReferralHistoryQuery,
+    ) -> IdentityResult<ReferralHistoryPage> {
+        super::engagement::referrals::history(&self.pool, session, query).await
+    }
     async fn workspace_get(
         &self,
         actor: IdentityManagementActor,
@@ -80,8 +93,9 @@ impl SiteSettingsStore for PgSiteSettingsStore {
 
     async fn workspace_visibility(
         &self,
+        session: Option<&IdentitySession>,
     ) -> IdentityResult<ovload_admin::model::workspace_settings::WorkspaceVisibility> {
-        super::workspace_settings::public_visibility(&self.pool).await
+        super::workspace_settings::workspace_visibility(&self.pool, session).await
     }
     async fn public_get(&self) -> IdentityResult<SiteSettings> {
         let mut tx = self.begin().await?;

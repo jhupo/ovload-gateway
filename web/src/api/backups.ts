@@ -1,4 +1,6 @@
-import { platformRequest } from './platform-client'
+import { parsePlatformResponse, platformRequest } from './platform-client'
+import { assertSessionOwner, sessionPort } from './session-port'
+import { transportRequest } from './transport'
 import type { NumberedPage } from './upstream-accounts'
 
 export type BackupSettings = {
@@ -41,7 +43,7 @@ export type ImageStorage = BackupStorage & {
   publicDomain: string
   presignedExpiryHours: number
 }
-export type ImageStorageSettings = Omit<
+type ImageStorageSettings = Omit<
   ImageStorage,
   'accessKeyId' | 'secretAccessKey'
 > & {
@@ -75,6 +77,23 @@ export type BackupRecord = {
 }
 
 export const backups = {
+  async export(signal: AbortSignal) {
+    const owner = sessionPort().getSession()?.id
+    const response = await transportRequest({
+      audience: 'platform',
+      path: '/settings/backups/export',
+      method: 'POST',
+      accept: 'application/gzip',
+      timeoutMs: 20 * 60_000,
+      signal,
+    })
+    if (!response.ok) return parsePlatformResponse<never>(response, owner)
+    const archive = await response.blob()
+    assertSessionOwner(owner)
+    if (archive.type !== 'application/gzip' || !archive.size)
+      throw new Error('Invalid backup archive')
+    return archive
+  },
   imageSettings: (signal?: AbortSignal) =>
     platformRequest<ImageStorageSettings>('/settings/backups/images', {
       signal,

@@ -364,10 +364,7 @@ async fn http_settings_freeze_before_plan_resolution_and_apply_before_admission(
         )
         .await
         .unwrap();
-    assert_eq!(
-        response.status(),
-        StatusCode::BAD_REQUEST
-    );
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(

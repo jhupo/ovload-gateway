@@ -81,9 +81,16 @@ impl CodexProvider {
         let affinity = match &operation {
             Operation::GenerateImage(image) => {
                 let model = endpoint_requested_model(image.payload());
-                if request.bound_model.as_ref().is_some_and(|bound| model.as_ref().is_none_or(|model| model.as_str() != bound.as_str())) {
-                    return Err(provider_error(ProviderErrorKind::RequestPolicyDenied, UpstreamSendState::NotSent)
-                        .with_retry_prohibited());
+                if request.bound_model.as_ref().is_some_and(|bound| {
+                    model
+                        .as_ref()
+                        .is_none_or(|model| model.as_str() != bound.as_str())
+                }) {
+                    return Err(provider_error(
+                        ProviderErrorKind::RequestPolicyDenied,
+                        UpstreamSendState::NotSent,
+                    )
+                    .with_retry_prohibited());
                 }
                 let selection =
                     CodexSelectionModel::Image(model.as_ref().map(|model| model.as_str()));
@@ -157,7 +164,10 @@ impl CodexProvider {
                 if search.payload().protocol() != PROVIDER_NAME
                     || search.pricing_model() != original.pricing_model()
                 {
-                    return Err(provider_error(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent));
+                    return Err(provider_error(
+                        ProviderErrorKind::InvalidRequest,
+                        UpstreamSendState::NotSent,
+                    ));
                 }
                 search.payload()
             }
@@ -255,7 +265,11 @@ impl CodexProvider {
             });
         let search_cost = match &operation {
             Operation::Search(search) => search.pricing_model().and_then(|model| {
-                context.pricing().get(PROVIDER_NAME)?.get(&model)?.operation_cost("search")
+                context
+                    .pricing()
+                    .get(PROVIDER_NAME)?
+                    .get(&model)?
+                    .operation_cost("search")
             }),
             _ => None,
         };

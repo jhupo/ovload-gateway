@@ -1027,21 +1027,83 @@ async fn pricing_delete_builtin_requires_repricing_and_sync_can_restore_it() {
     let fixture = AdminTestFixture::new().await;
     fixture.insert_management_session();
     let app = app(fixture.state());
-    let update = |change| request(Method::POST, "/api/admin/settings/pricing/update", Some(json!({"provider":"openai","models":["builtin-model"],"change":change})));
-    assert_eq!(app.clone().oneshot(update(json!({"action":"delete"}))).await.unwrap().status(), StatusCode::OK);
+    let update = |change| {
+        request(
+            Method::POST,
+            "/api/admin/settings/pricing/update",
+            Some(json!({"provider":"openai","models":["builtin-model"],"change":change})),
+        )
+    };
+    assert_eq!(
+        app.clone()
+            .oneshot(update(json!({"action":"delete"})))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
     assert!(fixture.settings.pricing.lock().unwrap().overrides["openai"]["builtin-model"].deleted);
-    for change in [json!({"action":"reset"}),json!({"action":"multiplier","multiplierBps":10000}),json!({"action":"replace","pricing":{"multiplierBps":10000,"bands":{}}})] {
-        assert_eq!(app.clone().oneshot(update(change)).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    for change in [
+        json!({"action":"reset"}),
+        json!({"action":"multiplier","multiplierBps":10000}),
+        json!({"action":"replace","pricing":{"multiplierBps":10000,"bands":{}}}),
+    ] {
+        assert_eq!(
+            app.clone().oneshot(update(change)).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
     }
-    assert_eq!(app.clone().oneshot(update(json!({"action":"replace","pricing":custom_pricing()}))).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone()
+            .oneshot(update(
+                json!({"action":"replace","pricing":custom_pricing()})
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
     assert!(!fixture.settings.pricing.lock().unwrap().overrides["openai"]["builtin-model"].deleted);
-    assert_eq!(app.clone().oneshot(request(Method::POST, "/api/admin/settings/pricing/update", Some(json!({"provider":"openai","models":["gpt-5.4"],"change":{"action":"delete"}})))).await.unwrap().status(),StatusCode::OK);
-    let preview = response_json(app.clone().oneshot(request(Method::POST, "/api/admin/settings/pricing/sync/preview", None)).await.unwrap()).await;
-    assert_eq!(app.clone().oneshot(request(Method::POST, "/api/admin/settings/pricing/sync", Some(json!({"preview":preview["data"],"models":{"openai":["gpt-5.4"]}})))).await.unwrap().status(),StatusCode::OK);
-    let stored=fixture.settings.pricing.lock().unwrap();
+    assert_eq!(
+        app.clone()
+            .oneshot(request(
+                Method::POST,
+                "/api/admin/settings/pricing/update",
+                Some(
+                    json!({"provider":"openai","models":["gpt-5.4"],"change":{"action":"delete"}})
+                )
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let preview = response_json(
+        app.clone()
+            .oneshot(request(
+                Method::POST,
+                "/api/admin/settings/pricing/sync/preview",
+                None,
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        app.clone()
+            .oneshot(request(
+                Method::POST,
+                "/api/admin/settings/pricing/sync",
+                Some(json!({"preview":preview["data"],"models":{"openai":["gpt-5.4"]}}))
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let stored = fixture.settings.pricing.lock().unwrap();
     assert!(!stored.overrides["openai"].contains_key("gpt-5.4"));
     assert!(stored.synced["openai"].contains_key("gpt-5.4"));
-
 }
 
 #[tokio::test]
@@ -1080,7 +1142,8 @@ async fn pricing_delete_removes_selected_nonbuiltin_models_from_both_layers() {
         json!({"openai":{"untouched":custom_pricing()},"xai":{"shared":custom_pricing()}});
     let mut expected_overrides = expected.clone();
     for model in ["shared", "synced-only", "custom-only"] {
-        expected_overrides["openai"][model] = json!({"deleted":true,"multiplierBps":10000,"bands":{}});
+        expected_overrides["openai"][model] =
+            json!({"deleted":true,"multiplierBps":10000,"bands":{}});
     }
     assert_eq!(result["data"]["overrides"], expected_overrides);
     assert_eq!(result["data"]["synced"], expected);

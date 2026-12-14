@@ -1,3 +1,4 @@
+import { seedIdentitySession } from '@/test-utils/identity-session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useIdentitySession } from '@/stores/identity-session'
 import { observability, observationWindow } from './observability'
@@ -15,7 +16,7 @@ const success = (data: unknown) =>
   Response.json({ code: 200, message: 'ok', data })
 
 describe('management observation transport', () => {
-  beforeEach(() => useIdentitySession.getState().setSession(management))
+  beforeEach(() => seedIdentitySession(management))
   afterEach(() => {
     vi.unstubAllGlobals()
     useIdentitySession.getState().clear()
@@ -74,9 +75,7 @@ describe('management observation transport', () => {
   })
 
   it('does not send management observations with a customer session', async () => {
-    useIdentitySession
-      .getState()
-      .setSession({
+    seedIdentitySession({
         ...management,
         audience: 'customer',
         principal_id: null,
@@ -109,9 +108,7 @@ describe('management observation transport', () => {
       new URLSearchParams(),
       new AbortController().signal
     )
-    useIdentitySession
-      .getState()
-      .setSession({ ...management, id: 'observation-session-b' })
+    seedIdentitySession({ ...management, id: 'observation-session-b' })
     finish(success({ items: [], currentPage: 1, pageSize: 20, total: 0 }))
     await expect(pending).rejects.toMatchObject({
       status: 401,

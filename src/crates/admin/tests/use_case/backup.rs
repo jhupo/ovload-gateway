@@ -15,6 +15,26 @@ use crate::backup::support::{
 use super::AdminHarness;
 
 #[tokio::test]
+async fn direct_export_is_audited_without_object_storage() {
+    let mut settings = configured_settings();
+    settings.storage_enabled = false;
+    settings.last_verified_at = None;
+    let auth = Arc::new(FakeAuthStore::new());
+    let services = AdminHarness::new()
+        .auth(auth.clone())
+        .backup(BackupStorePorts::new(
+            Arc::new(FakeBackupRepository::new(settings)),
+            Arc::new(FakeDumpPort::new()),
+            Arc::new(FakeObjectStore::new()),
+        ))
+        .build()
+        .await;
+    let archive = services.backups().export(&system_context()).await.unwrap();
+    assert!(archive.size_bytes > 0);
+    assert_eq!(auth.audit_actions(), ["backup.exported"]);
+}
+
+#[tokio::test]
 async fn backup_service_creates_downloads_and_deletes_with_audit() {
     let repository = Arc::new(FakeBackupRepository::new(configured_settings()));
     let dump = Arc::new(FakeDumpPort::new());

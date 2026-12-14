@@ -115,8 +115,8 @@ fn scoped_capabilities(
     entries
         .into_iter()
         .map(|(id, mut sources)| {
-            let capabilities = ModelCapabilities::new(sources.operations, None)
-                .with_upstream_feature_validation();
+            let capabilities =
+                ModelCapabilities::new(sources.operations, None).with_upstream_feature_validation();
             // The capability is provider-wide. Only publish a label shared by every owner.
             let label = if sources.labels.len() == 1 {
                 sources.labels.pop_first()

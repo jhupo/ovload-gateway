@@ -5,30 +5,30 @@ import {
   type OnChangeFn,
   type SortingState,
   type VisibilityState,
-  flexRender,
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
+import { Mail } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { customersApi, type CustomerDirectoryQuery } from '@/api/customers'
 import { allows, useIdentitySession } from '@/stores/identity-session'
-import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { type NavigateFn, useTableUrlState } from '@/hooks/use-table-url-state'
+import { QueryState } from '@/components/query-state'
+import { Button } from '@/components/ui/button'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { DataTablePagination, DataTableToolbar } from '@/components/data-table'
-import {
-  STICKY_ACTION_CELL_CLASS,
-  STICKY_ACTION_HEAD_CLASS,
-} from '@/components/data-table/frame'
+  DataTableBulkActions,
+  DataTablePagination,
+  DataTableToolbar,
+} from '@/components/data-table'
+import { DataTableRows } from '@/components/data-table/rows'
+import { TableViewport } from '@/components/data-table/viewport'
 import { RequestErrorToast } from '@/components/request-error-toast'
+import {
+  canSendMail,
+  type Recipient,
+} from '@/features/mail-settings/campaign-api'
+import { CampaignEditor } from '@/features/mail-settings/campaign-editor'
 import { useUsersActions } from '../context'
 import { type User, statusValues } from '../data/schema'
 import { UserMobileRow } from './user-mobile-row'
@@ -68,7 +68,9 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
     (!allows('identity.users.read') &&
       readTenants.length > 0 &&
       readTenants.every((tenant) => allows('billing.read', tenant)))
-  const columns = useUsersColumns(canSortBalance)
+  const canMail = canSendMail()
+  const [recipients, setRecipients] = useState<Recipient[]>()
+  const columns = useUsersColumns(canSortBalance, canMail)
   const viewportRef = useRef<HTMLDivElement>(null)
   const [sorting, setSorting] = useState<SortingState>([])
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
@@ -153,18 +155,18 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
         : [],
     [canRead, query.data, grants]
   )
+  const loading = canRead && query.isPending
   const emptyState = !canRead
     ? t('identity.permissionRequired')
     : query.isError
       ? null
-      : query.isPending
-        ? t('identity.loading')
-        : t('data_table.no_results')
+      : t('data_table.no_results')
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data,
     columns,
     getRowId: (user) => user.id,
+    enableRowSelection: (row) => canMail && row.original.status === 'active',
     state: { sorting, columnVisibility, columnFilters, pagination },
     onSortingChange: (updater) => {
       setSorting((previous) =>
@@ -188,11 +190,12 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
     if (query.data) ensurePageInRange(Math.max(1, table.getPageCount()))
   }, [table, ensurePageInRange, query.data])
   useEffect(() => {
+    table.resetRowSelection()
     const scroller = viewportRef.current?.querySelector(
       '[data-slot="table-container"], [data-users-mobile]'
     )
     if (scroller) scroller.scrollTop = 0
-  }, [pagination.pageIndex, pagination.pageSize, columnFilters, sorting])
+  }, [pagination.pageIndex, pagination.pageSize, columnFilters, sorting, table])
   return (
     <div
       className='flex min-h-0 min-w-0 flex-1 flex-col gap-4'
@@ -213,17 +216,18 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
           },
         ]}
       />
-      <div
+      <TableViewport
         ref={viewportRef}
+        aria-busy={loading}
         data-testid='users-table-viewport'
-        className='@container min-h-0 flex-none overflow-auto overscroll-contain rounded-md border bg-card lg:flex-1 [&>[data-slot=table-container]]:overflow-visible'
+        className='@container flex-none lg:flex-1'
       >
         {isMobile ? (
           <div
             data-users-mobile
             className='h-full overflow-y-auto overscroll-contain'
           >
-            {table.getRowModel().rows.length ? (
+            {loading ? <QueryState /> : table.getRowModel().rows.length ? (
               <ul aria-label={t('users.title')} className='divide-y'>
                 {table.getRowModel().rows.map((row) => (
                   <UserMobileRow key={row.id} row={row} />
@@ -236,80 +240,53 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
             )}
           </div>
         ) : (
-          <Table aria-label={t('users.title')}>
-            <TableHeader className='sticky top-0 z-20 bg-card'>
-              {table.getHeaderGroups().map((group) => (
-                <TableRow key={group.id} className='group/row'>
-                  {group.headers.map((header) => (
-                    <TableHead
-                      key={header.id}
-                      colSpan={header.colSpan}
-                      className={cn(
-                        'bg-card',
-                        header.column.columnDef.meta?.className,
-                        header.column.columnDef.meta?.thClassName,
-                        header.column.id === 'actions' &&
-                          STICKY_ACTION_HEAD_CLASS
-                      )}
-                    >
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(
-                            header.column.columnDef.header,
-                            header.getContext()
-                          )}
-                    </TableHead>
-                  ))}
-                </TableRow>
-              ))}
-            </TableHeader>
-            <TableBody>
-              {table.getRowModel().rows.length ? (
-                table.getRowModel().rows.map((row) => (
-                  <TableRow
-                    key={row.id}
-                    data-testid='user-row'
-                    className='group/row align-middle transition-colors'
-                  >
-                    {row.getVisibleCells().map((cell) => (
-                      <TableCell
-                        key={cell.id}
-                        className={cn(
-                          'bg-card align-middle transition-colors group-hover/row:bg-muted',
-                          cell.column.columnDef.meta?.className,
-                          cell.column.columnDef.meta?.tdClassName,
-                          cell.column.id === 'actions' &&
-                            STICKY_ACTION_CELL_CLASS
-                        )}
-                      >
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext()
-                        )}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))
-              ) : (
-                <TableRow>
-                  <TableCell
-                    colSpan={table.getVisibleLeafColumns().length}
-                    className='p-0'
-                  >
-                    <div className='sticky left-0 flex h-24 w-[100cqw] max-w-full items-center justify-center'>
-                      {emptyState}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
+          <DataTableRows
+            table={table}
+            label={t('users.title')}
+            stickyHeader
+            headClassName='bg-card'
+            cellClassName='bg-card align-middle transition-colors group-hover/row:bg-muted'
+            rowTestId='user-row'
+            loading={loading}
+            empty={
+              <div className='sticky left-0 flex h-24 w-[100cqw] max-w-full items-center justify-center'>
+                {emptyState}
+              </div>
+            }
+          />
         )}
-      </div>
+      </TableViewport>
       {canRead && query.isError && (
         <RequestErrorToast
           message={query.error.message}
           retry={() => void query.refetch()}
+        />
+      )}
+      {canMail && (
+        <DataTableBulkActions table={table} entityName={t('users.user')}>
+          <Button
+            size='sm'
+            onClick={() =>
+              setRecipients(
+                table
+                  .getSelectedRowModel()
+                  .rows.map(({ original: u }) => ({
+                    id: u.id,
+                    email: u.email,
+                    name: u.username,
+                  }))
+              )
+            }
+          >
+            <Mail />
+            {t('campaign.sendUser')}
+          </Button>
+        </DataTableBulkActions>
+      )}
+      {recipients && canMail && (
+        <CampaignEditor
+          users={recipients}
+          onClose={() => setRecipients(undefined)}
         />
       )}
       <fieldset disabled={!canPaginate} className='contents'>

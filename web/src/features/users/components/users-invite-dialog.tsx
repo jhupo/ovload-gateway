@@ -172,7 +172,7 @@ export function UsersInviteDialog({
                 复制全部信息
               </Button>
               <Button type='button' onClick={onClose}>
-                {t('common.done', { defaultValue: '完成' })}
+                {t('common.done')}
               </Button>
             </DialogFooter>
           </div>

@@ -1,16 +1,45 @@
 import { type ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
+import { Checkbox } from '@/components/ui/checkbox'
 import { DataTableColumnHeader } from '@/components/data-table'
+import { UserIdentity } from '@/components/user-identity'
 import { type User } from '../data/schema'
 import { UserActions } from './user-actions'
 import { UserBalance } from './user-balance'
-import { UserIdentity } from './user-identity'
 import { UserStatusLabel } from './user-labels'
 import { UserTimes } from './user-times'
 
-export function useUsersColumns(canSortBalance: boolean): ColumnDef<User>[] {
+export function useUsersColumns(
+  canSortBalance: boolean,
+  canMail: boolean
+): ColumnDef<User>[] {
   const { t } = useTranslation()
+  const selection: ColumnDef<User> = {
+    id: 'select',
+    enableHiding: false,
+    enableSorting: false,
+    meta: { className: 'w-10' },
+    header: ({ table }) => (
+      <Checkbox
+        aria-label={t('campaign.selectPage')}
+        checked={
+          table.getIsAllPageRowsSelected() ||
+          (table.getIsSomePageRowsSelected() && 'indeterminate')
+        }
+        onCheckedChange={(v) => table.toggleAllPageRowsSelected(v === true)}
+      />
+    ),
+    cell: ({ row }) => (
+      <Checkbox
+        aria-label={t('campaign.selectUser', { name: row.original.username })}
+        disabled={!row.getCanSelect()}
+        checked={row.getIsSelected()}
+        onCheckedChange={(v) => row.toggleSelected(v === true)}
+      />
+    ),
+  }
   return [
+    ...(canMail ? [selection] : []),
     {
       accessorKey: 'id',
       header: ({ column }) => (
@@ -76,7 +105,11 @@ export function useUsersColumns(canSortBalance: boolean): ColumnDef<User>[] {
       cell: ({ row }) => <UserActions user={row.original} />,
       enableHiding: false,
       enableSorting: false,
-      meta: { label: t('users.actions'), className: 'w-12 min-w-12' },
+      meta: {
+        label: t('users.actions'),
+        className: 'w-12 min-w-12',
+        rowActions: true,
+      },
     },
   ]
 }

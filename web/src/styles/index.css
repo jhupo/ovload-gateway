@@ -12,6 +12,7 @@
   }
   html {
     @apply overflow-x-hidden;
+    scrollbar-gutter: stable;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     overscroll-behavior: none;
@@ -38,6 +39,18 @@
 
   :root:has([role='dialog'][data-state='open'] [data-slot='dialog-footer']) {
     --toast-mobile-clearance: 9rem;
+  }
+
+  /* A second request can fail before the old toast finishes exiting. */
+  [data-sonner-toast][data-removed='true'] [data-action] {
+    visibility: hidden;
+  }
+
+  /* A floating menu must receive taps even while a toast is visible. */
+  @media (width < 64rem) {
+    body:has([data-radix-popper-content-wrapper] [data-state='open']) [data-sonner-toaster] {
+      z-index: 40 !important;
+    }
   }
 
   /* Override Radix scroll locking for sticky headers */
@@ -80,6 +93,27 @@
   @apply after:pointer-events-none after:absolute after:inset-s-0 after:bottom-0 after:hidden after:h-32 after:w-full after:rounded-b-2xl after:bg-[linear-gradient(180deg,transparent_10%,var(--background)_70%)] md:after:block;
 }
 
+@layer components {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-card-effect='reveal'] {
+      animation: card-enter 180ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+    }
+
+    [data-card-effect='reveal']:nth-child(2) { animation-delay: 24ms; }
+    [data-card-effect='reveal']:nth-child(3) { animation-delay: 48ms; }
+    [data-card-effect='reveal']:nth-child(4) { animation-delay: 72ms; }
+    [data-card-effect='reveal']:nth-child(5) { animation-delay: 96ms; }
+    [data-card-effect='reveal']:nth-child(n+6) { animation-delay: 108ms; }
+  }
+}
+
+@keyframes card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 /* styles.css */
 .CollapsibleContent {
   overflow: hidden;
@@ -102,14 +136,6 @@
   }
 }
 
-@keyframes telemetry-sparkline-fill {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 0.06;
-  }
-}
 
 @media (prefers-reduced-transparency: reduce) {
   header,
@@ -142,10 +168,6 @@
   [data-slot='sparkline'] .sparkline-line {
     animation: telemetry-sparkline-draw 900ms cubic-bezier(0.22, 1, 0.36, 1)
       both;
-  }
-
-  [data-slot='sparkline'] .sparkline-area {
-    animation: telemetry-sparkline-fill 700ms ease-out both;
   }
 }
 

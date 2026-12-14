@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { RequestErrorToast } from '@/components/request-error-toast'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   keepPreviousData,
   useMutation,
@@ -10,7 +11,6 @@ import {
   type ColumnFiltersState,
   type PaginationState,
   type VisibilityState,
-  flexRender,
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
@@ -30,14 +30,12 @@ import {
 } from '@/api/observability'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import { calendarDate, calendarDayStart, addCalendarDays } from '@/lib/calendar'
-import { downloadCsv } from '@/lib/csv'
 import {
   accountProviderLabel as providerLabel,
   accountProviders as usageProviders,
 } from '@/lib/upstream-platforms'
 import { useErrorToast } from '@/hooks/use-error-toast'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -47,28 +45,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  DataTablePagination,
-  DataTableSingleFilter,
-} from '@/components/data-table'
+import { DataTableSingleFilter } from '@/components/data-table'
 import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
 import { DataTableViewOptions } from '@/components/data-table/view-options'
-import { TableViewport } from '@/components/data-table/viewport'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { QueryState } from '@/components/query-state'
-import { RequestErrorToast } from '@/components/request-error-toast'
-import { OrderDate } from '@/features/orders/shared'
+import { DateFilter } from '@/components/date-filter'
+import { exportUsageRecords } from './export-usage'
 import { RequestDetail } from './request-detail'
 import { Settlement } from './settlement'
 import {
@@ -82,49 +67,11 @@ import {
 import { UsageInsightsGrid } from './usage-insights-grid'
 import { UsageSummaryCards } from './usage-summary-cards'
 import { UserRanking, type RankingRow } from './user-ranking'
+import { UsageRecordsTable, UsageStatus } from './records-table'
 
 const providerOptions = usageProviders
 const refreshCadences = ['10000', '30000', 'off'] as const
 type RefreshCadence = (typeof refreshCadences)[number]
-
-function UsageStatus({ record }: { record: UsageRecord }) {
-  const { t } = useTranslation()
-  const succeeded = record.logicalOutcome === 'succeeded'
-  const errorStatusCode =
-    record.upstreamStatusCode != null && record.upstreamStatusCode >= 400
-      ? record.upstreamStatusCode
-      : record.clientStatusCode != null && record.clientStatusCode >= 400
-        ? record.clientStatusCode
-        : null
-  const error = [errorStatusCode, record.errorCode].filter(Boolean).join(' · ')
-  const statusCode = record.clientStatusCode ?? record.upstreamStatusCode
-  const title = [
-    statusCode == null ? null : `HTTP ${statusCode}`,
-    record.errorCode,
-    record.errorMessage,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-
-  return (
-    <div
-      className='flex min-w-0 flex-col items-start gap-1'
-      title={title || undefined}
-    >
-      <Badge
-        variant={succeeded ? 'success' : 'destructive'}
-        className='h-5 shrink-0 px-2 text-[11px]'
-      >
-        {succeeded ? t('usage.success') : t('adminObservability.outcomes.failed')}
-      </Badge>
-      {!succeeded && error && (
-        <span className='max-w-[180px] truncate self-stretch font-mono text-[11px] text-destructive'>
-          {error}
-        </span>
-      )}
-    </div>
-  )
-}
 
 export function UsageStatistics() {
   const owner = useIdentitySession((state) => state.session?.id)
@@ -135,7 +82,7 @@ function UsageContent() {
   const queryClient = useQueryClient()
   const timeZone = useSiteTimezone()
   const { t } = useTranslation()
-  const tr = (key: string) => t(`usage.${key}`)
+  const tr = useCallback((key: string) => t(`usage.${key}`), [t])
   const session = useIdentitySession((state) => state.session)
   useIdentitySession((state) => state.grants)
   const canRead = session?.audience === 'management' && allows('usage.read')
@@ -322,91 +269,22 @@ function UsageContent() {
     const timer = window.setInterval(() => refreshWhileVisible(), Number(cadence))
     return () => window.clearInterval(timer)
   }, [canRead, invalid, cadence])
+  const exportController = useRef<AbortController | null>(null)
+  useEffect(() => () => exportController.current?.abort(), [])
   const exportRecords = useMutation({
     mutationFn: async () => {
-      const owner = session?.id
-      const exportParams = new URLSearchParams(params)
-      exportParams.set('pageSize', '100')
-      const rows: UsageRecord[] = []
-      for (let page = 1; ; page++) {
-        exportParams.set('currentPage', String(page))
-        const result = await observability.records(
-          exportParams,
-          new AbortController().signal
-        )
-        if (useIdentitySession.getState().session?.id !== owner) return
-        if (result.total > 10000) throw new Error(t('usage.exportTooLarge'))
-        rows.push(...result.items)
-        if (rows.length >= result.total || !result.items.length) break
+      if (!session?.id || exportController.current) return
+      const request = new AbortController()
+      exportController.current = request
+      try {
+        await exportUsageRecords({ params, owner: session.id, signal: request.signal, t })
+      } catch (error) {
+        if (!request.signal.aborted && useIdentitySession.getState().session?.id === session.id)
+          toast.error(error instanceof Error ? error.message : t('errors.something_went_wrong'))
+      } finally {
+        exportController.current = null
       }
-      downloadCsv('usage.csv', [
-        [
-          'ID',
-          tr('user'),
-          tr('userEmail'),
-          tr('group'),
-          tr('credential'),
-          tr('provider'),
-          tr('account'),
-          tr('model'),
-          t('adminObservability.requestedModel'),
-          t('adminObservability.upstreamModel'),
-          tr('endpoint'),
-          tr('status'),
-          tr('errorCode'),
-          tr('error'),
-          tr('input'),
-          tr('output'),
-          tr('cacheRead'),
-          tr('cacheWrite'),
-          t('adminObservability.reasoningTokens'),
-          tr('imageInput'),
-          tr('imageOutput'),
-          t('dashboard.totalTokens'),
-          tr('charge'),
-          tr('pendingCharge'),
-          tr('cost'),
-          tr('settlement'),
-          tr('billingMode'),
-          tr('firstToken'),
-          tr('duration'),
-          tr('time'),
-        ],
-        ...rows.map((r) => [
-          r.id,
-          r.userName ?? '',
-          r.userEmail ?? '',
-          r.routingGroupNamesSnapshot.join(' / '),
-          r.clientApiKeyName ?? '',
-          providerLabel(r.provider),
-          r.accountName ?? r.accountId ?? '',
-          r.model ?? '',
-          r.requestedModel ?? '',
-          r.upstreamModel ?? '',
-          r.route,
-          r.logicalOutcome,
-          r.errorCode ?? '',
-          r.errorMessage ?? '',
-          r.tokenDetails.inputTokens,
-          r.tokenDetails.outputTokens,
-          r.tokenDetails.cachedInputTokens,
-          r.tokenDetails.cacheWriteInputTokens,
-          r.tokenDetails.reasoningOutputTokens,
-          r.tokenDetails.imageInputTokens,
-          r.tokenDetails.imageOutputTokens,
-          r.tokenDetails.totalTokens,
-          r.retailChargeUsd,
-          r.pendingChargeUsd,
-          r.billing?.totalAmountDisplay ?? '',
-          r.retailState ?? '',
-          r.fundingSource ?? '',
-          r.firstTokenLatencyMs,
-          r.latencyMs,
-          r.createdAt,
-        ]),
-      ])
     },
-    onError: (error) => toast.error(error.message),
   })
   const resetPage = () =>
     setPagination((current) => ({ ...current, pageIndex: 0 }))
@@ -417,7 +295,11 @@ function UsageContent() {
     ])
     resetPage()
   }
-  const columns: ColumnDef<UsageRecord>[] = [
+  const openRecord = useCallback((record: UsageRecord, trigger: HTMLButtonElement) => {
+    returnFocus.current = trigger
+    setSelected(record)
+  }, [])
+  const columns = useMemo<ColumnDef<UsageRecord>[]>(() => [
     {
       id: 'user',
       accessorKey: 'userName',
@@ -550,8 +432,9 @@ function UsageContent() {
     { id: 'clientIp', accessorKey: 'clientIp', header: tr('ip') },
     {
       id: 'actions',
+      meta: { rowActions: true },
       enableHiding: false,
-      header: '',
+      header: () => <span className='sr-only'>{t('common.actions')}</span>,
       cell: ({ row }) => (
         <Button
           size='icon'
@@ -559,16 +442,13 @@ function UsageContent() {
           className='size-8'
           aria-label={`${tr('viewRecord')} ${row.id}`}
           data-request-id={row.id}
-          onClick={(event) => {
-            returnFocus.current = event.currentTarget
-            setSelected(row.original)
-          }}
+          onClick={(event) => openRecord(row.original, event.currentTarget)}
         >
           <Eye className='size-4' />
         </Button>
       ),
     },
-  ]
+  ], [openRecord, t, tr])
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data: records.data?.items ?? [],
@@ -612,9 +492,7 @@ function UsageContent() {
   })
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main id='content'>
         <div
           data-slot='page-heading'
@@ -700,12 +578,12 @@ function UsageContent() {
           </div>
         </div>
         {!canRead ? (
-          <p role='alert'>{t('adminObservability.forbidden')}</p>
+          <RequestErrorToast persistent message={t('adminObservability.forbidden')} />
         ) : (
           <>
             {range === 'custom' && (
               <div className='flex flex-wrap gap-2'>
-                <OrderDate
+                <DateFilter
                   value={from}
                   label={tr('from')}
                   onChange={(value) => {
@@ -713,7 +591,7 @@ function UsageContent() {
                     resetPage()
                   }}
                 />
-                <OrderDate
+                <DateFilter
                   value={to}
                   label={tr('to')}
                   onChange={(value) => {
@@ -730,17 +608,14 @@ function UsageContent() {
             ) : (
               <>
                 <div className='space-y-4'>
-                  {summary.isError ? (
-                    <LoadError
-                      message={summary.error.message}
-                      retry={() => void summary.refetch()}
-                    />
-                  ) : (
-                    <UsageSummaryCards
-                      data={summary.data}
-                      loading={summary.isPending}
+                  {(summary.error || insightsOverview.error || insightsDiagnostics.error) && (
+                    <QueryState
+                      error={summary.error ?? insightsOverview.error ?? insightsDiagnostics.error}
+                      retry={refresh}
+                      busy={summary.isFetching || insightsOverview.isFetching || insightsDiagnostics.isFetching}
                     />
                   )}
+                  <UsageSummaryCards data={summary.data} loading={summary.isPending} />
                   <UsageInsightsGrid
                     overview={insightsOverview.data}
                     overviewLoading={insightsOverview.isPending}
@@ -766,7 +641,7 @@ function UsageContent() {
                   <div className='flex flex-wrap items-center justify-between gap-2'>
                     <TabsList
                       aria-label={tr('title')}
-                      className='h-11 rounded-none border-b bg-transparent p-0 [&>button]:rounded-none [&>button]:border-0 [&>button]:border-b-2 [&>button]:border-transparent [&>button]:bg-transparent [&>button]:shadow-none [&>button[data-state=active]]:border-foreground'
+                      className='max-w-full rounded-none border-b bg-transparent p-0 [&>button]:min-h-11 [&>button]:flex-auto [&>button]:whitespace-normal max-sm:[&>button]:px-1.5 max-sm:[&>button]:text-xs [&>button]:rounded-none [&>button]:border-0 [&>button]:border-b-2 [&>button]:border-transparent [&>button]:bg-transparent [&>button]:shadow-none [&>button[data-state=active]]:border-foreground'
                     >
                       <TabsTrigger value='requests'>
                         {tr('requestDetails')}
@@ -833,162 +708,17 @@ function UsageContent() {
                           options={providerOptions}
                         />
                       </DataTableToolbarLayout>
-                      {records.isError ? (
-                        <LoadError
-                          message={records.error.message}
-                          retry={() => void records.refetch()}
-                        />
-                      ) : (
-                        <>
-                          <TableViewport
-                            className='hidden md:block'
-                            aria-busy={records.isFetching}
-                          >
-                            <Table
-                              aria-label={tr(
-                                tab === 'errors'
-                                  ? 'errorDetails'
-                                  : 'requestDetails'
-                              )}
-                              className='w-full'
-                            >
-                              <TableHeader className='sticky top-0 z-20 bg-card'>
-                                {table.getHeaderGroups().map((group) => (
-                                  <TableRow key={group.id}>
-                                    {group.headers.map((header) => (
-                                      <TableHead
-                                        key={header.id}
-                                        className={
-                                          header.column.id === 'actions'
-                                            ? 'sticky right-0 z-20 w-12 border-l bg-card px-2 text-end'
-                                            : undefined
-                                        }
-                                      >
-                                        {flexRender(
-                                          header.column.columnDef.header,
-                                          header.getContext()
-                                        )}
-                                      </TableHead>
-                                    ))}
-                                  </TableRow>
-                                ))}
-                              </TableHeader>
-                              <TableBody>
-                                {table.getRowModel().rows.map((row) => (
-                                  <TableRow key={row.id} className='group/row'>
-                                    {row.getVisibleCells().map((cell) => (
-                                      <TableCell
-                                        key={cell.id}
-                                        className={
-                                          cell.column.id === 'actions'
-                                            ? 'sticky right-0 z-10 w-12 border-l bg-card px-2 py-3 text-end whitespace-nowrap transition-colors group-hover/row:bg-muted'
-                                            : 'py-3 whitespace-nowrap'
-                                        }
-                                      >
-                                        {flexRender(
-                                          cell.column.columnDef.cell,
-                                          cell.getContext()
-                                        )}
-                                      </TableCell>
-                                    ))}
-                                  </TableRow>
-                                ))}
-                                {!records.data?.items.length && (
-                                  <TableRow>
-                                    <TableCell
-                                      colSpan={
-                                        table.getVisibleLeafColumns().length
-                                      }
-                                      className='h-32 text-center text-muted-foreground'
-                                    >
-                                      {records.isPending
-                                        ? t('adminObservability.loading')
-                                        : tr('empty')}
-                                    </TableCell>
-                                  </TableRow>
-                                )}
-                              </TableBody>
-                            </Table>
-                          </TableViewport>
-                          <TableViewport
-                            className='md:hidden'
-                            aria-busy={records.isFetching}
-                          >
-                            {records.data?.items.map((record) => {
-                              return (
-                                <article
-                                  key={record.id}
-                                  className='space-y-2.5 border-b p-3.5 text-xs last:border-b-0'
-                                >
-                                  <div className='flex items-start justify-between gap-2'>
-                                    <div className='min-w-0 flex-1'>
-                                      <UsageModelCell record={record} />
-                                      <p className='mt-1 truncate text-[11px] text-muted-foreground'>
-                                        {[
-                                          record.accountName ??
-                                            record.accountId ??
-                                            t('adminObservability.unknown'),
-                                          providerLabel(record.provider, ''),
-                                          record.userName ?? record.userEmail,
-                                        ]
-                                          .filter(Boolean)
-                                          .join(' · ')}
-                                      </p>
-                                    </div>
-                                    <UsageStatus record={record} />
-                                  </div>
-                                  <div className='grid grid-cols-[minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.35fr)] divide-x divide-border/60 rounded-lg border border-border/50 bg-muted/20'>
-                                    <div className='min-w-0 px-2.5 py-2'>
-                                      <UsageTokenCell record={record} compact />
-                                    </div>
-                                    <div className='min-w-0 px-2.5 py-2'>
-                                      <UsageBillingCell
-                                        record={record}
-                                        compact
-                                      />
-                                    </div>
-                                    <div className='min-w-0 px-2.5 py-2'>
-                                      <UsageLatencyCell
-                                        record={record}
-                                        compact
-                                      />
-                                    </div>
-                                  </div>
-                                  <div className='flex items-center justify-between text-muted-foreground tabular-nums'>
-                                    <span className='font-mono text-[11px]'>
-                                      {record.createdAtDisplay}
-                                    </span>
-                                    <Button
-                                      variant='ghost'
-                                      size='icon'
-                                      className='size-7'
-                                      aria-label={`${tr('viewRecord')} ${record.id}`}
-                                      data-request-id={record.id}
-                                      onClick={(event) => {
-                                        returnFocus.current =
-                                          event.currentTarget
-                                        setSelected(record)
-                                      }}
-                                    >
-                                      <Eye className='size-4' />
-                                    </Button>
-                                  </div>
-                                </article>
-                              )
-                            })}
-                            {!records.data?.items.length && (
-                              <div className='flex h-32 items-center justify-center text-muted-foreground'>
-                                {records.isPending
-                                  ? t('adminObservability.loading')
-                                  : tr('empty')}
-                              </div>
-                            )}
-                          </TableViewport>
-                          {records.data && (
-                            <DataTablePagination table={table} />
-                          )}
-                        </>
+                      {records.isError && (
+                        <QueryState error={records.error} retry={records.refetch} busy={records.isFetching} />
                       )}
+                      <UsageRecordsTable
+                        table={table}
+                        errorsOnly={tab === 'errors'}
+                        pending={records.isPending}
+                        fetching={records.isFetching}
+                        failed={records.isLoadingError}
+                        onSelect={openRecord}
+                      />
                     </div>
                   </TabsContent>
                 </Tabs>
@@ -1005,15 +735,6 @@ function UsageContent() {
           returnFocus={returnFocus}
         />
       </Main>
-    </>
-  )
-}
-
-function LoadError({ message, retry }: { message: string; retry: () => void }) {
-  return (
-    <>
-      <RequestErrorToast message={message} retry={retry} />
-      <QueryState error={message} retry={retry} />
     </>
   )
 }

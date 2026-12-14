@@ -38,6 +38,12 @@ pub(super) struct OwnerQuery {
     user_id: Option<String>,
     q: Option<String>,
     status: Option<String>,
+    group: Option<String>,
+    billing: Option<ModelKeyBilling>,
+    page: Option<u32>,
+    size: Option<u16>,
+    sort: Option<ModelKeySort>,
+    desc: Option<bool>,
     cursor: Option<String>,
     limit: Option<u16>,
 }
@@ -71,12 +77,19 @@ impl OwnerQuery {
             .transpose()
     }
 
-    fn require_item(&self, request: &IdentityRequest) -> Result<(), IdentityHttpError> {
-        if self.cursor.is_some()
-            || self.limit.is_some()
-            || self.q.is_some()
+    fn has_page_filters(&self) -> bool {
+        self.q.is_some()
             || self.status.is_some()
-        {
+            || self.group.is_some()
+            || self.billing.is_some()
+            || self.page.is_some()
+            || self.size.is_some()
+            || self.sort.is_some()
+            || self.desc.is_some()
+    }
+
+    fn require_item(&self, request: &IdentityRequest) -> Result<(), IdentityHttpError> {
+        if self.cursor.is_some() || self.limit.is_some() || self.has_page_filters() {
             return Err(request.error(IdentityError::Invalid));
         }
         Ok(())
@@ -151,6 +164,25 @@ struct KeyView {
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     supersedes_key_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ListedKeyView {
+    #[serde(flatten)]
+    key: KeyView,
+    label: Option<String>,
+    group_name: Option<String>,
+    group_platform: Option<String>,
+    retail_multiplier_bps: Option<i32>,
+    today_usd: String,
+    lifetime_usd: String,
+}
+
+#[derive(Serialize)]
+struct KeyPageView {
+    items: Vec<ListedKeyView>,
+    total: u64,
+    page: u32,
 }
 
 impl From<ModelKeyRecord> for KeyView {
@@ -234,31 +266,64 @@ pub(super) async fn list<S: SessionState>(
     query: Result<Query<OwnerQuery>, QueryRejection>,
 ) -> Result<Response, IdentityHttpError> {
     let Query(query) = query.map_err(|_| request.error(IdentityError::Invalid))?;
+    if query.cursor.is_some() || query.limit.is_some() {
+        return Err(request.error(IdentityError::Invalid));
+    }
     let actor = request
         .authenticate(state.admin_services().identity())
         .await?;
     let owner = query.owner(&request, &actor)?;
-    let statuses: Vec<String> = query
+    let statuses = query
         .status
         .as_deref()
         .into_iter()
         .flat_map(|s| s.split(','))
         .map(str::to_owned)
         .collect();
-    let page = state
-        .admin_services()
+    let groups = query
+        .group
+        .as_deref()
+        .into_iter()
+        .flat_map(|groups| groups.split(','))
+        .map(|group| parse_group(&request, group))
+        .collect::<Result<_, _>>()?;
+    let admin = state.admin_services();
+    let page = admin
         .model_keys()
-        .list_filtered(
+        .list(
             &actor,
-            owner,
-            query.cursor(&request)?,
-            query.limit.unwrap_or(50),
-            query.q.as_deref().unwrap_or_default(),
-            &statuses,
+            ModelKeyListQuery {
+                owner,
+                page: query.page.unwrap_or(1),
+                size: query.size.unwrap_or(10),
+                search: query.q.unwrap_or_default(),
+                statuses,
+                groups,
+                billing: query.billing,
+                sort: query.sort.unwrap_or_default(),
+                descending: query.desc.unwrap_or(query.sort.is_none()),
+                timezone: admin.timezone(),
+            },
         )
         .await
         .map_err(|error| request.error(error))?;
-    Ok(Json(serde_json::json!({ "items": page.items.into_iter().map(KeyView::from).collect::<Vec<_>>(), "next_cursor": page.next_cursor.map(|id| id.as_str().to_owned()) })).into_response())
+    Ok(Json(KeyPageView {
+        items: page
+            .items
+            .into_iter()
+            .map(|item| ListedKeyView {
+                key: KeyView { billing_source: item.billing.as_str(), ..item.record.into() },
+                label: item.label,
+                group_name: item.group_name,
+                group_platform: item.group_platform,
+                retail_multiplier_bps: item.retail_multiplier_bps,
+                today_usd: item.today_usd,
+                lifetime_usd: item.lifetime_usd,
+            })
+            .collect(),
+        total: page.total,
+        page: page.page,
+    }).into_response())
 }
 
 pub(super) async fn get<S: SessionState>(
@@ -541,7 +606,7 @@ pub(super) async fn pending<S: SessionState>(
     query: Result<Query<OwnerQuery>, QueryRejection>,
 ) -> Result<Response, IdentityHttpError> {
     let Query(query) = query.map_err(|_| request.error(IdentityError::Invalid))?;
-    if query.tenant_id.is_some() || query.user_id.is_some() {
+    if query.tenant_id.is_some() || query.user_id.is_some() || query.has_page_filters() {
         return Err(request.error(IdentityError::Invalid));
     }
     let actor = request

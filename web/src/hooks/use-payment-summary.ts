@@ -40,6 +40,6 @@ export function usePaymentSummary(from: string, to: string, today: string) {
     retry: false,
     staleTime: 30000,
   })
-  useErrorToast(query.error?.message, 'payment-summary')
+  useErrorToast(query.isRefetchError ? query.error.message : undefined, 'payment-summary')
   return query
 }

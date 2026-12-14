@@ -55,31 +55,22 @@ impl StagingArea {
         self.base_dir.join(format!("{backup_id}.sql.gz"))
     }
 
-    /// 单任务暂存归档上限
-    #[must_use]
-    pub const fn max_archive_bytes(&self) -> u64 {
-        self.max_archive_bytes
-    }
-
-    /// 检查剩余磁盘空间是否足够暂存一个归档
-    ///
-    /// 只要求保留一个基本工作余量；单个归档的硬上限由
-    /// [`Self::max_archive_bytes`] 在写入时兜底
+    /// 根据本次导出前的可用空间限制归档大小，并为其他服务预留空间。
     ///
     /// # Errors
     ///
     /// 剩余空间不足或读取失败时返回 [`crate::StoreError`]
-    pub fn ensure_capacity(&self) -> StoreResult<()> {
+    pub fn archive_limit(&self) -> StoreResult<u64> {
         let free = fs2::available_space(&self.base_dir)
             .map_err(|source| unavailable("read staging free space", source))?;
-        if free < MIN_STAGING_FREE_BYTES {
+        if free <= MIN_STAGING_FREE_BYTES {
             return Err(StoreError::InvalidData {
                 source: None,
                 entity: "backup staging",
                 message: "staging disk space is below 1 GiB".to_owned(),
             });
         }
-        Ok(())
+        Ok(self.max_archive_bytes.min(free - MIN_STAGING_FREE_BYTES))
     }
 
     /// 清理该备份在暂存区的全部文件；不存在视为成功

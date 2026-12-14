@@ -9,6 +9,7 @@ pub mod commerce;
 pub mod customer_usage;
 pub mod identity;
 pub mod identity_lifecycle;
+pub mod legal;
 pub mod management_security;
 pub mod model_keys;
 pub mod monitoring;

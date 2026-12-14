@@ -1,6 +1,94 @@
 //! Commands which move promotional funds or change content audit evidence.
-use serde::Deserialize;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferralSummary {
+    pub enabled: bool,
+    pub rate: String,
+    pub freeze_hours: String,
+    pub code: String,
+    pub available: String,
+    pub frozen: String,
+    pub total: String,
+    pub invited: i64,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReferralRebateStatus {
+    Frozen,
+    Released,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReferralHistoryKind {
+    Invitations,
+    Rebates,
+    Transfers,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferralCursor {
+    pub created_at: DateTime<Utc>,
+    pub id: Uuid,
+}
+
+#[derive(Debug)]
+pub struct ReferralHistoryQuery {
+    pub kind: ReferralHistoryKind,
+    pub before: Option<ReferralCursor>,
+    pub limit: u16,
+    pub search: String,
+    pub status: Option<ReferralRebateStatus>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", content = "items", rename_all = "snake_case")]
+pub enum ReferralHistoryItems {
+    Invitations(Vec<ReferralInvitation>),
+    Rebates(Vec<ReferralRebate>),
+    Transfers(Vec<ReferralTransfer>),
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferralHistoryPage {
+    #[serde(flatten)]
+    pub records: ReferralHistoryItems,
+    pub next_cursor: Option<ReferralCursor>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferralInvitation {
+    pub id: Uuid,
+    pub invitee: String,
+    pub registered_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferralRebate {
+    pub id: Uuid,
+    pub invitee: String,
+    pub purchase_cents: i64,
+    pub rebate_cents: i64,
+    pub status: ReferralRebateStatus,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferralTransfer {
+    pub id: Uuid,
+    pub amount_cents: i64,
+    pub created_at: DateTime<Utc>,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -8,6 +96,12 @@ pub enum EngagementCommand {
     Commerce {
         key: String,
         command: super::commerce::CommerceCommand,
+    },
+    Mail {
+        command: super::mail_campaign::MailCommand,
+    },
+    MailPreference {
+        enabled: bool,
     },
     SaveAnnouncement {
         id: Option<Uuid>,

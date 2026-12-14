@@ -94,7 +94,8 @@ export function ProxyDialog({
       }}
     >
       <DialogContent
-        className={`flex max-h-[calc(100dvh-2rem)] flex-col gap-6 ${compact ? 'sm:max-w-lg' : wide ? 'sm:max-w-5xl' : 'sm:max-w-2xl'}`}
+        fixedHeight={wide}
+        className={`flex flex-col gap-6 ${compact ? 'sm:max-w-lg' : wide ? 'sm:max-w-5xl' : 'sm:max-w-2xl'}`}
         onCloseAutoFocus={
           restoreFocus
             ? (e) => {

@@ -20,7 +20,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { ProfileAvatar } from './profile-avatar'
+import { ProfileAvatar } from '@/components/profile-avatar'
 
 export function ProfileSummary() {
   const { t, i18n } = useTranslation()

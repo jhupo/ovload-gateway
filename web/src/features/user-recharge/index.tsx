@@ -1,85 +1,123 @@
 import { useState } from 'react'
-import { Link } from '@tanstack/react-router'
-import { ArrowUpRight, Wallet } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { payments } from '@/api/payments'
 import { useIdentitySession } from '@/stores/identity-session'
 import { formatUsd } from '@/lib/usd'
 import { useWallet } from '@/hooks/use-wallet'
-import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Main } from '@/components/layout/main'
-import { RequestErrorToast } from '@/components/request-error-toast'
+import { QueryState } from '@/components/query-state'
 import { BalanceForm } from './balance-form'
+import { BillingLayout } from './layout'
+import { PaymentOrder } from './payment-order'
 import { PlanList } from './plan-list'
+import { usePaymentOrder } from './use-payment-order'
 
 export function UserRecharge() {
   const owner = useIdentitySession((state) => state.session?.id)
-  return <UserRechargeContent key={owner ?? 'signed-out'} />
+  return owner ? <UserRechargeContent key={owner} owner={owner} /> : null
 }
 
-function UserRechargeContent() {
+function UserRechargeContent({ owner }: { owner: string }) {
   const { t, i18n } = useTranslation()
-  const tr = (key: string) => t(`userRecharge.${key}`)
-  const wallet = useWallet()
-  const [view, setView] = useState('balance')
+  const checkout = usePaymentOrder()
+  const [view, setView] = useState(() =>
+    checkout.intent && 'planId' in checkout.intent ? 'plans' : 'balance'
+  )
+  const config = useQuery({
+    queryKey: ['payment-config', owner],
+    queryFn: ({ signal }) => payments.config(signal),
+    refetchInterval: 30_000,
+    retry: false,
+  })
+  const settings = config.data
+  const balance = settings?.enabled && settings.methods.length > 0
+  const plans = settings?.subscriptionEnabled && settings.methods.length > 0
+  const active = balance && plans ? view : plans ? 'plans' : 'balance'
+  const wallet = useWallet(!!balance && active === 'balance')
   return (
-    <Main id='content'>
-      <div
-        data-slot='page-heading'
-        className='flex flex-wrap items-center justify-between gap-3'
-      >
-        <div className='flex flex-wrap items-center gap-3'>
-          <h1 className='text-2xl font-semibold'>
-            {t('userWorkspace.recharge')}
-          </h1>
-        </div>
-        <Button asChild variant='outline' size='sm'>
-          <Link to='/user/subscriptions'>
-            {t('userWorkspace.subscriptions')}
-            <ArrowUpRight className='size-4' />
-          </Link>
-        </Button>
-      </div>
-      <Card className='flex min-w-0 flex-row items-center gap-4 p-4 shadow-none sm:p-5'>
-        <div className='flex size-11 shrink-0 items-center justify-center rounded-md bg-muted'>
-          <Wallet className='size-5 text-muted-foreground' aria-hidden='true' />
-        </div>
-        <div className='min-w-0 space-y-1'>
-          <div className='text-xs text-muted-foreground'>{tr('balance')}</div>
-          <div
-            className='text-2xl font-semibold break-words tabular-nums'
-            data-testid='recharge-balance'
-          >
-            {formatUsd(wallet.data?.available_usd, i18n.language)}
-          </div>
-          {wallet.isError && (
-            <RequestErrorToast
-              message={wallet.error.message}
-              retry={() => void wallet.refetch()}
-            />
-          )}
-        </div>
-      </Card>
-      <Tabs
-        value={view}
-        onValueChange={setView}
-        className='@container/recharge min-w-0 gap-6'
-      >
-        <TabsList
-          aria-label={tr('views')}
-          className='grid h-auto w-full grid-cols-2 sm:inline-flex sm:w-fit'
+    <BillingLayout onPay={checkout.resume}>
+      <PaymentOrder checkout={checkout} />
+      {(config.isPending || config.isError) && (
+        <QueryState
+          error={config.error}
+          retry={config.refetch}
+          busy={config.isFetching}
+        />
+      )}
+      {config.isSuccess && !balance && !plans && (
+        <p
+          role='status'
+          className='py-12 text-center text-sm text-muted-foreground'
         >
-          <TabsTrigger value='balance'>{tr('balanceRecharge')}</TabsTrigger>
-          <TabsTrigger value='plans'>{tr('plans')}</TabsTrigger>
-        </TabsList>
-        <TabsContent value='balance' className='m-0'>
-          <BalanceForm balanceUsd={wallet.data?.available_usd} />
-        </TabsContent>
-        <TabsContent value='plans' className='m-0'>
-          <PlanList />
-        </TabsContent>
-      </Tabs>
-    </Main>
+          {t('userRecharge.closed')}
+        </p>
+      )}
+      {settings && !config.isError && (balance || plans) && (
+        <Tabs
+          value={active}
+          onValueChange={setView}
+          className='@container/recharge min-w-0 gap-4 sm:gap-5'
+        >
+          <div className='flex flex-wrap items-center justify-between gap-3'>
+            <TabsList
+              aria-label={t('userRecharge.views')}
+              className='w-full sm:w-fit'
+            >
+              {balance && (
+                <TabsTrigger
+                  className='min-h-10 whitespace-normal sm:min-h-8 sm:flex-none sm:px-4 sm:whitespace-nowrap'
+                  value='balance'
+                >
+                  {t('userRecharge.balanceRecharge')}
+                </TabsTrigger>
+              )}
+              {plans && (
+                <TabsTrigger
+                  className='min-h-10 whitespace-normal sm:min-h-8 sm:flex-none sm:px-4 sm:whitespace-nowrap'
+                  value='plans'
+                >
+                  {t('userRecharge.plans')}
+                </TabsTrigger>
+              )}
+            </TabsList>
+            {settings.simulation && (
+              <Badge variant='secondary'>{t('userRecharge.simulation')}</Badge>
+            )}
+            {active === 'balance' && (
+              <div className='flex w-full items-center gap-2 text-sm text-muted-foreground sm:w-auto'>
+                <Wallet className='size-4' />
+                {t('userRecharge.balance')}
+                <strong
+                  data-testid='recharge-balance'
+                  className='ms-auto text-lg font-semibold text-foreground tabular-nums'
+                >
+                  {formatUsd(wallet.data?.available_usd, i18n.language)}
+                </strong>
+              </div>
+            )}
+          </div>
+          {balance && (
+            <TabsContent value='balance' className='m-0 space-y-4'>
+              {wallet.isError && (
+                <QueryState
+                  error={wallet.error}
+                  retry={wallet.refetch}
+                  busy={wallet.isFetching}
+                />
+              )}
+              <BalanceForm config={settings} checkout={checkout} />
+            </TabsContent>
+          )}
+          {plans && (
+            <TabsContent value='plans' className='m-0'>
+              <PlanList methods={settings.methods} simulation={settings.simulation} checkout={checkout} />
+            </TabsContent>
+          )}
+        </Tabs>
+      )}
+    </BillingLayout>
   )
 }

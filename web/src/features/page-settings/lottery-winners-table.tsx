@@ -1,7 +1,6 @@
 import { useMemo, type ReactNode } from 'react'
 import {
   type ColumnDef,
-  flexRender,
   getCoreRowModel,
   getFilteredRowModel,
   getPaginationRowModel,
@@ -9,34 +8,27 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import { useEngagement, type LotteryState } from '@/hooks/use-engagement'
+import type { LotteryState } from '@/hooks/use-engagement'
 import { Badge } from '@/components/ui/badge'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import {
   DataTableColumnHeader,
-  DataTablePagination,
+  DataTableFrame,
   DataTableToolbar,
 } from '@/components/data-table'
 
-type Winner = {
-  id: string
-  round: number
-  username: string
-  email: string
-  rewardCents: number
-  drawnAt: string
-}
+type Winner = LotteryState['winners'][number]
 
-export function LotteryWinnersTable({ actions }: { actions: ReactNode }) {
-  const state = useEngagement<LotteryState>('lottery')
-  const winners: Winner[] = state.data?.winners ?? []
+export function LotteryWinnersTable({
+  actions,
+  winners,
+  loading,
+  failed,
+}: {
+  actions: ReactNode
+  winners: Winner[]
+  loading: boolean
+  failed: boolean
+}) {
   const { t, i18n } = useTranslation()
   const columns = useMemo<ColumnDef<Winner>[]>(
     () => [
@@ -146,68 +138,21 @@ export function LotteryWinnersTable({ actions }: { actions: ReactNode }) {
     },
   })
   return (
-    <div className='min-w-0 space-y-4' data-testid='lottery-winners'>
-      <DataTableToolbar
-        table={table}
-        searchPlaceholder={t('lotterySettings.searchWinners')}
-        filters={[
-          {
-            columnId: 'round',
-            title: t('lottery.round'),
-            options: [],
-          },
-        ]}
-        actions={actions}
-      />
-      <div className='overflow-x-auto rounded-lg border'>
-        <Table
-          aria-label={t('lotterySettings.winnerRecords')}
-          className='min-w-2xl'
-        >
-          <TableHeader>
-            {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
-                {group.headers.map((header) => (
-                  <TableHead key={header.id}>
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(
-                          header.column.columnDef.header,
-                          header.getContext()
-                        )}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext()
-                      )}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={table.getVisibleLeafColumns().length}
-                  className='h-32 text-center text-muted-foreground'
-                >
-                  {t('lotterySettings.noWinners')}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-      <DataTablePagination table={table} />
-    </div>
+    <DataTableFrame
+      table={table}
+      label={t('lotterySettings.winnerRecords')}
+      loading={loading}
+      empty={failed ? '' : t('lotterySettings.noWinners')}
+      viewportClassName='rounded-lg'
+      testId='lottery-winners'
+      toolbar={
+        <DataTableToolbar
+          table={table}
+          searchPlaceholder={t('lotterySettings.searchWinners')}
+          filters={[{ columnId: 'round', title: t('lottery.round'), options: [] }]}
+          actions={actions}
+        />
+      }
+    />
   )
 }

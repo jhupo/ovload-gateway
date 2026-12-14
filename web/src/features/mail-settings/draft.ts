@@ -14,7 +14,6 @@ export type MailDraft = {
   templates: EmailTemplates
 }
 
-export const mailStorageKey = 'ovload.mail-settings.draft'
 export const initialMailDraft: MailDraft = {
   smtpHost: '',
   smtpPort: '587',
@@ -23,34 +22,6 @@ export const initialMailDraft: MailDraft = {
   senderEmail: '',
   senderName: '',
   templates: createEmailTemplates(),
-}
-
-export function readMailDraft(): MailDraft {
-  try {
-    const value: unknown = JSON.parse(
-      sessionStorage.getItem(mailStorageKey) ?? 'null'
-    )
-    if (value && typeof value === 'object') {
-      const input = value as Record<string, unknown>
-      // Explicitly allowlist non-secret fields when reading browser storage.
-      return {
-        smtpHost: typeof input.smtpHost === 'string' ? input.smtpHost : '',
-        smtpPort: typeof input.smtpPort === 'string' ? input.smtpPort : '587',
-        smtpUsername:
-          typeof input.smtpUsername === 'string' ? input.smtpUsername : '',
-        smtpUseTls:
-          typeof input.smtpUseTls === 'boolean' ? input.smtpUseTls : true,
-        senderEmail:
-          typeof input.senderEmail === 'string' ? input.senderEmail : '',
-        senderName:
-          typeof input.senderName === 'string' ? input.senderName : '',
-        templates: readEmailTemplates(input.templates),
-      }
-    }
-  } catch {
-    // Storage failure leaves the form editable; saving reports the error.
-  }
-  return initialMailDraft
 }
 
 function validHost(value: string) {

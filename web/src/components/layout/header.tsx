@@ -5,6 +5,7 @@ import { SidebarTrigger } from '@/components/ui/sidebar'
 import { LanguageSwitch } from '@/components/language-switch'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { AnnouncementInbox } from '@/features/announcements/inbox'
+import { ProfileDropdown } from '@/components/profile-dropdown'
 import { SystemUpdateDialog } from './system-update-dialog'
 
 type HeaderProps = React.HTMLAttributes<HTMLElement> & {
@@ -15,7 +16,6 @@ type HeaderProps = React.HTMLAttributes<HTMLElement> & {
 export function Header({
   className,
   fixed = true,
-  children,
   ...props
 }: HeaderProps) {
   const [offset, setOffset] = useState(0)
@@ -46,14 +46,14 @@ export function Header({
     >
       <div className='relative flex h-16 items-center justify-end gap-2 px-4 sm:px-6'>
         <SidebarTrigger
-          className="relative me-auto size-9 rounded-full before:absolute before:-inset-1 before:content-[''] md:hidden"
+          className="relative me-auto size-9 rounded-full before:absolute before:-inset-1 before:content-[''] lg:hidden"
           aria-label={t('admin.open_navigation')}
         />
         <SystemUpdateDialog />
         <AnnouncementInbox />
         <ThemeSwitch />
         <LanguageSwitch />
-        {children}
+        <ProfileDropdown />
       </div>
     </header>
   )

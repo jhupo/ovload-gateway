@@ -1,21 +1,5 @@
-export type CodeType = 'balance' | 'concurrency' | 'subscription' | 'invitation'
-export type Redemption = { id: string; user: string; email: string; at: string }
-export type RedemptionCode = {
-  id: string
-  revision?: number
-  code: string
-  type: CodeType
-  value: number
-  planName: string
-  maxUses: number
-  perUser: number
-  disabled: boolean
-  expiresAt: string | null
-  createdAt: string
-  notes: string
-  used?: number
-  history: Redemption[]
-}
+import type { RedemptionCode } from '@/api/contracts/commerce'
+
 export function codeStatus(code: RedemptionCode, now: number) {
   if (code.disabled) return 'disabled'
   if (code.expiresAt && Date.parse(code.expiresAt) <= now) return 'expired'

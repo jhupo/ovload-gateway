@@ -64,7 +64,9 @@ async fn run_once(
         .bind_shutdown(host.cancellation());
     let plugin_runtime = prepare_plugins(&store, plugin_cache, &version, plugin_http.clone())?;
     let core = ovload_core::prepare(
-        store.core_ports().with_model_pricing_defaults(providers.admin.pricing_catalog()),
+        store
+            .core_ports()
+            .with_model_pricing_defaults(providers.admin.pricing_catalog()),
         providers.core,
         Some(plugin_runtime.clone()),
         Some(plugin_runtime.observer_registry()),
@@ -117,6 +119,9 @@ async fn run_once(
             config.admin,
             store.admin_ports(),
             ovload_admin::AdminRuntimePorts {
+                legal_renderer: Some(std::sync::Arc::new(
+                    ovload_host::legal_renderer::ChromiumLegalRenderer::from_environment()
+                )),
                 timezone,
                 service_middleware: service_middleware(core.snapshots(), &plugin_runtime),
                 providers: providers.admin,

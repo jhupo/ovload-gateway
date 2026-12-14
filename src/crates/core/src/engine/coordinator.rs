@@ -1363,7 +1363,9 @@ where
                         );
                     let continuation_retry = !error.retry_is_prohibited()
                         && self.prepare_unavailable_native_continuation_replay(&error);
-                    let candidate_retry = !error.retry_is_prohibited() && !connection_fallback && !continuation_retry
+                    let candidate_retry = !error.retry_is_prohibited()
+                        && !connection_fallback
+                        && !continuation_retry
                         && matches!(
                             error.kind(),
                             ProviderErrorKind::AccountCapacityUnavailable
@@ -1383,7 +1385,8 @@ where
                             ContinuationAttempt::None | ContinuationAttempt::ReplayAny
                         )
                         && (self.last_attempt_account.is_none()
-                            || self.account_rotations < self.plan.account_selection_policy().max_account_rotations())
+                            || self.account_rotations
+                                < self.plan.account_selection_policy().max_account_rotations())
                         && self.advance_provider_candidate();
                     let retryable = self
                         .apply_retry_policy(super::policy::RetryFacts {

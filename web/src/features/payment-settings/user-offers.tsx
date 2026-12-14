@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
 import {
-  flexRender,
   getCoreRowModel,
   getFilteredRowModel,
   getPaginationRowModel,
@@ -12,14 +11,7 @@ import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSettingsUsers } from '@/hooks/use-settings-options'
 import { Button } from '@/components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { DataTableRows } from '@/components/data-table/rows'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
@@ -27,7 +19,7 @@ import {
   DataTablePagination,
   DataTableToolbar,
 } from '@/components/data-table'
-import { UserIdentity } from '@/features/users/components/user-identity'
+import { UserIdentity } from '@/components/user-identity'
 import { type UserOffer } from './draft'
 import { UserOfferEditor } from './user-offer-editor'
 
@@ -108,10 +100,11 @@ export function UserOffers({
     ),
     {
       id: 'actions',
+      meta: { rowActions: true },
       enableHiding: false,
       header: () => <span className='sr-only'>{tr('actions')}</span>,
       cell: ({ row }) => (
-        <div className='flex justify-end gap-1'>
+        <div className='flex justify-end gap-0.5'>
           <Button
             type='button'
             size='icon'
@@ -198,61 +191,15 @@ export function UserOffers({
           </span>
         )}
         <div className='overflow-hidden rounded-md border'>
-          <Table aria-label={tr('userOffers')}>
-            <TableHeader>
-              {table.getHeaderGroups().map((group) => (
-                <TableRow key={group.id}>
-                  {group.headers.map((header) => (
-                    <TableHead
-                      key={header.id}
-                      className={
-                        header.column.id === 'actions'
-                          ? 'sticky right-0 z-20 w-12 border-l bg-card px-2 text-end whitespace-nowrap'
-                          : 'whitespace-nowrap'
-                      }
-                    >
-                      {flexRender(
-                        header.column.columnDef.header,
-                        header.getContext()
-                      )}
-                    </TableHead>
-                  ))}
-                </TableRow>
-              ))}
-            </TableHeader>
-            <TableBody>
-              {table.getRowModel().rows.length ? (
-                table.getRowModel().rows.map((row) => (
-                  <TableRow key={row.id} className='group/row'>
-                    {row.getVisibleCells().map((cell) => (
-                      <TableCell
-                        key={cell.id}
-                        className={
-                          cell.column.id === 'actions'
-                            ? 'sticky right-0 z-10 w-12 border-l bg-card px-2 text-end transition-colors group-hover/row:bg-muted'
-                            : undefined
-                        }
-                      >
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext()
-                        )}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))
-              ) : (
-                <TableRow>
-                  <TableCell
-                    colSpan={table.getVisibleLeafColumns().length}
-                    className='h-32 text-center text-muted-foreground'
-                  >
-                    {tr(rows.length ? 'noMatches' : 'noUserOffers')}
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
+          <DataTableRows
+            table={table}
+            label={tr('userOffers')}
+            empty={
+              <div className='flex h-32 items-center justify-center px-2 text-muted-foreground'>
+                {tr(rows.length ? 'noMatches' : 'noUserOffers')}
+              </div>
+            }
+          />
         </div>
         {rows.length > 10 && <DataTablePagination table={table} />}
         {editing && (

@@ -892,13 +892,16 @@ impl CodexCredentialSelector {
                         && preferred.is_some_and(|account| wait_candidates.contains(account))
                         && preferred_selection.is_none()
                     {
-                        let (deadline, capped_by_request_deadline) =
-                            *affinity_wait_deadline.get_or_insert_with(|| {
+                        let (deadline, capped_by_request_deadline) = *affinity_wait_deadline
+                            .get_or_insert_with(|| {
                                 let bounded = request
                                     .attempt
                                     .deadline()
                                     .bounded(affinity_concurrency_wait);
-                                (Instant::now() + bounded, bounded < affinity_concurrency_wait)
+                                (
+                                    Instant::now() + bounded,
+                                    bounded < affinity_concurrency_wait,
+                                )
                             });
                         if Instant::now() < deadline {
                             // Recheck account eligibility between lease attempts. This wait
@@ -910,8 +913,7 @@ impl CodexCredentialSelector {
                             if Instant::now() < deadline {
                                 continue 'capacity;
                             }
-                            if capped_by_request_deadline
-                                || request.attempt.deadline().is_elapsed()
+                            if capped_by_request_deadline || request.attempt.deadline().is_elapsed()
                             {
                                 return Err(CredentialSelectionError::QueueRejected(
                                     QueueRejection::Timeout,

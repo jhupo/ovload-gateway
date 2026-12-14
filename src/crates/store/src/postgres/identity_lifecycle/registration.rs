@@ -1,6 +1,8 @@
 use sha2::{Digest as _, Sha256};
 
 use super::*;
+use crate::postgres::legal::consent;
+use ovload_admin::model::legal::ConsentChannel;
 
 pub(super) async fn register(
     store: &PgIdentityLifecycleStore,
@@ -11,9 +13,7 @@ pub(super) async fn register(
     let mut tx = store.begin().await?;
     let policy = policy::lock(&mut tx).await?;
     allowed(&mut tx, &policy, &value).await?;
-    if policy.agreement.enabled && value.consent_revision != Some(policy.revision) {
-        return Err(IdentityError::Conflict);
-    }
+    let consent = consent::validate(&mut tx, value.consent).await?;
     if (policy.verification_required || value.external_identity.is_some()) != challenge.is_some() {
         return Err(IdentityError::Conflict);
     }
@@ -27,7 +27,7 @@ pub(super) async fn register(
             }
             challenges::insert(&mut tx, &challenge, None).await?;
         } else {
-            create(&mut tx, value, &policy, false).await?;
+            create(&mut tx, value, &policy, false, consent, Uuid::now_v7()).await?;
         }
     }
     commit(tx).await
@@ -45,9 +45,7 @@ pub(super) async fn consume(
     let mut tx = store.begin().await?;
     let policy = policy::lock(&mut tx).await?;
     allowed(&mut tx, &policy, &value).await?;
-    if policy.agreement.enabled && value.consent_revision != Some(policy.revision) {
-        return Err(IdentityError::Conflict);
-    }
+    let consent = consent::validate(&mut tx, value.consent).await?;
     challenges::lock_current(&mut tx, &challenge).await?;
     let matches: bool =
         sqlx::query_scalar("select email_digest=$2 from identity_lifecycle_challenges where id=$1")
@@ -60,7 +58,7 @@ pub(super) async fn consume(
         return Err(IdentityError::Unavailable);
     }
     if !exists(&mut tx, &value.email).await? {
-        create(&mut tx, value, &policy, true).await?;
+        create(&mut tx, value, &policy, true, consent, challenge.id).await?;
     }
     challenges::consume(&mut tx, challenge.id).await?;
     commit(tx).await
@@ -97,6 +95,8 @@ async fn create(
     value: PreparedRegistration,
     policy: &RegistrationPolicy,
     verified: bool,
+    acceptance: Option<ovload_admin::model::legal::ConsentSubmission>,
+    attempt_id: Uuid,
 ) -> IdentityResult<()> {
     let tenant = TenantId::new(Uuid::now_v7());
     let user = UserId::new(Uuid::now_v7());
@@ -164,9 +164,13 @@ async fn create(
         .map_err(db_error)?;
         }
     }
-    if policy.agreement.enabled {
-        sqlx::query("insert into identity_agreement_acceptances(user_id,revision,event) values($1,$2,'registration')")
-            .bind(user.as_uuid()).bind(generation(policy.revision)?).execute(&mut **tx).await.map_err(db_error)?;
+    if let Some(acceptance) = acceptance {
+        let channel = if value.external_identity.is_some() {
+            ConsentChannel::OAuth
+        } else {
+            ConsentChannel::Registration
+        };
+        consent::record(tx, user.as_uuid(), attempt_id, acceptance, channel).await?;
     }
     if policy
         .gift_usd

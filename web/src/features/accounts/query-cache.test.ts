@@ -1,3 +1,4 @@
+import { seedIdentitySession } from '@/test-utils/identity-session'
 import { QueryClient, isCancelledError } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { IdentitySession } from '@/api/types'
@@ -22,7 +23,7 @@ describe('account query invalidation', () => {
     client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 10_000 } },
     })
-    useIdentitySession.getState().setSession(session('owner-one'))
+    seedIdentitySession(session('owner-one'))
   })
 
   afterEach(() => {
@@ -63,7 +64,7 @@ describe('account query invalidation', () => {
   it('ignores a completed command from a previous owner', async () => {
     const key = ['upstream-account-detail', 'owner-two', 'account-one']
     client.setQueryData(key, { configRevision: 2 })
-    useIdentitySession.getState().setSession(session('owner-two'))
+    seedIdentitySession(session('owner-two'))
 
     await invalidateAccountQueries(client, 'owner-one')
 
@@ -111,7 +112,7 @@ describe('account query invalidation', () => {
         queryFn: ({ signal }) => {
           return new Promise<never>((_, reject) => {
             signal.addEventListener('abort', () => {
-              useIdentitySession.getState().setSession(session('owner-two'))
+              seedIdentitySession(session('owner-two'))
               reject(new Error('fixture request cancelled'))
             })
           })

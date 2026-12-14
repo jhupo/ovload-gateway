@@ -1,29 +1,109 @@
 //! Canonical customer paging, financial visibility and atomic profile authority.
 
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use ovload_admin::{
     model::{
         commerce::CommerceCommand,
+        customer_usage::CustomerUsageFilter,
         identity::{CustomerUserRecord, IdentityStatus},
         identity_access::*,
         identity_lifecycle::*,
     },
     ports::{
-        commerce::CommerceStore as _, identity::IdentityStore as _,
+        commerce::{CommercePageQuery, CommerceQuery, CommerceStore as _},
+        customer_usage::CustomerUsageStore as _,
+        identity::IdentityStore as _,
         identity_lifecycle::IdentityLifecycleStore as _,
     },
 };
 use ovload_core::{
     access::{AccessSessionId, ManagementPrincipalId, TenantId},
     engine::authentication::model_key_digest,
+    time::DeploymentTimeZone,
 };
-use ovload_store::postgres::{PgCommerceStore, PgIdentityLifecycleStore, PgIdentityStore};
+use ovload_store::postgres::{
+    PgCommerceStore, PgCustomerUsageStore, PgIdentityLifecycleStore, PgIdentityStore,
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::TestDatabase;
 
-async fn operator(
+pub(super) async fn commerce_session(
+    identity: &PgIdentityStore,
+    owner: &CustomerUserRecord,
+) -> IdentitySession {
+    let session = IdentitySession {
+        id: Uuid::now_v7().into(),
+        owner: IdentityOwner::Customer {
+            tenant_id: owner.tenant_id,
+            user_id: owner.id,
+        },
+        authority_generation: 1,
+        expires_at: Utc::now() + Duration::hours(1),
+    };
+    identity
+        .create_session(NewIdentitySession {
+            session: session.clone(),
+            access_digest: model_key_digest(&format!("fixture-order-access-{}", session.id)),
+            csrf_digest: model_key_digest(&format!("fixture-order-csrf-{}", session.id)),
+            previous_session: None,
+            consent: None,
+        })
+        .await
+        .expect("create customer commerce session");
+    session
+}
+
+#[tokio::test]
+async fn commerce_order_status_filters_match_returned_customer_orders() {
+    let Some(db) = TestDatabase::create("commerce_order_status").await else {
+        return;
+    };
+    let identity = PgIdentityStore::new(db.pool.clone());
+    let admin = operator(&db.pool, None, vec!["identity.users.manage"]).await;
+    let owner = customer(&identity, admin, "CommerceOrderStatus").await;
+    let session = commerce_session(&identity, &owner).await;
+    let commerce = PgCommerceStore::new(db.pool.clone());
+    for (stored, minutes_left, effective) in [
+        ("pending", 60, "pending"),
+        ("pending", -60, "expired"),
+        ("failed", -60, "failed"),
+        ("cancelled", -60, "cancelled"),
+        ("paid", -60, "paid"),
+    ] {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "insert into payment_orders(id,tenant_id,user_id,idempotency_key,amount_cny,\
+             fee_cny,credit_usd,status,app_id,seller_id,settings_revision,provider_config,credentials,expires_at) \
+             values($1,$2,$3,$1,50,0,7,$4,'fixture','fixture',1,'{}','{}',now()+make_interval(mins=>$5))",
+        )
+        .bind(id)
+        .bind(owner.tenant_id.as_uuid())
+        .bind(owner.id.as_uuid())
+        .bind(stored)
+        .bind(minutes_left)
+        .execute(&db.pool)
+        .await
+        .expect("seed payment order");
+        let result = commerce
+            .query(
+                &session,
+                CommerceQuery::Page(CommercePageQuery {
+                    scope: "orders".into(),
+                    params: [("status".into(), effective.into())].into(),
+                }),
+            )
+            .await
+            .expect("read orders by effective status");
+        assert_eq!(result["total"], 1);
+        assert_eq!(result["orders"][0]["id"], id.to_string());
+        assert_eq!(result["orders"][0]["status"], effective);
+    }
+    db.close().await;
+}
+
+pub(super) async fn operator(
     pool: &PgPool,
     tenant: Option<TenantId>,
     permissions: Vec<&str>,
@@ -55,7 +135,7 @@ async fn grant(pool: &PgPool, principal: Uuid, tenant: Option<TenantId>, permiss
         .expect("seed scope grant");
 }
 
-async fn customer(
+pub(super) async fn customer(
     store: &PgIdentityStore,
     actor: IdentityManagementActor,
     name: &str,
@@ -77,6 +157,96 @@ async fn customer(
         )
         .await
         .expect("provision independent customer")
+}
+
+#[tokio::test]
+async fn customer_usage_trend_splits_at_deployment_midnight() {
+    let Some(db) = TestDatabase::create("customer_usage_calendar").await else {
+        return;
+    };
+    let identity = PgIdentityStore::new(db.pool.clone());
+    let admin = operator(&db.pool, None, vec!["identity.users.manage"]).await;
+    let owner = customer(&identity, admin, "UsageCalendar").await;
+    let session = IdentitySession {
+        id: Uuid::now_v7().into(),
+        owner: IdentityOwner::Customer {
+            tenant_id: owner.tenant_id,
+            user_id: owner.id,
+        },
+        authority_generation: 1,
+        expires_at: Utc::now() + Duration::hours(1),
+    };
+    identity
+        .create_session(NewIdentitySession {
+            session: session.clone(),
+            access_digest: model_key_digest("fixture-usage-calendar-access"),
+            csrf_digest: model_key_digest("fixture-usage-calendar-csrf"),
+            previous_session: None,
+            consent: None,
+        })
+        .await
+        .expect("create customer usage session");
+
+    let midnight: DateTime<Utc> = "2026-03-07T16:00:00Z".parse().unwrap();
+    for (id, time) in [
+        ("req_calendar_before", midnight - Duration::seconds(1)),
+        ("req_calendar_after", midnight),
+    ] {
+        sqlx::query(
+            "insert into model_requests (
+                id, client_api_key_ref, operation, client_transport, started_at, outcome,
+                completed_at, tenant_id, user_id, key_generation, user_generation,
+                tenant_generation, request_observation_json
+            ) values (
+                $1, 'fixture-usage-key', 'responses', 'http_sse', $2, 'failed', $2,
+                $3, $4, 1, 1, 1,
+                '{\"request\":{\"configRevision\":1,\"protocol\":\"openai\",
+                  \"endpoint\":\"/v1/responses\",\"compact\":false},
+                  \"routing\":{\"scope\":\"all\",\"groupRefs\":[],\"groupNamesSnapshot\":[]}}'::jsonb
+            )",
+        )
+        .bind(id)
+        .bind(time)
+        .bind(owner.tenant_id.as_uuid())
+        .bind(owner.id.as_uuid())
+        .execute(&db.pool)
+        .await
+        .expect("seed owned request on either side of local midnight");
+    }
+    let mut filter = CustomerUsageFilter::new(
+        midnight - Duration::hours(1),
+        midnight + Duration::hours(1),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let store = PgCustomerUsageStore::new(db.pool.clone());
+    let timezone: DeploymentTimeZone = "Asia/Shanghai".parse().unwrap();
+    let daily = store.trend(&session, &filter, timezone).await.unwrap();
+    assert_eq!(daily.len(), 2);
+    assert_eq!(daily[0].date, NaiveDate::from_ymd_opt(2026, 3, 7).unwrap());
+    assert_eq!(daily[0].bucket_start, midnight - Duration::days(1));
+    assert_eq!(daily[0].summary.requests, 1);
+    assert_eq!(daily[1].date, NaiveDate::from_ymd_opt(2026, 3, 8).unwrap());
+    assert_eq!(daily[1].bucket_start, midnight);
+    assert_eq!(daily[1].summary.requests, 1);
+
+    let utc = store
+        .trend(&session, &filter, "UTC".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(utc.len(), 1);
+    assert_eq!(utc[0].summary.requests, 2);
+
+    filter.hourly = true;
+    let hourly = store.trend(&session, &filter, timezone).await.unwrap();
+    assert_eq!(hourly.len(), 2);
+    assert_eq!(hourly[0].date, daily[0].date);
+    assert_eq!(hourly[0].bucket_start, midnight - Duration::hours(1));
+    assert_eq!(hourly[1].date, daily[1].date);
+    assert_eq!(hourly[1].bucket_start, midnight);
+    db.close().await;
 }
 
 async fn assert_customer_audit(
@@ -411,7 +581,7 @@ async fn profile_email_password_notes_and_limits_commit_together_and_revoke_prio
     let access_digest = model_key_digest("synthetic-customer-access");
     identity
         .create_session(NewIdentitySession {
-            consent_revision: None,
+            consent: None,
             session: session.clone(),
             access_digest,
             csrf_digest: model_key_digest("synthetic-customer-csrf"),
@@ -530,7 +700,7 @@ async fn management_sessions_can_exceed_ten_and_honor_idle_timeout() {
                 access_digest: model_key_digest(&format!("fixture-access-{id}")),
                 csrf_digest: model_key_digest(&format!("fixture-csrf-{id}")),
                 previous_session: None,
-                consent_revision: None,
+                consent: None,
             })
             .await
             .expect("permit independent management sessions");
@@ -622,7 +792,7 @@ async fn quota_edits_and_redemption_keep_customer_sessions() {
                 access_digest: digest,
                 csrf_digest: model_key_digest(&format!("fixture-csrf-{id}")),
                 previous_session: None,
-                consent_revision: None,
+                consent: None,
             })
             .await
             .expect("open customer browser session");

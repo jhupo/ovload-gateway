@@ -1,3 +1,5 @@
+import { z } from 'zod'
+
 export type LotteryRound = {
   status?: 'drawn' | 'cancelled'
   id: number
@@ -24,21 +26,52 @@ export type LedgerRow = {
   frozen: number
   total: number
 }
-export type InvitationRecord = {
-  id: string
-  invitee: string
-  registeredAt: string
+const usd = z.string().regex(/^\d+(?:\.\d{1,10})?$/)
+const timestamp = z.iso.datetime({ offset: true })
+const cursor = z.object({ id: z.uuid(), createdAt: timestamp })
+const cents = z.number().int().nonnegative()
+
+export const referralSummarySchema = z.object({
+  enabled: z.boolean(),
+  rate: z.string(),
+  freezeHours: z.string(),
+  code: z.string(),
+  available: usd,
+  frozen: usd,
+  total: usd,
+  invited: z.number().int().nonnegative(),
+})
+
+export const referralRebateStatus = z.enum(['frozen', 'released'])
+
+const historyPages = {
+  invitations: z.object({
+    kind: z.literal('invitations'),
+    items: z.array(z.object({ id: z.uuid(), invitee: z.string(), registeredAt: timestamp })),
+    nextCursor: cursor.nullable(),
+  }),
+  rebates: z.object({
+    kind: z.literal('rebates'),
+    items: z.array(z.object({
+      id: z.uuid(), invitee: z.string(), purchaseCents: cents,
+      rebateCents: cents, status: referralRebateStatus, createdAt: timestamp,
+    })),
+    nextCursor: cursor.nullable(),
+  }),
+  transfers: z.object({
+    kind: z.literal('transfers'),
+    items: z.array(z.object({ id: z.uuid(), amountCents: cents, createdAt: timestamp })),
+    nextCursor: cursor.nullable(),
+  }),
 }
-export type RebateRecord = {
-  id: string
-  invitee: string
-  purchaseCents: number
-  rebateCents: number
-  status: 'frozen' | 'released'
-  createdAt: string
-}
-export type TransferRecord = {
-  id: string
-  amountCents: number
-  createdAt: string
-}
+
+export const referralTransferReceipt = z.object({ id: z.uuid(), amountUsd: usd })
+export type ReferralSummary = z.infer<typeof referralSummarySchema>
+export const referralHistoryKind = z.enum(['invitations', 'rebates', 'transfers'])
+export type ReferralHistoryKind = z.infer<typeof referralHistoryKind>
+export type ReferralCursor = z.infer<typeof cursor>
+export type ReferralRebateStatus = z.infer<typeof referralRebateStatus>
+export type ReferralHistoryPage<K extends ReferralHistoryKind> = z.infer<(typeof historyPages)[K]>
+export const referralHistorySchemas: {
+  [K in ReferralHistoryKind]: z.ZodType<ReferralHistoryPage<K>>
+} = historyPages

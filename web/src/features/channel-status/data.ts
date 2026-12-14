@@ -1,6 +1,5 @@
 import {
   workspaceSettingsApi,
-  type ChannelStatusBucketDto,
   type ChannelStatusGroupDto,
   type ChannelStatusSnapshot,
   type ChannelStatusWindow,
@@ -15,9 +14,8 @@ export type StatusGroup = Omit<ChannelStatusGroupDto, 'providerCounts'> & {
   providers: string[]
 }
 
-export type StatusBucket = ChannelStatusBucketDto
 
-export type StatusSnapshot = Omit<ChannelStatusSnapshot, 'groups'> & {
+type StatusSnapshot = Omit<ChannelStatusSnapshot, 'groups'> & {
   groups: StatusGroup[]
 }
 

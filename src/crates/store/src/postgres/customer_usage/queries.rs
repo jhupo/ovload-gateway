@@ -8,6 +8,7 @@ use ovload_admin::model::{
 use ovload_core::{
     access::{TenantId, UserId},
     engine::ModelRequestId,
+    time::DeploymentTimeZone,
 };
 use sqlx::{Postgres, QueryBuilder, Row as _, Transaction, postgres::PgRow};
 
@@ -172,7 +173,7 @@ pub(super) async fn aggregate(
     tenant: TenantId,
     user: UserId,
     filter: &CustomerUsageFilter,
-    daily: bool,
+    timezone: Option<DeploymentTimeZone>,
 ) -> IdentityResult<Vec<PgRow>> {
     let mut query = QueryBuilder::<Postgres>::new("with bounded as (select m.id,m.tenant_id,m.user_id,m.client_api_key_ref,m.started_at,m.outcome,(m.request_observation_json #>> '{timings,local,latencyMs}')::bigint as latency_ms,
         m.input_tokens,m.output_tokens,m.cached_input_tokens,m.cache_write_input_tokens,m.reasoning_output_tokens,m.total_tokens from model_requests m");
@@ -184,10 +185,20 @@ pub(super) async fn aggregate(
         .push(" order by m.started_at desc,m.id desc limit ")
         .push_bind(i64::try_from(AGGREGATE_ROW_LIMIT + 1).map_err(|_| IdentityError::Unavailable)?)
         .push(") select ");
-    if daily {
-        let bucket = if filter.hourly { "hour" } else { "day" };
-        query.push("date_trunc('").push(bucket).push("',m.started_at,'UTC') as bucket_start,(m.started_at at time zone 'UTC')::date as date,");
-    }
+    let grouping = match timezone {
+        Some(_) if filter.hourly => {
+            query.push("date_trunc('hour',m.started_at,'UTC') as bucket_start,");
+            " group by bucket_start order by bucket_start"
+        }
+        Some(timezone) => {
+            query
+                .push("(m.started_at at time zone ")
+                .push_bind(timezone.name())
+                .push("::text)::date as local_date,");
+            " group by local_date order by local_date"
+        }
+        None => "",
+    };
     query.push("case when count(m.cached_input_tokens)=count(*) and count(m.input_tokens)=count(*)
         then round(10000 * sum(m.cached_input_tokens) / nullif(sum(m.input_tokens),0))::bigint end as cache_hit_bps,
         round(avg(m.latency_ms))::bigint as avg_latency_ms,count(*) as requests,
@@ -202,9 +213,6 @@ pub(super) async fn aggregate(
         sum(m.reasoning_output_tokens)::text as reasoning_output_tokens,sum(m.total_tokens)::text as total_tokens,
         count(*) filter(where b.state='settled') as settled_requests,
         (sum(b.settled_usd) filter(where b.state='settled'))::text as retail_charge_usd
-        from bounded m").push(RETAIL_JOIN);
-    if daily {
-        query.push(" group by bucket_start,date order by bucket_start");
-    }
+        from bounded m").push(RETAIL_JOIN).push(grouping);
     query.build().fetch_all(&mut **tx).await.map_err(db_error)
 }

@@ -14,11 +14,10 @@ import type {
   ObservationTrend,
   TrendKind,
 } from '@/api/observability'
+import { MetricFooter } from '@/components/metric-card'
 import { Card } from '@/components/ui/card'
-import { TelemetryChart, type ChartPalette } from '@/components/telemetry-chart'
+import { TelemetryChart, telemetryLine, type ChartPalette } from '@/components/telemetry-chart'
 
-const cardClassName =
-  'border-border/60 bg-card shadow-sm dark:shadow-black/30 transition-[border-color,box-shadow] duration-150 hover:border-foreground/15 hover:shadow-md dark:hover:shadow-black/50 motion-reduce:transition-none'
 const compact = (value: number) =>
   new Intl.NumberFormat('en', {
     notation: 'compact',
@@ -35,15 +34,18 @@ function Sparkline({
   const paths = useMemo(() => {
     const known = values.filter((value): value is number => value !== null)
     if (!known.length) return ''
-    const min = Math.min(...known),
-      max = Math.max(...known)
+    const min = Math.min(...known)
+    const max = Math.max(...known)
     const span = max - min || 1
     return values
-      .map((value, index) =>
-        value === null
-          ? ''
-          : `${index === 0 || values[index - 1] === null ? 'M' : 'L'} ${values.length === 1 ? 60 : (index / (values.length - 1)) * 120} ${8 + (1 - (value - min) / span) * 50}`
-      )
+      .map((value, index) => {
+        if (value === null) return ''
+        const start = values[index - 1] == null
+        const isolated = start && values[index + 1] == null
+        const x = values.length === 1 ? 60 : (index / (values.length - 1)) * 120
+        const y = 8 + (1 - (value - min) / span) * 50
+        return `${start ? 'M' : 'L'} ${x} ${y}${isolated ? ' h 0.01' : ''}`
+      })
       .join(' ')
   }, [values])
   return (
@@ -57,18 +59,20 @@ function Sparkline({
         viewBox='0 0 120 64'
         preserveAspectRatio='none'
         focusable='false'
-        className='h-10 w-full overflow-visible sm:h-14'
+        className='h-9 w-full overflow-visible sm:h-10'
       >
-        <path
-          className='sparkline-line'
-          d={paths}
-          fill='none'
-          stroke='currentColor'
-          strokeWidth='1.7'
-          strokeLinecap='round'
-          strokeLinejoin='round'
-          vectorEffect='non-scaling-stroke'
-        />
+        {paths && (
+          <path
+            className='sparkline-line'
+            d={paths}
+            fill='none'
+            stroke='currentColor'
+            strokeWidth='1.7'
+            strokeLinecap='round'
+            strokeLinejoin='round'
+            vectorEffect='non-scaling-stroke'
+          />
+        )}
       </svg>
     </div>
   )
@@ -123,14 +127,15 @@ export function OverviewCards({ data }: { data?: DashboardSummary }) {
       data-testid='overview-metrics'
       aria-label={t('dashboard.overview')}
       aria-busy={!data}
-      className='grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4'
+      className='grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-4'
     >
       {cards.map(
         ({ key, label, icon: Icon, color, display, detail, footer }) => (
           <Card
             key={key}
+            effect='highlight'
             data-testid={`overview-${key}`}
-            className={`min-h-32 min-w-0 gap-3 rounded-xl p-3 sm:min-h-36 sm:p-4 ${cardClassName}`}
+            className='min-w-0 gap-1 p-2 sm:gap-2 sm:px-4 sm:py-3'
           >
             <div className='flex min-h-5 items-center gap-2'>
               <Icon
@@ -146,14 +151,8 @@ export function OverviewCards({ data }: { data?: DashboardSummary }) {
             <strong className='text-2xl leading-none font-semibold break-all tabular-nums sm:text-3xl'>
               {display ?? '\u00a0'}
             </strong>
-            <div
-              data-slot='overview-footer'
-              className='mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-2.5 text-xs sm:pt-3'
-            >
-              <span className='min-w-0 text-muted-foreground'>{detail}</span>
-              <strong className='shrink-0 font-medium tabular-nums'>
-                {footer ?? '\u00a0'}
-              </strong>
+            <div className='mt-auto'>
+              <MetricFooter slot='overview-footer' rows={[[detail, footer ?? '—']]} />
             </div>
           </Card>
         )
@@ -197,7 +196,7 @@ export function SummaryCards({
       footer: [
         [t('dashboard.input'), compact(input)],
         [t('dashboard.output'), compact(output)],
-      ],
+      ] as const,
     },
     {
       key: 'performance',
@@ -215,7 +214,7 @@ export function SummaryCards({
               )
             : '-',
         ],
-      ],
+      ] as const,
     },
     {
       key: 'avgResponse',
@@ -228,7 +227,7 @@ export function SummaryCards({
           t('dashboard.firstByte'),
           data?.cards.cache.averageFirstTokenLatencyMs,
         ],
-      ],
+      ] as const,
     },
     {
       key: 'success',
@@ -238,20 +237,21 @@ export function SummaryCards({
       footer: [
         [t('dashboard.successShort'), data?.healthTimeline.reliabilityDisplay],
         [t('dashboard.errors'), compact(errors)],
-      ],
+      ] as const,
     },
   ]
   return (
     <section
       aria-label={t('dashboard.metrics')}
       aria-busy={!data}
-      className='grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4'
+      className='grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-4'
     >
       {cards.map(({ key, icon: Icon, color, values, footer }) => (
         <Card
           key={key}
+          effect='highlight'
           data-testid={`metric-${key}`}
-          className={`min-w-0 gap-3 rounded-xl p-3 sm:p-4 ${cardClassName}`}
+          className='min-w-0 gap-1 p-2 sm:gap-2 sm:px-4 sm:py-3'
         >
           <div className='flex min-h-5 items-center gap-2'>
             <Icon
@@ -265,22 +265,7 @@ export function SummaryCards({
             </span>
           </div>
           <Sparkline values={values} color={color} />
-          <div
-            data-slot='metric-footer'
-            className='mt-auto grid grid-cols-2 gap-2 border-t border-border/60 pt-2.5 text-xs sm:pt-3'
-          >
-            {footer.map(([label, value]) => (
-              <span
-                key={label}
-                className='flex min-w-0 flex-col gap-1 last:items-end'
-              >
-                <span className='text-muted-foreground'>{label}</span>
-                <strong className='font-medium break-all text-foreground tabular-nums'>
-                  {data ? value : '\u00a0'}
-                </strong>
-              </span>
-            ))}
-          </div>
+          <MetricFooter rows={footer.map(([label, value]) => [label, data ? value ?? '—' : '—'])} />
         </Card>
       ))}
     </section>
@@ -369,7 +354,7 @@ export function UsageTrend({
         : `dashboard.${key}`
     )
   const option = (palette: ChartPalette) => ({
-    grid: { left: 48, right: 42, top: 18, bottom: 42 },
+    grid: { left: 48, right: 42, top: 18, bottom: 24 },
     tooltip: {
       trigger: 'axis' as const,
       renderMode: 'richText' as const,
@@ -409,29 +394,16 @@ export function UsageTrend({
     ],
     series: series
       .filter((item) => !hidden.includes(item.key))
-      .map((item) => ({
-        id: item.key,
-        name: label(item.key),
-        type: 'line' as const,
-        data: item.values,
-        connectNulls: false,
-        yAxisIndex: item.rate ? 1 : 0,
-        smooth: 0.3,
-        symbol: 'circle',
-        symbolSize: 4,
-        showSymbol: points.length <= 31,
-        itemStyle: { color: palette.colors[item.color] },
-        lineStyle: {
-          width: 2,
-          type: item.rate ? ('dashed' as const) : ('solid' as const),
-        },
-        areaStyle: item.rate
-          ? undefined
-          : { color: palette.colors[item.color], opacity: 0.1 },
-      })),
+      .map((item) =>
+        telemetryLine(item.key, label(item.key), item.values, palette.colors[item.color], {
+          area: !item.rate,
+          dashed: item.rate,
+          yAxisIndex: item.rate ? 1 : 0,
+        })
+      ),
   })
   return (
-    <div className='min-w-0 space-y-3' aria-busy={!data}>
+    <div className='flex min-h-0 min-w-0 flex-1 flex-col gap-1' aria-busy={!data}>
       <div
         className='flex flex-wrap justify-center gap-x-1 gap-y-0 sm:gap-x-2'
         data-testid='trend-legend'
@@ -463,12 +435,11 @@ export function UsageTrend({
         <TelemetryChart
           option={option}
           label={t(`adminObservability.trends.${kind}`)}
-          className='h-48'
+          className='h-48 lg:h-auto lg:min-h-32 lg:flex-1'
           deferMs={180}
-          updateDuration={850}
         />
       ) : (
-        <div className='flex h-48 items-center justify-center text-sm text-muted-foreground'>
+        <div className='flex h-48 items-center justify-center text-sm text-muted-foreground lg:h-auto lg:min-h-32 lg:flex-1'>
           {data ? t('data_table.no_results') : null}
         </div>
       )}

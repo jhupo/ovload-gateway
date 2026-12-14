@@ -31,7 +31,7 @@ export function MonitoringFilters({
   return (
     <div
       data-testid='monitoring-filters'
-      className='flex min-w-0 flex-wrap items-center gap-2'
+      className='grid w-full min-w-0 grid-cols-3 items-center gap-1 sm:flex sm:w-auto sm:flex-wrap sm:gap-2'
     >
       {(['provider', 'group'] as const).map((key) => (
         <Select
@@ -42,7 +42,7 @@ export function MonitoringFilters({
           <SelectTrigger
             size='sm'
             aria-label={t(`monitoring.filters.${key}`)}
-            className='w-28 min-w-0 bg-card text-xs sm:w-32'
+            className='w-full min-w-0 bg-card text-xs max-sm:gap-1 max-sm:px-1.5 sm:w-32'
           >
             <SelectValue />
           </SelectTrigger>
@@ -70,7 +70,7 @@ export function MonitoringFilters({
         <SelectTrigger
           size='sm'
           aria-label={t('monitoring.filters.time')}
-          className='w-28 min-w-0 bg-card text-xs sm:w-32'
+          className='w-full min-w-0 bg-card text-xs max-sm:gap-1 max-sm:px-1.5 sm:w-32'
         >
           <SelectValue />
         </SelectTrigger>

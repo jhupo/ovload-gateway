@@ -1,33 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
+  flexRender,
   type ColumnFiltersState,
   type OnChangeFn,
   type SortingState,
   type VisibilityState,
-  flexRender,
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 import type { AccountGroup } from '@/api/account-groups'
 import { accountProviderLabel } from '@/lib/upstream-platforms'
-import { cn } from '@/lib/utils'
 import { useTableUrlState, type NavigateFn } from '@/hooks/use-table-url-state'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import {
   DataTableFrame,
   DataTablePagination,
-  DataTableToolbar,
 } from '@/components/data-table'
+import { RecordFields, RecordSummary } from '@/components/record-summary'
 import { platformValues, visibilityValues, statusValues } from '../data/schema'
-import { type GroupActionsOptions } from './group-actions'
+import { GroupActionsProvider, type GroupActionsOptions } from './group-actions'
 import { useGroupsColumns } from './groups-columns'
 
 export function GroupsTable({
@@ -46,15 +37,14 @@ export function GroupsTable({
   total: number
   loading: boolean
   loaded: boolean
-  error?: string
+  error?: ReactNode
   search: Record<string, unknown>
   navigate: NavigateFn
   sorting: SortingState
   onSortingChange: OnChangeFn<SortingState>
 }) {
   const { t } = useTranslation()
-  const columns = useGroupsColumns(actions)
-  const viewportRef = useRef<HTMLDivElement>(null)
+  const columns = useGroupsColumns()
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
   const { pagination, onPaginationChange, ensurePageInRange } =
     useTableUrlState({
@@ -116,121 +106,83 @@ export function GroupsTable({
   useEffect(() => {
     if (loaded) ensurePageInRange(Math.max(1, table.getPageCount()))
   }, [loaded, table, ensurePageInRange])
-  useEffect(() => {
-    const scroller = viewportRef.current
-    if (scroller) scroller.scrollTop = 0
-  }, [pagination.pageIndex, pagination.pageSize, columnFilters, sorting])
-  const empty =
-    error ?? (loading ? t('channelGroups.loading') : t('data_table.no_results'))
   return (
-    <DataTableFrame
-      data={data}
-      columns={columns}
-      label={t('groups.title')}
-      loading={loading}
-      error={error}
-      empty={empty}
-      viewportRef={viewportRef}
-      viewportClassName='@container'
-      pagination={
-        loaded ? (
-          <DataTablePagination table={table} className='shrink-0' />
-        ) : null
-      }
-      className='@container'
-      testId='groups-directory'
-      toolbar={
-        <DataTableToolbar
-          table={table}
-          searchPlaceholder={t('groups.search')}
-          searchKey='name'
-          filters={[
-            {
-              columnId: 'platform',
-              title: t('groups.platform'),
-              options: platformValues.map((value) => ({
-                value,
-                label:
-                  value === 'all'
-                    ? t('groups.all_platforms')
-                    : accountProviderLabel(value),
-              })),
-            },
-            {
-              columnId: 'visibility',
-              title: t('groups.type'),
-              options: visibilityValues.map((value) => ({
-                value,
-                label: t(`groups.${value}`),
-              })),
-            },
-            {
-              columnId: 'status',
-              title: t('groups.status'),
-              options: statusValues.map((value) => ({
-                value,
-                label: t(`groups.${value}`),
-              })),
-            },
-          ]}
-        />
-      }
-    >
-      <Table
-        aria-label={t('groups.title')}
-        className='min-w-[1080px] border-separate border-spacing-0'
-      >
-        <TableHeader className='sticky top-0 z-20 bg-card'>
-          {table.getHeaderGroups().map((group) => (
-            <TableRow key={group.id} className='group/row'>
-              {group.headers.map((header) => (
-                <TableHead
-                  key={header.id}
-                  colSpan={header.colSpan}
-                  className={cn(
-                    'border-b border-border/60 bg-card',
-                    header.column.columnDef.meta?.className,
-                    header.column.columnDef.meta?.thClassName,
-                    header.column.id === 'actions' &&
-                      'sticky right-0 z-20 border-l bg-card px-2 text-end'
-                  )}
-                >
-                  {header.isPlaceholder
-                    ? null
-                    : flexRender(
-                        header.column.columnDef.header,
-                        header.getContext()
-                      )}
-                </TableHead>
-              ))}
-            </TableRow>
-          ))}
-        </TableHeader>
-        <TableBody>
-          {table.getRowModel().rows.map((row) => (
-            <TableRow
-              key={row.id}
-              data-testid='group-row'
-              className='group/row'
-            >
-              {row.getVisibleCells().map((cell) => (
-                <TableCell
-                  key={cell.id}
-                  className={cn(
-                    'border-b border-border/60 bg-card py-2.5 transition-colors group-hover/row:bg-muted',
-                    cell.column.columnDef.meta?.className,
-                    cell.column.columnDef.meta?.tdClassName,
-                    cell.column.id === 'actions' &&
-                      'sticky right-0 z-10 border-l bg-card px-2 text-end transition-colors group-hover/row:bg-muted'
-                  )}
-                >
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                </TableCell>
-              ))}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </DataTableFrame>
+    <GroupActionsProvider value={actions}>
+      <DataTableFrame
+        table={table}
+        label={t('groups.title')}
+        loading={loading}
+        error={error}
+        viewportClassName='@container'
+        pagination={
+          loaded ? (
+            <DataTablePagination table={table} className='shrink-0' />
+          ) : null
+        }
+        className='@container'
+        testId='groups-directory'
+        searchPlaceholder={t('groups.search')}
+        searchKey='name'
+        facetedFilters={[
+          {
+            columnId: 'platform',
+            title: t('groups.platform'),
+            options: platformValues.map((value) => ({
+              value,
+              label:
+                value === 'all'
+                  ? t('groups.all_platforms')
+                  : accountProviderLabel(value),
+            })),
+          },
+          {
+            columnId: 'visibility',
+            title: t('groups.type'),
+            options: visibilityValues.map((value) => ({
+              value,
+              label: t(`groups.${value}`),
+            })),
+          },
+          {
+            columnId: 'status',
+            title: t('groups.status'),
+            options: statusValues.map((value) => ({
+              value,
+              label: t(`groups.${value}`),
+            })),
+          },
+        ]}
+        columnSizing='content'
+        rowTestId='group-row'
+        mobile={(group, row) => {
+          const cells = row.getAllCells()
+          const render = (id: string) => {
+            const cell = cells.find((item) => item.column.id === id)
+            return cell && flexRender(cell.column.columnDef.cell, cell.getContext())
+          }
+          return (
+            <>
+              <RecordSummary
+                title={group.name}
+                description={render('platform')}
+                status={render('status')}
+                action={render('actions')}
+              />
+              <div className='mt-2 flex flex-wrap justify-between gap-2 text-sm tabular-nums'>
+                <span>{t('groups.rate')} {render('multiplier')}</span>
+                <span>{t('groups.available')} {group.accountSummary.available} / {group.accountSummary.total}</span>
+              </div>
+              <RecordFields fields={[
+                ...(group.description ? [[t('groups.description'), group.description] as const] : []),
+                [t('groups.type'), render('visibility')],
+                [t('groups.limited'), group.accountSummary.limited],
+                [t('groups.capacity'), render('capacity')],
+                [t('groups.usage'), render('usage')],
+              ]} />
+            </>
+          )
+        }}
+      />
+    </GroupActionsProvider>
   )
 }

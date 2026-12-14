@@ -26,8 +26,8 @@ use ovload_admin::model::provider_credentials::{
     PendingAuthorizationMutation, PrepareCredentialImport, PrepareCredentialRefresh,
     PrepareCredentialRotation, PreparedAuthorizationCommit, PreparedCredentialCreate,
     PreparedCredentialImport, PreparedCredentialRotation, PreparedCredentialRotationFacts,
-    ProviderDocument, ProviderExport, ProviderExportCredentialInput, ProviderModel,
-    ProviderModels, ProviderQuota, ProviderQuotaRequest,
+    ProviderDocument, ProviderExport, ProviderExportCredentialInput, ProviderModel, ProviderModels,
+    ProviderQuota, ProviderQuotaRequest,
 };
 use ovload_admin::ports::provider::{
     ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind, ProviderUsagePricingInput,
@@ -39,6 +39,7 @@ use ovload_core::account::{
     ProviderAccountId,
 };
 use ovload_core::concurrency::{CapacityWait, ConcurrencyWaitQueue};
+use ovload_core::engine::AttemptContext;
 use ovload_core::engine::middleware::MiddlewareHeader;
 use ovload_core::engine::middleware::outbound::{
     Request as OutboundRequest, Target as OutboundTarget,
@@ -48,10 +49,8 @@ use ovload_core::engine::provider::{
     ScheduledProviderAttempt,
 };
 use ovload_core::engine::upstream_adapter::{
-    UpstreamAccountConnection, UpstreamAdapter, UpstreamAdapterInvocation,
-    UpstreamAdapterSelection,
+    UpstreamAccountConnection, UpstreamAdapter, UpstreamAdapterInvocation, UpstreamAdapterSelection,
 };
-use ovload_core::engine::AttemptContext;
 use ovload_core::error::{ProviderError, ProviderErrorKind};
 use ovload_core::event::{
     GatewayEvent, ProtocolWireEvent, ProviderEvent, ProviderResponseHeader,
@@ -89,9 +88,7 @@ use crate::transport::canonical::{
 };
 use crate::transport::privacy;
 use crate::transport::tls::build_reqwest_client_with_custom_ca;
-use crate::transport::usage::{
-    OpenAiBillingUsage, openai_billing_breakdown_with_override,
-};
+use crate::transport::usage::{OpenAiBillingUsage, openai_billing_breakdown_with_override};
 
 const OPENAI_API_PROVIDER_NAME: &str = "openai_api";
 const MAX_CACHED_CATALOGS: usize = 2_048;
@@ -164,8 +161,8 @@ struct OpenAiApiCredential {
 
 impl OpenAiApiCredential {
     fn decode(fields: &Map<String, Value>) -> Result<Self, ProviderError> {
-        let material: Self = serde_json::from_value(Value::Object(fields.clone()))
-            .map_err(|_| infra_error())?;
+        let material: Self =
+            serde_json::from_value(Value::Object(fields.clone())).map_err(|_| infra_error())?;
         material.validate().map_err(|_| infra_error())?;
         Ok(material)
     }
@@ -205,7 +202,11 @@ fn infra_error() -> ProviderError {
 }
 
 fn invalid_req() -> ProviderError {
-    err(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent).with_retry_prohibited()
+    err(
+        ProviderErrorKind::InvalidRequest,
+        UpstreamSendState::NotSent,
+    )
+    .with_retry_prohibited()
 }
 
 fn unsupported_req() -> ProviderError {
@@ -394,7 +395,9 @@ async fn build_account_transport(
     let key = sha256_hex(&key_hasher.finalize());
     let now = Instant::now();
     {
-        let mut guard = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((expires_at, last_used, client)) = guard.get_mut(&key)
             && *expires_at > now
         {
@@ -404,7 +407,9 @@ async fn build_account_transport(
     }
 
     let client = build_reqwest_client_with_custom_ca(builder).map_err(|_| infra_error())?;
-    let mut guard = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut guard = pool
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.retain(|_, (expires_at, _, _)| *expires_at > now);
     if guard.len() >= MAX_CACHED_CLIENTS
         && let Some(oldest) = guard
@@ -432,7 +437,11 @@ fn status_error(status: reqwest::StatusCode) -> ProviderError {
 }
 
 fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
+    let value = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
     value
         .parse::<u64>()
         .ok()
@@ -449,7 +458,8 @@ async fn bounded_body(response: reqwest::Response, limit: usize) -> Result<Vec<u
     let mut stream = response.bytes_stream();
     let mut out = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
+        let chunk =
+            chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
         if chunk.len() > limit.saturating_sub(out.len()) {
             return Err(err(ProviderErrorKind::Protocol, UpstreamSendState::Sent));
         }
@@ -707,7 +717,9 @@ pub(crate) fn project_cost(
     rebuilt
 }
 
-fn map_decoder_outcome(outcome: CodexCanonicalOutcome) -> (Vec<ProviderEvent>, Option<ProviderError>) {
+fn map_decoder_outcome(
+    outcome: CodexCanonicalOutcome,
+) -> (Vec<ProviderEvent>, Option<ProviderError>) {
     match outcome {
         CodexCanonicalOutcome::Events(events) => (events, None),
         CodexCanonicalOutcome::Failed(failure) => {
@@ -741,7 +753,12 @@ impl OpenAiApiProvider {
             .await
             .map_err(|_| infra_error())?
             .filter(|account| account.provider() == &self.kind)
-            .ok_or_else(|| err(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent))
+            .ok_or_else(|| {
+                err(
+                    ProviderErrorKind::NoEligibleAccount,
+                    UpstreamSendState::NotSent,
+                )
+            })
     }
 
     async fn accounts(
@@ -783,12 +800,10 @@ impl OpenAiApiProvider {
             .await
             .map_err(|_| infra_error())?;
         let credential = OpenAiApiCredential::decode(loaded.credential.expose_to_provider())?;
-        let models = tokio::time::timeout(
-            Duration::from_secs(30),
-            fetch_models(account, &credential),
-        )
-        .await
-        .map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::NotSent))?;
+        let models =
+            tokio::time::timeout(Duration::from_secs(30), fetch_models(account, &credential))
+                .await
+                .map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::NotSent))?;
         let models = match models {
             Ok(models) => models,
             Err(failure) => {
@@ -2164,7 +2179,11 @@ impl ProviderAdmin for OpenAiApiProvider {
             .try_acquire()
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Unavailable))?;
         let prepared = self.prepare_import(command).await?;
-        let entry = prepared.credentials.into_iter().next().ok_or_else(admin_invalid)?;
+        let entry = prepared
+            .credentials
+            .into_iter()
+            .next()
+            .ok_or_else(admin_invalid)?;
         let credential = OpenAiApiCredential::decode(
             entry
                 .provider_material
@@ -2182,13 +2201,11 @@ impl ProviderAdmin for OpenAiApiProvider {
             None,
         )
         .with_outbound_proxy(entry.outbound_proxy);
-        let models = tokio::time::timeout(
-            Duration::from_secs(30),
-            fetch_models(&account, &credential),
-        )
-        .await
-        .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::BadGateway))?
-        .map_err(admin_request_error)?;
+        let models =
+            tokio::time::timeout(Duration::from_secs(30), fetch_models(&account, &credential))
+                .await
+                .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::BadGateway))?
+                .map_err(admin_request_error)?;
         Ok(ProviderModels {
             models: models
                 .into_iter()

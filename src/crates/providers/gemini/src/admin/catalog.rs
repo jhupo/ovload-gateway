@@ -86,14 +86,24 @@ mod tests {
 
     #[test]
     fn catalog_distinguishes_expired_credentials_from_upstream_permission_denial() {
-        let failure = |status| catalog_http_error(
-            RpcFailure::new("fetchAvailableModels", Some(status), "http_error"),
-        );
+        let failure = |status| {
+            catalog_http_error(RpcFailure::new(
+                "fetchAvailableModels",
+                Some(status),
+                "http_error",
+            ))
+        };
         let expired = failure(401);
-        assert_eq!(expired.error.kind(), ProviderAdminErrorKind::CredentialRefreshRequired);
+        assert_eq!(
+            expired.error.kind(),
+            ProviderAdminErrorKind::CredentialRefreshRequired
+        );
         assert_eq!(expired.reason, "authorization_expired");
         let denied = failure(403);
-        assert_eq!(denied.error.kind(), ProviderAdminErrorKind::UpstreamPermissionDenied);
+        assert_eq!(
+            denied.error.kind(),
+            ProviderAdminErrorKind::UpstreamPermissionDenied
+        );
         assert_eq!(denied.reason, "access_denied");
     }
 }
@@ -126,7 +136,9 @@ impl GeminiProvider {
                 }),
         }
         .map_err(|error| catalog_http_error(error.into()))?;
-        attempt.project_reference = self.ports().gemini_metadata()
+        attempt.project_reference = self
+            .ports()
+            .gemini_metadata()
             .map(|store| store.project_reference(&project));
         let origins: Vec<String> = std::iter::once(self.config().control_plane_origin(channel))
             .chain(self.config().catalog_fallback(channel))
@@ -378,7 +390,8 @@ impl GeminiProvider {
             Ok(result) => result,
             Err(error) => {
                 let failure = error.rpc_failure;
-                let source = failure.and_then(|failure| failure.source)
+                let source = failure
+                    .and_then(|failure| failure.source)
                     .or_else(|| attempt.source.as_deref().map(logical_source));
                 tracing::warn!(
                     provider = "gemini",
@@ -425,7 +438,10 @@ impl GeminiProvider {
                         "upstream_message": failure.and_then(|f| f.upstream_message),
                     }),
                 );
-                if let Err(write_error) = self.write_catalog_document(&current, doc, None, attempted_at).await {
+                if let Err(write_error) = self
+                    .write_catalog_document(&current, doc, None, attempted_at)
+                    .await
+                {
                     tracing::warn!(provider = "gemini", account_id = %current.id(),
                         observation_id = %observation_id, operation = "write_catalog_failure",
                         error_kind = ?write_error.kind(), "Gemini catalog failure observation could not be saved");

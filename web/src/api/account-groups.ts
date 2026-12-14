@@ -50,18 +50,18 @@ export type AccountGroupOption = Pick<
   AccountGroup,
   'id' | 'name' | 'color' | 'enabled'
 >
-export type PlatformPage = {
+type PlatformPage = {
   page: number
   pageSize: number
   total: number
   totalPages: number
 }
-export type AccountGroupPage = {
+type AccountGroupPage = {
   items: AccountGroup[]
   page: PlatformPage
   configRevision: number
 }
-export type AccountGroupMutation = {
+type AccountGroupMutation = {
   id: string
   record: AccountGroup | null
   configRevision: number

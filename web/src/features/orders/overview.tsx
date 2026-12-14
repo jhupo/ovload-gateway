@@ -21,11 +21,13 @@ import {
   TableRow,
   TableCell,
 } from '@/components/ui/table'
+import { MetricCard } from '@/components/metric-card'
 import { QueryState } from '@/components/query-state'
-import { TelemetryChart } from '@/components/telemetry-chart'
+import { TelemetryChart, telemetryLine } from '@/components/telemetry-chart'
 import { amount } from './data'
 import { PaymentHistory } from './payment-history'
-import { OrderDate, OrderShell } from './shared'
+import { DateFilter } from '@/components/date-filter'
+import { OrderShell } from './shared'
 
 export function PaymentOverview() {
   const timeZone = useSiteTimezone()
@@ -83,13 +85,14 @@ export function PaymentOverview() {
     <OrderShell
       title='sidebar.payment_overview'
       actions={
-        <div className='flex flex-wrap items-center gap-2'>
-          <div className='flex gap-1 rounded-lg border p-1'>
+        <div className='flex min-w-0 max-w-full flex-wrap items-center gap-2'>
+          <div className='grid w-full grid-cols-2 gap-1 rounded-lg border p-1 min-[375px]:flex min-[375px]:w-auto'>
             {['7', '30', '90', 'custom'].map((n) => (
               <Button
                 key={n}
                 size='sm'
                 variant={range === n ? 'default' : 'ghost'}
+                className='min-h-11 px-2 md:min-h-8 md:px-3'
                 onClick={() => {
                   setRange(n)
                   if (n !== 'custom') {
@@ -111,8 +114,8 @@ export function PaymentOverview() {
           </div>
           {range === 'custom' && (
             <>
-              <OrderDate value={from} onChange={setFrom} label={tr('from')} />
-              <OrderDate value={to} onChange={setTo} label={tr('to')} />
+              <DateFilter value={from} onChange={setFrom} label={tr('from')} />
+              <DateFilter value={to} onChange={setTo} label={tr('to')} />
             </>
           )}
         </div>
@@ -124,26 +127,11 @@ export function PaymentOverview() {
         </p>
       ) : (
         <>
-          <div className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
-            {metrics.map((m) => (
-              <Card
-                key={m.label}
-                className='gap-3 py-4 shadow-sm transition-shadow hover:shadow-md'
-              >
-                <CardContent className='flex items-start justify-between gap-2 px-4'>
-                  <div className='min-w-0'>
-                    <div className='text-xs text-muted-foreground'>
-                      {tr(m.label)}
-                    </div>
-                    <div className='mt-2 truncate text-xl font-semibold tabular-nums sm:text-2xl'>
-                      {m.value}
-                    </div>
-                  </div>
-                  <m.icon className='size-4 shrink-0 text-muted-foreground' />
-                </CardContent>
-              </Card>
+          <dl className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
+            {metrics.map(({ label, value, icon: Icon }) => (
+              <MetricCard key={label} label={tr(label)} value={value} icon={<Icon />} />
             ))}
-          </div>
+          </dl>
           <div className='grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(340px,2fr)]'>
             <Card className='min-w-0 gap-3 shadow-sm'>
               <CardHeader>
@@ -180,7 +168,6 @@ export function PaymentOverview() {
                 <TelemetryChart
                   label={tr('dailyRevenue')}
                   className='h-64 sm:h-[300px]'
-                  updateDuration={850}
                   option={(p) => ({
                     color: [p.colors[0], p.colors[1]],
                     tooltip: {
@@ -230,35 +217,14 @@ export function PaymentOverview() {
                       },
                     ],
                     series: [
-                      {
-                        id: 'revenue',
-                        itemStyle: { color: p.colors[0] },
-                        name: tr('revenue'),
-                        type: 'line',
-                        smooth: 0.3,
-                        showSymbol: summary.days.length <= 31,
-                        symbolSize: 4,
-                        lineStyle: { width: 2 },
-                        areaStyle: { opacity: 0.1 },
-                        emphasis: { focus: 'series', lineStyle: { width: 3 } },
-                        symbol: 'circle',
-                        data: summary.days.map((d) => d.revenue / 100),
-                      },
-                      {
-                        id: 'orders',
-                        itemStyle: { color: p.colors[1] },
-                        name: tr('count'),
-                        type: 'line',
-                        smooth: 0.3,
-                        showSymbol: summary.days.length <= 31,
-                        symbolSize: 4,
-                        lineStyle: { width: 2 },
-                        areaStyle: { opacity: 0.1 },
-                        emphasis: { focus: 'series', lineStyle: { width: 3 } },
-                        symbol: 'circle',
-                        yAxisIndex: 1,
-                        data: summary.days.map((d) => d.count),
-                      },
+                      telemetryLine(
+                        'revenue', tr('revenue'), summary.days.map((d) => d.revenue / 100), p.colors[0],
+                        { area: true }
+                      ),
+                      telemetryLine(
+                        'orders', tr('count'), summary.days.map((d) => d.count), p.colors[1],
+                        { area: true, yAxisIndex: 1 }
+                      ),
                     ].filter(
                       (series) =>
                         !hidden.includes(

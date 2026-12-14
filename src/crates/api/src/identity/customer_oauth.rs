@@ -10,11 +10,14 @@ use axum::{
         ConnectInfo, Path, Query, State,
         rejection::{ExtensionRejection, JsonRejection, QueryRejection},
     },
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use ovload_admin::model::identity_access::{IdentityAudience, IdentityError};
+use ovload_admin::model::{
+    identity_access::{IdentityAudience, IdentityError},
+    identity_lifecycle::{CustomerOAuthCompletion, StartCustomerOAuth},
+};
 use secrecy::SecretString;
 use serde::Deserialize;
 use std::net::SocketAddr;
@@ -34,7 +37,8 @@ struct Start {
     invitation_code: Option<String>,
     email: Option<String>,
     display_name: Option<String>,
-    consent_revision: Option<u64>,
+    consent: Option<ovload_admin::model::legal::ConsentSubmission>,
+    return_to: Option<String>,
 }
 #[derive(Deserialize)]
 struct Callback {
@@ -50,18 +54,27 @@ async fn start<S: SessionState>(
 ) -> Result<Response, IdentityHttpError> {
     request.verify_human(&state).await?;
     let Json(value) = payload.map_err(|_| request.error(IdentityError::Invalid))?;
+    let return_to = value
+        .return_to
+        .as_deref()
+        .map(customer_return_path)
+        .transpose()
+        .map_err(|e| request.error(e))?;
     let (url, browser) = state
         .admin_services()
         .identity_lifecycle()
         .begin_oauth(
-            provider,
-            value.email,
-            value.display_name,
-            value.consent_revision,
+            StartCustomerOAuth {
+                provider,
+                email: value.email,
+                display_name: value.display_name,
+                consent: value.consent,
+                invitation_code: value.invitation_code,
+                return_to,
+            },
             peer.map_err(|_| request.error(IdentityError::Unavailable))?
                 .0
                 .ip(),
-            value.invitation_code,
         )
         .await
         .map_err(|e| request.error(e))?;
@@ -99,7 +112,7 @@ async fn callback<S: SessionState>(
         return Err(request.error(IdentityError::Invalid));
     }
     let services = state.admin_services();
-    let grant = services
+    let completion = services
         .identity_lifecycle()
         .complete_oauth(
             value.state,
@@ -110,18 +123,40 @@ async fn callback<S: SessionState>(
         )
         .await
         .map_err(|e| request.error(e))?;
-    let (mut response, path) = if let Some(grant) = grant {
-        (wire::grant_response(&request, &grant)?, "/user/dashboard")
-    } else {
-        (
+    let (mut response, path) = match completion {
+        CustomerOAuthCompletion::SignedIn { grant, return_to } => (
+            wire::grant_response(&request, &grant)?,
+            return_to.unwrap_or_else(|| "/user/dashboard".into()),
+        ),
+        CustomerOAuthCompletion::VerifyEmail => (
             StatusCode::SEE_OTHER.into_response(),
-            "/sign-up#verify-email",
-        )
+            "/sign-up#verify-email".into(),
+        ),
+        CustomerOAuthCompletion::AgreementChanged {
+            return_to,
+            registration,
+            invitation_code,
+        } => {
+            let page = if registration { "/sign-up" } else { "/sign-in" };
+            let mut query = url::form_urlencoded::Serializer::new(String::new());
+            query.append_pair("agreementChanged", "true");
+            if let Some(path) = return_to {
+                query.append_pair("returnTo", &path);
+            }
+            if let Some(code) = invitation_code.filter(|_| registration) {
+                query.append_pair("ref", &code);
+            }
+            (
+                StatusCode::SEE_OTHER.into_response(),
+                format!("{page}?{}", query.finish()),
+            )
+        }
     };
     *response.status_mut() = StatusCode::SEE_OTHER;
-    response
-        .headers_mut()
-        .insert(header::LOCATION, axum::http::HeaderValue::from_static(path));
+    response.headers_mut().insert(
+        header::LOCATION,
+        HeaderValue::from_str(&path).map_err(|_| request.error(IdentityError::Unavailable))?,
+    );
     response.headers_mut().append(
         header::SET_COOKIE,
         axum::http::HeaderValue::from_static(
@@ -131,4 +166,41 @@ async fn callback<S: SessionState>(
     // Session data is retrieved through the protected session route after navigation.
     *response.body_mut() = axum::body::Body::empty();
     Ok(response)
+}
+
+fn customer_return_path(value: &str) -> Result<String, IdentityError> {
+    if value.len() > 2048
+        || !value.starts_with('/')
+        || value.starts_with("//")
+        || value.bytes().any(|b| b <= b' ' || b == b'\\' || b == 127)
+    {
+        return Err(IdentityError::Invalid);
+    }
+    let origin =
+        url::Url::parse("https://workspace.invalid").map_err(|_| IdentityError::Unavailable)?;
+    let target = origin.join(value).map_err(|_| IdentityError::Invalid)?;
+    if target.origin() != origin.origin()
+        || !(target.path() == "/user" || target.path().starts_with("/user/"))
+    {
+        return Err(IdentityError::Invalid);
+    }
+    Ok(target[url::Position::BeforePath..].to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::customer_return_path;
+
+    #[test]
+    fn preserves_the_customer_path_query_and_fragment() {
+        let path = "/user/usage?model=example#requests";
+        assert_eq!(customer_return_path(path).unwrap(), path);
+    }
+
+    #[test]
+    fn rejects_destinations_outside_the_customer_workspace() {
+        assert!(customer_return_path("/accounts").is_err());
+        assert!(customer_return_path("/user/../accounts").is_err());
+        assert!(customer_return_path("https://workspace.invalid/user/usage").is_err());
+    }
 }

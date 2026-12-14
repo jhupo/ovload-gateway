@@ -24,8 +24,8 @@ use ovload_admin::{
     },
     ports::{
         backup::{
-            BackupObjectStorePort, BackupRepository, DatabaseDumpPort, DumpArtifact, DumpRequest,
-            StagedArtifact, StatusTransitionUpdate, UploadObjectRequest,
+            BackupDownload, BackupObjectStorePort, BackupRepository, DatabaseDumpPort,
+            DumpArtifact, DumpRequest, StagedArtifact, StatusTransitionUpdate, UploadObjectRequest,
         },
         store::{AdminStoreError, AdminStoreErrorKind, AdminStoreResult, AuthStore},
     },
@@ -352,10 +352,9 @@ impl BackupRepository for FakeBackupRepository {
                 record
                     .expires_at
                     .is_some_and(|expires_at| expires_at <= now)
-                    && matches!(
-                        record.status,
-                        BackupStatus::Completed | BackupStatus::Failed
-                    )
+                    && (record.status == BackupStatus::Failed
+                        || (record.status == BackupStatus::Completed
+                            && record.trigger_kind == BackupTriggerKind::Manual))
             })
             .cloned()
             .collect())
@@ -528,6 +527,13 @@ impl FakeDumpPort {
 
 #[async_trait]
 impl DatabaseDumpPort for FakeDumpPort {
+    async fn export(&self, _: &str) -> Result<BackupDownload, BackupError> {
+        Ok(BackupDownload {
+            size_bytes: DUMP_CONTENT.len() as u64,
+            content: Box::pin(futures::stream::once(async { Ok(DUMP_CONTENT.to_vec()) })),
+        })
+    }
+
     async fn dump(
         &self,
         request: DumpRequest,

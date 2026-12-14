@@ -1,47 +1,100 @@
-import { Activity, Banknote, Box, ChartNoAxesColumnIncreasing, CircleDollarSign, Clock3, Database, KeyRound } from 'lucide-react'
+import { Activity, Gauge, MessageSquareText, Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { CustomerOverview, OverviewPeriod } from '@/api/customer-usage'
-import { formatUsd } from '@/lib/usd'
+import type { CustomerOverview } from '@/api/customer-usage'
+import { Skeleton } from '@/components/ui/skeleton'
+import { MetricCard } from '@/components/metric-card'
+import { useUsageFormat } from '@/features/user-usage/format'
 
-export function OverviewCards({ data, balance, busy }: {
+export function OverviewCards({
+  data,
+  balance,
+  busy,
+}: {
   data?: CustomerOverview
   balance?: string | null
   busy: boolean
 }) {
   const { t, i18n } = useTranslation()
   const label = (name: string) => t('dashboardOverview.' + name)
-  const usd = (value?: string | null) => formatUsd(value, i18n.language)
-  const number = (value?: number | null) => value == null ? '—' : value.toLocaleString(i18n.language)
-  const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
-  const tokens = (value?: number | null) => value == null ? '—' : compact.format(value)
-  const breakdown = (period?: OverviewPeriod) =>
-    [label('input') + ' ' + tokens(period?.input), label('output') + ' ' + tokens(period?.output), label('cache') + ' ' + tokens(period?.cached)].join(' / ')
-  const { today, lifetime, minute, keys } = data ?? {}
-  const cards = [
-    { icon: Banknote, tone: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300', accent: 'text-emerald-700 dark:text-emerald-300', label: label('balance'), value: usd(balance), detail: label('available') },
-    { icon: KeyRound, tone: 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300', label: label('keys'), value: number(keys?.total), detail: label('enabled') + ' ' + number(keys?.enabled) },
-    { icon: ChartNoAxesColumnIncreasing, tone: 'bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300', label: label('requests'), value: number(today?.requests), detail: label('lifetime') + ' ' + number(lifetime?.requests) },
-    { icon: CircleDollarSign, tone: 'bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300', accent: 'text-purple-700 dark:text-purple-300', label: label('spend'), value: usd(today?.settled), detail: label('lifetime') + ' ' + usd(lifetime?.settled) },
-    { icon: Box, tone: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300', label: label('todayTokens'), value: tokens(today?.total), detail: breakdown(today) },
-    { icon: Database, tone: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300', label: label('totalTokens'), value: tokens(lifetime?.total), detail: breakdown(lifetime) },
-    { icon: Activity, tone: 'bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300', label: label('minute'), value: number(minute?.requests), unit: 'RPM', detail: tokens(minute?.total) + ' TPM' },
-    { icon: Clock3, tone: 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300', label: label('latency'), value: today?.latency_ms == null ? '—' : new Intl.NumberFormat(i18n.language, {maximumFractionDigits: 2}).format(today.latency_ms / 1000), unit: today?.latency_ms == null ? undefined : 's', detail: label('todayUtc') },
-  ]
+  const format = useUsageFormat()
+  const { today, yesterday, lifetime, minute } = data ?? {}
+  const percent = new Intl.NumberFormat(i18n.language, {
+    style: 'percent',
+    maximumFractionDigits: 2,
+  })
+  const comparison = new Intl.NumberFormat(i18n.language, {
+    style: 'percent',
+    maximumFractionDigits: 1,
+    signDisplay: 'exceptZero',
+  })
+  const vsYesterday = (current?: number | null, previous?: number | null) =>
+    current != null && previous != null && previous > 0
+      ? t('dashboardOverview.vsYesterday', {
+          value: comparison.format((current - previous) / previous),
+        })
+      : undefined
+  const pendingValue = <Skeleton className='my-1 h-5 w-20 max-w-full sm:h-6' />
+  const loading = busy && !data
+  const success =
+    today?.completed && today.succeeded != null
+      ? percent.format(today.succeeded / today.completed)
+      : '—'
+
   return (
-    <dl data-testid='customer-overview' aria-busy={busy}
-      className='grid grid-cols-1 gap-3 rounded-2xl bg-linear-to-br from-sky-100/70 to-indigo-50/50 p-3 @md/user-dashboard:grid-cols-2 @5xl/user-dashboard:grid-cols-4 dark:from-sky-950/40 dark:to-indigo-950/30'>
-      {cards.map(({ icon: Icon, tone, accent, label: title, value, unit, detail }) => (
-        <div key={title} className='relative flex min-w-0 flex-col justify-center rounded-xl border bg-card py-3 pe-3 ps-14 shadow-xs'>
-          <dt className='text-xs text-muted-foreground'>
-            <span aria-hidden='true' className={'absolute start-3 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-lg ' + tone}><Icon className='size-4' /></span>
-            {title}
-          </dt>
-          <dd className={'min-w-0 text-xl font-semibold wrap-anywhere tabular-nums ' + (accent ?? '')}>
-            {value}{unit && <span className='ms-1 text-xs font-medium text-muted-foreground'>{unit}</span>}
-          </dd>
-          <dd className='mt-0.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground'>{detail}</dd>
-        </div>
-      ))}
+    <dl
+      data-testid='customer-overview'
+      aria-busy={busy}
+      className='grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4 lg:gap-2 max-lg:@4xl/user-dashboard:grid-cols-4 max-sm:[&>[data-slot=card]]:p-2 lg:[&>[data-slot=card]]:py-2 lg:[@media(max-height:54rem)]:grid-cols-2 lg:[@media(max-height:54rem)]:[&>[data-slot=card]>dd:first-of-type]:text-xl lg:[@media(max-height:54rem)]:[&>[data-slot=card]]:gap-0.5 lg:[@media(max-height:54rem)]:[&>[data-slot=card]]:p-1.5'
+    >
+      <MetricCard
+        label={label('available')}
+        icon={<Wallet />}
+        iconClassName='bg-emerald-500/10 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400'
+        value={busy && balance === undefined ? pendingValue : format.money(balance)}
+        footer={[
+          [label('spend'), format.money(today?.settled)],
+          [label('totalSpend'), format.money(lifetime?.settled)],
+        ]}
+      />
+      <MetricCard
+        label={label('requests')}
+        icon={<Activity />}
+        iconClassName='bg-amber-500/10 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400'
+        value={loading ? pendingValue : format.number(today?.requests)}
+        detail={
+          vsYesterday(today?.requests, yesterday?.requests) ??
+          `${label('allRequests')} ${format.compact(lifetime?.requests)}`
+        }
+        footer={[
+          [label('successRate'), success],
+          [label('errors'), format.number(today?.failed)],
+        ]}
+      />
+      <MetricCard
+        label={label('todayTokens')}
+        icon={<MessageSquareText />}
+        iconClassName='bg-violet-500/10 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400'
+        value={loading ? pendingValue : format.compact(today?.total)}
+        detail={
+          vsYesterday(today?.total, yesterday?.total) ??
+          `${label('totalTokens')} ${format.compact(lifetime?.total)}`
+        }
+        footer={[
+          [label('input'), format.compact(today?.input)],
+          [label('output'), format.compact(today?.output)],
+        ]}
+      />
+      <MetricCard
+        label={label('latency')}
+        icon={<Gauge />}
+        iconClassName='bg-cyan-500/10 text-cyan-600 dark:bg-cyan-500/15 dark:text-cyan-400'
+        value={loading ? pendingValue : format.duration(today?.latency_ms)}
+        detail={`TTFT ${format.duration(today?.first_token_ms)}`}
+        footer={[
+          ['RPM', format.number(minute?.requests)],
+          ['TPM', format.compact(minute?.total)],
+        ]}
+      />
     </dl>
   )
 }

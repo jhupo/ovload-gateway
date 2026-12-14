@@ -4,7 +4,7 @@ import {
   localizeAdminError,
   stringValue,
 } from './error-localization'
-import { sessionPort } from './session-port'
+import { assertSessionOwner, sessionPort } from './session-port'
 import { transportRequest } from './transport'
 
 type PlatformRequestOptions = {
@@ -12,55 +12,23 @@ type PlatformRequestOptions = {
   body?: unknown
   signal?: AbortSignal
   timeoutMs?: number
-}
-
-export class PlatformPreflightError extends Error {
-  constructor(error: unknown) {
-    super(
-      error instanceof Error
-        ? error.message
-        : 'Authentication could not be completed'
-    )
-    this.name = 'PlatformPreflightError'
-  }
+  onDelivery?: (state: 'unsent' | 'dispatched') => void
 }
 
 export async function platformRequest<T>(
   path: string,
   options: PlatformRequestOptions = {}
 ): Promise<T> {
-  if (!path.startsWith('/') || path.startsWith('//'))
-    throw new Error('Platform paths must be relative resource paths')
-  const method = options.method ?? 'GET'
   const session = sessionPort().getSession()
-  if (method !== 'GET') {
-    try {
-      const response = await transportRequest({
-        audience: 'platform',
-        path,
-        method,
-        body: options.body,
-        signal: options.signal,
-        timeoutMs: options.timeoutMs,
-      })
-      return parsePlatformResponse<T>(response, session?.id)
-    } catch (error) {
-      if (error instanceof ApiError) throw error
-      throw new PlatformPreflightError(error)
-    }
-  }
   const response = await transportRequest({
+    ...options,
     audience: 'platform',
     path,
-    method,
-    body: options.body,
-    signal: options.signal,
-    timeoutMs: options.timeoutMs,
   })
   return parsePlatformResponse<T>(response, session?.id)
 }
 
-async function parsePlatformResponse<T>(
+export async function parsePlatformResponse<T>(
   response: Response,
   sessionId?: string
 ) {
@@ -93,13 +61,6 @@ async function parsePlatformResponse<T>(
       sessionId
     )
   }
-  if (sessionId && sessionPort().getSession()?.id !== sessionId)
-    throw new ApiError(
-      401,
-      'identity.unauthorized',
-      'Session changed',
-      undefined,
-      sessionId
-    )
+  assertSessionOwner(sessionId)
   return envelope.data
 }

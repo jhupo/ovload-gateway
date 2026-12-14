@@ -277,6 +277,7 @@ impl AdminHarness {
                 Arc::new(crate::identity_stores::UnavailableIdentityStores),
             ),
             ovload_admin::AdminRuntimePorts {
+                legal_renderer: None,
                 timezone: Default::default(),
                 service_middleware: self.service_middleware,
                 plugin_preparation: Arc::new(plugins::TestPluginPorts),
@@ -757,8 +758,13 @@ impl ObservabilityStore for UnavailableStore {
         filter: UsageFilter,
         granularity: Granularity,
     ) -> AdminStoreResult<Vec<RequestMetricPoint>> {
-        self.usage_trend_queries.lock().unwrap().push((range, filter, granularity));
-        self.usage_trend_points.clone().ok_or_else(|| unavailable("usage trend"))
+        self.usage_trend_queries
+            .lock()
+            .unwrap()
+            .push((range, filter, granularity));
+        self.usage_trend_points
+            .clone()
+            .ok_or_else(|| unavailable("usage trend"))
     }
 
     async fn analytics_cache_generation(&self) -> AdminStoreResult<u64> {

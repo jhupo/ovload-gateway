@@ -3,22 +3,27 @@ import { type ColumnDef } from '@tanstack/react-table'
 import { Gift } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { ApiError } from '@/api/errors'
+import { useCommerceCommand } from '@/hooks/use-commerce'
 import { useCommercePage } from '@/hooks/use-commerce-page'
 import { useRecordFormat } from '@/hooks/use-record-format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { FieldError } from '@/components/field-layout'
 import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
 import type { ServerFilters } from '@/components/data-table/server-state'
 import { QueryState } from '@/components/query-state'
-import { ContentSection } from '@/features/settings/components/content-section'
+import { RecordSummary } from '@/components/record-summary'
+import { ContentSection } from '@/components/layout/content-section'
 import { type PersonalRedemption } from './data'
 
 export function UserRedeem() {
   const { t } = useTranslation()
   const tr = (key: string) => t(`personalRedeem.${key}`)
   const format = useRecordFormat()
+  const timeLabel = t('personalRedeem.time')
   const [tableFilters, setTableFilters] = useState<ServerFilters>({
     search: '',
     columns: [],
@@ -31,14 +36,17 @@ export function UserRedeem() {
     )
       ?.map((v) => (id === 'type' && v === 'plan' ? 'subscription' : v))
       .join(',') ?? 'all'
-  const { redemptions, execute, busy, ready, error, refresh, tableState } =
+  const { redemptions, fetching, ready, error, refresh, tableState } =
     useCommercePage('redemptions', {
       search: tableFilters.search,
       status: filter('status'),
       type: filter('type'),
     })
+  const { execute, busy: redeeming } = useCommerceCommand(false)
+  const busy = redeeming
 
   const [code, setCode] = useState('')
+  const [redeemError, setRedeemError] = useState('')
   const personalRedemptions: PersonalRedemption[] = redemptions.map((r) => ({
     id: r.id,
     maskedCode: r.code.slice(0, 4) + '…' + r.code.slice(-4),
@@ -48,7 +56,6 @@ export function UserRedeem() {
       r.type === 'concurrency'
         ? '+' + r.value + ' ' + t('redemption.concurrency')
         : r.planName,
-    days: null,
     redeemedAt: r.at,
   }))
   const columns: ColumnDef<PersonalRedemption>[] = [
@@ -83,21 +90,14 @@ export function UserRedeem() {
             +{format.money(row.original.creditCents)}
           </span>
         ) : (
-          <div className='space-y-1'>
-            <div className='font-medium'>{row.original.plan}</div>
-            <div className='text-xs text-muted-foreground'>
-              {row.original.days
-                ? t('personalRedeem.days', { count: row.original.days })
-                : ''}
-            </div>
-          </div>
+          <span className='font-medium'>{row.original.plan}</span>
         ),
     },
     {
       accessorKey: 'redeemedAt',
-      meta: { label: tr('time') },
+      meta: { label: timeLabel },
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('time')} />
+        <DataTableColumnHeader column={column} title={timeLabel} />
       ),
       cell: ({ row }) => (
         <time
@@ -109,7 +109,7 @@ export function UserRedeem() {
       ),
     },
   ]
-  if (!ready) return <QueryState error={error} retry={refresh} />
+  const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
     <ContentSection title={t('userWorkspace.redeem')} fill>
       <div className='flex min-h-0 flex-1 flex-col gap-6'>
@@ -118,12 +118,17 @@ export function UserRedeem() {
           onSubmit={(event) => {
             event.preventDefault()
             if (!code.trim() || busy) return
+            setRedeemError('')
             void execute({ action: 'redeem', code: code.trim() })
               .then(() => {
                 setCode('')
                 toast.success(t('commerce.redeemed'))
               })
-              .catch(() => {})
+              .catch((error: unknown) => {
+                const message = error instanceof ApiError ? error.message : t('errors.something_went_wrong')
+                setRedeemError(message)
+                toast.error(message, { id: 'redemption-error' })
+              })
           }}
         >
           <Label htmlFor='personal-redemption-code'>{tr('code')}</Label>
@@ -132,10 +137,15 @@ export function UserRedeem() {
               id='personal-redemption-code'
               disabled={busy}
               value={code}
-              onChange={(event) => setCode(event.target.value)}
+              onChange={(event) => {
+                setCode(event.target.value)
+                setRedeemError('')
+              }}
               maxLength={128}
               autoComplete='off'
               spellCheck={false}
+              aria-invalid={!!redeemError || undefined}
+              aria-describedby={redeemError ? 'personal-redemption-error' : undefined}
               placeholder={tr('placeholder')}
               className='min-w-0 flex-1 basis-56 font-mono'
             />
@@ -144,6 +154,9 @@ export function UserRedeem() {
               {tr('submit')}
             </Button>
           </div>
+          {redeemError && (
+            <FieldError id='personal-redemption-error'>{redeemError}</FieldError>
+          )}
         </form>
         <section
           className='flex min-h-0 min-w-0 flex-1 flex-col gap-4'
@@ -155,16 +168,30 @@ export function UserRedeem() {
           >
             {tr('history')}
           </h4>
+          {ready && warning}
           <DataTableFrame
             className='min-h-0 flex-1'
-            server={tableState}
-            onFilterChange={setTableFilters}
-            filterState={tableFilters}
+            source={{ kind: 'page', page: tableState, onFilterChange: setTableFilters, filterState: tableFilters }}
             data={personalRedemptions}
             columns={columns}
+            loading={!ready && !error}
+            error={!ready && warning}
+            mobile={(record) => (
+              <RecordSummary
+                title={<code>{record.maskedCode}</code>}
+                description={
+                  <>
+                    {record.creditCents === null ? record.plan : `+${format.money(record.creditCents)}`}
+                    {' · '}
+                    <time dateTime={record.redeemedAt}>{format.date(record.redeemedAt)}</time>
+                  </>
+                }
+                status={<Badge variant='secondary'>{tr(record.type)}</Badge>}
+              />
+            )}
             label={tr('history')}
             searchPlaceholder={tr('search')}
-            searchText={(record) => `${record.maskedCode} ${record.plan ?? ''}`}
+
             initialSorting={[{ id: 'redeemedAt', desc: true }]}
             facetedFilters={[
               {

@@ -1,11 +1,12 @@
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { useCommerce } from '@/hooks/use-commerce'
+import { useCommerceCommand } from '@/hooks/use-commerce'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
-import { type Plan, parseCents } from './data'
+import type { CommerceCommand, Plan } from '@/api/contracts/commerce'
+import { parseCents } from './data'
 import { Editor } from './editor'
 import { Choice, Field } from './fields'
 
@@ -22,7 +23,7 @@ export function PlanEditor({
 }) {
   const { t } = useTranslation()
   const id = useId()
-  const { execute, busy } = useCommerce()
+  const { execute, busy } = useCommerceCommand()
   const original = {
     name: initial.name,
     description: initial.description,
@@ -89,7 +90,11 @@ export function PlanEditor({
       busy={busy}
       onSave={() => {
         setSubmitted(true)
-        if (!Object.values(valid).every(Boolean)) {
+        if (
+          !Object.values(valid).every(Boolean) ||
+          cents.price === null ||
+          cents.originalPrice === null
+        ) {
           toast.error(t('redemption.invalid'))
           return
         }
@@ -111,12 +116,21 @@ export function PlanEditor({
           timezone: draft.timezone,
           published: draft.published,
         }
-        void execute({
+        const revision = initial.revision
+        let command: CommerceCommand = {
           action: 'save_plan',
-          id: creating ? null : initial.id,
-          revision: initial.revision ?? null,
+          id: null,
+          revision: null,
           document,
-        })
+        }
+        if (!creating) {
+          if (revision === undefined) {
+            toast.error(t('errors.something_went_wrong'))
+            return
+          }
+          command = { action: 'save_plan', id: initial.id, revision, document }
+        }
+        void execute(command)
           .then(onClose)
           .catch(() => {})
       }}

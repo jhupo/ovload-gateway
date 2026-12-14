@@ -831,7 +831,9 @@ impl From<(AccountPersonalInfo, crate::time::TimePresenter)> for AccountPersonal
             subscription: info
                 .subscription
                 .map(|value| AccountSubscriptionData::from((value, time))),
-            subscription_error: info.subscription_error.map(|error| error.message().to_owned()),
+            subscription_error: info
+                .subscription_error
+                .map(|error| error.message().to_owned()),
         }
     }
 }

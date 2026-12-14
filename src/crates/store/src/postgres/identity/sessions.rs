@@ -16,15 +16,20 @@ pub(super) async fn create_session(
     )
     .await?;
     if let IdentityOwner::Customer { user_id, .. } = command.session.owner {
-        let row = sqlx::query("select revision,agreement->>'enabled' = 'true' as enabled from identity_registration_policy where singleton for share")
-            .fetch_one(&mut *tx).await.map_err(db_error)?;
-        let revision: i64 = row.try_get("revision").map_err(db_error)?;
-        if row.try_get::<bool, _>("enabled").map_err(db_error)? {
-            if command.consent_revision.and_then(|v| i64::try_from(v).ok()) != Some(revision) {
-                return Err(IdentityError::Conflict);
-            }
-            sqlx::query("insert into identity_agreement_acceptances(user_id,revision,event) values($1,$2,'login')")
-                .bind(user_id.as_uuid()).bind(revision).execute(&mut *tx).await.map_err(db_error)?;
+        let acceptance = crate::postgres::legal::consent::validate(
+            &mut tx,
+            command.consent.map(|(submission, _)| submission),
+        )
+        .await?;
+        if let (Some(acceptance), Some((_, channel))) = (acceptance, command.consent) {
+            crate::postgres::legal::consent::record(
+                &mut tx,
+                user_id.as_uuid(),
+                command.session.id.as_uuid(),
+                acceptance,
+                channel,
+            )
+            .await?;
         }
     }
     if let Some(previous) = command.previous_session {

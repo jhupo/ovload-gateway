@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { useBlocker } from '@tanstack/react-router'
+import { Link, useBlocker } from '@tanstack/react-router'
 import { Globe, ImagePlus, Save, Trash2, LogIn, FileText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -16,11 +16,10 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { FieldLayout } from '@/components/field-layout'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
+import { MobileSettingsActions } from '@/components/settings-actions'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { useAuthPolicy } from '../auth/use-auth-policy'
-import { AgreementSettings } from './agreement-settings'
 import { createLoginSettings } from './login'
 import { RegistrationSettings, QuickLoginSettings } from './login-settings'
 import { useAuthSettings } from './use-auth-settings'
@@ -144,9 +143,7 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
   )
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
@@ -170,7 +167,6 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
               label: tr('registrationLogin'),
               icon: LogIn,
             },
-            { id: 'agreement', label: tr('agreement'), icon: FileText },
           ]}
         >
           <div className='min-w-0'>
@@ -188,7 +184,10 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
                 >
                   <h2 className='text-base font-semibold'>{tr('basic')}</h2>
                   <Separator />
-                  {!canManage && <div role='status'>{tr('forbidden')}</div>}
+                  {!canManage && <RequestErrorToast persistent message={tr('forbidden')} />}
+                  {siteSettings.loadFailed && (
+                    <RequestErrorToast message={t('featureAvailability.unavailable')} retry={siteSettings.load} busy={siteSettings.loading} />
+                  )}
                   {canManage && settings.loading && (
                     <Skeleton
                       className='h-24 w-full'
@@ -316,16 +315,17 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
                 }}
               >
                 <h2 className='text-base font-semibold'>
-                  {tr(tab === 'login' ? 'registrationLogin' : 'agreement')}
+                  {tr('registrationLogin')}
                 </h2>
                 <Separator />
-                {authSettings.issue && (
+                {(authSettings.issue || authSettings.loadFailed) && (
                   <RequestErrorToast
-                    message={tr(authSettings.issue)}
-                    retry={() => void authSettings.load()}
+                    message={authSettings.issue ? tr(authSettings.issue) : t('featureAvailability.unavailable')}
+                    retry={authSettings.load}
+                    busy={authSettings.loading}
                   />
                 )}
-                {!canManage && <div role='status'>{tr('forbidden')}</div>}
+                {!canManage && <RequestErrorToast persistent message={tr('forbidden')} />}
                 {canManage &&
                   !policy &&
                   (authSettings.loading || !authSettings.loadFailed) && (
@@ -334,25 +334,8 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
                       aria-label={t('identity.loading')}
                     />
                   )}
-                {canManage && authSettings.loadFailed && !authSettings.loading && (
-                  <div className='flex flex-wrap items-center gap-2'>
-                    <p role='alert' className='text-sm text-destructive'>
-                      {t('featureAvailability.unavailable')}
-                    </p>
-                    <Button
-                      type='button'
-                      size='sm'
-                      variant='outline'
-                      onClick={() => void authSettings.load()}
-                    >
-                      {t('identity.retry')}
-                    </Button>
-                  </div>
-                )}
                 {canManage && policy && (
                   <fieldset disabled={blocked} className='min-w-0 space-y-6'>
-                    {tab === 'login' ? (
-                      <>
                         <RegistrationSettings
                           value={login}
                           errors={authSettings.errors}
@@ -410,29 +393,22 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
                               })
                           }}
                         />
-                      </>
-                    ) : (
-                      <AgreementSettings
-                        value={policy.agreement}
-                        error={authSettings.errors.agreement}
-                        onChange={(agreement) => patchPolicy({ agreement })}
-                      />
-                    )}
                   </fieldset>
+                )}
+                {canManage && (
+                  <Button asChild variant='outline'>
+                    <Link to='/legal-settings'>
+                      <FileText aria-hidden='true' />
+                      {t('legalSettings.title')}
+                    </Link>
+                  </Button>
                 )}
               </form>
             )}
           </div>
         </TabsVertical>
       </Main>
-      {
-        <div
-        data-slot='mobile-action-bar'
-        className='fixed inset-x-0 bottom-0 z-40 flex flex-wrap gap-2 border-t border-border/80 bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] backdrop-blur-xl supports-[backdrop-filter]:bg-background/80 md:hidden [&>button]:flex-1'
-      >
-          {actions}
-        </div>
-      }
+      <MobileSettingsActions>{actions}</MobileSettingsActions>
       <ConfirmDialog
         open={!!discard || blocker.status === 'blocked'}
         isLoading={settings.pending}

@@ -3,8 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { CustomerUsageRecord } from '@/api/customer-usage'
 import { Badge } from '@/components/ui/badge'
 import { useUsageFormat } from './format'
-import { MetricPreview, MetricRows } from './metric-preview'
-import { outputRate } from './record-facts'
+import { CustomerChargeCell, CustomerLatencyCell, CustomerTokenCell } from './metric-cells'
 
 export function useUsageColumns(
   openRequest: (id: string) => void
@@ -111,64 +110,19 @@ export function useUsageColumns(
       accessorKey: 'total_tokens',
       meta: { label: tr('tokens') },
       header: tr('tokens'),
-      cell: ({ row: { original: record } }) => (
-        <MetricPreview
-          label={tr('tokenDetails')}
-          details={
-            <MetricRows
-              entries={[
-                [tr('input'), format.number(record.input_tokens)],
-                [tr('output'), format.number(record.output_tokens)],
-                [tr('cacheRead'), format.number(record.cached_input_tokens)],
-                [
-                  tr('cacheWrite'),
-                  format.number(record.cache_write_input_tokens),
-                ],
-                [
-                  tr('reasoning'),
-                  format.number(record.reasoning_output_tokens),
-                ],
-                [tr('totalTokens'), format.number(record.total_tokens)],
-              ]}
-            />
-          }
-        >
-          <span className='font-medium tabular-nums'>
-            {format.number(record.total_tokens)}
-          </span>
-        </MetricPreview>
-      ),
+      cell: ({ row }) => <CustomerTokenCell record={row.original} />,
     },
     {
       accessorKey: 'retail_charge_usd',
       meta: { label: tr('charge') },
       header: tr('charge'),
-      cell: ({ row: { original: record } }) => (
-        <div className='space-y-1'>
-          <div className='font-medium whitespace-nowrap tabular-nums'>
-            {format.money(record.retail_charge_usd)}
-          </div>
-          <div className='text-xs text-muted-foreground'>
-            {record.retail_state
-              ? tr(`billingStates.${record.retail_state}`)
-              : '\u2014'}
-          </div>
-        </div>
-      ),
+      cell: ({ row }) => <CustomerChargeCell record={row.original} />,
     },
     {
       accessorKey: 'latency_ms',
       meta: { label: tr('latency') },
       header: tr('latency'),
-      cell: ({ row: { original: record } }) => (
-        <MetricRows
-          entries={[
-            [tr('firstToken'), format.duration(record.first_token_ms)],
-            [tr('duration'), format.duration(record.latency_ms)],
-            [tr('outputRate'), outputRate(record)],
-          ]}
-        />
-      ),
+      cell: ({ row }) => <CustomerLatencyCell record={row.original} />,
     },
     {
       accessorKey: 'started_at',

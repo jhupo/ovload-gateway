@@ -1,3 +1,4 @@
+import { RequestErrorToast } from '@/components/request-error-toast'
 import {
   useEffect,
   useRef,
@@ -8,11 +9,11 @@ import {
 } from 'react'
 import {
   type ColumnDef,
+  type Row,
   type ColumnFiltersState,
   type SortingState,
   type Table as TanStackTable,
   type VisibilityState,
-  flexRender,
   getCoreRowModel,
   getFacetedRowModel,
   getFacetedUniqueValues,
@@ -22,99 +23,95 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { cn } from '@/lib/utils'
+import { QueryState } from '@/components/query-state'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { useColumnVisibility } from './use-column-visibility'
 import { DataTablePagination } from './pagination'
+import { DataTableRows } from './rows'
 import type { ServerTableState, ServerFilters } from './server-state'
 import { DataTableToolbar } from './toolbar'
 import { DataTableToolbarLayout } from './toolbar-layout'
 import { DataTableViewOptions } from './view-options'
+import { TableViewport } from './viewport'
 
 type FacetedFilters<T> = ComponentProps<typeof DataTableToolbar<T>>['filters']
 
-export const STICKY_ACTION_HEAD_CLASS =
-  'sticky right-0 z-20 w-12 border-l bg-card px-2 text-end'
-
-export const STICKY_ACTION_CELL_CLASS =
-  'sticky right-0 z-10 w-12 border-l bg-card px-2 text-end shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.06)] transition-colors group-hover/row:bg-muted'
-
-export function isStickyActionColumn(columnId: string) {
-  return (
-    columnId === 'actions' || columnId === 'details' || columnId === 'preview'
-  )
-}
-
-export type DataTableFrameProps<T extends { id: string | number }> = {
-  data?: T[]
-  columns?: ColumnDef<T>[]
-  table?: TanStackTable<T>
+type FrameLayoutProps<T> = {
   label?: string
   searchPlaceholder?: string
-  searchText?: (record: T) => string
+  searchKey?: string
+  rowTestId?: string
   facetedFilters?: FacetedFilters<T>
   toolbar?: ReactNode
-  initialSorting?: SortingState
-  initialVisibility?: VisibilityState
   pagination?: ReactNode
-  server?: ServerTableState
-  onFilterChange?: (value: ServerFilters) => void
-  filterState?: ServerFilters
-  mobile?: (row: T) => ReactNode
-  preserveColumnWidths?: boolean
-  children?: ReactNode | ((table: TanStackTable<T>) => ReactNode)
+  mobile?: (record: T, row: Row<T>) => ReactNode
+  renderRows?: () => ReactNode
+  columnSizing?: 'content' | 'fixed'
   loading?: boolean
   error?: ReactNode
   empty?: ReactNode
-  viewportRef?: Ref<HTMLDivElement>
   viewportClassName?: string
-  fixedColumnClassName?: (columnId: string) => string | undefined
   className?: string
   testId?: string
+  onResetFilters?: () => void
 }
 
-/**
- * The only table shell used by feature pages. It owns the vertical layout,
- * scroll viewport, toolbar/footer slots and the standard table rendering.
- * Feature code may provide children when it needs a custom table body (for
- * example fixed columns), while the frame still owns the surrounding layout.
- */
-export function DataTableFrame<T extends { id: string | number }>({
-  data = [],
-  columns = [],
-  table: providedTable,
-  label = 'Data table',
-  searchPlaceholder,
-  searchText = () => '',
-  facetedFilters,
-  toolbar,
+type ConfiguredTableProps<T> = FrameLayoutProps<T> & {
+  frameRef?: Ref<HTMLDivElement>
+  table: TanStackTable<T>
+}
+
+type ControlledFilters = {
+  filterState?: ServerFilters
+  onFilterChange?: (value: ServerFilters) => void
+}
+
+type TableDataSource<T> =
+  | { kind: 'local'; searchText?: (record: T) => string }
+  | ({ kind: 'page'; page: ServerTableState } & ControlledFilters)
+  | {
+      kind: 'cursor'
+      pagination: ServerTableState['pagination']
+      filterState: ServerFilters
+      onFilterChange: (value: ServerFilters) => void
+    }
+
+type LocalTableProps<T> = FrameLayoutProps<T> & {
+  data: T[]
+  columns: ColumnDef<T>[]
+  initialSorting?: SortingState
+  initialVisibility?: VisibilityState
+  collapseBelow?: Record<string, number>
+  source?: TableDataSource<T>
+}
+
+export function DataTableFrame<T extends { id: string | number }>(
+  props: ConfiguredTableProps<T> | LocalTableProps<T>
+) {
+  return 'table' in props ? (
+    <TableFrameLayout {...props} />
+  ) : (
+    <LocalTableFrame {...props} />
+  )
+}
+
+function LocalTableFrame<T extends { id: string | number }>({
+  data,
+  columns,
   initialSorting = [],
   initialVisibility = {},
-  pagination,
-  server,
-  onFilterChange,
-  filterState,
-  mobile,
-  preserveColumnWidths = false,
-  children,
-  loading = false,
-  error,
-  empty,
-  viewportRef,
-  viewportClassName,
-  fixedColumnClassName,
-  className,
-  testId,
-}: DataTableFrameProps<T>) {
-  const { t } = useTranslation()
+  collapseBelow,
+  source = { kind: 'local' },
+  ...layout
+}: LocalTableProps<T>) {
+  const local = source.kind === 'local'
+  const page = source.kind === 'page' ? source.page : undefined
+  const pagination = source.kind === 'cursor' ? source.pagination : page?.pagination
+  const filterState = local ? undefined : source.filterState
+  const onFilterChange = local ? undefined : source.onFilterChange
   const [sorting, setSorting] = useState(initialSorting)
-  const [columnVisibility, setColumnVisibility] = useState(initialVisibility)
+  const { columnVisibility, onColumnVisibilityChange, frameRef } = useColumnVisibility(initialVisibility, collapseBelow)
   const [localColumnFilters, setColumnFilters] = useState<ColumnFiltersState>(
     []
   )
@@ -122,24 +119,25 @@ export function DataTableFrame<T extends { id: string | number }>({
   const columnFilters = filterState?.columns ?? localColumnFilters
   const globalFilter = filterState?.search ?? localGlobalFilter
   // eslint-disable-next-line react-hooks/incompatible-library
-  const internalTable = useReactTable({
-    data: providedTable ? [] : data,
-    columns: providedTable ? [] : columns,
+  const table = useReactTable({
+    data,
+    columns,
     getRowId: (record) => String(record.id),
-    manualPagination: !!server || pagination !== undefined,
-    manualSorting: !!server,
-    manualFiltering: !!server,
-    rowCount: server?.total,
-    onPaginationChange: server?.onPaginationChange,
+    manualPagination: !local,
+    manualSorting: !local,
+    manualFiltering: !local,
+    enableSorting: source.kind !== 'cursor',
+    rowCount: page?.total,
+    ...(page ? { onPaginationChange: page.onPaginationChange } : {}),
     state: {
-      sorting: server?.sorting ?? sorting,
+      sorting: page?.sorting ?? sorting,
       columnVisibility,
       columnFilters,
       globalFilter,
-      ...(server ? { pagination: server.pagination } : {}),
+      ...(pagination ? { pagination } : {}),
     },
-    onSortingChange: server?.onSortingChange ?? setSorting,
-    onColumnVisibilityChange: setColumnVisibility,
+    onSortingChange: page?.onSortingChange ?? setSorting,
+    onColumnVisibilityChange,
     onColumnFiltersChange: (change) => {
       const next = typeof change === 'function' ? change(columnFilters) : change
       setColumnFilters(next)
@@ -151,233 +149,129 @@ export function DataTableFrame<T extends { id: string | number }>({
       onFilterChange?.({ search: next, columns: columnFilters })
     },
     globalFilterFn: (row, _id, query: string) =>
-      searchText(row.original)
+      (source.kind === 'local' ? source.searchText?.(row.original) ?? '' : '')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
-    getFacetedRowModel: getFacetedRowModel(),
-    getFacetedUniqueValues: getFacetedUniqueValues(),
+    getFacetedRowModel: local ? getFacetedRowModel() : undefined,
+    getFacetedUniqueValues: local ? getFacetedUniqueValues() : undefined,
   })
-  const table = providedTable ?? internalTable
+  return (
+    <TableFrameLayout
+      {...layout}
+      frameRef={frameRef}
+      table={table}
+      onResetFilters={onFilterChange
+        ? () => onFilterChange({ search: '', columns: [] })
+        : undefined}
+    />
+  )
+}
 
-  const collectionScroll = useRef<HTMLDivElement>(null)
-  const scrollRef = viewportRef ?? collectionScroll
-  const { pageIndex, pageSize } = table.getState().pagination
+function TableFrameLayout<T>({
+  frameRef,
+  table,
+  label = 'Data table',
+  searchPlaceholder,
+  searchKey,
+  rowTestId,
+  facetedFilters,
+  toolbar,
+  pagination,
+  mobile,
+  renderRows,
+  columnSizing = mobile ? 'fixed' : 'content',
+  loading = false,
+  error,
+  empty,
+  viewportClassName,
+  className,
+  testId,
+  onResetFilters,
+}: ConfiguredTableProps<T>) {
+  const { t } = useTranslation()
+  const compact = useIsMobile(1024)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const {
+    pagination: { pageIndex, pageSize },
+    sorting,
+    columnFilters,
+    globalFilter,
+  } = table.getState()
   useEffect(() => {
-    if (scrollRef && 'current' in scrollRef) {
-      scrollRef.current?.scrollTo({ top: 0 })
-    }
-  }, [pageIndex, pageSize, sorting, scrollRef])
-
-  const renderBody = () => {
-    if (children)
-      return typeof children === 'function' ? children(table) : children
-    if (mobile) {
-      return (
-        <>
-          <div className='hidden lg:block [&>[data-slot=table-container]]:overflow-visible'>
-            <Table
-              aria-label={label}
-              className='table-fixed'
-              style={
-                preserveColumnWidths
-                  ? {
-                      minWidth: table
-                        .getVisibleLeafColumns()
-                        .reduce((sum, column) => sum + column.getSize(), 0),
-                    }
-                  : undefined
-              }
-            >
-              <TableHeader className='sticky top-0 z-20 bg-card'>
-                {table.getHeaderGroups().map((group) => (
-                  <TableRow key={group.id}>
-                    {group.headers.map((header) => {
-                      const sortState = header.column.getIsSorted()
-                      const ariaSort = header.column.getCanSort()
-                        ? sortState === 'asc'
-                          ? 'ascending'
-                          : sortState === 'desc'
-                            ? 'descending'
-                            : 'none'
-                        : undefined
-                      return (
-                        <TableHead
-                          key={header.id}
-                          aria-sort={ariaSort}
-                          style={{
-                            width: `${(header.getSize() / table.getVisibleLeafColumns().reduce((sum, column) => sum + column.getSize(), 0)) * 100}%`,
-                          }}
-                          className={cn(
-                            'h-11 px-4',
-                            isStickyActionColumn(header.column.id) &&
-                              STICKY_ACTION_HEAD_CLASS
-                          )}
-                        >
-                          {header.isPlaceholder
-                            ? null
-                            : flexRender(
-                                header.column.columnDef.header,
-                                header.getContext()
-                              )}
-                        </TableHead>
-                      )
-                    })}
-                  </TableRow>
-                ))}
-              </TableHeader>
-              <TableBody>
-                {table.getRowModel().rows.map((row) => (
-                  <TableRow key={row.id} className='group/row'>
-                    {row.getVisibleCells().map((cell) => (
-                      <TableCell
-                        key={cell.id}
-                        className={cn(
-                          'px-4 py-3 whitespace-normal',
-                          isStickyActionColumn(cell.column.id) &&
-                            STICKY_ACTION_CELL_CLASS
-                        )}
-                      >
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext()
-                        )}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-          <div className='divide-y lg:hidden' role='list' aria-label={label}>
-            {table.getRowModel().rows.map((row) => (
-              <div key={row.id} role='listitem' className='p-4'>
-                {mobile(row.original)}
-              </div>
-            ))}
-          </div>
-        </>
-      )
-    }
-    return (
-      <Table aria-label={label} className='min-w-[640px]'>
-        <TableHeader>
-          {table.getHeaderGroups().map((group) => (
-            <TableRow key={group.id}>
-              {group.headers.map((header) => {
-                const sortState = header.column.getIsSorted()
-                const ariaSort = header.column.getCanSort()
-                  ? sortState === 'asc'
-                    ? 'ascending'
-                    : sortState === 'desc'
-                      ? 'descending'
-                      : 'none'
-                  : undefined
-                return (
-                  <TableHead
-                    key={header.id}
-                    aria-sort={ariaSort}
-                    className={cn(
-                      fixedColumnClassName?.(header.column.id),
-                      !fixedColumnClassName?.(header.column.id) &&
-                        isStickyActionColumn(header.column.id) &&
-                        STICKY_ACTION_HEAD_CLASS
-                    )}
-                  >
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(
-                          header.column.columnDef.header,
-                          header.getContext()
-                        )}
-                  </TableHead>
-                )
-              })}
-            </TableRow>
-          ))}
-        </TableHeader>
-        <TableBody>
-          {table.getRowModel().rows.map((row) => (
-            <TableRow key={row.id} className='group/row'>
-              {row.getVisibleCells().map((cell) => (
-                <TableCell
-                  key={cell.id}
-                  className={cn(
-                    'py-3 whitespace-nowrap',
-                    fixedColumnClassName?.(cell.column.id),
-                    !fixedColumnClassName?.(cell.column.id) &&
-                      isStickyActionColumn(cell.column.id) &&
-                      STICKY_ACTION_CELL_CLASS
-                  )}
-                >
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                </TableCell>
-              ))}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    )
-  }
-
+    scrollRef.current?.scrollTo({ top: 0 })
+  }, [pageIndex, pageSize, sorting, columnFilters, globalFilter])
+  const rows = table.getRowModel().rows
   const defaultToolbar =
     searchPlaceholder || facetedFilters ? (
       <DataTableToolbar
         table={table}
         searchPlaceholder={searchPlaceholder}
+        searchKey={searchKey}
         filters={facetedFilters}
+        onResetFilters={onResetFilters}
       />
     ) : null
-  const resolvedToolbar = mobile ? (
+  const resolvedToolbar = mobile && (toolbar || !defaultToolbar) ? (
     <DataTableToolbarLayout actions={<DataTableViewOptions table={table} />}>
-      {toolbar ?? defaultToolbar}
+      {toolbar}
     </DataTableToolbarLayout>
   ) : (
     toolbar ?? defaultToolbar
   )
-  const hasRows = table.getRowModel().rows.length > 0
+  const hasRows = rows.length > 0
   const emptyState = empty ?? t('data_table.no_results')
-  const stateBody = error ? (
-    <div
-      className='flex h-full min-h-48 items-center justify-center p-6 text-sm text-destructive'
-      role='alert'
-    >
-      {error}
-    </div>
-  ) : loading && !hasRows ? (
-    <div
-      className='flex h-full min-h-48 items-center justify-center p-6 text-sm text-muted-foreground'
-      role='status'
-    >
-      {t('data_table.loading')}
-    </div>
-  ) : !hasRows ? (
-    <div className='flex h-full min-h-48 items-center justify-center p-6 text-sm text-muted-foreground'>
+  const showEmpty = !hasRows && !loading && !error
+  const statusClassName = 'sticky left-0 flex min-h-24 items-center justify-center p-4 text-sm sm:min-h-48 sm:p-6'
+  const status = (
+    <div className={cn(statusClassName, 'flex-1 text-muted-foreground')} role='status'>
       {emptyState}
     </div>
+  )
+  const showSkeleton = loading && !error && !hasRows
+  const stateBody = renderRows ? renderRows() : mobile && compact ? (
+    showSkeleton ? <QueryState /> : hasRows && (
+      <div className='divide-y' role='list' aria-label={label}>
+        {rows.map((row) => (
+          <div key={row.id} role='listitem' data-testid={rowTestId} className='p-4'>
+            {mobile(row.original, row)}
+          </div>
+        ))}
+      </div>
+    )
   ) : (
-    renderBody()
+    <DataTableRows
+      table={table}
+      label={label}
+      className={columnSizing === 'fixed' ? 'table-fixed' : 'min-w-[640px]'}
+      stickyHeader={!!mobile}
+      rowTestId={rowTestId}
+      loading={showSkeleton}
+      fixedColumnWidths={columnSizing === 'fixed'}
+      headClassName={mobile ? 'h-11 px-4' : undefined}
+      cellClassName={mobile ? 'px-4 py-3 whitespace-normal' : 'py-3'}
+    />
   )
 
   return (
     <div
       className={cn('flex min-h-0 min-w-0 flex-1 flex-col gap-4', className)}
+      ref={frameRef}
       data-testid={testId}
     >
       {resolvedToolbar}
-      <div
+      <TableViewport
         ref={scrollRef}
-        className={cn(
-          'min-h-0 min-w-0 flex-none overflow-auto overscroll-contain rounded-md border bg-card lg:flex-1 [&_[data-slot=table-container]]:overflow-visible',
-          viewportClassName
-        )}
+        className={cn('flex-none lg:flex-1', showEmpty && 'flex flex-col', viewportClassName)}
         aria-busy={loading}
       >
         {stateBody}
-      </div>
+        {typeof error === 'string' ? <RequestErrorToast message={error} /> : error}
+        {showEmpty && status}
+      </TableViewport>
       {pagination !== undefined ? (
         pagination
       ) : (

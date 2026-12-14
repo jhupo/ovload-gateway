@@ -37,7 +37,7 @@ export function SubscriptionCard({
           </div>
           <div className='flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground'>
             <CalendarDays className='size-3.5' aria-hidden='true' />
-            <span className='sr-only'>{tr('period')}</span>
+            <span className='sr-only'>{t('userSubscriptions.period')}</span>
             <time dateTime={record.startsAt}>
               {format.date(record.startsAt)}
             </time>

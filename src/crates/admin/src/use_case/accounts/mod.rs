@@ -4,17 +4,17 @@
 
 mod reset_credit_automation;
 
-use std::{
-    collections::BTreeMap,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use futures::StreamExt as _;
 use ovload_core::{
     account::ProviderAccountId,
-    engine::{ModelRequestId, probe::{AccountProbe, AccountProbeRequest}},
+    engine::{
+        ModelRequestId,
+        probe::{AccountProbe, AccountProbeRequest},
+    },
     routing::{ProviderKind, UpstreamModelId},
     runtime::SnapshotControl,
 };
@@ -33,9 +33,8 @@ use crate::{
             AccountRefreshResult, AccountUsagePeriod, ConsumeProviderResetCredit,
             PrepareCredentialRefresh, ProviderModelCatalogDocument, ProviderModels,
             ProviderProfileAvatar, ProviderProfileDailyUsage, ProviderProfileStatistics,
-            ProviderQuota, ProviderQuotaReadRequest, ProviderQuotaRequest,
-            ProviderQuotaWindow, ProviderResetCreditResult, ProviderResetCredits,
-            QuotaLocalUsageAttribution,
+            ProviderQuota, ProviderQuotaReadRequest, ProviderQuotaRequest, ProviderQuotaWindow,
+            ProviderResetCreditResult, ProviderResetCredits, QuotaLocalUsageAttribution,
         },
     },
     ports::{
@@ -176,14 +175,45 @@ pub trait AccountsService: Send + Sync {
         account_id: &ProviderAccountId,
     ) -> Result<ProviderModelCatalogDocument, AdminError>;
 
-    async fn connection_test_models(&self, _account_id: &ProviderAccountId) -> Result<Vec<crate::model::accounts::AccountTestModel>, AdminError> { Err(AdminError::invalid("连接测试模型列表尚未实现")) }
-    async fn test_connection_with_prompt(&self, account_id: ProviderAccountId, model: UpstreamModelId, _prompt: Option<String>) -> Result<AccountConnectionTestEventStream, AdminError> { self.test_connection(account_id, model).await }
-    async fn test_connection_with_mode(&self, account_id: ProviderAccountId, model: UpstreamModelId, prompt: Option<String>, mode: &str) -> Result<AccountConnectionTestEventStream, AdminError> {
-        self.test_connection_with_options(account_id, model, prompt, mode, None).await
+    async fn connection_test_models(
+        &self,
+        _account_id: &ProviderAccountId,
+    ) -> Result<Vec<crate::model::accounts::AccountTestModel>, AdminError> {
+        Err(AdminError::invalid("连接测试模型列表尚未实现"))
     }
-    async fn test_connection_with_options(&self, account_id: ProviderAccountId, model: UpstreamModelId, prompt: Option<String>, mode: &str, _reasoning_effort: Option<String>) -> Result<AccountConnectionTestEventStream, AdminError> {
-        if mode != "regular" { return Err(AdminError::invalid("unsupported test mode for this account")); }
-        self.test_connection_with_prompt(account_id, model, prompt).await
+    async fn test_connection_with_prompt(
+        &self,
+        account_id: ProviderAccountId,
+        model: UpstreamModelId,
+        _prompt: Option<String>,
+    ) -> Result<AccountConnectionTestEventStream, AdminError> {
+        self.test_connection(account_id, model).await
+    }
+    async fn test_connection_with_mode(
+        &self,
+        account_id: ProviderAccountId,
+        model: UpstreamModelId,
+        prompt: Option<String>,
+        mode: &str,
+    ) -> Result<AccountConnectionTestEventStream, AdminError> {
+        self.test_connection_with_options(account_id, model, prompt, mode, None)
+            .await
+    }
+    async fn test_connection_with_options(
+        &self,
+        account_id: ProviderAccountId,
+        model: UpstreamModelId,
+        prompt: Option<String>,
+        mode: &str,
+        _reasoning_effort: Option<String>,
+    ) -> Result<AccountConnectionTestEventStream, AdminError> {
+        if mode != "regular" {
+            return Err(AdminError::invalid(
+                "unsupported test mode for this account",
+            ));
+        }
+        self.test_connection_with_prompt(account_id, model, prompt)
+            .await
     }
     async fn test_connection(
         &self,
@@ -909,16 +939,23 @@ impl AccountsService for DefaultAccountsService {
         );
         let (profile, observed_revisions) = match profile {
             Ok((profile, revision)) => (Ok(profile), revision),
-            Err(error) if error.kind() == ProviderAdminErrorKind::Unsupported
-                && initial.authentication_kind == "oauth"
-                && matches!(initial.provider_kind.as_str(), "claude" | "xai") =>
+            Err(error)
+                if error.kind() == ProviderAdminErrorKind::Unsupported
+                    && initial.authentication_kind == "oauth"
+                    && matches!(initial.provider_kind.as_str(), "claude" | "xai") =>
             {
-                (Ok(ProviderProfileStatistics {
-                    plan_type: initial.plan_type.clone(),
-                    ..Default::default()
-                }), None)
+                (
+                    Ok(ProviderProfileStatistics {
+                        plan_type: initial.plan_type.clone(),
+                        ..Default::default()
+                    }),
+                    None,
+                )
             }
-            Err(error) => (Err(map_provider_error(error, "provider profile statistics")), None),
+            Err(error) => (
+                Err(map_provider_error(error, "provider profile statistics")),
+                None,
+            ),
         };
         let (subscription, subscription_error) = match subscription {
             Ok(subscription) => (subscription, None),
@@ -939,10 +976,10 @@ impl AccountsService for DefaultAccountsService {
 
         let current = self.load_account(account_id).await?.account;
         let initial_revision = initial.credential_revision.get();
-        let (selected_revision, verified_revision) = observed_revisions.map_or(
-            (initial_revision, initial_revision),
-            |revisions| (revisions.selected.get(), revisions.verified.get()),
-        );
+        let (selected_revision, verified_revision) = observed_revisions
+            .map_or((initial_revision, initial_revision), |revisions| {
+                (revisions.selected.get(), revisions.verified.get())
+            });
         if current.provider_kind != initial.provider_kind
             || current.authentication_kind != initial.authentication_kind
             || selected_revision != initial_revision
@@ -1066,13 +1103,23 @@ impl AccountsService for DefaultAccountsService {
             .map_err(|error| map_provider_error(error, "provider model catalog document"))
     }
 
-    async fn connection_test_models(&self, account_id: &ProviderAccountId) -> Result<Vec<crate::model::accounts::AccountTestModel>, AdminError> {
+    async fn connection_test_models(
+        &self,
+        account_id: &ProviderAccountId,
+    ) -> Result<Vec<crate::model::accounts::AccountTestModel>, AdminError> {
         let (stored, provider) = self.provider_for_account(account_id).await?;
-        provider.connection_test_models(account_id, &stored.account).await
+        provider
+            .connection_test_models(account_id, &stored.account)
+            .await
             .map_err(|error| map_provider_error(error, "connection test models"))
     }
-    async fn test_connection(&self, account_id: ProviderAccountId, upstream_model: UpstreamModelId) -> Result<AccountConnectionTestEventStream, AdminError> {
-        self.test_connection_with_prompt(account_id, upstream_model, None).await
+    async fn test_connection(
+        &self,
+        account_id: ProviderAccountId,
+        upstream_model: UpstreamModelId,
+    ) -> Result<AccountConnectionTestEventStream, AdminError> {
+        self.test_connection_with_prompt(account_id, upstream_model, None)
+            .await
     }
     async fn test_connection_with_prompt(
         &self,
@@ -1080,7 +1127,8 @@ impl AccountsService for DefaultAccountsService {
         upstream_model: UpstreamModelId,
         prompt: Option<String>,
     ) -> Result<AccountConnectionTestEventStream, AdminError> {
-        self.test_connection_with_mode(account_id, upstream_model, prompt, "regular").await
+        self.test_connection_with_mode(account_id, upstream_model, prompt, "regular")
+            .await
     }
     async fn test_connection_with_mode(
         &self,
@@ -1102,10 +1150,21 @@ impl AccountsService for DefaultAccountsService {
     ) -> Result<AccountConnectionTestEventStream, AdminError> {
         let (stored, provider) = self.provider_for_account(&account_id).await?;
         let account = stored.account;
-        let kind = provider.resolve_connection_test_kind(&account_id, &account, upstream_model.as_str()).await
-            .map_err(|error| map_provider_error(error, "connection test model"))?.ok_or_else(|| AdminError::invalid("该模型暂不支持连接测试"))?;
-        let input = prompt.filter(|p| !p.trim().is_empty()).unwrap_or_else(|| if kind == "image" { "Generate a simple orange cat sticker on a white background.".to_owned() } else { CONNECTION_TEST_INPUT.to_owned() });
-        if input.chars().count() > 2000 || input.contains('\0') { return Err(AdminError::invalid("测试提示词过长或无效")); }
+        let kind = provider
+            .resolve_connection_test_kind(&account_id, &account, upstream_model.as_str())
+            .await
+            .map_err(|error| map_provider_error(error, "connection test model"))?
+            .ok_or_else(|| AdminError::invalid("该模型暂不支持连接测试"))?;
+        let input = prompt.filter(|p| !p.trim().is_empty()).unwrap_or_else(|| {
+            if kind == "image" {
+                "Generate a simple orange cat sticker on a white background.".to_owned()
+            } else {
+                CONNECTION_TEST_INPUT.to_owned()
+            }
+        });
+        if input.chars().count() > 2000 || input.contains('\0') {
+            return Err(AdminError::invalid("测试提示词过长或无效"));
+        }
         let probe_id = ModelRequestId::new(format!("req_{}", uuid::Uuid::now_v7().simple()))
             .map_err(|_| AdminError::internal("无法生成连接测试编号"))?;
         let started = AccountConnectionTestEvent::Started {
@@ -1113,9 +1172,14 @@ impl AccountsService for DefaultAccountsService {
             probe_id: probe_id.to_string(),
         };
         if mode == "compact" {
-            if kind != "text" || !provider.supports_compact_test() { return Err(AdminError::invalid("当前账号或模型不支持 Compact 探测")); }
+            if kind != "text" || !provider.supports_compact_test() {
+                return Err(AdminError::invalid("当前账号或模型不支持 Compact 探测"));
+            }
             let terminal = futures::stream::once(async move {
-                match provider.test_compact(&account_id, &upstream_model, &input).await {
+                match provider
+                    .test_compact(&account_id, &upstream_model, &input)
+                    .await
+                {
                     Ok(()) => AccountConnectionTestEvent::Completed,
                     Err(error) => {
                         tracing::warn!(
@@ -1129,19 +1193,35 @@ impl AccountsService for DefaultAccountsService {
                             probe_id: probe_id.to_string(),
                             source: ovload_core::engine::probe::AccountProbeErrorSource::Provider,
                             gateway_error_code: ovload_core::error::GatewayErrorKind::Internal,
-                            send_state: None, message: error.public_message().unwrap_or("Compact 探测失败").to_owned(),
-                            provider_error_code: None, provider_error_type: None, upstream_status: None,
-                            upstream_content_type: None, upstream_body: None,
+                            send_state: None,
+                            message: error
+                                .public_message()
+                                .unwrap_or("Compact 探测失败")
+                                .to_owned(),
+                            provider_error_code: None,
+                            provider_error_type: None,
+                            upstream_status: None,
+                            upstream_content_type: None,
+                            upstream_body: None,
                         }
                     }
                 }
             });
-            return Ok(Box::pin(futures::stream::once(async { started }).chain(terminal)));
+            return Ok(Box::pin(
+                futures::stream::once(async { started }).chain(terminal),
+            ));
         }
-        if mode != "regular" { return Err(AdminError::invalid("无效测试模式")); }
+        if mode != "regular" {
+            return Err(AdminError::invalid("无效测试模式"));
+        }
         let model = upstream_model.as_str().to_owned();
         let operation = provider
-            .connection_test_operation_for_kind(&upstream_model, &input, kind, reasoning_effort.as_deref())
+            .connection_test_operation_for_kind(
+                &upstream_model,
+                &input,
+                kind,
+                reasoning_effort.as_deref(),
+            )
             .await
             .map_err(|error| {
                 tracing::warn!(
@@ -1153,8 +1233,8 @@ impl AccountsService for DefaultAccountsService {
                 );
                 map_provider_error(error, "provider connection test")
             })?;
-        let antigravity_oauth = account.provider_kind.as_str() == "gemini"
-            && account.authentication_kind == "oauth";
+        let antigravity_oauth =
+            account.provider_kind.as_str() == "gemini" && account.authentication_kind == "oauth";
         let initial = vec![
             started,
             AccountConnectionTestEvent::Request {
@@ -1259,7 +1339,9 @@ impl AccountsService for DefaultAccountsService {
 
 fn antigravity_probe_failure(code: &str) -> Option<(&str, &'static str)> {
     let message = match code {
-        "MODEL_CAPACITY_EXHAUSTED" => "Gemini 上游当前没有该模型的可用容量，请稍后重试或选择其他模型",
+        "MODEL_CAPACITY_EXHAUSTED" => {
+            "Gemini 上游当前没有该模型的可用容量，请稍后重试或选择其他模型"
+        }
         "QUOTA_EXHAUSTED" => "该账号的 Gemini 模型额度已用尽，请查看账号额度或等待重置",
         "QUOTA_CHECK_FAILED" => "Google 拒绝了本次请求的额度检查，请核对该账号的模型和项目额度",
         "INSUFFICIENT_G1_CREDITS_BALANCE" => "Google 返回 AI 积分余额不足，请检查该账号的积分余额",

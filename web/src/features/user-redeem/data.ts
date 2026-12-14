@@ -4,6 +4,5 @@ export type PersonalRedemption = {
   type: 'balance' | 'plan' | 'concurrency' | 'invitation'
   creditCents: number | null
   plan: string | null
-  days: number | null
   redeemedAt: string
 }

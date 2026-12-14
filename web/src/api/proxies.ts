@@ -61,8 +61,8 @@ export type ProxyInput = {
   enabled: boolean
   location?: ProxyLocation | null
 }
-export type ProxyMutation = { record: ProxyRecord; configRevision: number }
-export type ProxyBatchResult<T> =
+type ProxyMutation = { record: ProxyRecord; configRevision: number }
+type ProxyBatchResult<T> =
   | { status: 'succeeded'; data: T }
   | { status: 'failed'; httpStatus: number; code: number; message: string }
   | { status: 'skipped' }

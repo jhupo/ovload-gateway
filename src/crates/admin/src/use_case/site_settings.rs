@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::{
     model::{
+        engagement::{ReferralHistoryPage, ReferralHistoryQuery, ReferralSummary},
         identity_access::{
             IdentityError, IdentityManagementActor, IdentityOwner, IdentityResult, IdentitySession,
         },
@@ -46,6 +47,19 @@ impl SiteSettingsService {
     ) -> IdentityResult<serde_json::Value> {
         self.store.engagement_command(session, command).await
     }
+    pub async fn referral_summary(
+        &self,
+        session: &IdentitySession,
+    ) -> IdentityResult<ReferralSummary> {
+        self.store.referral_summary(session).await
+    }
+    pub async fn referral_history(
+        &self,
+        session: &IdentitySession,
+        query: ReferralHistoryQuery,
+    ) -> IdentityResult<ReferralHistoryPage> {
+        self.store.referral_history(session, query).await
+    }
     pub async fn workspace_get(
         &self,
         session: &IdentitySession,
@@ -68,8 +82,11 @@ impl SiteSettingsService {
             .await
     }
 
-    pub async fn workspace_visibility(&self) -> IdentityResult<WorkspaceVisibility> {
-        self.store.workspace_visibility().await
+    pub async fn workspace_visibility(
+        &self,
+        session: Option<&IdentitySession>,
+    ) -> IdentityResult<WorkspaceVisibility> {
+        self.store.workspace_visibility(session).await
     }
     pub(crate) fn new(store: Arc<dyn SiteSettingsStore>, images: Arc<ImageAssetProcessor>) -> Self {
         Self { store, images }

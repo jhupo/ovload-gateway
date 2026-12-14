@@ -163,8 +163,7 @@ impl ModelPriceOverride {
 /// 按 Provider、上游模型索引的不可变覆盖事实
 pub type PricingOverrides = BTreeMap<String, BTreeMap<String, ModelPriceOverride>>;
 
-const PRICING_PROVIDER_ALIASES: &[(&str, &str)] =
-    &[("openai_api", "openai"), ("xai_api", "xai")];
+const PRICING_PROVIDER_ALIASES: &[(&str, &str)] = &[("openai_api", "openai"), ("xai_api", "xai")];
 
 /// The procurement provider shared by all credential types in a family.
 #[must_use]

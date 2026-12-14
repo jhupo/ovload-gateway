@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   type ColumnDef,
   type PaginationState,
-  flexRender,
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
@@ -17,26 +16,20 @@ import {
   type BackupStatus,
 } from '@/api/backups'
 import { useIdentitySession } from '@/stores/identity-session'
+import { trackDatabaseRestore } from '@/lib/database-restore'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTablePagination } from '@/components/data-table'
 import { DataTableFacetedFilter } from '@/components/data-table/faceted-filter'
+import { DataTableRows } from '@/components/data-table/rows'
 import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
 import { DataTableViewOptions } from '@/components/data-table/view-options'
+import { TableViewport } from '@/components/data-table/viewport'
 import { RequestErrorToast } from '@/components/request-error-toast'
-import { trackDatabaseRestore } from './restore-state'
 
 const statuses: BackupStatus[] = [
   'queued',
@@ -136,6 +129,16 @@ export function BackupRecords({
     onSuccess: (_result, command) => {
       if (useIdentitySession.getState().session?.id !== command.owner) return
       setConfirmation(null)
+      if (command.action === 'create') {
+        setStatus('')
+        setTrigger('')
+        setPagination((previous) => ({ ...previous, pageIndex: 0 }))
+      }
+      if (command.action === 'delete' && query.data?.items.length === 1)
+        setPagination((previous) => ({
+          ...previous,
+          pageIndex: Math.max(0, previous.pageIndex - 1),
+        }))
       void client.invalidateQueries({ queryKey: ['backup-records', owner] })
       if (command.action !== 'download' && command.action !== 'restore')
         toast.success(tr(command.action === 'create' ? 'queued' : 'saved'))
@@ -199,11 +202,6 @@ export function BackupRecords({
           : new Intl.NumberFormat(i18n.language).format(row.original.sizeBytes),
     },
     {
-      id: 'partitions',
-      header: t('dataBackup.partitions'),
-      cell: ({ row }) => (row.original.sizeBytes === null ? '\u2014' : '1'),
-    },
-    {
       accessorKey: 'triggerKind',
       header: t('dataBackup.trigger'),
       cell: ({ row }) => tr(row.original.triggerKind),
@@ -221,12 +219,13 @@ export function BackupRecords({
     },
     {
       id: 'actions',
-      header: tr('actions'),
+      meta: { rowActions: true },
+      header: () => <span className='sr-only'>{tr('actions')}</span>,
       enableHiding: false,
       cell: ({ row: { original: item } }) => (
-        <div className='flex gap-1'>
+        <div className='flex justify-end gap-0.5'>
           <Button
-            variant='outline'
+            variant='ghost'
             size='icon-sm'
             aria-label={t('dataBackup.download')}
             title={t('dataBackup.download')}
@@ -243,7 +242,7 @@ export function BackupRecords({
             <Download />
           </Button>
           <Button
-            variant='outline'
+            variant='ghost'
             size='icon-sm'
             disabled={
               disabled ||
@@ -261,7 +260,7 @@ export function BackupRecords({
             <RotateCcw />
           </Button>
           <Button
-            variant='outline'
+            variant='ghost'
             size='icon-sm'
             aria-label={t('dataBackup.delete')}
             title={t('dataBackup.delete')}
@@ -312,6 +311,9 @@ export function BackupRecords({
             disabled={
               disabled ||
               mutation.isPending ||
+              query.data?.items.some((item) =>
+                ['queued', 'dumping', 'uploading'].includes(item.status)
+              ) ||
               !settings.verified ||
               !settings.storageEnabled
             }
@@ -351,68 +353,24 @@ export function BackupRecords({
         </div>
       </DataTableToolbarLayout>
       {query.isError && <RequestErrorToast message={query.error.message} />}
-      <div className='overflow-auto rounded-lg border'>
-        <Table
-          aria-label={t('dataBackup.recordsTitle')}
+      <TableViewport>
+        <DataTableRows
+          table={table}
+          label={t('dataBackup.recordsTitle')}
           className='min-w-[1000px]'
-        >
-          <TableHeader>
-            {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
-                {group.headers.map((header) => (
-                  <TableHead
-                    key={header.id}
-                    className={
-                      header.column.id === 'actions'
-                        ? 'sticky right-0 z-20 w-12 border-l bg-card px-2 text-end'
-                        : undefined
-                    }
-                  >
-                    {flexRender(
-                      header.column.columnDef.header,
-                      header.getContext()
-                    )}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.map((row) => (
-              <TableRow key={row.id} className='group/row'>
-                {row.getVisibleCells().map((cell) => (
-                  <TableCell
-                    key={cell.id}
-                    className={
-                      cell.column.id === 'actions'
-                        ? 'sticky right-0 z-10 w-12 border-l bg-card px-2 text-end transition-colors group-hover/row:bg-muted'
-                        : undefined
-                    }
-                  >
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                  </TableCell>
-                ))}
-              </TableRow>
-            ))}
-            {!table.getRowModel().rows.length && (
-              <TableRow>
-                <TableCell
-                  colSpan={table.getVisibleLeafColumns().length}
-                  className='h-28 text-center text-muted-foreground'
-                >
-                  {tr(
-                    query.isPending
-                      ? 'loading'
-                      : query.isError
-                        ? 'unavailable'
-                        : 'empty'
-                  )}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
+          empty={
+            <p className='grid h-28 place-items-center text-muted-foreground'>
+              {tr(
+                query.isPending
+                  ? 'loading'
+                  : query.isError
+                    ? 'unavailable'
+                    : 'empty'
+              )}
+            </p>
+          }
+        />
+      </TableViewport>
       <DataTablePagination table={table} />
       <ConfirmDialog
         open={!!confirmation}
@@ -431,10 +389,12 @@ export function BackupRecords({
         desc={
           confirmation?.action === 'restore' ? (
             t('dataBackup.restoreWarning')
+          ) : confirmation?.action === 'delete' ? (
+            <code className='block text-xs break-all'>
+              {confirmation.record?.objectKey}
+            </code>
           ) : (
-            <span className='sr-only'>
-              {confirmation?.record?.objectKey ?? tr('createBackupConfirm')}
-            </span>
+            t('dataBackup.expirationHint')
           )
         }
         confirmText={

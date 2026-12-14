@@ -20,6 +20,7 @@ use crate::{
             IdentityError, IdentityManagementActor, IdentityOwner, IdentityResult, IdentitySession,
         },
         identity_lifecycle::*,
+        legal::{ConsentPolicy, ConsentSubmission},
     },
     ports::{identity::IdentityStore, identity_lifecycle::IdentityLifecycleStore},
 };
@@ -52,6 +53,10 @@ impl IdentityLifecycleService {
             notification_sender,
             oauth,
         })
+    }
+
+    pub async fn consent_policy(&self) -> IdentityResult<ConsentPolicy> {
+        self.store.consent_policy().await
     }
 
     pub async fn registration_policy(&self) -> IdentityResult<RegistrationPolicy> {
@@ -110,6 +115,7 @@ impl IdentityLifecycleService {
         {
             return Err(IdentityError::Forbidden);
         }
+        self.consent_policy().await?.require(input.consent)?;
         if policy.verification_required && !self.mail_available().await {
             return Err(IdentityError::Unavailable);
         }
@@ -117,7 +123,7 @@ impl IdentityLifecycleService {
         let registration = PreparedRegistration {
             invitation_code: input.invitation_code,
             external_identity: None,
-            consent_revision: input.consent_revision,
+            consent: input.consent,
             email: email.clone(),
             display_name: input.display_name,
             password_hash,
@@ -127,7 +133,7 @@ impl IdentityLifecycleService {
                 ChallengePurpose::Registration,
                 &email,
                 json!({
-                    "consent_revision": registration.consent_revision,"email":registration.email,"display_name":registration.display_name,
+                    "consent": registration.consent,"email":registration.email,"display_name":registration.display_name,
                     "password_hash":registration.password_hash.expose_secret(),
                     "invitation_code":registration.invitation_code,
                 }),
@@ -244,7 +250,7 @@ impl IdentityLifecycleService {
         struct PendingRegistration {
             invitation_code: Option<String>,
             external_identity: Option<(String, String)>,
-            consent_revision: Option<u64>,
+            consent: Option<ConsentSubmission>,
             email: String,
             display_name: String,
             password_hash: SecretString,
@@ -261,7 +267,7 @@ impl IdentityLifecycleService {
                 PreparedRegistration {
                     invitation_code: payload.invitation_code,
                     external_identity: payload.external_identity,
-                    consent_revision: payload.consent_revision,
+                    consent: payload.consent,
                     email: payload.email,
                     display_name: payload.display_name,
                     password_hash: payload.password_hash,
@@ -417,18 +423,23 @@ impl IdentityLifecycleService {
     }
     pub async fn begin_oauth(
         &self,
-        provider: String,
-        email: Option<String>,
-        display_name: Option<String>,
-        consent_revision: Option<u64>,
+        input: StartCustomerOAuth,
         source: IpAddr,
-        invitation_code: Option<String>,
     ) -> IdentityResult<(String, String)> {
+        let StartCustomerOAuth {
+            provider,
+            email,
+            display_name,
+            consent,
+            invitation_code,
+            return_to,
+        } = input;
         self.budget("oauth", &provider, source).await?;
         let policy = self.store.registration_policy().await?;
         if !policy.enabled_providers.contains(&provider) {
             return Err(IdentityError::Forbidden);
         }
+        self.consent_policy().await?.require(consent)?;
         let oauth = self.configured_oauth().await?;
         let state = super::identity::random_token();
         let browser = super::identity::random_token();
@@ -441,7 +452,18 @@ impl IdentityLifecycleService {
         if let Some(name) = &display_name {
             text(name, 160)?;
         }
-        let encrypted=self.seal(&json!({"provider":provider,"verifier":verifier,"email":email,"display_name":display_name,"consent_revision":consent_revision,"invitation_code":invitation_code}),&format!("oauth:{state}"))?;
+        let encrypted = self.seal(
+            &json!({
+                "provider": provider,
+                "verifier": verifier,
+                "email": email,
+                "display_name": display_name,
+                "consent": consent,
+                "invitation_code": invitation_code,
+                "return_to": return_to,
+            }),
+            &format!("oauth:{state}"),
+        )?;
         self.store
             .save_oauth(OAuthAttempt {
                 digest: Sha256::digest(state.as_bytes()).into(),
@@ -458,7 +480,7 @@ impl IdentityLifecycleService {
         provider: String,
         code: SecretString,
         identity: &super::identity::IdentityService,
-    ) -> IdentityResult<Option<crate::model::identity_access::IdentitySessionGrant>> {
+    ) -> IdentityResult<CustomerOAuthCompletion> {
         if state.len() != 43
             || browser.len() != 43
             || code.expose_secret().is_empty()
@@ -495,12 +517,30 @@ impl IdentityLifecycleService {
             verifier: SecretString,
             email: Option<String>,
             display_name: Option<String>,
-            consent_revision: Option<u64>,
+            consent: Option<ConsentSubmission>,
+            return_to: Option<String>,
         }
         let attempt: Attempt =
             serde_json::from_slice(plain).map_err(|_| IdentityError::Unavailable)?;
         if attempt.provider != provider {
             return Err(IdentityError::Invalid);
+        }
+        let agreement_changed = || CustomerOAuthCompletion::AgreementChanged {
+            return_to: attempt.return_to.clone(),
+            registration: attempt.email.is_some(),
+            invitation_code: attempt.invitation_code.clone(),
+        };
+        let policy = self.store.registration_policy().await?;
+        if !policy.enabled_providers.contains(&provider) {
+            return Err(IdentityError::Forbidden);
+        }
+        if self
+            .consent_policy()
+            .await?
+            .require(attempt.consent)
+            .is_err()
+        {
+            return Ok(agreement_changed());
         }
         let subject = self
             .configured_oauth()
@@ -515,17 +555,28 @@ impl IdentityLifecycleService {
         if !policy.enabled_providers.contains(&provider) {
             return Err(IdentityError::Forbidden);
         }
+        if self
+            .consent_policy()
+            .await?
+            .require(attempt.consent)
+            .is_err()
+        {
+            return Ok(agreement_changed());
+        }
         if let Some(credential) = self
             .store
             .external_credential(&provider, &subject.subject)
             .await?
         {
-            return identity
-                .external_session(credential, attempt.consent_revision)
-                .await
-                .map(Some);
+            return match identity.external_session(credential, attempt.consent).await {
+                Ok(grant) => Ok(CustomerOAuthCompletion::SignedIn {
+                    grant,
+                    return_to: attempt.return_to,
+                }),
+                Err(IdentityError::AgreementChanged) => Ok(agreement_changed()),
+                Err(error) => Err(error),
+            };
         }
-        let policy = self.store.registration_policy().await?;
         if !self
             .store
             .security_document(None)
@@ -535,7 +586,7 @@ impl IdentityLifecycleService {
         {
             return Err(IdentityError::Forbidden);
         }
-        let email = normalize_email(&attempt.email.ok_or(IdentityError::Invalid)?)?;
+        let email = normalize_email(attempt.email.as_deref().ok_or(IdentityError::Invalid)?)?;
         let name = attempt.display_name.ok_or(IdentityError::Invalid)?;
         text(&name, 160)?;
         if (!policy.registration_enabled
@@ -553,21 +604,26 @@ impl IdentityLifecycleService {
         )
         .await?;
         let external = Some((provider, subject.subject));
-        let challenge=self.issue(ChallengePurpose::Registration,&email,json!({"email":email,"display_name":name,"password_hash":password_hash.expose_secret(),"external_identity":external,"consent_revision":attempt.consent_revision,"invitation_code":attempt.invitation_code})).await?;
-        self.store
+        let challenge=self.issue(ChallengePurpose::Registration,&email,json!({"email":email,"display_name":name,"password_hash":password_hash.expose_secret(),"external_identity":external,"consent":attempt.consent,"invitation_code":attempt.invitation_code})).await?;
+        match self
+            .store
             .register(
                 PreparedRegistration {
-                    invitation_code: attempt.invitation_code,
+                    invitation_code: attempt.invitation_code.clone(),
                     email,
                     display_name: name,
                     password_hash,
                     external_identity: external,
-                    consent_revision: attempt.consent_revision,
+                    consent: attempt.consent,
                 },
                 Some(challenge),
             )
-            .await?;
-        Ok(None)
+            .await
+        {
+            Ok(()) => Ok(CustomerOAuthCompletion::VerifyEmail),
+            Err(IdentityError::AgreementChanged) => Ok(agreement_changed()),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn deliver_notification(&self) -> IdentityResult<()> {

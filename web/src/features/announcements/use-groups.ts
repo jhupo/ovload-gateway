@@ -6,7 +6,7 @@ import {
 import { useIdentitySession } from '@/stores/identity-session'
 import { useErrorToast } from '@/hooks/use-error-toast'
 
-export function useAnnouncementGroups() {
+export function useAnnouncementGroups(enabled = true) {
   const session = useIdentitySession((s) => s.session)
   const query = useQuery({
     queryKey: ['announcement-groups', session?.id],
@@ -23,8 +23,8 @@ export function useAnnouncementGroups() {
         page++
       }
     },
-    enabled: session?.audience === 'management',
+    enabled: enabled && session?.audience === 'management',
   })
-  useErrorToast(query.error?.message, 'announcement-groups')
-  return query.data ?? []
+  useErrorToast(enabled ? query.error?.message : undefined, 'announcement-groups', { retry: query.refetch, busy: query.isFetching })
+  return query
 }

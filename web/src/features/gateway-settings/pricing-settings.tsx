@@ -2,7 +2,6 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   type ColumnDef,
-  flexRender,
   getCoreRowModel,
   getFilteredRowModel,
   getPaginationRowModel,
@@ -47,14 +46,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { DataTableRows } from '@/components/data-table/rows'
 import { ConfigurationSection } from '@/components/configuration-section'
 import {
   DataTableColumnHeader,
@@ -477,12 +469,11 @@ export function PricingSettings({
       },
       {
         id: 'actions',
-        header: () => (
-          <span className='block text-left'>{t('common.actions')}</span>
-        ),
+        meta: { rowActions: true },
+        header: () => <span className='sr-only'>{t('common.actions')}</span>,
         enableHiding: false,
         cell: ({ row }) => (
-          <div className='flex justify-start gap-1'>
+          <div className='flex justify-end gap-0.5'>
             <Button
               type='button'
               size='icon'
@@ -630,78 +621,31 @@ export function PricingSettings({
           },
         ]}
       />
-      {!canManage && <div role='alert'>{t('identity.permissionRequired')}</div>}
+      {!canManage && <RequestErrorToast persistent message={t('identity.permissionRequired')} />}
       {canManage && query.isError && (
         <RequestErrorToast
           message={query.error.message}
           retry={() => void query.refetch()}
         />
       )}
-      {canManage && query.isPending && (
-        <div role='status'>{t('identity.loading')}</div>
-      )}
       <div
         ref={scrollRef}
         data-testid='model-pricing-table-scroll'
         className='min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card [&>[data-slot=table-container]]:overflow-visible'
       >
-        <Table aria-label={tr('catalog')} className='min-w-220'>
-          <TableHeader className='sticky top-0 z-20 bg-card shadow-[inset_0_-1px_0_0_var(--border)]'>
-            {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id} className='hover:bg-transparent'>
-                {group.headers.map((header) => (
-                  <TableHead
-                    key={header.id}
-                    className={
-                      header.column.id === 'actions'
-                        ? 'bg-card md:sticky md:right-0 md:z-30 md:border-l'
-                        : 'bg-card'
-                    }
-                  >
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(
-                          header.column.columnDef.header,
-                          header.getContext()
-                        )}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell
-                      key={cell.id}
-                      className={
-                        cell.column.id === 'actions'
-                          ? 'bg-card transition-colors group-hover/row:bg-muted md:sticky md:right-0 md:z-10 md:border-l'
-                          : undefined
-                      }
-                    >
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext()
-                      )}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={table.getVisibleLeafColumns().length}
-                  className='h-28 text-left text-muted-foreground lg:text-center'
-                >
-                  {tr(entries.length ? 'noResults' : 'empty')}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+        <DataTableRows
+          table={table}
+          label={tr('catalog')}
+          loading={canManage && query.isPending}
+          className='min-w-220'
+          stickyHeader
+          headClassName='bg-card shadow-[inset_0_-1px_0_0_var(--border)]'
+          empty={
+            <div className='flex h-28 items-center px-2 text-muted-foreground lg:justify-center'>
+              {tr(entries.length ? 'noResults' : 'empty')}
+            </div>
+          }
+        />
       </div>
       <DataTablePagination table={table} className='shrink-0' />
       {syncOpen && query.data && (

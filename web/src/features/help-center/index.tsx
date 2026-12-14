@@ -1,4 +1,3 @@
-import { CustomerCatalog } from './customer-catalog'
 import { useState } from 'react'
 import { Check, Copy, KeyRound, Layers, ShieldAlert, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -6,7 +5,6 @@ import { toast } from 'sonner'
 import { useSiteIdentity } from '@/hooks/use-site-identity'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -17,6 +15,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { CustomerCatalog } from './customer-catalog'
 
 type ProtocolExample = {
   id: string
@@ -125,11 +124,9 @@ export function HelpCenter({ customer = false }: { customer?: boolean } = {}) {
 
   return (
     <>
-      {!customer && <Header>
-        <ProfileDropdown />
-      </Header>}
+      {!customer && <Header />}
 
-      <Main className='flex flex-1 flex-col gap-6'>
+      <Main className='flex min-w-0 flex-1 flex-col gap-6 [&_[data-slot=card]]:min-w-0'>
         <div className='space-y-1'>
           <h1 className='text-2xl font-bold tracking-tight'>
             {t('helpCenter.title')}
@@ -142,7 +139,7 @@ export function HelpCenter({ customer = false }: { customer?: boolean } = {}) {
         </div>
 
         {customer && <CustomerCatalog />}
-        <div className='grid gap-4 md:grid-cols-2'>
+        <div className='grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2'>
           <Card>
             <CardHeader className='pb-3'>
               <div className='flex items-center gap-2'>
@@ -202,7 +199,7 @@ export function HelpCenter({ customer = false }: { customer?: boolean } = {}) {
           </Card>
         </div>
 
-        <Card>
+        <Card id='quick-start' className='scroll-mt-4'>
           <CardHeader>
             <div className='flex items-center gap-2'>
               <Terminal className='size-4 text-muted-foreground' />
@@ -215,10 +212,10 @@ export function HelpCenter({ customer = false }: { customer?: boolean } = {}) {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Tabs defaultValue={PROTOCOL_EXAMPLES[0].id} className='space-y-4'>
-              <TabsList className='flex h-auto flex-wrap justify-start gap-1'>
+            <Tabs defaultValue={PROTOCOL_EXAMPLES[0].id} className='min-w-0 space-y-4'>
+              <TabsList className='grid w-full grid-cols-2 gap-1 sm:w-fit sm:grid-cols-4'>
                 {PROTOCOL_EXAMPLES.map((item) => (
-                  <TabsTrigger key={item.id} value={item.id}>
+                  <TabsTrigger key={item.id} value={item.id} className='min-h-11 text-center wrap-anywhere whitespace-normal sm:min-h-8'>
                     {t(item.labelKey)}
                   </TabsTrigger>
                 ))}
@@ -226,13 +223,13 @@ export function HelpCenter({ customer = false }: { customer?: boolean } = {}) {
               {PROTOCOL_EXAMPLES.map((item) => {
                 const snippet = item.code(baseUrl)
                 return (
-                  <TabsContent key={item.id} value={item.id} className='space-y-3'>
-                    <div className='flex flex-wrap items-center justify-between gap-2'>
-                      <div className='flex flex-wrap items-center gap-2'>
-                        <Badge variant='secondary' className='font-mono text-xs'>
+                  <TabsContent key={item.id} value={item.id} className='min-w-0 space-y-3'>
+                    <div className='flex min-w-0 flex-wrap items-center justify-between gap-2'>
+                      <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                        <Badge variant='secondary' className='h-auto max-w-full font-mono text-xs wrap-anywhere whitespace-normal'>
                           {item.endpoint}
                         </Badge>
-                        <span className='text-xs text-muted-foreground'>
+                        <span className='min-w-0 text-xs wrap-anywhere text-muted-foreground'>
                           {item.authHeader}
                         </span>
                       </div>
@@ -250,7 +247,7 @@ export function HelpCenter({ customer = false }: { customer?: boolean } = {}) {
                         {t('helpCenter.copy')}
                       </Button>
                     </div>
-                    <pre className='overflow-x-auto rounded-lg border bg-muted/50 p-4 font-mono text-xs leading-relaxed'>
+                    <pre tabIndex={0} aria-label={t(item.labelKey)} className='max-w-full overflow-x-auto rounded-lg border bg-muted/50 p-4 font-mono text-xs leading-relaxed focus-visible:outline-2 focus-visible:outline-ring'>
                       <code>{snippet}</code>
                     </pre>
                   </TabsContent>

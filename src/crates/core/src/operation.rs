@@ -735,7 +735,9 @@ impl StandaloneSearchRequest {
         fn default_model() -> String {
             "alpha-search".to_owned()
         }
-        let model = serde_json::from_slice::<SearchModel>(self.payload.body()).ok()?.model;
+        let model = serde_json::from_slice::<SearchModel>(self.payload.body())
+            .ok()?
+            .model;
         crate::routing::PublicModelId::new(model.clone()).ok()?;
         Some(model)
     }

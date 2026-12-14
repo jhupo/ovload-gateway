@@ -215,7 +215,8 @@ async fn official_websocket_wire_fingerprint_should_remain_aligned() {
 }
 
 #[tokio::test]
-async fn official_websocket_wire_fingerprint_with_cookie_and_exclude_headers_should_match_codex_0174() {
+async fn official_websocket_wire_fingerprint_with_cookie_and_exclude_headers_should_match_codex_0174()
+ {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind fingerprint server");

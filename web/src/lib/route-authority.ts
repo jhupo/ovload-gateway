@@ -24,7 +24,6 @@ export function canOpenManagementPath(path: string): boolean {
       '/dashboard',
       '/monitoring',
       '/usage',
-      '/channels/monitoring',
       '/channel-status',
     ].some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
   )
@@ -36,7 +35,7 @@ export function canOpenManagementPath(path: string): boolean {
   )
     return allows('provider_accounts.read')
   if (
-    ['/channels/pricing', '/orders', '/subscriptions', '/redemption-codes'].some(
+    ['/orders', '/subscriptions', '/redemption-codes'].some(
       (prefix) => path === prefix || path.startsWith(`${prefix}/`)
     )
   )

@@ -214,7 +214,7 @@ impl BackupTask {
         };
         let prefix = settings.prefix.as_deref().unwrap_or_default();
         let expires_at = if settings.retention_days > 0 {
-            Some(now + chrono::Duration::days(i64::from(settings.retention_days)))
+            now.checked_add_days(chrono::Days::new(u64::from(settings.retention_days)))
         } else {
             None
         };
@@ -660,7 +660,7 @@ impl BackupTask {
     async fn run_retention_batch(&self, now: DateTime<Utc>) -> Result<(), WorkerTaskError> {
         let settings = self.repository.load_settings().await.map_err(repo_error)?;
 
-        // 1. expires_at 已到期的记录（手动或计划）无条件进入删除
+        // 计划备份只按保留策略淘汰，避免到期扫描先删除最后一份成功归档。
         let expired = self
             .repository
             .list_expired_records(RETENTION_BATCH_SIZE as u32)

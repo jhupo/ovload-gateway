@@ -89,46 +89,27 @@ export function useSiteSettings(canManage: boolean) {
     } catch {
       if (!controller.signal.aborted) {
         setLoadFailed(true)
-        toast.error(t('auth.error'), { id: 'site-settings-load' })
       }
     } finally {
-      setLoading(false)
-      if (request.current === controller) request.current = null
+      if (request.current === controller) {
+        request.current = null
+        setLoading(false)
+      }
     }
-  }, [apply, canManage, sessionId, t])
+  }, [apply, canManage, sessionId])
 
   useEffect(() => {
-    const controller = new AbortController()
-    if (canManage) {
-      request.current = controller
-      void siteSettingsApi
-        .load(controller.signal)
-        .then((result) => {
-          if (
-            !controller.signal.aborted &&
-            useIdentitySession.getState().session?.id === sessionId
-          )
-            apply(result)
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setLoadFailed(true)
-            toast.error(t('auth.error'), {
-              id: 'site-settings-load',
-            })
-          }
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setLoading(false)
-          if (request.current === controller) request.current = null
-        })
-    }
+    let disposed = false
+    queueMicrotask(() => {
+      if (!disposed) void load()
+    })
     return () => {
+      disposed = true
       request.current?.abort()
       request.current = null
       cancelSelection()
     }
-  }, [canManage, sessionId, apply, cancelSelection, t])
+  }, [load, cancelSelection])
 
   function reset() {
     if (issue) {
@@ -279,6 +260,7 @@ export function useSiteSettings(canManage: boolean) {
     ready: !!snapshot,
     logo: logoChange === undefined ? snapshot?.logo_url : preview,
     update,
+    load,
     selectLogo,
     removeLogo,
     reset,

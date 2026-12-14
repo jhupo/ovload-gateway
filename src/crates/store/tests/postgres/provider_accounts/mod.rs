@@ -117,12 +117,21 @@ async fn provider_scheduling_list_filters_enabled_accounts_in_scope() {
         .unwrap();
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].id(), &ids[0]);
-    assert!(repository
-        .list_for_provider(&provider, Some(&[]))
-        .await
-        .unwrap()
-        .is_empty());
-    assert_eq!(repository.list_for_provider(&provider, None).await.unwrap().len(), 2);
+    assert!(
+        repository
+            .list_for_provider(&provider, Some(&[]))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        repository
+            .list_for_provider(&provider, None)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -1582,7 +1591,10 @@ async fn account_notes_round_trip_and_survive_import_and_scheduling_updates() {
         })
         .await
         .unwrap();
-    let records = repository.list_provider_accounts(None, true, None).await.unwrap();
+    let records = repository
+        .list_provider_accounts(None, true, None)
+        .await
+        .unwrap();
     assert_eq!(records[0].notes.as_deref(), Some("团队备用\n下月续费"));
     let audits: String = sqlx::query_scalar("select json_agg(a)::text from admin_audit_events a")
         .fetch_one(&database.pool)

@@ -18,12 +18,11 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { FieldLayout } from '@/components/field-layout'
 import { PasswordInput } from '@/components/password-input'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { SettingsActionTargetContext } from '../action-target'
-import { ProfileInvitation } from './profile-invitation'
 import { ProfileSummary } from './profile-summary'
 
 export function ProfileForm() {
@@ -43,6 +42,7 @@ function ProfileFormContent() {
   const [nameDraft, setNameDraft] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [passwordDirty, setPasswordDirty] = useState(false)
+  const [passwordMismatch, setPasswordMismatch] = useState(false)
   const [discardOpen, setDiscardOpen] = useState(false)
   const skipBlock = useRef(false)
   const customer =
@@ -95,7 +95,8 @@ function ProfileFormContent() {
     if (!form.reportValidity()) return
     const values = new FormData(form)
     if (values.get('new_password') !== values.get('confirmation')) {
-      toast.error(t('identity.passwordMismatch'), { id: 'profile-password' })
+      setPasswordMismatch(true)
+      toast.error(t('identity.passwordMismatch'), { id: `${id}-confirmation` })
       form.querySelector<HTMLInputElement>('[name=confirmation]')?.focus()
       return
     }
@@ -167,10 +168,7 @@ function ProfileFormContent() {
                 className='space-y-4'
               >
                 <div className='grid gap-4 sm:grid-cols-2'>
-                  <div className='min-w-0 space-y-2'>
-                    <Label htmlFor={`${id}-name`}>
-                      {t('identity.displayName')}
-                    </Label>
+                  <FieldLayout id={`${id}-name`} label={t('identity.displayName')}>
                     <Input
                       id={`${id}-name`}
                       value={name}
@@ -180,19 +178,15 @@ function ProfileFormContent() {
                       onChange={(e) => setNameDraft(e.target.value)}
                       disabled={pending}
                     />
-                  </div>
-                  <div className='min-w-0 space-y-2'>
-                    <Label htmlFor={`${id}-email`}>
-                      {t('identity.email')}
-                    </Label>
+                  </FieldLayout>
+                  <FieldLayout id={`${id}-email`} label={t('identity.email')}>
                     <Input
                       id={`${id}-email`}
                       value={customer.email}
                       readOnly
-                      disabled
                       className='text-muted-foreground'
                     />
-                  </div>
+                  </FieldLayout>
                 </div>
                 {!actionTarget && (
                   <div className='flex justify-end'>
@@ -206,7 +200,6 @@ function ProfileFormContent() {
             </CardContent>
           </Card>
         )}
-        {customer && <ProfileInvitation />}
         <Card
           className='gap-4 py-5 shadow-none'
           aria-labelledby={`${id}-password-title`}
@@ -226,13 +219,13 @@ function ProfileFormContent() {
           <CardContent className='px-5'>
             <form
               onSubmit={changePassword}
-              onChange={() => setPasswordDirty(true)}
+              onChange={() => {
+                setPasswordDirty(true)
+                setPasswordMismatch(false)
+              }}
               className='space-y-4'
             >
-              <div className='space-y-2'>
-                <Label htmlFor={`${id}-current_password`}>
-                  {t('identity.currentPassword')}
-                </Label>
+              <FieldLayout id={`${id}-current_password`} label={t('identity.currentPassword')}>
                 <PasswordInput
                   id={`${id}-current_password`}
                   name='current_password'
@@ -242,12 +235,9 @@ function ProfileFormContent() {
                   autoComplete='current-password'
                   disabled={pending}
                 />
-              </div>
+              </FieldLayout>
               <div className='grid gap-4 sm:grid-cols-2'>
-                <div className='min-w-0 space-y-2'>
-                  <Label htmlFor={`${id}-new_password`}>
-                    {t('identity.newPassword')}
-                  </Label>
+                <FieldLayout id={`${id}-new_password`} label={t('identity.newPassword')}>
                   <PasswordInput
                     id={`${id}-new_password`}
                     name='new_password'
@@ -257,11 +247,12 @@ function ProfileFormContent() {
                     autoComplete='new-password'
                     disabled={pending}
                   />
-                </div>
-                <div className='min-w-0 space-y-2'>
-                  <Label htmlFor={`${id}-confirmation`}>
-                    {t('identity.confirmPassword')}
-                  </Label>
+                </FieldLayout>
+                <FieldLayout
+                  id={`${id}-confirmation`}
+                  label={t('identity.confirmPassword')}
+                  error={passwordMismatch ? t('identity.passwordMismatch') : undefined}
+                >
                   <PasswordInput
                     id={`${id}-confirmation`}
                     name='confirmation'
@@ -270,8 +261,10 @@ function ProfileFormContent() {
                     maxLength={256}
                     autoComplete='new-password'
                     disabled={pending}
+                    aria-invalid={passwordMismatch || undefined}
+                    aria-describedby={passwordMismatch ? `${id}-confirmation-error` : undefined}
                   />
-                </div>
+                </FieldLayout>
               </div>
               <div className='flex justify-end pt-1'>
                 <Button disabled={pending || !passwordDirty}>

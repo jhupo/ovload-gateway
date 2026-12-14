@@ -41,6 +41,7 @@ fn record(
 
 #[test]
 fn parse_rejects_invalid_cron() {
+    assert!(BackupSchedule::parse("0 2 * * * 2027", Default::default()).is_err());
     assert!(BackupSchedule::parse("61 * * * *", "Asia/Shanghai".parse().unwrap()).is_err());
 
     assert!(BackupSchedule::parse("0 2 * * *", "Asia/Shanghai".parse().unwrap()).is_ok());

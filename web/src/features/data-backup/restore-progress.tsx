@@ -1,10 +1,11 @@
+import { RequestErrorToast } from '@/components/request-error-toast'
 import { useEffect, useState } from 'react'
 import { LogIn, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { RestoreAccepted } from '@/api/backups'
 import { useIdentitySession } from '@/stores/identity-session'
 import { Button } from '@/components/ui/button'
-import { clearDatabaseRestore } from './restore-state'
+import { clearDatabaseRestore } from '@/lib/database-restore'
 
 export function DatabaseRestoreProgress({ job }: { job: RestoreAccepted }) {
   const { t } = useTranslation()
@@ -74,13 +75,10 @@ export function DatabaseRestoreProgress({ job }: { job: RestoreAccepted }) {
             `dataBackup.${state === 'completed' ? 'restoreCompleted' : state === 'failed' ? 'restoreFailed' : 'restoring'}`
           )}
         </h1>
-        {message && (
-          <p
-            role={state === 'failed' ? 'alert' : 'status'}
-            className='text-sm break-words text-muted-foreground'
-          >
-            {message}
-          </p>
+        {state === 'failed' ? (
+          <RequestErrorToast message={message} persistent />
+        ) : message && (
+          <p role='status' className='text-sm break-words text-muted-foreground'>{message}</p>
         )}
         {state !== 'restoring' && (
           <Button onClick={close}>

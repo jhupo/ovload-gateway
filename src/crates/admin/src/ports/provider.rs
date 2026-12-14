@@ -18,6 +18,7 @@ use crate::model::accounts::{AccountRecord, AccountTestModel};
 use crate::model::observability::{
     CalculatedBillingBreakdown, DashboardWireProfile, ProviderBillingInput,
 };
+use crate::model::provider_credentials::ProviderDocument;
 use crate::model::provider_credentials::{
     AuthorizationStarted, CompleteAuthorization, ConsumeProviderResetCredit,
     PrepareCredentialImport, PrepareCredentialRefresh, PrepareCredentialRotation,
@@ -27,7 +28,6 @@ use crate::model::provider_credentials::{
     ProviderQuotaRequest, ProviderResetCreditResult, ProviderResetCredits, ProviderSubscription,
     explicit_plan_type,
 };
-use crate::model::provider_credentials::ProviderDocument;
 
 /// 按原生 Token 口径计算的报价输入，额外费用由调用方处理
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,10 +255,17 @@ pub trait ProviderAdmin: Send + Sync {
             .await
     }
 
-    fn supports_compact_test(&self) -> bool { false }
+    fn supports_compact_test(&self) -> bool {
+        false
+    }
 
     /// Bounded control-plane endpoint probe; never exposes encrypted compaction content.
-    async fn test_compact(&self, _account_id: &ProviderAccountId, _model: &UpstreamModelId, _input: &str) -> Result<(), ProviderAdminError> {
+    async fn test_compact(
+        &self,
+        _account_id: &ProviderAccountId,
+        _model: &UpstreamModelId,
+        _input: &str,
+    ) -> Result<(), ProviderAdminError> {
         Err(ProviderAdminError::new(ProviderAdminErrorKind::Unsupported))
     }
 
@@ -267,8 +274,17 @@ pub trait ProviderAdmin: Send + Sync {
         let id = model.to_ascii_lowercase();
         if id == "grok-voice"
             || [
-                "image", "dall-e", "embedding", "tts", "whisper", "audio", "video", "realtime",
-                "moderation", "imagen", "veo",
+                "image",
+                "dall-e",
+                "embedding",
+                "tts",
+                "whisper",
+                "audio",
+                "video",
+                "realtime",
+                "moderation",
+                "imagen",
+                "veo",
             ]
             .iter()
             .any(|part| id.contains(part))
@@ -278,31 +294,71 @@ pub trait ProviderAdmin: Send + Sync {
             Some("text")
         }
     }
-    fn extra_connection_test_models(&self, _account: &AccountRecord) -> Vec<AccountTestModel> { Vec::new() }
+    fn extra_connection_test_models(&self, _account: &AccountRecord) -> Vec<AccountTestModel> {
+        Vec::new()
+    }
 
-    fn connection_test_kind_for_account(&self, account: &AccountRecord, model: &str) -> Option<&'static str> {
+    fn connection_test_kind_for_account(
+        &self,
+        account: &AccountRecord,
+        model: &str,
+    ) -> Option<&'static str> {
         self.connection_test_kind(model, &account.authentication_kind)
     }
 
-    async fn connection_test_models(&self, id: &ProviderAccountId, account: &AccountRecord) -> Result<Vec<AccountTestModel>, ProviderAdminError> {
-        let mut models: Vec<_> = self.models(id, false).await?.models.into_iter().filter_map(|model| {
-            let kind = self.connection_test_kind_for_account(account, model.id.as_str())?;
-            Some(AccountTestModel { id: model.id.as_str().to_owned(), label: model.name, kind, compact: kind == "text" && self.supports_compact_test() })
-        }).collect();
+    async fn connection_test_models(
+        &self,
+        id: &ProviderAccountId,
+        account: &AccountRecord,
+    ) -> Result<Vec<AccountTestModel>, ProviderAdminError> {
+        let mut models: Vec<_> = self
+            .models(id, false)
+            .await?
+            .models
+            .into_iter()
+            .filter_map(|model| {
+                let kind = self.connection_test_kind_for_account(account, model.id.as_str())?;
+                Some(AccountTestModel {
+                    id: model.id.as_str().to_owned(),
+                    label: model.name,
+                    kind,
+                    compact: kind == "text" && self.supports_compact_test(),
+                })
+            })
+            .collect();
         for model in self.extra_connection_test_models(account) {
-            if !models.iter().any(|existing| existing.id == model.id) { models.push(model); }
+            if !models.iter().any(|existing| existing.id == model.id) {
+                models.push(model);
+            }
         }
         Ok(models)
     }
 
-    async fn resolve_connection_test_kind(&self, _id: &ProviderAccountId, account: &AccountRecord, model: &str) -> Result<Option<&'static str>, ProviderAdminError> {
+    async fn resolve_connection_test_kind(
+        &self,
+        _id: &ProviderAccountId,
+        account: &AccountRecord,
+        model: &str,
+    ) -> Result<Option<&'static str>, ProviderAdminError> {
         Ok(self.connection_test_kind_for_account(account, model))
     }
 
-    async fn connection_test_operation_for_kind(&self, model: &UpstreamModelId, input: &str, _kind: &str, effort: Option<&str>) -> Result<Operation, ProviderAdminError> {
-        self.connection_test_operation_with_reasoning(model, input, effort).await
+    async fn connection_test_operation_for_kind(
+        &self,
+        model: &UpstreamModelId,
+        input: &str,
+        _kind: &str,
+        effort: Option<&str>,
+    ) -> Result<Operation, ProviderAdminError> {
+        self.connection_test_operation_with_reasoning(model, input, effort)
+            .await
     }
-    fn connection_test_images(&self, _wire: &[ovload_core::event::ProtocolWireEvent]) -> Vec<String> { Vec::new() }
+    fn connection_test_images(
+        &self,
+        _wire: &[ovload_core::event::ProtocolWireEvent],
+    ) -> Vec<String> {
+        Vec::new()
+    }
 
     /// 返回该 Provider 实际持有的 Dashboard 上游身份画像
     fn dashboard_wire_profile(&self) -> Option<DashboardWireProfile>;
@@ -407,7 +463,10 @@ pub trait ProviderAdmin: Send + Sync {
         &self,
         account_id: &ProviderAccountId,
     ) -> Result<
-        (ProviderProfileStatistics, Option<ProfileCredentialRevisions>),
+        (
+            ProviderProfileStatistics,
+            Option<ProfileCredentialRevisions>,
+        ),
         ProviderAdminError,
     > {
         self.profile_statistics(account_id)

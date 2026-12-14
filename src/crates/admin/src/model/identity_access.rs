@@ -56,7 +56,10 @@ pub struct IdentityCredential {
 
 #[derive(Debug, Clone)]
 pub struct NewIdentitySession {
-    pub consent_revision: Option<u64>,
+    pub consent: Option<(
+        super::legal::ConsentSubmission,
+        super::legal::ConsentChannel,
+    )>,
     pub session: IdentitySession,
     pub access_digest: [u8; 32],
     pub csrf_digest: [u8; 32],
@@ -120,6 +123,8 @@ pub enum IdentityError {
     NotFound,
     #[error("identity changed; reload and retry")]
     Conflict,
+    #[error("the sign-in agreement changed; review the current agreement and try again")]
+    AgreementChanged,
     #[error("authentication capacity exceeded")]
     RateLimited,
     #[error("identity service unavailable")]

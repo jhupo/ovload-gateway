@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { backups, type BackupSettings, type BackupStorage } from '@/api/backups'
 import { integrations } from '@/api/integrations'
 import { useIdentitySession } from '@/stores/identity-session'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { ConfigurationSection } from '@/components/configuration-section'
@@ -37,7 +38,7 @@ export function StorageSettings({
     endpoint: settings.endpoint ?? '',
     region: settings.region ?? '',
     bucket: settings.bucket ?? '',
-    prefix: settings.prefix ?? '',
+    prefix: settings.prefix || 'ovload',
     accessKeyId: '',
     secretAccessKey: '',
     forcePathStyle: settings.forcePathStyle,
@@ -99,7 +100,13 @@ export function StorageSettings({
     }
   }
   async function toggle(enabled: boolean) {
-    if (pending || disabled || draft) return
+    if (
+      pending ||
+      disabled ||
+      draft ||
+      useIdentitySession.getState().session?.id !== owner
+    )
+      return
     busy(true)
     try {
       await integrations.backupToggle(settings.storageRevision, enabled)
@@ -109,7 +116,8 @@ export function StorageSettings({
         toast.success(tr('saved'))
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : tr('unavailable'))
+      if (useIdentitySession.getState().session?.id === owner)
+        toast.error(error instanceof Error ? error.message : tr('unavailable'))
     } finally {
       busy(false)
     }
@@ -148,19 +156,24 @@ export function StorageSettings({
       <ConfigurationSection
         title={t('dataBackup.storageTitle')}
         action={
-          <SwitchLabeled
-            size='sm'
-            containedMotion
-            checked={settings.storageEnabled}
-            disabled={
-              disabled ||
-              pending ||
-              !!draft ||
-              (!settings.storageEnabled && !settings.verified)
-            }
-            onCheckedChange={(enabled) => void toggle(enabled)}
-            aria-label={t('dataBackup.enableStorage')}
-          />
+          <div className='flex items-center gap-3'>
+            <Badge variant='outline' aria-label={t('dataBackup.storageStatus')}>
+              {tr(settings.verified ? 'verified' : 'unverified')}
+            </Badge>
+            <SwitchLabeled
+              size='sm'
+              containedMotion
+              checked={settings.storageEnabled}
+              disabled={
+                disabled ||
+                pending ||
+                !!draft ||
+                (!settings.storageEnabled && !settings.verified)
+              }
+              onCheckedChange={(enabled) => void toggle(enabled)}
+              aria-label={t('dataBackup.enableStorage')}
+            />
+          </div>
         }
       >
         <form onSubmit={save} className='space-y-4'>
@@ -177,7 +190,7 @@ export function StorageSettings({
                     `dataBackup.${key === 'prefix' ? 'keyPrefix' : key}`
                   )}
                   value={values[key]}
-                  required={key !== 'prefix'}
+                  required
                   maxLength={key === 'endpoint' ? 2048 : 255}
                   onChange={(event) => change(key, event.target.value)}
                 />

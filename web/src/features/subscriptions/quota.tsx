@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { useClock } from '@/hooks/use-clock'
 import { Progress } from '@/components/ui/progress'
-import { type Subscription, day, money, nextReset, statusOf } from './data'
+import type { Subscription } from '@/api/contracts/commerce'
+import { day, money, nextReset, statusOf } from './data'
 
 export function Quota({ row }: { row: Subscription }) {
   const { t } = useTranslation()

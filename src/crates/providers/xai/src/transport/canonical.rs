@@ -14,8 +14,8 @@ use ovload_core::event::{
 };
 use ovload_core::metering::{
     CalculatedCost, CalculatedCostAmounts, CalculatedCostBreakdown, CalculatedCostRates,
-    CurrencyCode, Decimal, ModelPriceOverride, Money, ProviderReportedCost, TokenPrice, TokenPriceOverride, Usage,
-    evaluate_token_price_override, merge_model_price_override,
+    CurrencyCode, Decimal, ModelPriceOverride, Money, ProviderReportedCost, TokenPrice,
+    TokenPriceOverride, Usage, evaluate_token_price_override, merge_model_price_override,
 };
 use ovload_core::upstream::UpstreamSendState;
 use ovload_protocol::openai::events::{TokenUsage, billable_usage_is_complete, extract_usage};
@@ -151,25 +151,31 @@ pub fn grok_billing_breakdown_with_tier(
     let output = u128::from(output_tokens).checked_mul(rates.output_ticks)?;
     let cache_read = u128::from(cached_input_tokens).checked_mul(rates.cached_input_ticks)?;
     let base = input.checked_add(output)?.checked_add(cache_read)?;
-    Some(CalculatedCostBreakdown::new(
-        CalculatedCostAmounts::new(
-            usd_money(input.checked_mul(multiplier)?)?,
-            usd_money(output.checked_mul(multiplier)?)?,
-            usd_money(cache_read.checked_mul(multiplier)?)?,
-            usd_money(0)?,
-            usd_money(base)?,
-            usd_money(base.checked_mul(multiplier)?)?,
-        ),
-        CalculatedCostRates::new(
-            usd_price_per_million(rates.input_ticks.checked_mul(multiplier)?)?,
-            usd_price_per_million(rates.output_ticks.checked_mul(multiplier)?)?,
-            usd_price_per_million(rates.cached_input_ticks.checked_mul(multiplier)?)?,
-            usd_money(0)?,
-        ),
-        Some(tier.to_owned()),
-        if base == 0 { 100 } else { u32::try_from(multiplier * 100).ok()? },
+    Some(
+        CalculatedCostBreakdown::new(
+            CalculatedCostAmounts::new(
+                usd_money(input.checked_mul(multiplier)?)?,
+                usd_money(output.checked_mul(multiplier)?)?,
+                usd_money(cache_read.checked_mul(multiplier)?)?,
+                usd_money(0)?,
+                usd_money(base)?,
+                usd_money(base.checked_mul(multiplier)?)?,
+            ),
+            CalculatedCostRates::new(
+                usd_price_per_million(rates.input_ticks.checked_mul(multiplier)?)?,
+                usd_price_per_million(rates.output_ticks.checked_mul(multiplier)?)?,
+                usd_price_per_million(rates.cached_input_ticks.checked_mul(multiplier)?)?,
+                usd_money(0)?,
+            ),
+            Some(tier.to_owned()),
+            if base == 0 {
+                100
+            } else {
+                u32::try_from(multiplier * 100).ok()?
+            },
+        )
+        .with_long_context_billing(long),
     )
-    .with_long_context_billing(long))
 }
 
 #[must_use]
@@ -1107,7 +1113,9 @@ pub(crate) fn pricing_catalog() -> ovload_admin::model::pricing::ProviderPricing
     PRICING_RULES
         .iter()
         .flat_map(|(models, pricing)| {
-            models.iter().map(|model| ((*model).to_owned(), standard_price(pricing.short)))
+            models
+                .iter()
+                .map(|model| ((*model).to_owned(), standard_price(pricing.short)))
         })
         .collect()
 }

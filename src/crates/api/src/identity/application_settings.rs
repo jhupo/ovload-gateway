@@ -42,6 +42,9 @@ async fn load<S: SessionState>(
     r: IdentityRequest,
     Path(kind): Path<String>,
 ) -> Result<Json<Value>, IdentityHttpError> {
+    if kind == "audit" {
+        return Err(r.error(IdentityError::NotFound));
+    }
     let s = r.authenticate(state.admin_services().identity()).await?;
     state
         .admin_services()
@@ -101,6 +104,9 @@ async fn save<S: SessionState>(
     Path(kind): Path<String>,
     input: Result<Json<Input>, JsonRejection>,
 ) -> Result<Json<Value>, IdentityHttpError> {
+    if kind == "audit" {
+        return Err(r.error(IdentityError::NotFound));
+    }
     r.require_csrf()?;
     let Json(input) = input.map_err(|_| r.error(IdentityError::Invalid))?;
     let s = r.authenticate(state.admin_services().identity()).await?;
@@ -116,6 +122,7 @@ async fn save<S: SessionState>(
 #[serde(deny_unknown_fields)]
 struct MailTest {
     recipient: Option<String>,
+    content: Option<ovload_admin::model::mail_campaign::MailContent>,
 }
 async fn test_mail<S: SessionState>(
     State(state): State<S>,
@@ -128,7 +135,7 @@ async fn test_mail<S: SessionState>(
     state
         .admin_services()
         .application_settings()
-        .test_mail(&s, input.recipient)
+        .test_mail(&s, input.recipient, input.content)
         .await
         .map(Json)
         .map_err(|e| r.error(e))
@@ -161,7 +168,7 @@ async fn payment_view<S: SessionState>(
     state
         .admin_services()
         .application_settings()
-        .payment(&s, json!({"action":view}), &p.public_origin)
+        .payment(&s, json!({"action":view}), &p.public_origin, None)
         .await
         .map(Json)
         .map_err(|e| r.error(e))
@@ -170,15 +177,21 @@ async fn payment_command<S: SessionState>(
     State(state): State<S>,
     Extension(p): Extension<IdentityPolicy>,
     r: IdentityRequest,
+    headers: axum::http::HeaderMap,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<Value>, IdentityHttpError> {
     r.require_csrf()?;
     let Json(input) = input.map_err(|_| r.error(IdentityError::Invalid))?;
     let s = r.authenticate(state.admin_services().identity()).await?;
+    let (payer_ip, _) = crate::request_context::request_client_context(
+        &headers,
+        peer.map(|Extension(axum::extract::ConnectInfo(addr))| addr),
+    );
     state
         .admin_services()
         .application_settings()
-        .payment(&s, input, &p.public_origin)
+        .payment(&s, input, &p.public_origin, payer_ip)
         .await
         .map(Json)
         .map_err(|e| r.error(e))

@@ -94,20 +94,61 @@ fn escape(value: &str) -> String {
 fn render(mut text: &str, vars: &Value, html: bool) -> String {
     let mut result = String::new();
     while let Some((before, rest)) = text.split_once("{{") {
-        result.push_str(before);
         let Some((name, tail)) = rest.split_once("}}") else {
             break;
         };
+        result.push_str(before);
         let val = vars[name.trim()]
             .as_str()
             .map(str::to_owned)
             .or_else(|| vars[name.trim()].as_u64().map(|v| v.to_string()))
-            .unwrap_or_default();
+            .unwrap_or_else(|| format!("{{{{{name}}}}}"));
         result.push_str(&if html { escape(&val) } else { val });
         text = tail;
     }
     result.push_str(text);
     result
+}
+async fn deliver_campaign(
+    smtp: &AsyncSmtpTransport<Tokio1Executor>,
+    from: &str,
+    message: IdentityNotification,
+) -> IdentityResult<()> {
+    let vars = message.variables;
+    let origin = vars["site_url"].as_str().ok_or(IdentityError::Invalid)?;
+    let mut substitutions = json!({});
+    for key in [
+        "recipient_name",
+        "recipient_email",
+        "site_name",
+        "site_url",
+        "date",
+    ] {
+        substitutions[key] = vars[key].clone();
+    }
+    let interpolate = |key: &str| -> IdentityResult<String> {
+        let text = vars[key].as_str().ok_or(IdentityError::Invalid)?;
+        if vars["announcement"] == true {
+            return Ok(text.to_owned());
+        }
+        Ok(render(text, &substitutions, false))
+    };
+    let subject = interpolate("subject")?;
+    let mut body = interpolate("body")?;
+    body.push_str(&format!(
+        "\n\n退订或管理邮件偏好 / Unsubscribe: {origin}/user/settings#mail-preference"
+    ));
+    let email = Message::builder()
+        .from(from.parse().map_err(|_| IdentityError::Invalid)?)
+        .to(message.email.parse().map_err(|_| IdentityError::Invalid)?)
+        .subject(subject)
+        .header(lettre::message::header::ContentType::TEXT_PLAIN)
+        .body(body)
+        .map_err(|_| IdentityError::Invalid)?;
+    smtp.send(email)
+        .await
+        .map_err(|_| IdentityError::Unavailable)?;
+    Ok(())
 }
 impl ConfiguredSender {
     async fn deliver(
@@ -116,6 +157,9 @@ impl ConfiguredSender {
         message: IdentityNotification,
     ) -> IdentityResult<()> {
         let (smtp, from) = transport(&d)?;
+        if message.purpose == "campaign" {
+            return deliver_campaign(&smtp, &from, message).await;
+        }
         let event = match message.purpose.as_str() {
             "registration" => "verification",
             "password_reset" => "passwordReset",
@@ -241,7 +285,16 @@ impl IdentityNotificationSender for ConfiguredSender {
             }
         }
     }
-    async fn send(&self, message: IdentityNotification) -> IdentityResult<()> {
+    async fn send(&self, mut message: IdentityNotification) -> IdentityResult<()> {
+        if message.purpose == "campaign" {
+            if !message.variables.is_object() {
+                return Err(IdentityError::Invalid);
+            }
+            message.variables["recipient_email"] = json!(message.email);
+            message.variables["site_url"] = json!(self.origin.trim_end_matches('/'));
+            message.variables["site_name"] = json!(self.site.public_get().await?.name);
+            message.variables["date"] = json!(chrono::Utc::now().date_naive());
+        }
         let d = self.settings.load("mail", None).await?;
         if d.values["smtpHost"].as_str().is_none_or(str::is_empty) {
             self.fallback
@@ -313,6 +366,9 @@ pub async fn notification_sender(
 #[async_trait::async_trait]
 impl IdentityNotificationSender for SmtpIdentitySender {
     async fn send(&self, message: IdentityNotification) -> IdentityResult<()> {
+        if message.purpose == "campaign" {
+            return deliver_campaign(&self.transport, &self.from, message).await;
+        }
         let (subject, path) = match message.purpose.as_str() {
             "registration" => ("Verify your email", "/sign-up#verify-email"),
             "password_reset" => ("Reset your password", "/forgot-password#confirm"),

@@ -13,7 +13,8 @@ pub const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 /// 客户端未显式指定 `max_tokens` 时的现代 Claude 默认输出上限
 pub const DEFAULT_MAX_TOKENS: u64 = 32_768;
 /// Claude Code OAuth 订阅通道要求的身份引导提示词前缀
-pub const CLAUDE_CODE_SYSTEM_PROMPT: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
+pub const CLAUDE_CODE_SYSTEM_PROMPT: &str =
+    "You are Claude Code, Anthropic's official CLI for Claude.";
 
 /// 纯 Claude 协议编解码与转换错误
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

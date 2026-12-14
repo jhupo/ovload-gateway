@@ -47,35 +47,21 @@ impl ModelKeyService {
     pub async fn list(
         &self,
         actor: &IdentitySession,
-        owner: ModelKeyOwner,
-        cursor: Option<ClientApiKeyId>,
-        limit: u16,
+        mut query: ModelKeyListQuery,
     ) -> IdentityResult<ModelKeyPage> {
-        validate_limit(limit)?;
-        self.store.list(actor, owner, cursor, limit).await
-    }
-
-    pub async fn list_filtered(
-        &self,
-        actor: &IdentitySession,
-        owner: ModelKeyOwner,
-        cursor: Option<ClientApiKeyId>,
-        limit: u16,
-        search: &str,
-        statuses: &[String],
-    ) -> IdentityResult<ModelKeyPage> {
-        validate_limit(limit)?;
-        if search.len() > 256
-            || statuses.len() > 4
-            || statuses
+        validate_limit(query.size)?;
+        if query.page == 0
+            || query.search.len() > 256
+            || query.groups.len() > 1000
+            || query.statuses.len() > 3
+            || query.statuses
                 .iter()
-                .any(|s| !matches!(s.as_str(), "active" | "expired" | "revoked" | "disabled"))
+                .any(|s| !matches!(s.as_str(), "active" | "expired" | "disabled"))
         {
             return Err(IdentityError::Invalid);
         }
-        self.store
-            .list_filtered(actor, owner, cursor, limit, search.trim(), statuses)
-            .await
+        query.search = query.search.trim().to_owned();
+        self.store.list(actor, query).await
     }
 
     pub async fn get(

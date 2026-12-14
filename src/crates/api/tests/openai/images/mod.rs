@@ -138,10 +138,16 @@ impl ExecutionService for ImageExecution {
         false
     }
 
-    fn start(&self, request: StartExecution) -> BoxFuture<'_, Result<StartedExecution, GatewayError>> {
+    fn start(
+        &self,
+        request: StartExecution,
+    ) -> BoxFuture<'_, Result<StartedExecution, GatewayError>> {
         Box::pin(async move {
             assert_eq!(request.operation.kind(), OperationKind::GenerateImage);
-            self.routed_models.lock().unwrap().push(request.public_model);
+            self.routed_models
+                .lock()
+                .unwrap()
+                .push(request.public_model);
             Err(GatewayError::new(
                 GatewayErrorKind::ModelNotFound,
                 "model is not published in this fixture",
@@ -291,15 +297,23 @@ impl ExecutionSession for ImageSession {
 async fn image_generation_passes_an_explicit_non_openai_model_to_core_routing() {
     let execution = ImageExecution::new();
     let router = api_router(execution.clone()).await;
-    let response = router.oneshot(
-        Request::post("/v1/images/generations")
-            .header(AUTHORIZATION, "Bearer sk_images_test")
-            .header("content-type", "application/json")
-            .body(Body::from(r#"{"model":"gemini-image-example","prompt":"a lighthouse"}"#))
-            .unwrap(),
-    ).await.unwrap();
+    let response = router
+        .oneshot(
+            Request::post("/v1/images/generations")
+                .header(AUTHORIZATION, "Bearer sk_images_test")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"model":"gemini-image-example","prompt":"a lighthouse"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(execution.routed_models.lock().unwrap().as_slice(), &[PublicModelId::new("gemini-image-example").unwrap()]);
+    assert_eq!(
+        execution.routed_models.lock().unwrap().as_slice(),
+        &[PublicModelId::new("gemini-image-example").unwrap()]
+    );
     assert!(execution.captured().is_empty());
 }
 

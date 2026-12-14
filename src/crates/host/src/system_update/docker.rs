@@ -140,7 +140,9 @@ pub(super) fn validate_registry(registry: &str) -> Result<String, OperationError
         None => (trimmed.as_str(), None),
     };
     if let Some(port) = port
-        && (port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err())
+        && (port.is_empty()
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u16>().is_err())
     {
         return Err(invalid("invalid Docker image registry port"));
     }
@@ -171,10 +173,15 @@ pub(super) fn image_reference(
             .split(|ch: char| !ch.is_ascii_alphanumeric())
             .any(str::is_empty)
     }) {
-        return Err(invalid("update repository is not a valid container image name"));
+        return Err(invalid(
+            "update repository is not a valid container image name",
+        ));
     }
     canonical_tag(tag).ok_or_else(|| invalid("invalid Docker release tag"))?;
-    Ok(format!("{registry}/{}:{tag}", repository.to_ascii_lowercase()))
+    Ok(format!(
+        "{registry}/{}:{tag}",
+        repository.to_ascii_lowercase()
+    ))
 }
 
 pub(super) fn enqueue(

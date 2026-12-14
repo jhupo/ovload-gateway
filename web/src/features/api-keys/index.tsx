@@ -1,29 +1,30 @@
-import { useRef, useState } from 'react'
+import { RequestErrorToast } from '@/components/request-error-toast'
+import { type ComponentProps, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { PaginationState, SortingState } from '@tanstack/react-table'
+import { DotsHorizontalIcon } from '@radix-ui/react-icons'
 import {
-  ChevronLeft,
-  ChevronRight,
   Copy,
-  Pencil,
+  Download,
   Plus,
-  Power,
   RefreshCw,
-  RotateCw,
-  Trash2,
+  SquareTerminal,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
   modelKeys,
+  modelKeyGroupsQuery,
   type IssuedModelKey,
+  type ListedModelKey,
   type ModelKey,
   type ModelKeyInput,
 } from '@/api/model-keys'
+import { downloadCsv } from '@/lib/csv'
 import { useIdentitySession } from '@/stores/identity-session'
-import { useSiteTimezone } from '@/hooks/use-site-timezone'
-import { Badge } from '@/components/ui/badge'
+import { useClock } from '@/hooks/use-clock'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -33,68 +34,82 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { DataTableColumnHeader } from '@/components/data-table'
-import { DataTableFrame } from '@/components/data-table/frame'
+import type { ServerFilters } from '@/components/data-table/server-state'
 import { Main } from '@/components/layout/main'
-import { RequestErrorToast } from '@/components/request-error-toast'
+import { QueryState } from '@/components/query-state'
+import { ApiKeyTable } from './table'
 import { KeyEditor } from './editor'
+
+type KeyAction = 'toggle' | 'rotate' | 'revoke'
 
 type Command =
   | { type: 'create'; input: ModelKeyInput; group: string }
   | { type: 'edit'; record: ModelKey; input: ModelKeyInput }
-  | { type: 'toggle' | 'rotate' | 'revoke'; record: ModelKey }
+  | { type: KeyAction; record: ModelKey }
 
 export function ApiKeys() {
   const sessionId = useIdentitySession((state) => state.session?.id)
   return <ApiKeysContent key={sessionId ?? 'signed-out'} />
 }
 
-import type { ServerFilters } from '@/components/data-table/server-state'
+function disclosedSecret(result: IssuedModelKey) {
+  return result.secret_disclosed && !result.replayed ? result.secret : null
+}
 
 function ApiKeysContent() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const tr = (key: string) => t(`liveKeys.${key}`)
   const session = useIdentitySession((state) => state.session)
   const owner = session?.id
   const client = useQueryClient()
-  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined])
+  const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 })
+  const [sorting, setSorting] = useState<SortingState>([])
+  const [knownTotal, setKnownTotal] = useState(0)
   const [editor, setEditor] = useState<{ record?: ModelKey } | null>(null)
   const [confirmation, setConfirmation] = useState<{
-    type: 'rotate' | 'revoke'
+    type: KeyAction
     record: ModelKey
   } | null>(null)
-  const [issued, setIssued] = useState<{
-    owner: string
-    value: IssuedModelKey
-  } | null>(null)
   const pendingCommand = useRef<{ signature: string; key: string } | null>(null)
-  const timeZone = useSiteTimezone()
+  const main = useRef<HTMLElement>(null)
+  const actionKeyId = useRef<string | null>(null)
+  const now = useClock(30_000)
   const [filters, setFilters] = useState<ServerFilters>({ search: '', columns: [] })
-  const statuses =
-    (filters.columns.find((column) => column.id === 'status')?.value as
-      | string[]
-      | undefined)?.join(',') ?? ''
-  const page = cursors.length - 1
+  const params = new URLSearchParams({
+    page: String(pagination.pageIndex + 1),
+    size: String(pagination.pageSize),
+  })
+  if (filters.search.trim()) params.set('q', filters.search.trim())
+  for (const filter of filters.columns) {
+    if (Array.isArray(filter.value) && filter.value.length)
+      params.set(filter.id, filter.value.join(','))
+  }
+  if (sorting[0]) {
+    params.set('sort', sorting[0].id)
+    params.set('desc', String(sorting[0].desc))
+  }
   const keys = useQuery({
-    queryKey: ['model-keys', owner, cursors[page], filters.search, statuses],
-    queryFn: ({ signal }) => modelKeys.list(cursors[page], signal, filters.search, statuses),
-    placeholderData: keepPreviousData,
+    queryKey: ['model-keys', owner, params.toString()],
+    queryFn: ({ signal }) => modelKeys.list(params, signal),
     enabled: session?.audience === 'customer',
     retry: false,
   })
-  const groups = useQuery({
-    queryKey: ['model-key-groups', owner],
-    queryFn: ({ signal }) => modelKeys.groups(signal),
-    enabled: session?.audience === 'customer',
-    retry: false,
-  })
+  if (keys.data) {
+    if (keys.data.total !== knownTotal) setKnownTotal(keys.data.total)
+    const pageIndex = keys.data.page - 1
+    if (pageIndex !== pagination.pageIndex) setPagination({ ...pagination, pageIndex })
+  }
+  const groups = useQuery(modelKeyGroupsQuery(session?.audience === 'customer' ? owner : undefined))
   const mutation = useMutation({
+    gcTime: 0,
     mutationFn: async (command: Command & { owner: string }) => {
       if (useIdentitySession.getState().session?.id !== command.owner)
         throw new Error(tr('sessionExpired'))
@@ -130,14 +145,11 @@ function ApiKeysContent() {
       pendingCommand.current = null
       setEditor(null)
       setConfirmation(null)
-      if ('key' in result) {
-        setIssued({ owner: command.owner, value: result })
-        if (!result.secret_disclosed) toast.warning(tr('secretUnavailable'))
-      }
+      if ('key' in result && !disclosedSecret(result)) toast.warning(tr('secretUnavailable'))
+      else toast.success(tr('saved'))
       void client.invalidateQueries({
         queryKey: ['model-keys', command.owner],
       })
-      toast.success(tr('saved'))
     },
     onError: (error, command) => {
       if (useIdentitySession.getState().session?.id === command.owner)
@@ -147,209 +159,62 @@ function ApiKeysContent() {
         }
     },
   })
-  const sendCommand = (command: Command) => {
-    if (owner) mutation.mutate({ ...command, owner })
+  const secret = mutation.data && 'key' in mutation.data && mutation.variables?.owner === owner
+    ? disclosedSecret(mutation.data)
+    : null
+  async function copySecret() {
+    if (!secret) return
+    try {
+      await navigator.clipboard.writeText(secret)
+      toast.success(tr('copied'))
+    } catch {
+      toast.error(tr('copyFailed'))
+    }
   }
-  const date = (value: string | null) =>
-    value
-      ? new Intl.DateTimeFormat(i18n.language, {
-          dateStyle: 'short',
-          timeStyle: 'short',
-          timeZone,
-        }).format(new Date(value))
-      : tr('never')
-  const status = (record: ModelKey) =>
-    !record.enabled
-      ? 'disabled'
-      : record.expires_at && Date.parse(record.expires_at) <= Date.now()
-        ? 'expired'
-        : 'active'
-  const columns: ColumnDef<ModelKey>[] = [
-    {
-      accessorKey: 'name',
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('name')} />
-      ),
-      cell: ({ row }) => (
-        <span
-          className='block max-w-48 truncate font-medium'
-          title={row.original.name}
-        >
-          {row.original.name}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'prefix',
-      header: tr('key'),
-      cell: ({ row }) => (
-        <code className='font-mono text-xs'>{row.original.prefix}...</code>
-      ),
-    },
-    {
-      accessorKey: 'group_id',
-      header: tr('group'),
-      cell: ({ row }) => {
-        const label =
-          groups.data?.find((group) => group.id === row.original.group_id)
-            ?.name ?? row.original.group_id
-        return (
-          <Badge variant='outline' className='font-normal'>
-            {label}
-          </Badge>
-        )
-      },
-    },
-    {
-      id: 'status',
-      accessorFn: status,
-      header: tr('status'),
-      filterFn: (row, id, values: string[]) =>
-        values.includes(row.getValue(id)),
-      cell: ({ row }) => {
-        const state = status(row.original)
-        const tone = {
-          active: 'bg-badge-success text-badge-success-foreground',
-          disabled: 'bg-badge-neutral text-badge-neutral-foreground',
-          expired: 'bg-badge-warning text-badge-warning-foreground',
-        }[state]
-        return (
-          <Badge variant='secondary' className={tone}>
-            {tr(state)}
-          </Badge>
-        )
-      },
-    },
-    {
-      id: 'concurrency',
-      accessorFn: (record) => record.limits.max_concurrency,
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('concurrency')} />
-      ),
-    },
-    {
-      id: 'rpm',
-      accessorFn: (record) => record.limits.requests_per_minute,
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={tr('rpm')} />
-      ),
-    },
-    {
-      accessorKey: 'expires_at',
-      header: tr('expires'),
-      cell: ({ row }) => date(row.original.expires_at),
-    },
-    {
-      id: 'actions',
-      enableHiding: false,
-      header: tr('actions'),
-      cell: ({ row }) => {
-        const record = row.original
-        if (record.revoked_at) return null
-        return (
-          <div className='flex items-center justify-end gap-1'>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant='ghost'
-                  size='icon'
-                  className='size-8'
-                  disabled={mutation.isPending}
-                  aria-label={tr('edit')}
-                  onClick={() => setEditor({ record })}
-                >
-                  <Pencil className='size-4' />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{tr('edit')}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant='ghost'
-                  size='icon'
-                  className='size-8'
-                  disabled={mutation.isPending}
-                  aria-label={tr(record.enabled ? 'disable' : 'enable')}
-                  onClick={() => sendCommand({ type: 'toggle', record })}
-                >
-                  <Power
-                    className={`size-4 ${record.enabled ? 'text-muted-foreground' : 'text-emerald-500'}`}
-                  />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {tr(record.enabled ? 'disable' : 'enable')}
-              </TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant='ghost'
-                  size='icon'
-                  className='size-8'
-                  disabled={mutation.isPending}
-                  aria-label={tr('rotate')}
-                  onClick={() => setConfirmation({ type: 'rotate', record })}
-                >
-                  <RotateCw className='size-4' />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{tr('rotate')}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant='ghost'
-                  size='icon'
-                  className='size-8 text-muted-foreground hover:text-destructive'
-                  disabled={mutation.isPending}
-                  aria-label={tr('revoke')}
-                  onClick={() => setConfirmation({ type: 'revoke', record })}
-                >
-                  <Trash2 className='size-4' />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{tr('revoke')}</TooltipContent>
-            </Tooltip>
-          </div>
-        )
-      },
-    },
-  ]
-  const pagination = (
-    <div className='flex items-center justify-end gap-2'>
-      <Button
-        variant='outline'
-        size='icon-sm'
-        aria-label={tr('previous')}
-        title={tr('previous')}
-        disabled={page === 0 || keys.isFetching}
-        onClick={() => setCursors((values) => values.slice(0, -1))}
-      >
-        <ChevronLeft className='size-4' />
-      </Button>
-      <span className='min-w-10 text-center text-sm tabular-nums'>
-        {page + 1}
-      </span>
-      <Button
-        variant='outline'
-        size='icon-sm'
-        aria-label={tr('next')}
-        title={tr('next')}
-        disabled={
-          !keys.data?.next_cursor || keys.isFetching || cursors.length >= 1000
-        }
-        onClick={() =>
-          setCursors((values) => [...values, keys.data!.next_cursor!])
-        }
-      >
-        <ChevronRight className='size-4' />
-      </Button>
-    </div>
-  )
+  const sendCommand = (command: Command) => {
+    if (!owner || mutation.isPending) return
+    if (command.type === 'create') {
+      if (groups.isError || !groups.data?.some(({ id }) => id === command.group)) return
+    } else if (!keys.data || keys.isError) {
+      return
+    }
+    mutation.mutate({ ...command, owner })
+  }
+  const actionLabel = (type: KeyAction, record: ModelKey) =>
+    tr(type === 'toggle' ? record.enabled ? 'disable' : 'enable' : type)
+  const restoreActionFocus: ComponentProps<typeof DialogContent>['onCloseAutoFocus'] = (event) => {
+    const id = actionKeyId.current
+    if (!id) return
+    actionKeyId.current = null
+    event.preventDefault()
+    const triggers = main.current?.querySelectorAll<HTMLButtonElement>(
+      `[data-key-actions="${CSS.escape(id)}"]`
+    )
+    const visibleTrigger = Array.from(triggers ?? []).find(
+      (trigger) => !trigger.disabled && trigger.getClientRects().length > 0
+    )
+    const target = visibleTrigger ?? main.current
+    target?.focus()
+  }
+  function actions(record: ListedModelKey, mobile: boolean) {
+    if (record.revoked_at) return null
+    return (
+      <ApiKeyActions
+        record={record}
+        expired={!!record.expires_at && Date.parse(record.expires_at) <= now}
+        disabled={mutation.isPending || keys.isRefetchError}
+        toggleLabel={actionLabel('toggle', record)}
+        mobile={mobile}
+        onOpenDialog={(type) => {
+          actionKeyId.current = record.id
+          if (type === 'edit') setEditor({ record })
+          else setConfirmation({ type, record })
+        }}
+      />
+    )
+  }
   return (
-    <Main fixed id='content' className='min-h-0'>
+    <Main ref={main} fixed id='content' className='min-h-0'>
       <div
         data-slot='page-heading'
         className='flex flex-wrap items-center justify-between gap-3'
@@ -368,12 +233,12 @@ function ApiKeysContent() {
             }}
           >
             <RefreshCw
-              className={`size-4 ${keys.isFetching ? 'animate-spin' : ''}`}
+              className={`size-4 ${keys.isFetching ? 'motion-safe:animate-spin' : ''}`}
             />
           </Button>
           <Button
             size='sm'
-            disabled={!groups.data?.length || groups.isError}
+            disabled={!groups.data?.length || groups.isError || mutation.isPending}
             onClick={() => setEditor({})}
           >
             <Plus className='size-4' />
@@ -381,58 +246,56 @@ function ApiKeysContent() {
           </Button>
         </div>
       </div>
-      {keys.isPending ? (
-        <div
-          role='status'
-          className='py-12 text-center text-sm text-muted-foreground'
-        >
-          {tr('loading')}
-        </div>
-      ) : keys.isError ? (
-        <RequestErrorToast message={keys.error.message} />
-      ) : (
-        <DataTableFrame
-          className='min-h-0 flex-1'
-          pagination={pagination}
-          filterState={filters}
-          onFilterChange={next => {
-            setFilters(next)
-            setCursors([undefined])
-          }}
-          data={keys.data.items}
-          columns={columns}
-          label={tr('title')}
-          searchPlaceholder={tr('search')}
-          searchText={(record) =>
-            `${record.name} ${record.prefix} ${record.group_id}`
-          }
-          facetedFilters={[
-            {
-              columnId: 'status',
-              title: tr('status'),
-              options: ['active', 'disabled', 'expired'].map(
-                (value) => ({ value, label: tr(value) })
-              ),
-            },
-          ]}
-        />
+      {keys.isRefetchError && (
+        <QueryState error={keys.error} retry={keys.refetch} busy={keys.isFetching} />
       )}
-      {(groups.isPending || groups.isError || !groups.data?.length) && (
-        <div role='status' className='flex flex-wrap items-center gap-3 rounded-md border p-4 text-sm'>
-          <span>{groups.isPending ? tr('loadingGroups') : groups.isError ? tr('groupsFailed') : tr('noGroups')}</span>
-          {!groups.isPending && (
-            <Button variant='outline' size='sm' disabled={groups.isFetching} onClick={() => void groups.refetch()}>
-              {tr('refresh')}
-            </Button>
-          )}
-        </div>
+      <ApiKeyTable
+        tableState={{
+          pagination,
+          sorting,
+          total: knownTotal,
+          onPaginationChange: (change) => setPagination((current) => {
+            const next = typeof change === 'function' ? change(current) : change
+            return next.pageSize === current.pageSize ? next : { ...next, pageIndex: 0 }
+          }),
+          onSortingChange: (change) => {
+            setSorting(change)
+            setPagination((value) => ({ ...value, pageIndex: 0 }))
+          },
+        }}
+        filters={filters}
+        onFilterChange={(next) => {
+          setFilters(next)
+          setPagination((value) => ({ ...value, pageIndex: 0 }))
+        }}
+        data={keys.data?.items ?? []}
+        groups={groups.data ?? []}
+        loading={keys.isPending || keys.isFetching}
+        error={keys.isLoadingError ? <QueryState error={keys.error} retry={keys.refetch} /> : undefined}
+        now={now}
+        actions={actions}
+      />
+      {groups.isPending ? (
+        <Skeleton aria-label={tr('loadingGroups')} className='h-5 w-40 max-w-full' />
+      ) : (groups.isError || !groups.data?.length) && (
+        <RequestErrorToast
+          warning={!groups.isError}
+          message={tr(groups.isError ? 'groupsFailed' : 'noGroups')}
+          retry={groups.refetch}
+          retryLabel={tr('refresh')}
+          busy={groups.isFetching}
+        />
       )}
       {editor && (
         <KeyEditor
           record={editor.record}
           groups={groups.data ?? []}
           pending={mutation.isPending}
+          saveDisabled={editor.record
+            ? !keys.data || keys.isError
+            : !groups.data?.length || groups.isError}
           onClose={() => setEditor(null)}
+          onCloseAutoFocus={restoreActionFocus}
           onSave={(input, group) =>
             sendCommand(
               editor.record
@@ -444,24 +307,24 @@ function ApiKeysContent() {
       )}
       <ConfirmDialog
         open={!!confirmation}
+        onCloseAutoFocus={restoreActionFocus}
         onOpenChange={(open) => {
           if (!open && !mutation.isPending) setConfirmation(null)
         }}
-        title={tr(confirmation?.type ?? 'revoke')}
-        desc={tr(
-          confirmation?.type === 'rotate' ? 'rotateWarning' : 'revokeWarning'
-        )}
-        confirmText={tr(confirmation?.type ?? 'revoke')}
-        destructive
+        title={confirmation ? actionLabel(confirmation.type, confirmation.record) : tr('revoke')}
+        desc={confirmation ? <><strong className='wrap-anywhere'>{confirmation.record.name} ({confirmation.record.prefix})</strong>{confirmation.type !== 'toggle' && <span className='mt-2 block'>{tr(confirmation.type === 'rotate' ? 'rotateWarning' : 'revokeWarning')}</span>}</> : ''}
+        disabled={!keys.data || keys.isError}
+        confirmText={confirmation ? actionLabel(confirmation.type, confirmation.record) : tr('revoke')}
+        destructive={confirmation?.type !== 'toggle' || confirmation.record.enabled}
         isLoading={mutation.isPending}
         handleConfirm={() => {
           if (confirmation) sendCommand(confirmation)
         }}
       />
       <Dialog
-        open={issued?.owner === owner && !!issued?.value.secret}
+        open={!!secret}
         onOpenChange={(open) => {
-          if (!open) setIssued(null)
+          if (!open) mutation.reset()
         }}
       >
         <DialogContent>
@@ -469,33 +332,145 @@ function ApiKeysContent() {
             <DialogTitle>{tr('newSecret')}</DialogTitle>
             <DialogDescription>{tr('secretWarning')}</DialogDescription>
           </DialogHeader>
-          <div className='flex min-w-0 items-center gap-2'>
-            <Input
-              aria-label={tr('key')}
-              readOnly
-              value={issued?.value.secret ?? ''}
-              className='min-w-0 font-mono text-xs'
-            />
-            <Button
-              size='icon'
-              variant='outline'
-              className='shrink-0'
-              title={tr('copy')}
-              aria-label={tr('copy')}
-              onClick={() => {
-                if (issued?.value.secret)
-                  void navigator.clipboard.writeText(issued.value.secret).then(
-                    () => toast.success(tr('copied')),
-                    () => toast.error(tr('copyFailed'))
-                  )
-              }}
-            >
-              <Copy className='size-4' />
+          <Input
+            aria-label={tr('key')}
+            readOnly
+            value={secret ?? ''}
+            onFocus={(event) => event.currentTarget.select()}
+            className='min-w-0 font-mono text-xs'
+          />
+          <div className='flex flex-col-reverse gap-2 sm:flex-row sm:justify-end'>
+            <Button asChild variant='outline'><Link to='/user/developer'>{t('helpCenter.title')}</Link></Button>
+            <Button type='button' onClick={copySecret}>
+              <Copy aria-hidden='true' />
+              {tr('copy')}
             </Button>
           </div>
-          <Button asChild variant='outline'><Link to='/user/developer'>{t('helpCenter.title')}</Link></Button>
         </DialogContent>
       </Dialog>
     </Main>
+  )
+}
+
+function ApiKeyActions({
+  record,
+  expired,
+  disabled,
+  toggleLabel,
+  mobile,
+  onOpenDialog,
+}: {
+  record: ListedModelKey
+  expired: boolean
+  disabled: boolean
+  toggleLabel: string
+  mobile: boolean
+  onOpenDialog: (type: 'edit' | KeyAction) => void
+}) {
+  const { t } = useTranslation()
+  const tr = (key: string) => t(`liveKeys.${key}`)
+  const openingDialog = useRef(false)
+  const openDialog = (type: 'edit' | KeyAction) => {
+    openingDialog.current = true
+    onOpenDialog(type)
+  }
+
+  function exportDetails() {
+    downloadCsv('api-key.csv', [
+      [
+        tr('name'),
+        tr('keyPrefix'),
+        tr('group'),
+        tr('billing'),
+        tr('concurrency'),
+        tr('rpm'),
+        tr('expires'),
+        tr('status'),
+      ],
+      [
+        record.name,
+        record.prefix,
+        record.group_name ?? record.group_id,
+        tr(record.billing_source),
+        record.limits.max_concurrency,
+        record.limits.requests_per_minute,
+        record.expires_at ?? tr('never'),
+        tr(!record.enabled ? 'disabled' : expired ? 'expired' : 'active'),
+      ],
+    ])
+  }
+
+  return (
+    <div className='inline-flex shrink-0 items-center gap-0.5 align-middle'>
+      {!mobile && (
+        <Button
+          type='button'
+          variant='ghost'
+          size='icon-sm'
+          title={tr('exportDetails')}
+          aria-label={`${tr('exportDetails')}: ${record.name}`}
+          onClick={exportDetails}
+        >
+          <Download aria-hidden='true' />
+        </Button>
+      )}
+      <Button asChild variant='ghost' size='icon-sm' className='size-11 lg:size-8'>
+        <Link
+          to='/user/developer'
+          hash='quick-start'
+          title={tr('usageExamples')}
+          aria-label={`${tr('usageExamples')}: ${record.name}`}
+        >
+          <SquareTerminal aria-hidden='true' />
+        </Link>
+      </Button>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type='button'
+            variant='ghost'
+            size='icon-sm'
+            className='size-11 data-[state=open]:bg-muted lg:size-8'
+            aria-label={`${tr('actions')}: ${record.name}`}
+            data-key-actions={record.id}
+            disabled={disabled && !mobile}
+          >
+            <DotsHorizontalIcon aria-hidden='true' />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align='end'
+          className='w-max min-w-40'
+          onCloseAutoFocus={(event) => {
+            if (openingDialog.current) event.preventDefault()
+            openingDialog.current = false
+          }}
+        >
+          {mobile && (
+            <DropdownMenuItem onSelect={exportDetails}>{tr('exportDetails')}</DropdownMenuItem>
+          )}
+          <DropdownMenuItem disabled={disabled} onSelect={() => openDialog('edit')}>
+            {tr('edit')}
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={disabled || expired} onSelect={() => openDialog('toggle')}>
+            {toggleLabel}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            disabled={disabled || expired || !record.enabled}
+            onSelect={() => openDialog('rotate')}
+          >
+            {tr('rotate')}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            variant='destructive'
+            disabled={disabled}
+            onSelect={() => openDialog('revoke')}
+          >
+            {tr('revoke')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   )
 }

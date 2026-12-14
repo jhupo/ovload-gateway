@@ -1,12 +1,5 @@
-export const personalOrderStatuses = [
-  'paid',
-  'pending',
-  'cancelled',
-  'refunded',
-  'expired',
-  'failed',
-] as const
-export type PersonalOrderStatus = (typeof personalOrderStatuses)[number]
+import type { OrderStatus } from '@/api/contracts/commerce'
+
 export type PersonalOrder = {
   id: string
   type: 'balance' | 'plan'
@@ -16,7 +9,7 @@ export type PersonalOrder = {
   creditCents: number | null
   currency?: 'USD' | 'CNY'
   method: 'alipay' | 'wechat' | 'wallet'
-  status: PersonalOrderStatus
+  status: OrderStatus
   createdAt: string
   paidAt: string | null
   subscriptionId: string | null

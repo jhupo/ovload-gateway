@@ -13,10 +13,12 @@ type DataTableToolbarProps<TData> = {
   searchPlaceholder?: string
   searchKey?: string
   actions?: ReactNode
+  onResetFilters?: () => void
   filters?: {
     columnId: string
     title: string
     disabled?: boolean
+    selectionMode?: 'single' | 'multiple'
     options: {
       label: string
       value: string
@@ -30,6 +32,7 @@ export function DataTableToolbar<TData>({
   searchPlaceholder,
   searchKey,
   actions,
+  onResetFilters,
   filters = [],
 }: DataTableToolbarProps<TData>) {
   const isFiltered =
@@ -79,6 +82,7 @@ export function DataTableToolbar<TData>({
               column={column}
               title={filter.title}
               options={filter.options}
+              selectionMode={filter.selectionMode}
             />
           </fieldset>
         )
@@ -87,10 +91,10 @@ export function DataTableToolbar<TData>({
         <Button
           type='button'
           variant='ghost'
-          onClick={() => {
+          onClick={onResetFilters ?? (() => {
             table.resetColumnFilters()
             table.setGlobalFilter('')
-          }}
+          })}
           size='sm'
           className='px-2 lg:px-3'
         >

@@ -6,14 +6,15 @@ import { userEvent } from 'vitest/browser'
 import { useIdentitySession } from '@/stores/identity-session'
 import { UserAuthForm } from './user-auth-form'
 
-const errorToast = vi.hoisted(() => vi.fn())
+const notices = vi.hoisted(() => ({ error: vi.fn(), dismiss: vi.fn() }))
+vi.mock('sonner', () => ({ toast: notices }))
 const navigate = vi.hoisted(() => vi.fn())
-vi.mock('../../use-auth-policy', () => ({
+vi.mock('../../use-auth-policy', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../use-auth-policy')>(),
   useAuthPolicy: () => ({
     data: {
-      supports_consent: true,
       revision: 1,
-      agreement: { enabled: false },
+      consent: { kind: 'disabled' },
       oauth_providers: [],
     },
     isPending: false,
@@ -30,9 +31,9 @@ vi.mock('@/features/auth/human-verification', () => ({
   consumeHumanToken: () => '',
   resetHumanVerification: vi.fn(),
 }))
-vi.mock('sonner', () => ({ toast: { error: errorToast, dismiss: vi.fn() } }))
-vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => navigate,
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@tanstack/react-router')>(),
+  useRouter: () => ({ navigate }),
   Link: ({
     to,
     children,
@@ -56,10 +57,10 @@ const session = {
   expires_at: '2099-01-01T00:00:00Z',
   csrf_token: 'synthetic-csrf',
 }
-async function screen() {
+async function screen(returnTo?: string) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <UserAuthForm />
+      <UserAuthForm returnTo={returnTo} />
     </QueryClientProvider>
   )
 }
@@ -79,9 +80,9 @@ describe('UserAuthForm', () => {
     vi.stubGlobal('fetch', fetch)
     const view = await screen()
     await userEvent.click(view.getByRole('button', { name: /^Sign in$/i }))
-    await vi.waitFor(() => expect(errorToast).toHaveBeenCalled())
+    await vi.waitFor(() => expect(notices.error).toHaveBeenCalledWith(i18n.t('auth.login_required'), expect.anything()))
     await expect
-      .element(view.getByRole('textbox', { name: 'Email or username' }))
+      .element(view.getByRole('textbox', { name: 'Email or username', exact: true }))
       .toHaveFocus()
     expect(fetch).not.toHaveBeenCalled()
     await expect
@@ -108,9 +109,9 @@ describe('UserAuthForm', () => {
       )
     )
     vi.stubGlobal('fetch', fetch)
-    const view = await screen()
+    const view = await screen('/user/usage?model=example')
     await userEvent.fill(
-      view.getByRole('textbox', { name: 'Email or username' }),
+      view.getByRole('textbox', { name: 'Email or username', exact: true }),
       'synthetic@example.invalid'
     )
     await userEvent.fill(
@@ -120,7 +121,7 @@ describe('UserAuthForm', () => {
     await userEvent.click(view.getByRole('button', { name: /^Sign in$/i }))
     await vi.waitFor(() =>
       expect(navigate).toHaveBeenCalledWith({
-        to: '/user/dashboard',
+        href: '/user/usage?model=example',
         replace: true,
       })
     )
@@ -132,7 +133,6 @@ describe('UserAuthForm', () => {
     expect(useIdentitySession.getState().profile).toMatchObject({
       display_name: 'Synthetic customer',
     })
-    expect(errorToast).not.toHaveBeenCalled()
   })
 
   it('uses the returned management audience to load permissions and enter its workspace', async () => {
@@ -167,7 +167,7 @@ describe('UserAuthForm', () => {
     vi.stubGlobal('fetch', fetch)
     const view = await screen()
     await userEvent.fill(
-      view.getByRole('textbox', { name: 'Email or username' }),
+      view.getByRole('textbox', { name: 'Email or username', exact: true }),
       'synthetic-operator'
     )
     await userEvent.fill(
@@ -203,7 +203,7 @@ describe('UserAuthForm', () => {
     )
     const view = await screen()
     await userEvent.fill(
-      view.getByRole('textbox', { name: 'Email or username' }),
+      view.getByRole('textbox', { name: 'Email or username', exact: true }),
       'synthetic@example.invalid'
     )
     await userEvent.fill(
@@ -211,12 +211,7 @@ describe('UserAuthForm', () => {
       'synthetic-password'
     )
     await userEvent.click(view.getByRole('button', { name: /^Sign in$/i }))
-    await vi.waitFor(() =>
-      expect(errorToast).toHaveBeenCalledWith(
-        i18n.t('auth.invalid_credentials') + ' (401)',
-        { id: 'sign-in-error' }
-      )
-    )
+    await vi.waitFor(() => expect(notices.error).toHaveBeenCalledWith(i18n.t('auth.invalid_credentials'), expect.anything()))
     expect(useIdentitySession.getState().session).toBeNull()
     expect(navigate).not.toHaveBeenCalled()
   })

@@ -167,7 +167,10 @@ mod tests {
         let headers = build_transient_send_headers(&SecretString::from("test-token".to_owned()))
             .expect("valid headers");
         assert_eq!(body["requestId"], "gateway-request");
-        assert_eq!(body["userAgent"], crate::config::ANTIGRAVITY_ENVELOPE_USER_AGENT);
+        assert_eq!(
+            body["userAgent"],
+            crate::config::ANTIGRAVITY_ENVELOPE_USER_AGENT
+        );
         assert_eq!(
             headers[http::header::USER_AGENT],
             crate::config::GATEWAY_USER_AGENT
@@ -189,8 +192,7 @@ mod tests {
         }))
         .unwrap();
         let scope =
-            signature::SignatureScope::new("key", "account", "test-model", None, &payload)
-                .unwrap();
+            signature::SignatureScope::new("key", "account", "test-model", None, &payload).unwrap();
         let request = rewrite_request(
             payload,
             "test-project",

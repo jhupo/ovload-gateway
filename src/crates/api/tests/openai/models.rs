@@ -224,21 +224,37 @@ async fn codex_format_with_api_key_header_uses_catalog_and_honors_explicit_versi
         ("/models?format=codex", ""),
         ("/v1/models?format=codex&client_version=0.174.1", "0.174.1"),
     ] {
-        let response = app.clone().oneshot(
-            Request::get(path)
-                .header("x-api-key", "sk_models_test")
-                .body(Body::empty()).unwrap(),
-        ).await.unwrap();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header("x-api-key", "sk_models_test")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(response.into_body(), 65536).await.unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["models"][0]["slug"], "grok-4.5");
-        assert_eq!(execution.requested_versions.lock().unwrap().last().unwrap(), expected);
+        assert_eq!(
+            execution.requested_versions.lock().unwrap().last().unwrap(),
+            expected
+        );
     }
-    let response = app.oneshot(Request::get("/v1/models")
-        .header("authorization", "Bearer incorrect")
-        .header("x-api-key", "sk_models_test")
-        .body(Body::empty()).unwrap()).await.unwrap();
+    let response = app
+        .oneshot(
+            Request::get("/v1/models")
+                .header("authorization", "Bearer incorrect")
+                .header("x-api-key", "sk_models_test")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
@@ -746,8 +762,10 @@ async fn gemini_model_lists_accept_query_keys_on_both_versions() {
             let doc: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(doc["models"].as_array().unwrap().len(), 1);
             assert_eq!(doc["models"][0]["name"], "models/model-a");
-            assert_eq!(doc["models"][0]["supportedGenerationMethods"],
-                serde_json::json!(["generateContent", "streamGenerateContent"]));
+            assert_eq!(
+                doc["models"][0]["supportedGenerationMethods"],
+                serde_json::json!(["generateContent", "streamGenerateContent"])
+            );
         }
     }
 }

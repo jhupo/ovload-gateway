@@ -1,8 +1,16 @@
-import { useState } from 'react'
+import { RequestErrorToast } from '@/components/request-error-toast'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
-import { CalendarClock, HardDrive, RefreshCw } from 'lucide-react'
+import {
+  CalendarClock,
+  Download,
+  HardDrive,
+  LoaderCircle,
+  RefreshCw,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import {
   backups,
   type BackupSchedule,
@@ -10,18 +18,18 @@ import {
   type BackupStorage,
   type ImageStorage,
 } from '@/api/backups'
+import { ApiError } from '@/api/errors'
 import {
   allows,
   hasIdentitySession,
   useIdentitySession,
 } from '@/stores/identity-session'
-import { Badge } from '@/components/ui/badge'
+import { downloadBlob } from '@/lib/download'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
-import { RequestErrorToast } from '@/components/request-error-toast'
+import { QueryState } from '@/components/query-state'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { BackupRecords } from './backup-records'
 import { ImageStorageSettings } from './image-storage'
@@ -40,7 +48,38 @@ function BackupWorkspace() {
   const permitted = allows('security.settings.manage')
   const client = useQueryClient()
   const [tab, setTab] = useState('storage')
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const download = useRef<AbortController | null>(null)
+  const busy = pending || exporting
+  useEffect(() => () => download.current?.abort(), [permitted])
+
+  async function exportBackup() {
+    if (!owner || !permitted || busy || download.current) return
+    const request = new AbortController()
+    download.current = request
+    setExporting(true)
+    try {
+      const archive = await backups.export(request.signal)
+      if (request.signal.aborted || !allows('security.settings.manage')) return
+      const stamp = new Date().toISOString().slice(0, 19).replaceAll(':', '-')
+      downloadBlob(`ovload-${stamp}.sql.gz`, archive)
+    } catch (error) {
+      if (
+        !request.signal.aborted &&
+        useIdentitySession.getState().session?.id === owner
+      )
+        toast.error(
+          error instanceof ApiError
+            ? error.message
+            : t('dataBackup.exportFailed')
+        )
+    } finally {
+      download.current = null
+      setExporting(false)
+    }
+  }
+
   const [storageDraft, setStorageDraft] = useState<BackupStorage | null>(null)
   const [imageDraft, setImageDraft] = useState<ImageStorage | null>(null)
   const [scheduleDraft, setScheduleDraft] = useState<BackupSchedule | null>(
@@ -51,7 +90,7 @@ function BackupWorkspace() {
   const blocker = useBlocker({
     shouldBlockFn: () =>
       hasIdentitySession() && (busy || storageDirty || scheduleDirty),
-    enableBeforeUnload: storageDirty || scheduleDirty,
+    enableBeforeUnload: busy || storageDirty || scheduleDirty,
     withResolver: true,
   })
   const query = useQuery({
@@ -75,46 +114,75 @@ function BackupWorkspace() {
       : '\u2014'
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
-          className='flex min-w-0 shrink-0 flex-wrap items-center gap-3'
+          className='flex min-w-0 shrink-0 flex-wrap items-center gap-2 sm:gap-3'
         >
-          <h1 className='text-2xl font-semibold'>{t('dataBackup.title')}</h1>
-          {query.data && (
-            <Badge variant='outline'>
-              {tr(query.data.verified ? 'verified' : 'unverified')}
-            </Badge>
-          )}
+          <h1 className='me-auto text-lg font-semibold min-[360px]:text-xl sm:text-2xl'>
+            {t('dataBackup.title')}
+          </h1>
           <Button
             variant='outline'
             size='icon'
-            className='ms-auto size-8'
+            className='size-8'
             aria-label={tr('refresh')}
             disabled={!permitted || busy || query.isFetching}
-            onClick={() => void query.refetch()}
+            onClick={() => {
+              void query.refetch()
+              void client.invalidateQueries({
+                queryKey: ['image-storage', owner],
+              })
+              void client.invalidateQueries({
+                queryKey: ['backup-records', owner],
+              })
+            }}
           >
             <RefreshCw
               className={query.isFetching ? 'size-4 animate-spin' : 'size-4'}
             />
           </Button>
+          {permitted && (
+            <Button
+              size='sm'
+              className='max-[360px]:size-9 max-[360px]:p-0'
+              disabled={busy}
+              aria-label={t(
+                exporting ? 'dataBackup.exporting' : 'dataBackup.export'
+              )}
+              onClick={() => void exportBackup()}
+            >
+              {exporting ? (
+                <LoaderCircle className='animate-spin' />
+              ) : (
+                <Download />
+              )}
+              <span className='max-[400px]:hidden'>
+                {t(exporting ? 'dataBackup.exporting' : 'dataBackup.export')}
+              </span>
+              <span className='max-[360px]:hidden min-[400px]:hidden'>
+                {t(exporting ? 'dataBackup.exporting' : 'dataBackup.download')}
+              </span>
+            </Button>
+          )}
         </div>
-        {permitted && query.isError && (
-          <RequestErrorToast message={query.error.message} />
-        )}
         {!permitted ? (
-          <div role='alert'>{tr('permissionRequired')}</div>
+          <RequestErrorToast persistent message={tr('permissionRequired')} />
         ) : !query.data ? (
-          query.isPending && <div role='status'>{tr('loading')}</div>
+          <QueryState
+            variant='form'
+            error={query.error}
+            retry={query.refetch}
+            busy={query.isFetching}
+          />
         ) : (
           owner && (
             <TabsVertical
               value={tab}
               onValueChange={setTab}
               label={t('dataBackup.title')}
+              navigationClassName='max-sm:[&_[role=tab]]:px-2 max-[360px]:[&_[role=tab]_svg]:hidden'
               items={[
                 {
                   id: 'storage',
@@ -140,18 +208,23 @@ function BackupWorkspace() {
                       draft={storageDraft}
                       onDraftChange={setStorageDraft}
                       onSaved={onSaved}
-                      onBusyChange={setBusy}
+                      onBusyChange={setPending}
                     />
                     <ImageStorageSettings
                       owner={owner}
                       disabled={busy}
                       draft={imageDraft}
                       onDraftChange={setImageDraft}
-                      onBusyChange={setBusy}
+                      onBusyChange={setPending}
                     />
                   </>
                 ) : (
                   <>
+                    {(!query.data.storageEnabled || !query.data.verified) && (
+                      <p className='text-sm text-muted-foreground'>
+                        {t('dataBackup.cloudUnavailable')}
+                      </p>
+                    )}
                     <ScheduleSettings
                       settings={query.data}
                       owner={owner}
@@ -159,7 +232,7 @@ function BackupWorkspace() {
                       draft={scheduleDraft}
                       onDraftChange={setScheduleDraft}
                       onSaved={onSaved}
-                      onBusyChange={setBusy}
+                      onBusyChange={setPending}
                     />
                     <dl className='flex flex-wrap gap-6 text-sm'>
                       <div>
@@ -179,7 +252,7 @@ function BackupWorkspace() {
                       owner={owner}
                       settings={query.data}
                       disabled={busy || storageDirty || scheduleDirty}
-                      onBusyChange={setBusy}
+                      onBusyChange={setPending}
                     />
                   </>
                 )}

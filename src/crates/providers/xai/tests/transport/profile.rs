@@ -56,9 +56,8 @@ impl GrokCliReleaseTransport for ReleaseTransport {
 #[tokio::test]
 async fn release_refresh_should_observe_latest_without_changing_outbound_version() {
     let profile = wire_profile();
-    let service = GrokCliReleaseService::new(Arc::new(ReleaseTransport::new([Ok(
-        "0.2.112".to_owned(),
-    )])));
+    let service =
+        GrokCliReleaseService::new(Arc::new(ReleaseTransport::new([Ok("0.2.112".to_owned())])));
     let status = service.status();
 
     assert_eq!(service.refresh().await.expect("release"), "0.2.112");

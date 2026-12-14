@@ -1,4 +1,4 @@
-import { AxiosError } from 'axios'
+import { ApiError } from '@/api/errors'
 import i18n from '@/i18n'
 import { toast } from 'sonner'
 
@@ -19,11 +19,9 @@ export function handleServerError(error: unknown) {
     errMsg = i18n.t('errors.no_content')
   }
 
-  if (error instanceof AxiosError) {
-    const title = error.response?.data?.title
-    if (typeof title === 'string' && title.length > 0) {
-      errMsg = title
-    }
+  if (error instanceof ApiError) {
+    if (error.status === 304) errMsg = i18n.t('errors.content_not_modified')
+    else if (error.message) errMsg = error.message
   }
 
   toast.error(errMsg)

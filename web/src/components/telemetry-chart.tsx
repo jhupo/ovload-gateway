@@ -1,7 +1,7 @@
+import { RequestErrorToast } from '@/components/request-error-toast'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { EChartsCoreOption, EChartsType } from 'echarts/core'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
 
 export type ChartPalette = {
   colors: string[]
@@ -10,19 +10,39 @@ export type ChartPalette = {
   surface: string
 }
 
-function extractSeriesSummary(series: unknown): unknown {
-  if (!Array.isArray(series)) return null
-  return series.map((item) => {
-    if (typeof item !== 'object' || item === null) return item
-    const record = item as Record<string, unknown>
-    return {
-      id: record.id,
-      name: record.name,
-      type: record.type,
-      stack: record.stack,
-      data: record.data,
-    }
-  })
+export function telemetryLine(
+  id: string,
+  name: string,
+  data: Array<number | null>,
+  color: string,
+  { area = false, dashed = false, yAxisIndex = 0 }: {
+    area?: boolean
+    dashed?: boolean
+    yAxisIndex?: number
+  } = {}
+) {
+  const showAllPoints = data.length <= 31
+  const isIsolated = (value: number | null, index: number) =>
+    value !== null && data[index - 1] == null && data[index + 1] == null
+  return {
+    id,
+    name,
+    data,
+    type: 'line' as const,
+    yAxisIndex,
+    smooth: 0.3,
+    connectNulls: false,
+    showSymbol: showAllPoints || data.some(isIsolated),
+    showAllSymbol: true,
+    symbol: showAllPoints
+      ? 'circle'
+      : (_: unknown, { dataIndex }: { dataIndex: number }) =>
+          isIsolated(data[dataIndex], dataIndex) ? 'circle' : 'none',
+    symbolSize: 4,
+    itemStyle: { color },
+    lineStyle: { color, width: 2, type: dashed ? 'dashed' as const : 'solid' as const },
+    areaStyle: area ? { color, opacity: 0.1 } : undefined,
+  }
 }
 
 function hasMeaningfulData(series: unknown): boolean {
@@ -43,35 +63,20 @@ function hasMeaningfulData(series: unknown): boolean {
   })
 }
 
-function buildChartSignature(
-  configuration: EChartsCoreOption,
-  palette: ChartPalette
-): string {
-  try {
-    return JSON.stringify({
-      palette,
-      xAxis: configuration.xAxis,
-      series: extractSeriesSummary(configuration.series),
-    })
-  } catch {
-    return String(Date.now())
-  }
-}
-
 export function TelemetryChart({
   option,
   label,
   className = 'h-64',
   deferMs = 0,
-  updateDuration = 400,
+  tooltipKey,
 }: {
   option: (palette: ChartPalette) => EChartsCoreOption
   label: string
   className?: string
   deferMs?: number
-  updateDuration?: number
+  tooltipKey?: string
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const container = useRef<HTMLDivElement>(null)
   const instance = useRef<EChartsType | null>(null)
   const previousSeriesIds = useRef<string[] | null>(null)
@@ -97,7 +102,7 @@ export function TelemetryChart({
       surface: token('surface'),
     }
     const configuration = option(palette)
-    const signature = buildChartSignature(configuration, palette)
+    const signature = JSON.stringify([configuration, label, i18n.language, tooltipKey])
     if (!force && signature === lastSignature.current) return
 
     const populated = hasMeaningfulData(configuration.series)
@@ -143,7 +148,7 @@ export function TelemetryChart({
           : configuration.series,
         animation: shouldAnimate,
         animationDuration: shouldAnimate ? (playInitialDraw ? 900 : 480) : 0,
-        animationDurationUpdate: shouldAnimate ? updateDuration : 0,
+        animationDurationUpdate: shouldAnimate ? 850 : 0,
         animationEasing: 'cubicOut',
         animationEasingUpdate: 'cubicInOut',
         animationDelay: (index: number) =>
@@ -223,28 +228,18 @@ export function TelemetryChart({
 
   useEffect(() => {
     render()
-  }, [option, updateDuration])
+  }, [option, label, i18n.language, tooltipKey])
 
   if (loadFailed) {
     return (
-      <div
-        role='alert'
-        className={`flex w-full min-w-0 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border/70 bg-muted/20 p-4 text-center text-xs text-muted-foreground ${className}`}
-      >
-        <span>
-          {t('featureAvailability.unavailable')}
-        </span>
-        <Button
-          type='button'
-          size='sm'
-          variant='outline'
-          onClick={() => {
+      <div className={className}>
+        <RequestErrorToast
+          message={t('featureAvailability.unavailable')}
+          retry={() => {
             setLoadFailed(false)
             setRetryCount((count) => count + 1)
           }}
-        >
-          {t('common.retry', { defaultValue: '重试' })}
-        </Button>
+        />
       </div>
     )
   }

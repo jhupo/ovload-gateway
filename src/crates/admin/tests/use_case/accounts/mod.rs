@@ -313,7 +313,13 @@ impl ProviderAdmin for FakeProviderAdmin {
     async fn profile_statistics_with_revision(
         &self,
         id: &ProviderAccountId,
-    ) -> Result<(ProviderProfileStatistics, Option<ProfileCredentialRevisions>), ProviderAdminError> {
+    ) -> Result<
+        (
+            ProviderProfileStatistics,
+            Option<ProfileCredentialRevisions>,
+        ),
+        ProviderAdminError,
+    > {
         let profile = self.profile_statistics(id).await?;
         Ok((profile, *self.profile_revisions.lock().unwrap()))
     }
@@ -348,9 +354,26 @@ impl ProviderAdmin for FakeProviderAdmin {
         self.record("provider.account_facts_changed");
     }
 
-    fn connection_test_kind(&self, model: &str, _: &str) -> Option<&'static str> { Some(if model == "gpt-image-test" { "image" } else { "text" }) }
-    fn connection_test_images(&self, wire: &[ovload_core::event::ProtocolWireEvent]) -> Vec<String> {
-        wire.iter().filter_map(|event| event.data().get("image_url").and_then(serde_json::Value::as_str).map(str::to_owned)).collect()
+    fn connection_test_kind(&self, model: &str, _: &str) -> Option<&'static str> {
+        Some(if model == "gpt-image-test" {
+            "image"
+        } else {
+            "text"
+        })
+    }
+    fn connection_test_images(
+        &self,
+        wire: &[ovload_core::event::ProtocolWireEvent],
+    ) -> Vec<String> {
+        wire.iter()
+            .filter_map(|event| {
+                event
+                    .data()
+                    .get("image_url")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+            .collect()
     }
     async fn connection_test_operation(
         &self,
@@ -822,10 +845,7 @@ impl AccountStore for FakeAccountStore {
             .quota_window_queries
             .lock()
             .expect("quota window queries") = windows.to_vec();
-        let usage = self
-            .quota_window_usage
-            .lock()
-            .expect("quota window usage");
+        let usage = self.quota_window_usage.lock().expect("quota window usage");
         Ok(windows
             .iter()
             .filter_map(|window| {
@@ -3261,7 +3281,10 @@ async fn personal_info_uses_account_scoped_gateway_usage_only_when_provider_usag
         let point = |days, tokens| RequestMetricPoint {
             bucket_start: now - chrono::Duration::days(days),
             granularity: Granularity::Day,
-            metrics: RequestMetrics { total_tokens: tokens, ..Default::default() },
+            metrics: RequestMetrics {
+                total_tokens: tokens,
+                ..Default::default()
+            },
             cost_coverage: Default::default(),
             costs: Vec::new(),
         };
@@ -3273,10 +3296,15 @@ async fn personal_info_uses_account_scoped_gateway_usage_only_when_provider_usag
             .accounts(FakeAccountStore::new(kind, events()))
             .provider(provider)
             .observability(observability.clone())
-            .build().await;
-        let profile = services.accounts()
-            .personal_info(&ProviderAccountId::new("acct_test").unwrap()).await.unwrap()
-            .profile.unwrap();
+            .build()
+            .await;
+        let profile = services
+            .accounts()
+            .personal_info(&ProviderAccountId::new("acct_test").unwrap())
+            .await
+            .unwrap()
+            .profile
+            .unwrap();
         let queries = observability.usage_trend_queries.lock().unwrap();
         if original.daily_usage.is_some() {
             assert!(queries.is_empty());
@@ -3294,7 +3322,10 @@ async fn personal_info_uses_account_scoped_gateway_usage_only_when_provider_usag
             let daily_usage = profile.daily_usage.unwrap();
             assert_eq!(daily_usage.len(), 365);
             assert_eq!(daily_usage.iter().map(|day| day.tokens).sum::<u64>(), 50);
-            assert_eq!(profile.summary.total_text_tokens, Some(if kind == "gemini" { 123 } else { 50 }));
+            assert_eq!(
+                profile.summary.total_text_tokens,
+                Some(if kind == "gemini" { 123 } else { 50 })
+            );
             assert_eq!(profile.summary.peak_tokens, Some(30));
             assert_eq!(profile.summary.current_streak_days, Some(2));
             assert_eq!(profile.summary.longest_streak_days, Some(2));
@@ -3412,7 +3443,10 @@ async fn personal_info_accepts_the_verified_oauth_revision_with_the_same_identit
         if should_succeed {
             assert_eq!(result.unwrap().profile.unwrap(), empty_profile_statistics());
         } else {
-            assert_eq!(result.unwrap_err().kind(), ovload_admin::model::AdminErrorKind::Conflict);
+            assert_eq!(
+                result.unwrap_err().kind(),
+                ovload_admin::model::AdminErrorKind::Conflict
+            );
         }
     }
 }
@@ -3518,7 +3552,10 @@ impl AccountProbe for AntigravityCapacityProbe {
     ) -> BoxFuture<'_, Result<AccountProbeResult, AccountProbeError>> {
         Box::pin(async {
             Err(AccountProbeError::new(
-                GatewayError::new(GatewayErrorKind::UpstreamUnavailable, "upstream unavailable"),
+                GatewayError::new(
+                    GatewayErrorKind::UpstreamUnavailable,
+                    "upstream unavailable",
+                ),
                 AccountProbeErrorSource::Upstream,
                 Some(UpstreamSendState::Sent),
                 None,
@@ -3785,19 +3822,53 @@ impl ovload_admin::ports::reset_credit_automation::ResetCreditAutomationStore fo
 async fn connection_test_missing_image_does_not_report_success() {
     let provider = FakeProviderAdmin::new("openai", events());
     let store = FakeAccountStore::new("openai", events());
-    let services = accounts_service_with_probe(provider, store, Arc::new(SuccessfulAccountProbe)).await;
-    let result = services.accounts().test_connection_with_prompt(ProviderAccountId::new("acct_test").unwrap(), ovload_core::routing::UpstreamModelId::new("gpt-image-test").unwrap(), Some("cat".to_owned())).await.unwrap().collect::<Vec<_>>().await;
-    assert!(matches!(result.last(), Some(AccountConnectionTestEvent::Failed { .. })));
-    assert!(!result.iter().any(|event| matches!(event, AccountConnectionTestEvent::Completed)));
+    let services =
+        accounts_service_with_probe(provider, store, Arc::new(SuccessfulAccountProbe)).await;
+    let result = services
+        .accounts()
+        .test_connection_with_prompt(
+            ProviderAccountId::new("acct_test").unwrap(),
+            ovload_core::routing::UpstreamModelId::new("gpt-image-test").unwrap(),
+            Some("cat".to_owned()),
+        )
+        .await
+        .unwrap()
+        .collect::<Vec<_>>()
+        .await;
+    assert!(matches!(
+        result.last(),
+        Some(AccountConnectionTestEvent::Failed { .. })
+    ));
+    assert!(
+        !result
+            .iter()
+            .any(|event| matches!(event, AccountConnectionTestEvent::Completed))
+    );
 }
 
 struct ImageAccountProbe;
 impl AccountProbe for ImageAccountProbe {
-    fn probe(&self, request: AccountProbeRequest, _: Option<Arc<ovload_core::routing::RuntimeSnapshot>>) -> BoxFuture<'_, Result<AccountProbeResult, AccountProbeError>> {
+    fn probe(
+        &self,
+        request: AccountProbeRequest,
+        _: Option<Arc<ovload_core::routing::RuntimeSnapshot>>,
+    ) -> BoxFuture<'_, Result<AccountProbeResult, AccountProbeError>> {
         Box::pin(async move {
-            let Operation::Generate(request) = request.operation else { panic!("fixture operation") };
+            let Operation::Generate(request) = request.operation else {
+                panic!("fixture operation")
+            };
             assert_eq!(request.protocol_payload().body()["input"], "cat");
-            Ok(AccountProbeResult { text: Vec::new(), wire: vec![ovload_core::event::ProtocolWireEvent::json("openai", None, json!({"image_url":"https://example.com/cat.png"})).unwrap()] })
+            Ok(AccountProbeResult {
+                text: Vec::new(),
+                wire: vec![
+                    ovload_core::event::ProtocolWireEvent::json(
+                        "openai",
+                        None,
+                        json!({"image_url":"https://example.com/cat.png"}),
+                    )
+                    .unwrap(),
+                ],
+            })
         })
     }
 }
@@ -3806,31 +3877,67 @@ async fn connection_test_images_precede_success_and_keep_custom_prompt() {
     let provider = FakeProviderAdmin::new("openai", events());
     let store = FakeAccountStore::new("openai", events());
     let services = accounts_service_with_probe(provider, store, Arc::new(ImageAccountProbe)).await;
-    let result = services.accounts().test_connection_with_prompt(ProviderAccountId::new("acct_test").unwrap(), ovload_core::routing::UpstreamModelId::new("gpt-image-test").unwrap(), Some("cat".to_owned())).await.unwrap().collect::<Vec<_>>().await;
-    assert!(matches!(result.last(), Some(AccountConnectionTestEvent::Completed)));
-    assert!(matches!(&result[result.len()-2], AccountConnectionTestEvent::Image { url } if url == "https://example.com/cat.png"));
+    let result = services
+        .accounts()
+        .test_connection_with_prompt(
+            ProviderAccountId::new("acct_test").unwrap(),
+            ovload_core::routing::UpstreamModelId::new("gpt-image-test").unwrap(),
+            Some("cat".to_owned()),
+        )
+        .await
+        .unwrap()
+        .collect::<Vec<_>>()
+        .await;
+    assert!(matches!(
+        result.last(),
+        Some(AccountConnectionTestEvent::Completed)
+    ));
+    assert!(
+        matches!(&result[result.len()-2], AccountConnectionTestEvent::Image { url } if url == "https://example.com/cat.png")
+    );
 }
 
 #[tokio::test]
 async fn connection_test_catalog_should_reuse_provider_cache() {
     let provider = FakeProviderAdmin::new("xai", events());
     let store = FakeAccountStore::with_account(account_record("xai"), events());
-    let services = accounts_service_with_probe(provider.clone(), store, Arc::new(FailingAccountProbe)).await;
+    let services =
+        accounts_service_with_probe(provider.clone(), store, Arc::new(FailingAccountProbe)).await;
     let account_id = ProviderAccountId::new("acct_test").unwrap();
-    services.accounts().connection_test_models(&account_id).await.unwrap();
-    services.accounts().connection_test_models(&account_id).await.unwrap();
-    assert_eq!(*provider.model_refreshes.lock().unwrap(), vec![false, false]);
+    services
+        .accounts()
+        .connection_test_models(&account_id)
+        .await
+        .unwrap();
+    services
+        .accounts()
+        .connection_test_models(&account_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        *provider.model_refreshes.lock().unwrap(),
+        vec![false, false]
+    );
 }
 
 #[tokio::test]
 async fn connection_test_rejects_unsupported_modes_before_sending_request() {
     let provider = FakeProviderAdmin::new("xai", events());
     let store = FakeAccountStore::with_account(account_record("xai"), events());
-    let services = accounts_service_with_probe(provider, store, Arc::new(FailingAccountProbe)).await;
+    let services =
+        accounts_service_with_probe(provider, store, Arc::new(FailingAccountProbe)).await;
     for mode in ["compact", "unknown"] {
-        assert!(services.accounts().test_connection_with_mode(
-            ProviderAccountId::new("acct_test").unwrap(),
-            ovload_core::routing::UpstreamModelId::new("grok-test").unwrap(), None, mode,
-        ).await.is_err());
+        assert!(
+            services
+                .accounts()
+                .test_connection_with_mode(
+                    ProviderAccountId::new("acct_test").unwrap(),
+                    ovload_core::routing::UpstreamModelId::new("grok-test").unwrap(),
+                    None,
+                    mode,
+                )
+                .await
+                .is_err()
+        );
     }
 }

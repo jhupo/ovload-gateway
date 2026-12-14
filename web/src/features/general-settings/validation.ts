@@ -24,33 +24,6 @@ export function authSettingsErrors(
     value.default_user_rpm > 1000000
   )
     errors.defaultRpm = 'defaultRpmError'
-  const { agreement } = value
-  if (
-    (agreement.enabled && !agreement.documents.length) ||
-    agreement.documents.some(
-      (doc) =>
-        !doc.title.trim() ||
-        doc.title !== doc.title.trim() ||
-        new TextEncoder().encode(doc.title).length > 80 ||
-        /\p{Cc}/u.test(doc.title) ||
-        !doc.content.trim() ||
-        Array.from(doc.content).length > 30000 ||
-        Array.from(doc.content).some(
-          (char) => /\p{Cc}/u.test(char) && !['\n', '\r', '\t'].includes(char)
-        )
-    )
-  )
-    errors.agreement = 'agreementError'
-  if (
-    agreement.documents.some(
-      (doc, index, docs) =>
-        !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(doc.slug) ||
-        docs.some(
-          (other, otherIndex) => otherIndex !== index && other.slug === doc.slug
-        )
-    )
-  )
-    errors.agreement = 'slugError'
   return errors
 }
 

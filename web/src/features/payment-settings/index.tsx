@@ -13,7 +13,7 @@ import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
+import { QueryState } from '@/components/query-state'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import {
@@ -39,7 +39,11 @@ export function PaymentSettings() {
   const { saved, draft, setDraft } = settings
   const [secrets, setSecrets] = useState<Record<string, string | null>>({})
   const [tab, setTab] = useState('basic')
-  const [errors, setErrors] = useState<PaymentErrors>({})
+  const [validated, setValidated] = useState(false)
+  const errors: PaymentErrors = validated
+    ? paymentErrors(draft, secrets, settings.hasSecrets)
+    : {}
+  const [saveError, setSaveError] = useState<unknown>(null)
   const [discard, setDiscard] = useState(false)
   const [offerEditorDirty, setOfferEditorDirty] = useState(false)
   const editor = useRef<HTMLDivElement>(null)
@@ -56,25 +60,21 @@ export function PaymentSettings() {
     value: PaymentDraft[K]
   ) {
     setDraft((current) => ({ ...current, [key]: value }))
-    setErrors({})
+    setSaveError(null)
   }
   async function save() {
-    const next = paymentErrors(draft)
-    if (draft.wechatEnabled) {
-      for (const name of ['wechatPrivateKey', 'wechatPublicKey', 'wechatApiV3Key']) {
-        if (!secrets[name] && (!settings.hasSecrets[name] || secrets[name] === null)) {
-          next[name] = 'wechatMissingSecret'
-        }
-      }
-      if (secrets.wechatApiV3Key && !/^[\x21-\x7e]{32}$/.test(secrets.wechatApiV3Key)) {
-        next.wechatApiV3Key = 'wechatKeyLength'
-      }
-    }
-    setErrors(next)
+    setSaveError(null)
+    const next = paymentErrors(draft, secrets, settings.hasSecrets)
     const first = Object.keys(next)[0]
     if (first) {
-      setTab(fieldTab(first))
-      toast.error(tr(next[first]!), { id: 'payment-settings-validation' })
+      setValidated(true)
+      const target = fieldTab(first)
+      setTab(target)
+      const label = target === 'offers' ? undefined : tr(first)
+      toast.error(tr(next[first]!), {
+        id: 'payment-settings-validation',
+        description: label,
+      })
       requestAnimationFrame(() =>
         editor.current
           ?.querySelector<HTMLElement>('[aria-invalid="true"]')
@@ -82,53 +82,46 @@ export function PaymentSettings() {
       )
       return
     }
+    toast.dismiss('payment-settings-validation')
     try {
       const normalized = normalizePaymentDraft(draft)
       await settings.save(normalized, secrets)
+      setValidated(false)
       setSecrets({})
       toast.success(tr('saved'))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : tr('saveError'), {
-        id: 'payment-settings-save',
-      })
+      setSaveError(error)
     }
+  }
+  function updateSecret(name: string, value: string | null) {
+    setSecrets((current) => ({ ...current, [name]: value }))
+    setSaveError(null)
   }
   const secretFields = (names: string[]) => names.map((name) => (
     <div key={name} className='min-w-0 space-y-2'>
       <Label htmlFor={'payment-' + name}>{tr(name)}</Label>
       <Textarea
         id={'payment-' + name}
-        className='font-mono text-xs'
+        className='resize-y font-mono text-xs'
         aria-invalid={!!errors[name]}
-        aria-describedby={errors[name] ? 'error-' + name : undefined}
+        aria-description={errors[name] && tr(errors[name]!)}
         autoComplete='off'
         spellCheck={false}
         maxLength={16384}
         value={secrets[name] ?? ''}
-        onChange={(event) =>
-          setSecrets((current) => ({
-            ...current,
-            [name]: event.target.value,
-          }))
-        }
+        onChange={(event) => updateSecret(name, event.target.value)}
         placeholder={
           settings.hasSecrets[name]
             ? t('integrationSettings.secretSaved')
             : name === 'wechatApiV3Key' ? tr('wechatKeyLength') : '-----BEGIN ... KEY-----'
         }
       />
-      {errors[name] && <p id={'error-' + name} className='text-xs text-destructive'>{tr(errors[name]!)}</p>}
       {settings.hasSecrets[name] && (
         <Button
           type='button'
           size='sm'
           variant='ghost'
-          onClick={() =>
-            setSecrets((current) => ({
-              ...current,
-              [name]: null,
-            }))
-          }
+          onClick={() => updateSecret(name, null)}
         >
           {t('integrationSettings.clearSecret')}
         </Button>
@@ -151,7 +144,7 @@ export function PaymentSettings() {
         onClick={() => void save()}
       >
         <Save className='size-4' />
-        {tr('save')}
+        {settings.pending ? t('common.loading') : tr('save')}
       </Button>
     </>
   )
@@ -177,9 +170,7 @@ export function PaymentSettings() {
   )
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
@@ -190,7 +181,12 @@ export function PaymentSettings() {
           </div>
           <div className='hidden shrink-0 gap-2 md:flex'>{actions}</div>
         </div>
-        <TabsVertical
+        {saveError ? (
+          <QueryState error={saveError} retry={save} busy={settings.pending} />
+        ) : null}
+        {!settings.ready ? (
+          <QueryState variant='form' error={settings.error} retry={settings.refetch} busy={settings.fetching} />
+        ) : <TabsVertical
           value={tab}
           onValueChange={setTab}
           label={tr('title')}
@@ -201,17 +197,30 @@ export function PaymentSettings() {
             { id: 'offers', label: tr('offers'), icon: Gift },
           ]}
         >
-          <div ref={editor} className='@container/payment min-w-0 space-y-6'>
-            <h2 className='text-base font-semibold'>{tr(tab)}</h2>
+          <div ref={editor} className='@container/payment w-full max-w-3xl min-w-0 space-y-6'>
+            <div className='flex flex-wrap items-center gap-3'>
+              <h2 className='text-base font-semibold'>{tr(tab)}</h2>
+              {draft.simulation && <Badge variant='secondary'>{tr('simulation')}</Badge>}
+            </div>
             <Separator />
             <fieldset disabled={settings.blocked} className='min-w-0 space-y-6'>
               {tab === 'basic' && (
                 <>
                   <ConfigurationSection title={tr('paymentService')}>
                     <PaymentToggle
+                      name='simulation'
+                      value={draft.simulation}
+                      onChange={(value) => update('simulation', value)}
+                    />
+                    <PaymentToggle
                       name='balanceEnabled'
                       value={draft.balanceEnabled}
                       onChange={(value) => update('balanceEnabled', value)}
+                    />
+                    <PaymentToggle
+                      name='subscriptionEnabled'
+                      value={draft.subscriptionEnabled}
+                      onChange={(value) => update('subscriptionEnabled', value)}
                     />
                   </ConfigurationSection>
                   <ConfigurationSection title={tr('amountLimits')}>
@@ -291,7 +300,8 @@ export function PaymentSettings() {
                       />
                       <PaymentToggle
                         name='mobileDeepLink'
-                        value={draft.mobileDeepLink}
+                        disabled={draft.forceQr}
+                        value={draft.mobileDeepLink && !draft.forceQr}
                         onChange={(value) => update('mobileDeepLink', value)}
                       />
                     </div>
@@ -300,7 +310,7 @@ export function PaymentSettings() {
                     title={tr('alipaySettings')}
                     action={<Badge variant='outline'>RSA2</Badge>}
                   >
-                    <div className='grid min-w-0 grid-cols-1 gap-4 @xl/payment:grid-cols-2'>
+                    <div className='grid min-w-0 grid-cols-1 gap-4 @2xl/payment:grid-cols-3'>
                       <PaymentField
                         name='alipayAppId'
                         value={draft.alipayAppId}
@@ -326,6 +336,8 @@ export function PaymentSettings() {
                           )
                         }
                       />
+                    </div>
+                    <div className='grid min-w-0 grid-cols-1 gap-4 @xl/payment:grid-cols-2'>
                       {secretFields(['privateKey', 'publicKey'])}
                     </div>
                   </ConfigurationSection>
@@ -336,11 +348,18 @@ export function PaymentSettings() {
                   <SwitchLabeled size='sm' containedMotion checked={draft.wechatEnabled}
                     onCheckedChange={(value) => update('wechatEnabled', value)} aria-label={tr('wechatEnabled')} />
                 }>
+                  <PaymentToggle
+                    name='wechatH5'
+                    value={draft.wechatH5}
+                    onChange={(value) => update('wechatH5', value)}
+                  />
                   <div className='grid min-w-0 grid-cols-1 gap-4 @xl/payment:grid-cols-2'>
                     {(['wechatAppId', 'wechatMchId', 'wechatMerchantSerial', 'wechatPublicKeyId'] as const).map(name => (
                       <PaymentField key={name} name={name} value={draft[name]} maxLength={80} error={errors[name]}
                         onChange={value => update(name, value)} />
                     ))}
+                  </div>
+                  <div className='grid min-w-0 grid-cols-1 gap-4 @2xl/payment:grid-cols-3'>
                     {secretFields(['wechatPrivateKey', 'wechatPublicKey', 'wechatApiV3Key'])}
                   </div>
                 </ConfigurationSection>
@@ -355,7 +374,7 @@ export function PaymentSettings() {
               )}
             </fieldset>
           </div>
-        </TabsVertical>
+        </TabsVertical>}
       </Main>
       <div className='fixed inset-x-0 bottom-0 z-30 flex flex-wrap justify-end gap-2 border-t bg-background/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden'>
         {actions}
@@ -374,7 +393,8 @@ export function PaymentSettings() {
         handleConfirm={() => {
           settings.reset()
           setSecrets({})
-          setErrors({})
+          setValidated(false)
+          setSaveError(null)
           setDiscard(false)
           if (blocker.status === 'blocked') blocker.proceed()
         }}

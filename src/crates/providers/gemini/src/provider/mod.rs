@@ -316,8 +316,12 @@ impl GeminiProvider {
         if !status.is_success() {
             let body = read_bounded_text(resp, 64 * 1024).await;
             let document = serde_json::from_str(&body).ok();
-            response_failure("oauth_automatic_refresh", status.as_u16(), document.as_ref())
-                .warn(Some(latest.id().as_str()));
+            response_failure(
+                "oauth_automatic_refresh",
+                status.as_u16(),
+                document.as_ref(),
+            )
+            .warn(Some(latest.id().as_str()));
             if crate::credential::oauth::refresh_grant_rejected(status.as_u16(), &body) {
                 if let Err(error) = self
                     .ports
@@ -349,14 +353,23 @@ impl GeminiProvider {
         }
 
         let (status, refreshed): (_, OAuthTokenResponse) =
-            read_json("oauth_automatic_refresh", Ok(resp)).await.map_err(|failure| {
-                failure.warn(Some(latest.id().as_str()));
-                ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
-            })?;
+            read_json("oauth_automatic_refresh", Ok(resp))
+                .await
+                .map_err(|failure| {
+                    failure.warn(Some(latest.id().as_str()));
+                    ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
+                })?;
         if refreshed.access_token.trim().is_empty() {
-            RpcFailure::new("oauth_automatic_refresh", Some(status), "invalid_token_grant")
-                .warn(Some(latest.id().as_str()));
-            return Err(ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent));
+            RpcFailure::new(
+                "oauth_automatic_refresh",
+                Some(status),
+                "invalid_token_grant",
+            )
+            .warn(Some(latest.id().as_str()));
+            return Err(ProviderError::new(
+                ProviderErrorKind::Protocol,
+                UpstreamSendState::NotSent,
+            ));
         }
         envelope.access_token = refreshed.access_token;
         if let Some(next_refresh) = refreshed.refresh_token.filter(|v| !v.is_empty()) {

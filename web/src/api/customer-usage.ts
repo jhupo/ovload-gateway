@@ -81,21 +81,26 @@ export type CustomerUsageSummary = TokenFacts &
   }
 export type CustomerUsageDay = {
   date: string
-  bucket_start?: string
+  bucket_start: string
   summary: CustomerUsageSummary
 }
 
 export type OverviewPeriod = {
   requests: number
+  succeeded: number
+  failed: number
+  completed: number
   total: number | null
   input: number | null
   output: number | null
   cached: number | null
   settled: string
   latency_ms: number | null
+  first_token_ms: number | null
 }
 export type CustomerOverview = {
   today: OverviewPeriod
+  yesterday: OverviewPeriod
   lifetime: OverviewPeriod
   minute: Pick<OverviewPeriod, 'requests' | 'total'>
   keys: { total: number; enabled: number }

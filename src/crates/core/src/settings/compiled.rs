@@ -108,7 +108,8 @@ impl CompiledSettings {
                 .flat_map(|models| models.values())
                 .any(|price| price.bands.keys().any(|band| band != "standard"))
         {
-            settings.pricing = Arc::new(standardize_pricing(Arc::unwrap_or_clone(settings.pricing)));
+            settings.pricing =
+                Arc::new(standardize_pricing(Arc::unwrap_or_clone(settings.pricing)));
         }
         for models in settings.pricing.values() {
             for price in models.values() {

@@ -3657,10 +3657,15 @@ async fn standalone_search_preserves_wire_and_scopes_turn_metadata_to_the_select
         .account_scheduler()
         .prepare_attempt(
             planned_provider_endpoint_request("openai", operation),
-            context_with_pricing("req_search_contract", CancellationToken::new(), FastMode::Default,
+            context_with_pricing(
+                "req_search_contract",
+                CancellationToken::new(),
+                FastMode::Default,
                 serde_json::from_value(json!({"openai":{"gpt-future":{
                     "multiplierBps":12500,"searchCallUsd":"0.08"
-                }}})).unwrap()),
+                }}}))
+                .unwrap(),
+            ),
         )
         .await
         .expect("prepare search provider stream");
@@ -3670,10 +3675,15 @@ async fn standalone_search_preserves_wire_and_scopes_turn_metadata_to_the_select
     let mut charges = Vec::new();
     while let Some(event) = stream.next().await {
         let event = event.expect("search provider event");
-        charges.extend(event.canonical_facts().iter().filter_map(|fact| match fact {
-            GatewayEvent::CalculatedCost(cost) => Some(cost.total().amount().canonical()),
-            _ => None,
-        }));
+        charges.extend(
+            event
+                .canonical_facts()
+                .iter()
+                .filter_map(|fact| match fact {
+                    GatewayEvent::CalculatedCost(cost) => Some(cost.total().amount().canonical()),
+                    _ => None,
+                }),
+        );
         completed |= event
             .canonical_facts()
             .iter()
@@ -13215,19 +13225,40 @@ fn assert_scoped_search_body(actual: &[u8], original: &[u8]) {
 
 #[tokio::test]
 async fn request_location_uses_observed_exit_and_respects_master_switch() {
-    use ovload_admin::{ports::proxy::ProxyProbe, model::proxies::{ProxyTestResult, ProxyLocationDetection}};
+    use ovload_admin::{
+        model::proxies::{ProxyLocationDetection, ProxyTestResult},
+        ports::proxy::ProxyProbe,
+    };
     use ovload_core::account::OutboundProxy;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    struct Probe { expected_proxy: Option<String>, fail: bool, calls: AtomicUsize }
+    struct Probe {
+        expected_proxy: Option<String>,
+        fail: bool,
+        calls: AtomicUsize,
+    }
     #[async_trait::async_trait]
     impl ProxyProbe for Probe {
         async fn test(&self, proxy: Option<&OutboundProxy>, detect: bool) -> ProxyTestResult {
             assert!(detect);
-            assert_eq!(proxy.map(|p| p.expose_url().to_string()), self.expected_proxy);
+            assert_eq!(
+                proxy.map(|p| p.expose_url().to_string()),
+                self.expected_proxy
+            );
             self.calls.fetch_add(1, Ordering::SeqCst);
             ProxyTestResult {
-                success: !self.fail, latency_ms: 0, exit_ip: None, exit_ipv4: None, exit_ipv6: None, message: String::new(),
-                location: if self.fail { ProxyLocationDetection::Failed {message: "unreachable".into()} } else { ProxyLocationDetection::Detected { location: serde_json::from_value(json!({"country":"JP","region":"Tokyo","city":"Tokyo","timezone":"Asia/Tokyo"})).unwrap() } },
+                success: !self.fail,
+                latency_ms: 0,
+                exit_ip: None,
+                exit_ipv4: None,
+                exit_ipv6: None,
+                message: String::new(),
+                location: if self.fail {
+                    ProxyLocationDetection::Failed {
+                        message: "unreachable".into(),
+                    }
+                } else {
+                    ProxyLocationDetection::Detected { location: serde_json::from_value(json!({"country":"JP","region":"Tokyo","city":"Tokyo","timezone":"Asia/Tokyo"})).unwrap() }
+                },
             }
         }
     }
@@ -13241,25 +13272,78 @@ async fn request_location_uses_observed_exit_and_respects_master_switch() {
         let store = Arc::new(MemoryAccountStore::default());
         create_account(&store, "acct_provider_contract").await;
         let server = MockServer::start().await;
-        Mock::given(method("POST")).and(path("/codex/responses")).respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/event-stream").set_body_string(CAPTURE_COMPLETED_SSE)).mount(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/codex/responses"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(CAPTURE_COMPLETED_SSE),
+            )
+            .mount(&server)
+            .await;
         let proxy = proxied.then(|| OutboundProxy::parse(&server.uri()).unwrap());
-        store.set_egress("acct_provider_contract", proxy.clone(), saved.then(global_request_location));
-        let probe = Arc::new(Probe { expected_proxy: proxy.as_ref().map(|p|p.expose_url().to_string()), fail, calls: AtomicUsize::new(0) });
-        let provider = provider_with_base_url(&store, if proxied { "http://upstream.invalid".to_owned() } else { server.uri() });
-        let provider = Arc::new(provider.as_ref().clone().with_proxy_probe(Some(probe.clone())));
+        store.set_egress(
+            "acct_provider_contract",
+            proxy.clone(),
+            saved.then(global_request_location),
+        );
+        let probe = Arc::new(Probe {
+            expected_proxy: proxy.as_ref().map(|p| p.expose_url().to_string()),
+            fail,
+            calls: AtomicUsize::new(0),
+        });
+        let provider = provider_with_base_url(
+            &store,
+            if proxied {
+                "http://upstream.invalid".to_owned()
+            } else {
+                server.uri()
+            },
+        );
+        let provider = Arc::new(
+            provider
+                .as_ref()
+                .clone()
+                .with_proxy_probe(Some(probe.clone())),
+        );
         for enabled in [true, false] {
-            let payload = json!({"model":"gpt-5.4","input":"hello","tools":[{"type":"web_search"}]});
-            let operation = Operation::Generate(GenerateRequest::from_protocol_payload(ProtocolPayload::json_object("openai", payload.as_object().unwrap().clone()).unwrap().with_context(Map::from_iter([("use_websocket".to_owned(),json!(false))]))));
-            let mut stream = Arc::clone(&provider).account_scheduler().prepare_attempt(planned_request("openai", operation), context_with_state_owner_and_location(if enabled {"req_observed_on"} else {"req_observed_off"}, "acct_provider_contract", enabled.then(global_request_location))).await.unwrap();
-            while let Some(event) = stream.next().await { event.unwrap(); }
-            let requests=server.received_requests().await.unwrap();
-            let body=captured_request_body(requests.last().unwrap());
+            let payload =
+                json!({"model":"gpt-5.4","input":"hello","tools":[{"type":"web_search"}]});
+            let operation = Operation::Generate(GenerateRequest::from_protocol_payload(
+                ProtocolPayload::json_object("openai", payload.as_object().unwrap().clone())
+                    .unwrap()
+                    .with_context(Map::from_iter([("use_websocket".to_owned(), json!(false))])),
+            ));
+            let mut stream = Arc::clone(&provider)
+                .account_scheduler()
+                .prepare_attempt(
+                    planned_request("openai", operation),
+                    context_with_state_owner_and_location(
+                        if enabled {
+                            "req_observed_on"
+                        } else {
+                            "req_observed_off"
+                        },
+                        "acct_provider_contract",
+                        enabled.then(global_request_location),
+                    ),
+                )
+                .await
+                .unwrap();
+            while let Some(event) = stream.next().await {
+                event.unwrap();
+            }
+            let requests = server.received_requests().await.unwrap();
+            let body = captured_request_body(requests.last().unwrap());
             let expected = match (enabled, saved, fail) {
                 (true, true, _) => Some(json!("Pacific/Auckland")),
                 (true, false, false) => Some(json!("Asia/Tokyo")),
                 _ => None,
             };
-            assert_eq!(body.pointer("/tools/0/user_location/timezone"), expected.as_ref());
+            assert_eq!(
+                body.pointer("/tools/0/user_location/timezone"),
+                expected.as_ref()
+            );
         }
         assert_eq!(probe.calls.load(Ordering::SeqCst), usize::from(!saved));
     }

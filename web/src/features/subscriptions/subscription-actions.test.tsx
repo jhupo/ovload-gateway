@@ -1,8 +1,10 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expect, test, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import { render } from 'vitest-browser-react'
 import i18n from '@/i18n'
-import { newPlan, type Subscription } from './data'
+import type { Subscription } from '@/api/contracts/commerce'
+import { newPlan } from './data'
 import { Subscriptions } from './index'
 import '@/styles/index.css'
 
@@ -37,7 +39,8 @@ const record: Subscription = {
   notes: '',
 }
 
-vi.mock('@/hooks/use-commerce-page', () => ({
+vi.mock('@/hooks/use-commerce-page', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/hooks/use-commerce-page')>(),
   useCommercePage: () => ({
     plans: [plan],
     records: [record],
@@ -54,11 +57,19 @@ vi.mock('@/hooks/use-commerce-page', () => ({
   }),
 }))
 
+function renderSubscriptions() {
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Subscriptions />
+    </QueryClientProvider>
+  )
+}
+
 test('subscription search displays a server match by plan name', async () => {
   await page.viewport(1440, 900)
   routeSearch.query = plan.name
   try {
-    const screen = await render(<Subscriptions />)
+    const screen = await renderSubscriptions()
     await expect
       .element(screen.getByRole('table').getByText('Sample', { exact: true }))
       .toBeVisible()
@@ -75,7 +86,7 @@ test.each([
   async ({ layout, width }) => {
     await page.viewport(width, 900)
     await i18n.changeLanguage('en')
-    const screen = await render(<Subscriptions />)
+    const screen = await renderSubscriptions()
     const rows = screen.getByRole(layout === 'desktop' ? 'table' : 'list')
     const trigger = rows.getByRole('button', {
       name: i18n.t('subscriptions.actionsFor', { name: 'Sample' }),

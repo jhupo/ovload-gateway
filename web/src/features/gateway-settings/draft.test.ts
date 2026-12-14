@@ -1,10 +1,10 @@
+import { seedIdentitySession } from '@/test-utils/identity-session'
 import { afterEach, expect, test, vi } from 'vitest'
 import {
   gatewaySettingsApi,
   gatewaySettingsSchema,
   type GatewaySettingsSnapshot,
 } from '@/api/gateway-settings'
-import { PlatformPreflightError } from '@/api/platform-client'
 import { useIdentitySession } from '@/stores/identity-session'
 import { ensureStepUp } from '@/api/step-up'
 import {
@@ -152,8 +152,8 @@ test('probe models validate against the real fields', () => {
   })
 })
 
-test('runtime API sends an exact replacement with CSRF and retains conflict as an error', async () => {
-  useIdentitySession.getState().setSession({
+test('runtime API sends an exact replacement with CSRF and distinguishes save outcomes', async () => {
+  seedIdentitySession({
     id: 'fixture-management-session',
     audience: 'management',
     tenant_id: null,
@@ -173,7 +173,7 @@ test('runtime API sends an exact replacement with CSRF and retains conflict as a
   )
   vi.stubGlobal('fetch', fetch)
   const result = await gatewaySettingsApi.replace(snapshot)
-  expect(result.configRevision).toBe(18)
+  expect(result).toMatchObject({ kind: 'committed', snapshot: { configRevision: 18 } })
   expect(fetch.mock.calls[0]?.[0]).toBe('/api/admin/settings/update')
   const init = fetch.mock.calls[0]?.[1]
   expect(init?.method).toBe('POST')
@@ -184,14 +184,19 @@ test('runtime API sends an exact replacement with CSRF and retains conflict as a
       Response.json({ code: 409, message: 'fixture conflict' }, { status: 409 })
     )
   )
-  await expect(gatewaySettingsApi.replace(snapshot)).rejects.toMatchObject({
-    status: 409,
+  await expect(gatewaySettingsApi.replace(snapshot)).resolves.toMatchObject({
+    kind: 'rejected',
+    error: { status: 409 },
   })
-  expect(fetch).toHaveBeenCalledTimes(2)
+  fetch.mockRejectedValueOnce(new TypeError('Connection lost after dispatch'))
+  await expect(gatewaySettingsApi.replace(snapshot)).resolves.toMatchObject({ kind: 'unknown' })
+  fetch.mockResolvedValueOnce(Response.json({ code: 200, data: { configRevision: 18 } }))
+  await expect(gatewaySettingsApi.replace(snapshot)).resolves.toMatchObject({ kind: 'unknown' })
+  expect(fetch).toHaveBeenCalledTimes(4)
 })
 
 test('runtime API rejects customer access and unsafe inherited policy numbers before writing', async () => {
-  useIdentitySession.getState().setSession({
+  seedIdentitySession({
     id: 'fixture-customer-session',
     audience: 'customer',
     tenant_id: 'fixture-tenant',
@@ -230,12 +235,12 @@ test('runtime API rejects customer access and unsafe inherited policy numbers be
         ],
       },
     })
-  ).rejects.toThrow()
+  ).resolves.toMatchObject({ kind: 'unsent' })
   expect(fetch).not.toHaveBeenCalled()
 })
 
 test('cancelling authentication never writes and permits a later retry', async () => {
-  useIdentitySession.getState().setSession({
+  seedIdentitySession({
     id: 'fixture-management-session',
     audience: 'management',
     tenant_id: null,
@@ -259,12 +264,14 @@ test('cancelling authentication never writes and permits a later retry', async (
   vi.mocked(ensureStepUp).mockRejectedValueOnce(
     new Error('Verification cancelled')
   )
-  await expect(gatewaySettingsApi.replace(snapshot)).rejects.toBeInstanceOf(
-    PlatformPreflightError
-  )
+  await expect(gatewaySettingsApi.replace(snapshot)).resolves.toMatchObject({
+    kind: 'unsent',
+    error: { message: 'Verification cancelled' },
+  })
   expect(fetch).toHaveBeenCalledTimes(1)
   await expect(gatewaySettingsApi.replace(snapshot)).resolves.toMatchObject({
-    configRevision: 18,
+    kind: 'committed',
+    snapshot: { configRevision: 18 },
   })
   expect(fetch).toHaveBeenCalledTimes(2)
 })

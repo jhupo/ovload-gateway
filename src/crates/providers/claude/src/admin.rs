@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use ovload_admin::model::accounts::{CredentialState as AdminCredentialState, ProviderAccountCapabilities};
+use ovload_admin::model::accounts::{
+    CredentialState as AdminCredentialState, ProviderAccountCapabilities,
+};
 use ovload_admin::model::observability::{
     CalculatedBillingBreakdown, CurrencyCost, DashboardWireProfile, ProviderBillingInput,
 };
@@ -15,13 +17,15 @@ use ovload_admin::model::provider_credentials::{
     PendingAuthorizationMutation, PrepareCredentialImport, PrepareCredentialRefresh,
     PrepareCredentialRotation, PreparedAuthorizationCommit, PreparedCredentialCreate,
     PreparedCredentialImport, PreparedCredentialRotation, PreparedCredentialRotationFacts,
-    ProviderDocument, ProviderExport, ProviderExportCredentialInput, ProviderModel,
-    ProviderModels, ProviderQuota, ProviderQuotaRequest,
+    ProviderDocument, ProviderExport, ProviderExportCredentialInput, ProviderModel, ProviderModels,
+    ProviderQuota, ProviderQuotaRequest,
 };
 use ovload_admin::ports::provider::{
     ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind, ProviderUsagePricingInput,
 };
-use ovload_core::account::{CredentialRevision, OpaqueProviderData, ProviderAccount, ProviderAccountId};
+use ovload_core::account::{
+    CredentialRevision, OpaqueProviderData, ProviderAccount, ProviderAccountId,
+};
 use ovload_core::error::{ProviderError, ProviderErrorKind};
 use ovload_core::metering::{CalculatedCostBreakdown, ModelPriceOverride, Money, Usage};
 use ovload_core::operation::{GenerateRequest, Operation, ProtocolPayload};
@@ -65,7 +69,9 @@ const fn default_claude_enabled() -> bool {
     true
 }
 
-fn parse_claude_import_docs(doc: &Map<String, Value>) -> Result<Vec<ImportDoc>, ProviderAdminError> {
+fn parse_claude_import_docs(
+    doc: &Map<String, Value>,
+) -> Result<Vec<ImportDoc>, ProviderAdminError> {
     if doc.contains_key("accounts") {
         let bundle: ImportBundle =
             serde_json::from_value(Value::Object(doc.clone())).map_err(|_| admin_invalid())?;
@@ -331,12 +337,8 @@ impl ProviderAdmin for ClaudeProvider {
         &self,
         command: PrepareCredentialImport,
     ) -> Result<PreparedCredentialImport, ProviderAdminError> {
-        let items = parse_claude_import_docs(
-            command
-                .document
-                .expose_to_provider()
-                .expose_to_provider(),
-        )?;
+        let items =
+            parse_claude_import_docs(command.document.expose_to_provider().expose_to_provider())?;
         let observed_at = Utc::now();
         let mut credentials = Vec::with_capacity(items.len());
         for imported in items {
@@ -568,7 +570,10 @@ impl ProviderAdmin for ClaudeProvider {
             let account_id =
                 ProviderAccountId::new(input.account.id.clone()).map_err(|_| admin_invalid())?;
             let material = ClaudeCredential::decode(
-                input.provider_material.expose_to_provider().expose_to_provider(),
+                input
+                    .provider_material
+                    .expose_to_provider()
+                    .expose_to_provider(),
             )
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Internal))?;
             account_ids.push(account_id);

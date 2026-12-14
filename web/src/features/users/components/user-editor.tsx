@@ -3,8 +3,9 @@ import { skipToken, useQuery } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { customersApi, type CustomerDetail } from '@/api/customers'
+import { customersApi } from '@/api/customers'
 import { useIdentitySession } from '@/stores/identity-session'
+import { QueryState } from '@/components/query-state'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -23,7 +24,7 @@ import { PasswordInput } from '@/components/password-input'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { useUsersActions } from '../context'
 import type { User } from '../data/schema'
-import { UserIdentity } from './user-identity'
+import { UserIdentity } from '@/components/user-identity'
 import { UserStatusLabel } from './user-labels'
 
 type UserEditorProps = {
@@ -41,10 +42,9 @@ function hasControl(value: string, allowNoteWhitespace = false) {
   return false
 }
 
-export function UserEditor(props: UserEditorProps) {
+export function UserEditor({ user, onClose, restoreFocus }: UserEditorProps) {
   const { t } = useTranslation()
   const actions = useUsersActions()
-  const { user } = props
   const userId = user?.id
   const tenantId = user?.tenantId
   const canManage = actions.canManage(tenantId)
@@ -61,90 +61,23 @@ export function UserEditor(props: UserEditorProps) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
-  if (!user || (canManage && profile.data?.etag && !profile.isFetching)) {
-    return <UserEditorForm {...props} detail={profile.data} />
-  }
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) props.onClose()
-      }}
-    >
-      <DialogContent
-        showCloseButton={false}
-        className='flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[34rem]'
-        onCloseAutoFocus={(event) => {
-          event.preventDefault()
-          props.restoreFocus()
-        }}
-      >
-        <DialogHeader className='border-b px-5 py-5 text-start sm:px-6'>
-          <DialogTitle>{t('users.edit_user')}</DialogTitle>
-          <DialogDescription className='sr-only'>
-            {t('users.edit_for', { name: user.username })}
-          </DialogDescription>
-        </DialogHeader>
-        <div
-          className='px-5 py-5 text-sm sm:px-6'
-          role={profile.isError ? 'alert' : 'status'}
-        >
-          {!canManage ? (
-            t('identity.permissionRequired')
-          ) : profile.isError ? (
-            <RequestErrorToast
-              message={profile.error.message}
-              retry={() => void profile.refetch()}
-            />
-          ) : profile.isFetching ? (
-            t('identity.loading')
-          ) : (
-            t('identity.errors.unavailable')
-          )}
-          {canManage && !profile.isFetching && !profile.isError && (
-            <Button
-              variant='link'
-              size='sm'
-              onClick={() => void profile.refetch()}
-            >
-              {t('identity.retry')}
-            </Button>
-          )}
-        </div>
-        <DialogFooter className='border-t bg-muted/25 px-5 py-4 sm:px-6'>
-          <Button variant='outline' onClick={props.onClose}>
-            {t('common.cancel')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function UserEditorForm({
-  user,
-  onClose,
-  restoreFocus,
-  detail,
-}: UserEditorProps & {
-  detail?: { data: CustomerDetail; etag: string | null }
-}) {
-  const { t } = useTranslation()
-  const actions = useUsersActions()
   const isNew = !user
   const fieldId = user?.id ?? 'new-user'
+  const detail = profile.data
   const original = detail?.data
-  const [username, setUsername] = useState(original?.display_name ?? '')
-  const [email, setEmail] = useState(original?.email ?? '')
-  const [concurrency, setConcurrency] = useState(
-    original ? String(original.max_concurrency) : ''
-  )
-  const [rpm, setRpm] = useState(
-    original ? String(original.requests_per_minute) : ''
-  )
+  const ready = isNew || (canManage && !!detail?.etag && !profile.isFetching)
+  const [draftName, setUsername] = useState<string>()
+  const [draftEmail, setEmail] = useState<string>()
+  const [draftConcurrency, setConcurrency] = useState<string>()
+  const [draftRpm, setRpm] = useState<string>()
+  const [draftNotes, setNotes] = useState<string>()
+  const username = draftName ?? original?.display_name ?? ''
+  const email = draftEmail ?? original?.email ?? ''
+  const concurrency = draftConcurrency ?? String(original?.max_concurrency ?? '')
+  const rpm = draftRpm ?? String(original?.requests_per_minute ?? '')
+  const notes = draftNotes ?? original?.notes ?? ''
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [notes, setNotes] = useState(original?.notes ?? '')
   const [invalid, setInvalid] = useState<string | null>(null)
   const [discardOpen, setDiscardOpen] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
@@ -156,10 +89,7 @@ function UserEditorForm({
     password !== '' ||
     confirmPassword !== '' ||
     notes !== (original?.notes ?? '')
-  const disabled =
-    actions.pending ||
-    !actions.canManage(user?.tenantId) ||
-    (!isNew && !detail?.etag)
+  const disabled = actions.pending || !canManage || !ready
   function close() {
     if (actions.pending) return
     if (dirty) setDiscardOpen(true)
@@ -247,7 +177,8 @@ function UserEditorForm({
       >
         <DialogContent
           showCloseButton={false}
-          className='flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[34rem]'
+          fixedHeight={!isNew}
+          className='flex flex-col gap-0 overflow-hidden p-0 sm:max-w-[34rem]'
           onEscapeKeyDown={(event) => {
             if (dirty || actions.pending) {
               event.preventDefault()
@@ -311,129 +242,141 @@ function UserEditorForm({
                   <UserStatusLabel status={user.status} />
                 </div>
               )}
-              <div className='grid gap-5 sm:grid-cols-2'>
-                <div className='min-w-0 space-y-2'>
-                  <Label htmlFor={`username-${fieldId}`}>
-                    {t('identity.displayName')}
-                  </Label>
-                  <Input
-                    id={`username-${fieldId}`}
-                    name='username'
-                    value={username}
-                    onChange={(event) => setUsername(event.target.value)}
-                    maxLength={160}
-                    autoComplete='off'
-                    disabled={disabled}
-                    {...aria('username')}
-                  />
-                </div>
-                <div className='min-w-0 space-y-2'>
-                  <Label htmlFor={`email-${fieldId}`}>{t('users.email')}</Label>
-                  <Input
-                    id={`email-${fieldId}`}
-                    name='email'
-                    type='email'
-                    required
-                    value={email}
-                    onChange={(event) => setEmail(event.target.value)}
-                    maxLength={320}
-                    autoComplete='off'
-                    spellCheck={false}
-                    disabled={disabled}
-                    {...aria('email')}
-                  />
-                </div>
-                <Separator className='sm:col-span-2' />
-                <div className='grid grid-cols-2 gap-4 sm:col-span-2'>
-                  <div className='space-y-2'>
-                    <Label htmlFor={`concurrency-${fieldId}`}>
-                      {t('users.concurrency')}
+              {!canManage ? (
+                <RequestErrorToast persistent message={t('identity.permissionRequired')} />
+              ) : !ready && profile.isFetching && !profile.isError ? (
+                <QueryState variant='form' />
+              ) : !ready ? (
+                <RequestErrorToast
+                  message={profile.error?.message ?? t('identity.errors.unavailable')}
+                  retry={profile.refetch}
+                  busy={profile.isFetching}
+                />
+              ) : (
+                <div className='grid gap-5 sm:grid-cols-2'>
+                  <div className='min-w-0 space-y-2'>
+                    <Label htmlFor={`username-${fieldId}`}>
+                      {t('identity.displayName')}
                     </Label>
                     <Input
-                      id={`concurrency-${fieldId}`}
-                      name='concurrency'
-                      type='number'
-                      min={1}
-                      max={100000}
-                      step={1}
-                      value={concurrency}
-                      onChange={(event) => setConcurrency(event.target.value)}
+                      id={`username-${fieldId}`}
+                      name='username'
+                      value={username}
+                      onChange={(event) => setUsername(event.target.value)}
+                      maxLength={160}
+                      autoComplete='off'
                       disabled={disabled}
-                      {...aria('concurrency')}
+                      {...aria('username')}
                     />
                   </div>
-                  <div className='space-y-2'>
-                    <Label htmlFor={`rpm-${fieldId}`}>{t('users.rpm')}</Label>
+                  <div className='min-w-0 space-y-2'>
+                    <Label htmlFor={`email-${fieldId}`}>{t('users.email')}</Label>
                     <Input
-                      id={`rpm-${fieldId}`}
-                      name='rpm'
-                      type='number'
-                      min={1}
-                      max={10000000}
-                      step={1}
-                      value={rpm}
-                      onChange={(event) => setRpm(event.target.value)}
+                      id={`email-${fieldId}`}
+                      name='email'
+                      type='email'
+                      required
+                      value={email}
+                      onChange={(event) => setEmail(event.target.value)}
+                      maxLength={320}
+                      autoComplete='off'
+                      spellCheck={false}
                       disabled={disabled}
-                      {...aria('rpm')}
+                      {...aria('email')}
                     />
                   </div>
-                </div>
-                <div className='space-y-2 sm:col-span-2'>
-                  <Label htmlFor={`password-${fieldId}`}>
-                    {t(isNew ? 'users.password' : 'users.new_password')}
-                  </Label>
-                  <PasswordInput
-                    id={`password-${fieldId}`}
-                    name='password'
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    autoComplete='new-password'
-                    maxLength={256}
-                    placeholder={
-                      isNew ? undefined : t('users.password_unchanged')
-                    }
-                    disabled={disabled}
-                    {...aria('password')}
-                  />
-                </div>
-                {isNew && (
+                  <Separator className='sm:col-span-2' />
+                  <div className='grid grid-cols-2 gap-4 sm:col-span-2'>
+                    <div className='space-y-2'>
+                      <Label htmlFor={`concurrency-${fieldId}`}>
+                        {t('users.concurrency')}
+                      </Label>
+                      <Input
+                        id={`concurrency-${fieldId}`}
+                        name='concurrency'
+                        type='number'
+                        min={1}
+                        max={100000}
+                        step={1}
+                        value={concurrency}
+                        onChange={(event) => setConcurrency(event.target.value)}
+                        disabled={disabled}
+                        {...aria('concurrency')}
+                      />
+                    </div>
+                    <div className='space-y-2'>
+                      <Label htmlFor={`rpm-${fieldId}`}>{t('users.rpm')}</Label>
+                      <Input
+                        id={`rpm-${fieldId}`}
+                        name='rpm'
+                        type='number'
+                        min={1}
+                        max={10000000}
+                        step={1}
+                        value={rpm}
+                        onChange={(event) => setRpm(event.target.value)}
+                        disabled={disabled}
+                        {...aria('rpm')}
+                      />
+                    </div>
+                  </div>
                   <div className='space-y-2 sm:col-span-2'>
-                    <Label htmlFor={`confirm-${fieldId}`}>
-                      {t('users.confirm_password')}
+                    <Label htmlFor={`password-${fieldId}`}>
+                      {t(isNew ? 'users.password' : 'users.new_password')}
                     </Label>
                     <PasswordInput
-                      id={`confirm-${fieldId}`}
-                      name='confirmation'
-                      value={confirmPassword}
-                      onChange={(event) =>
-                        setConfirmPassword(event.target.value)
-                      }
+                      id={`password-${fieldId}`}
+                      name='password'
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
                       autoComplete='new-password'
                       maxLength={256}
+                      placeholder={
+                        isNew ? undefined : t('users.password_unchanged')
+                      }
                       disabled={disabled}
-                      {...aria('confirmation')}
+                      {...aria('password')}
                     />
                   </div>
-                )}
-                <div className='space-y-2 sm:col-span-2'>
-                  <Label htmlFor={`notes-${fieldId}`}>{t('users.notes')}</Label>
-                  <Textarea
-                    id={`notes-${fieldId}`}
-                    name='notes'
-                    value={notes}
-                    onChange={(event) => setNotes(event.target.value)}
-                    maxLength={1000}
-                    className='min-h-20 resize-y'
-                    disabled={disabled}
-                    {...aria('notes')}
-                  />
+                  {isNew && (
+                    <div className='space-y-2 sm:col-span-2'>
+                      <Label htmlFor={`confirm-${fieldId}`}>
+                        {t('users.confirm_password')}
+                      </Label>
+                      <PasswordInput
+                        id={`confirm-${fieldId}`}
+                        name='confirmation'
+                        value={confirmPassword}
+                        onChange={(event) =>
+                          setConfirmPassword(event.target.value)
+                        }
+                        autoComplete='new-password'
+                        maxLength={256}
+                        disabled={disabled}
+                        {...aria('confirmation')}
+                      />
+                    </div>
+                  )}
+                  <div className='space-y-2 sm:col-span-2'>
+                    <Label htmlFor={`notes-${fieldId}`}>{t('users.notes')}</Label>
+                    <Textarea
+                      id={`notes-${fieldId}`}
+                      name='notes'
+                      value={notes}
+                      onChange={(event) => setNotes(event.target.value)}
+                      maxLength={1000}
+                      className='min-h-20 resize-y'
+                      disabled={disabled}
+                      {...aria('notes')}
+                    />
+                  </div>
+                  {invalid && (
+                    <span id={`${fieldId}-error`} className='sr-only'>
+                      {t('identity.errors.invalid_input')}
+                    </span>
+                  )}
                 </div>
-                {invalid && (
-                  <span id={`${fieldId}-error`} className='sr-only'>
-                    {t('identity.errors.invalid_input')}
-                  </span>
-                )}
-              </div>
+              )}
             </div>
             <DialogFooter className='shrink-0 flex-row items-center justify-between gap-3 border-t bg-muted/25 px-5 py-4 sm:justify-between sm:px-6'>
               <span className='text-[11px] whitespace-nowrap text-muted-foreground'>

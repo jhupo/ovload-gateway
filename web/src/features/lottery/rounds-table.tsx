@@ -1,41 +1,39 @@
-import { useMemo } from 'react'
-import {
-  type ColumnDef,
-  flexRender,
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
-} from '@tanstack/react-table'
+import type { ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import { useEngagement, type LotteryState } from '@/hooks/use-engagement'
+import type { LotteryRound } from '@/api/contracts/engagement'
 import { Badge } from '@/components/ui/badge'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import {
-  DataTableColumnHeader,
-  DataTableFrame,
-  DataTableToolbar,
-} from '@/components/data-table'
-import { type LotteryRound } from './data'
+import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
+import { EmptyState } from '@/components/empty-state'
+import { RecordFields, RecordSummary } from '@/components/record-summary'
 
-export function RoundsTable() {
-  const { data, isPending } = useEngagement<LotteryState>('lottery')
-  const pastRounds = data?.rounds ?? []
+export function RoundsTable({ rounds, loading }: { rounds: LotteryRound[]; loading: boolean }) {
   const { t, i18n } = useTranslation()
-  const columns = useMemo<ColumnDef<LotteryRound>[]>(
-    () => [
+  const reward = (cents: number) =>
+    new Intl.NumberFormat(i18n.language, {
+      style: 'currency',
+      currency: 'USD',
+      currencyDisplay: 'narrowSymbol',
+    }).format(cents / 100)
+  const date = (value: string) =>
+    new Intl.DateTimeFormat(i18n.language, {
+      timeZone: 'UTC',
+      dateStyle: 'short',
+      timeStyle: 'short',
+      hourCycle: 'h23',
+    }).format(new Date(value)) + ' UTC'
+  const status = (round: LotteryRound) => (
+    <Badge
+      variant='outline'
+      className={round.status === 'cancelled'
+        ? 'border-transparent bg-muted text-muted-foreground'
+        : 'border-transparent bg-badge-success text-badge-success-foreground'}
+    >
+      {t(round.status === 'cancelled' ? 'lottery.cancelled' : 'lottery.completed')}
+    </Badge>
+  )
+  const columns: ColumnDef<LotteryRound>[] = [
       {
         accessorKey: 'id',
-        filterFn: (row, id, query: string) =>
-          String(row.getValue(id)).includes(query.trim()),
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={t('lottery.round')} />
         ),
@@ -66,12 +64,7 @@ export function RoundsTable() {
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title={t('lottery.reward')} />
         ),
-        cell: ({ row }) =>
-          new Intl.NumberFormat(i18n.language, {
-            style: 'currency',
-            currency: 'USD',
-            currencyDisplay: 'narrowSymbol',
-          }).format(row.original.rewardCents / 100),
+        cell: ({ row }) => reward(row.original.rewardCents),
         meta: { label: t('lottery.reward') },
       },
       {
@@ -80,18 +73,9 @@ export function RoundsTable() {
           <DataTableColumnHeader column={column} title={t('lottery.drawnAt')} />
         ),
         cell: ({ row }) => (
-          <span className='whitespace-nowrap text-muted-foreground'>
-            {new Intl.DateTimeFormat(i18n.language, {
-              timeZone: 'UTC',
-              year: 'numeric',
-              month: '2-digit',
-              day: '2-digit',
-              hour: '2-digit',
-              minute: '2-digit',
-              hourCycle: 'h23',
-            }).format(new Date(row.original.drawnAt))}{' '}
-            UTC
-          </span>
+          <time dateTime={row.original.drawnAt} className='text-muted-foreground'>
+            {date(row.original.drawnAt)}
+          </time>
         ),
         meta: { label: t('lottery.drawnAt') },
       },
@@ -99,98 +83,41 @@ export function RoundsTable() {
         id: 'status',
         header: t('lottery.status'),
         enableSorting: false,
-        cell: ({ row }) => (
-          <Badge
-            variant='outline'
-            className={
-              row.original.status === 'cancelled'
-                ? 'border-transparent bg-muted text-muted-foreground'
-                : 'border-transparent bg-badge-success text-badge-success-foreground'
-            }
-          >
-            {row.original.status === 'cancelled'
-              ? t('lottery.cancelled')
-              : t('lottery.completed')}
-          </Badge>
-        ),
+        cell: ({ row }) => status(row.original),
         meta: { label: t('lottery.status') },
       },
-    ],
-    [t, i18n.language]
-  )
-  // The table owns mutable state and is intentionally not compiler-memoized.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({
-    data: pastRounds,
-    columns,
-    getRowId: (row) => String(row.id),
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    initialState: { pagination: { pageIndex: 0, pageSize: 10 } },
-  })
-  const roundsTable = (
-    <Table aria-label={t('lottery.pastRounds')}>
-      <TableHeader>
-        {table.getHeaderGroups().map((group) => (
-          <TableRow key={group.id}>
-            {group.headers.map((header) => (
-              <TableHead key={header.id}>
-                {header.isPlaceholder
-                  ? null
-                  : flexRender(
-                      header.column.columnDef.header,
-                      header.getContext()
-                    )}
-              </TableHead>
-            ))}
-          </TableRow>
-        ))}
-      </TableHeader>
-      <TableBody>
-        {table.getRowModel().rows.length ? (
-          table.getRowModel().rows.map((row) => (
-            <TableRow key={row.id}>
-              {row.getVisibleCells().map((cell) => (
-                <TableCell key={cell.id} className='tabular-nums'>
-                  {flexRender(
-                    cell.column.columnDef.cell,
-                    cell.getContext()
-                  )}
-                </TableCell>
-              ))}
-            </TableRow>
-          ))
-        ) : (
-          <TableRow>
-            <TableCell
-              colSpan={table.getVisibleLeafColumns().length}
-              className='h-24 text-center text-muted-foreground'
-            >
-              {t('liveInfrastructure.empty')}
-            </TableCell>
-          </TableRow>
-        )}
-      </TableBody>
-    </Table>
-  )
+  ]
   return (
     <DataTableFrame
-      table={table}
-      loading={isPending && !data}
-      empty={roundsTable}
+      data={rounds}
+      columns={columns}
+      label={t('lottery.pastRounds')}
+      loading={loading}
+      empty={rounds.length ? undefined : (
+        <EmptyState
+          title={t('data_table.no_results')}
+          description={i18n.language.startsWith('en') ? 'Completed and cancelled rounds appear here.' : '已完成和已取消的轮次将显示在这里。'}
+        />
+      )}
       testId='lottery-rounds'
       viewportClassName='rounded-lg'
-      toolbar={
-        <DataTableToolbar
-          table={table}
-          searchKey='id'
-          searchPlaceholder={t('lottery.searchRounds')}
-        />
-      }
-    >
-      {roundsTable}
-    </DataTableFrame>
+      searchPlaceholder={t('lottery.searchRounds')}
+      source={{ kind: 'local', searchText: (round) => String(round.id) }}
+      mobile={(round) => (
+        <>
+          <RecordSummary
+            title={t('lottery.roundNumber', { number: round.id })}
+            description={<time dateTime={round.drawnAt}>{date(round.drawnAt)}</time>}
+            status={status(round)}
+          />
+          <RecordFields fields={[
+              [t('lottery.participants'), round.participants],
+              [t('lottery.winners'), round.winners],
+              [t('lottery.reward'), reward(round.rewardCents)],
+            ]}
+          />
+        </>
+      )}
+    />
   )
 }

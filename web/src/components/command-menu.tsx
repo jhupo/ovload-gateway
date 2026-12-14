@@ -14,7 +14,13 @@ import {
   CommandSeparator,
 } from '@/components/ui/command'
 import { useSidebarData } from './layout/data/sidebar-data'
+import type { NavItem } from './layout/types'
 import { ScrollArea } from './ui/scroll-area'
+
+function commandLinks(item: NavItem): NavItem[] {
+  if (item.items || item.disabled || !item.pages) return [item]
+  return [item, ...item.pages]
+}
 
 export function CommandMenu() {
   const navigate = useNavigate()
@@ -39,7 +45,7 @@ export function CommandMenu() {
           <CommandEmpty>{t('data_table.no_results')}</CommandEmpty>
           {sidebarData.navGroups.map((group) => (
             <CommandGroup key={group.title} heading={group.title}>
-              {group.items.map((navItem, i) => {
+              {group.items.flatMap(commandLinks).map((navItem, i) => {
                 if (navItem.url && !navItem.disabled)
                   return (
                     <CommandItem

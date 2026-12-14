@@ -216,18 +216,18 @@ impl ExecutionService for ProviderExecution {
                                 Bytes::from_static(br#"{"data":[]}"#),
                             ),
                             endpoint => SessionResponse::Opaque(match endpoint {
-                            "oversized-fragment-fixture" => {
-                                vec![Bytes::from(vec![0; 64 * 1024 + 1])]
-                            }
-                            "aggregate-overflow-fixture" => {
-                                vec![Bytes::from_static(&[0; 64 * 1024]); 129]
-                            }
-                            "missing-body-fixture" => Vec::new(),
-                            "empty-body-fixture" => vec![Bytes::new()],
-                            _ => vec![
-                                Bytes::from_static(b"\0raw-provider-"),
-                                Bytes::from_static(b"body\xff"),
-                            ],
+                                "oversized-fragment-fixture" => {
+                                    vec![Bytes::from(vec![0; 64 * 1024 + 1])]
+                                }
+                                "aggregate-overflow-fixture" => {
+                                    vec![Bytes::from_static(&[0; 64 * 1024]); 129]
+                                }
+                                "missing-body-fixture" => Vec::new(),
+                                "empty-body-fixture" => vec![Bytes::new()],
+                                _ => vec![
+                                    Bytes::from_static(b"\0raw-provider-"),
+                                    Bytes::from_static(b"body\xff"),
+                                ],
                             }),
                         },
                         status.as_u16(),

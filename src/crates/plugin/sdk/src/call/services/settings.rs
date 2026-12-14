@@ -7,14 +7,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroU64,
 };
-pub type ProviderRequestProfiles = BTreeMap<
-    String,
-    serde_json::Map<String, serde_json::Value>,
->;
-pub type ProviderRequestProfileUpdates = BTreeMap<
-    String,
-    Option<serde_json::Map<String, serde_json::Value>>,
->;
+pub type ProviderRequestProfiles = BTreeMap<String, serde_json::Map<String, serde_json::Value>>;
+pub type ProviderRequestProfileUpdates =
+    BTreeMap<String, Option<serde_json::Map<String, serde_json::Value>>>;
 pub type ModelMappings = BTreeMap<String, String>;
 pub type Revision = NonZeroU64;
 pub type RotationStrategy = String;
@@ -368,16 +363,13 @@ impl From<RuntimeSettings> for ReplaceRuntimeSettings {
             max_waiting_per_key: settings.max_waiting_per_key,
             max_waiting_per_account: settings.max_waiting_per_account,
             concurrency_wait_timeout_seconds: settings.concurrency_wait_timeout_seconds,
-            openai_guardian_reserved_concurrency: settings
-                .openai_guardian_reserved_concurrency,
+            openai_guardian_reserved_concurrency: settings.openai_guardian_reserved_concurrency,
             openai_account_affinity: settings.openai_account_affinity,
             openai_affinity_concurrency_wait_seconds: settings
                 .openai_affinity_concurrency_wait_seconds,
             max_account_rotations: settings.max_account_rotations,
-            openai_session_affinity_ttl_hours: settings
-                .openai_session_affinity_ttl_hours,
-            responses_max_decompressed_body_bytes: settings
-                .responses_max_decompressed_body_bytes,
+            openai_session_affinity_ttl_hours: settings.openai_session_affinity_ttl_hours,
+            responses_max_decompressed_body_bytes: settings.responses_max_decompressed_body_bytes,
             smart_scheduling: settings.smart_scheduling,
             min_codex_desktop_version: settings.min_codex_desktop_version,
             min_codex_cli_version: settings.min_codex_cli_version,
@@ -386,12 +378,9 @@ impl From<RuntimeSettings> for ReplaceRuntimeSettings {
             audit_retention_days: settings.audit_retention_days,
             account_auto_freeze_enabled: settings.account_auto_freeze_enabled,
             account_auto_freeze_threshold: settings.account_auto_freeze_threshold,
-            account_auto_freeze_window_seconds: settings
-                .account_auto_freeze_window_seconds,
-            account_auto_freeze_duration_seconds: settings
-                .account_auto_freeze_duration_seconds,
-            account_auto_freeze_probe_enabled: settings
-                .account_auto_freeze_probe_enabled,
+            account_auto_freeze_window_seconds: settings.account_auto_freeze_window_seconds,
+            account_auto_freeze_duration_seconds: settings.account_auto_freeze_duration_seconds,
+            account_auto_freeze_probe_enabled: settings.account_auto_freeze_probe_enabled,
             account_auto_freeze_probe_model: settings.account_auto_freeze_probe_model,
             account_auto_freeze_adaptive_concurrency: settings
                 .account_auto_freeze_adaptive_concurrency,

@@ -22,6 +22,7 @@ pub mod identity_access;
 pub mod identity_lifecycle;
 pub mod image_asset;
 pub mod import_tasks;
+pub mod legal;
 pub mod management_security;
 pub mod model_keys;
 pub mod observability;
@@ -302,3 +303,4 @@ pub enum AdminModelError {
 pub mod application_settings;
 pub mod engagement;
 pub mod identity_security;
+pub mod mail_campaign;

@@ -488,7 +488,10 @@ async fn compile_runtime_snapshot(
             exhaustive_provider_catalogs.insert(provider.clone());
         }
         provider_models.extend(models.into_iter().map(|model| {
-            if let Some(parent) = model.pricing_parent().filter(|id| *id != model.upstream_model()) {
+            if let Some(parent) = model
+                .pricing_parent()
+                .filter(|id| *id != model.upstream_model())
+            {
                 pricing_parents
                     .entry(provider.as_str().to_owned())
                     .or_default()
@@ -1554,7 +1557,11 @@ impl RuntimeSnapshot {
     }
 
     #[must_use]
-    pub fn routes_image_model(&self, requested: &PublicModelId, scope: &FrozenAccountScope) -> bool {
+    pub fn routes_image_model(
+        &self,
+        requested: &PublicModelId,
+        scope: &FrozenAccountScope,
+    ) -> bool {
         let id = requested.as_str();
         if self.settings.values.model_mappings.contains_key(id)
             || self.model_alias(id).is_some()
@@ -1572,7 +1579,11 @@ impl RuntimeSnapshot {
                 capabilities.match_requirements(&requirements).is_some()
             })
         }) || self.contributed_models().iter().any(|model| {
-            &model.id == requested && model.capabilities.match_requirements(&requirements).is_some()
+            &model.id == requested
+                && model
+                    .capabilities
+                    .match_requirements(&requirements)
+                    .is_some()
         })
     }
 
@@ -1945,7 +1956,9 @@ impl RuntimeSnapshot {
                     bands: BTreeMap::new(),
                 });
             price.multiplier_bps = multiplier;
-            if let Some(custom) = custom.and_then(|patch| patch.resolve(price.bands.get("standard"))) {
+            if let Some(custom) =
+                custom.and_then(|patch| patch.resolve(price.bands.get("standard")))
+            {
                 price.deleted = false;
                 price.bands.insert("standard".to_owned(), custom);
             }

@@ -91,6 +91,7 @@ impl ovload_admin::ports::customer_usage::CustomerUsageStore for UnavailableIden
         &self,
         _: &IdentitySession,
         _: &ovload_admin::model::customer_usage::CustomerUsageFilter,
+        _: ovload_core::time::DeploymentTimeZone,
     ) -> IdentityResult<Vec<ovload_admin::model::customer_usage::CustomerUsageDay>> {
         Err(IdentityError::Unavailable)
     }
@@ -115,11 +116,7 @@ impl ManagementSecurityStore for UnavailableIdentityStores {
     ) -> IdentityResult<PrincipalRecord> {
         Err(IdentityError::Unavailable)
     }
-    async fn reset_password(
-        &self,
-        _: String,
-        _: SecretString,
-    ) -> IdentityResult<PrincipalRecord> {
+    async fn reset_password(&self, _: String, _: SecretString) -> IdentityResult<PrincipalRecord> {
         Err(IdentityError::Unavailable)
     }
     async fn authorize(
@@ -183,6 +180,10 @@ impl IdentityLifecycleStore for UnavailableIdentityStores {
         _: ovload_core::access::TenantId,
         _: ovload_core::access::UserId,
     ) -> IdentityResult<CustomerAccountRecord> {
+        Err(IdentityError::Unavailable)
+    }
+
+    async fn consent_policy(&self) -> IdentityResult<ovload_admin::model::legal::ConsentPolicy> {
         Err(IdentityError::Unavailable)
     }
 

@@ -254,10 +254,18 @@ impl SettingsService for DefaultSettingsService {
         {
             return Err(AdminError::invalid("Provider、模型 ID 或批量数量不合法"));
         }
-        let deleted = |model: &String| catalog.overrides.get(&command.provider)
-            .and_then(|models| models.get(model)).is_some_and(|price| price.deleted);
-        if matches!(command.change, PricingChange::Reset | PricingChange::Multiplier(_))
-            && command.models.iter().any(deleted) {
+        let deleted = |model: &String| {
+            catalog
+                .overrides
+                .get(&command.provider)
+                .and_then(|models| models.get(model))
+                .is_some_and(|price| price.deleted)
+        };
+        if matches!(
+            command.change,
+            PricingChange::Reset | PricingChange::Multiplier(_)
+        ) && command.models.iter().any(deleted)
+        {
             return Err(AdminError::invalid("模型价格已删除，请重新定价或同步价格"));
         }
         let defaults = ovload_core::metering::merge_pricing(catalog.defaults, &catalog.synced);
@@ -284,7 +292,9 @@ impl SettingsService for DefaultSettingsService {
                         .iter()
                         .any(|model| deleted(model) || !has_default_price(model))
                 {
-                    return Err(AdminError::invalid("未知模型必须提供标准档价格或单次操作费用"));
+                    return Err(AdminError::invalid(
+                        "未知模型必须提供标准档价格或单次操作费用",
+                    ));
                 }
             }
             PricingChange::Multiplier(bps) if *bps > 1_000_000 => {
@@ -300,7 +310,9 @@ impl SettingsService for DefaultSettingsService {
                             .is_some_and(|p| p.has_base_price())
                 }) =>
             {
-                return Err(AdminError::invalid("请先为未知模型配置标准档价格或单次操作费用"));
+                return Err(AdminError::invalid(
+                    "请先为未知模型配置标准档价格或单次操作费用",
+                ));
             }
             _ => {}
         }

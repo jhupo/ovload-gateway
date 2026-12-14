@@ -1,6 +1,4 @@
 import {
-  ArrowRightLeft,
-  BadgeDollarSign,
   BookOpen,
   ChartNoAxesCombined,
   CreditCard,
@@ -9,17 +7,35 @@ import {
   HeartPulse,
   KeyRound,
   LayoutDashboard,
+  ReceiptText,
   Settings,
-  UserPlus,
+  Tickets,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { workspacePathEnabled } from '@/lib/workspace-visibility'
 import { useWorkspaceVisibility } from '@/hooks/use-workspace-settings'
-import { useUserSettingsItems } from '@/features/settings/navigation'
 import type { NavItem, SidebarData } from '../types'
+import { useUserSettingsItems } from './user-settings-items'
+
+export function useBillingPages() {
+  const { t } = useTranslation()
+  return [
+    {
+      title: t('userWorkspace.orders'),
+      url: '/user/orders',
+      icon: ReceiptText,
+    },
+    {
+      title: t('userWorkspace.subscriptions'),
+      url: '/user/subscriptions',
+      icon: Tickets,
+    },
+  ] as const
+}
 
 export function useUserSidebarData(): SidebarData {
   const { t } = useTranslation()
+  const billingPages = useBillingPages()
   const settingsItems = useUserSettingsItems()
   const visibility = useWorkspaceVisibility()
   return {
@@ -46,6 +62,7 @@ export function useUserSidebarData(): SidebarData {
             title: t('userWorkspace.recharge'),
             url: '/user/recharge',
             icon: CreditCard,
+            pages: billingPages,
           },
         ],
       },
@@ -65,25 +82,8 @@ export function useUserSidebarData(): SidebarData {
         items: [
           {
             title: t('sidebar.referrals'),
+            url: '/user/referrals',
             icon: Handshake,
-            defaultOpen: true,
-            items: [
-              {
-                title: t('personalReferrals.invitations'),
-                url: '/user/referrals/invitations',
-                icon: UserPlus,
-              },
-              {
-                title: t('personalReferrals.rebates'),
-                url: '/user/referrals/rebates',
-                icon: BadgeDollarSign,
-              },
-              {
-                title: t('personalReferrals.transfers'),
-                url: '/user/referrals/transfers',
-                icon: ArrowRightLeft,
-              },
-            ],
           },
         ],
       },
@@ -99,13 +99,19 @@ export function useUserSidebarData(): SidebarData {
               title: label,
             })),
           },
-          { title: t('helpCenter.title'), url: '/user/developer', icon: BookOpen },
+          {
+            title: t('helpCenter.title'),
+            url: '/user/developer',
+            icon: BookOpen,
+          },
         ],
       },
     ]
       .map((group) => ({
         ...group,
-        items: group.items.flatMap<NavItem>((item) => {
+        items: group.items.flatMap<NavItem>((item: NavItem) => {
+          if (item.url === '/user/recharge' && !visibility.data?.recharge)
+            return []
           if (item.items) {
             const items = item.items.filter(
               (child) =>

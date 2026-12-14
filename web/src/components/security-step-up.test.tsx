@@ -21,8 +21,8 @@ test('one verification resumes two operations challenged in the same session', a
   const screen = await render(<StepUpProvider>Management</StepUpProvider>)
 
   const operations = Promise.all([ensureStepUp(), ensureStepUp()])
-  await screen.getByLabelText('登录密码').fill('test-password')
-  await screen.getByRole('button', { name: '验证并继续' }).click()
+  await screen.getByLabelText('Password', { exact: true }).fill('test-password')
+  await screen.getByRole('button', { name: 'Verify and continue' }).click()
 
   await operations
   expect(fetch).toHaveBeenCalledTimes(1)

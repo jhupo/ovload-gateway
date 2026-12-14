@@ -97,13 +97,18 @@ impl ScheduledTask for GeminiCatalogRefreshTask {
             futures::stream::iter(eligible)
                 .take_while(|_| futures::future::ready(!context.cancellation().is_cancelled()))
                 .for_each_concurrent(policy.concurrency().get() as usize, |account| async move {
-                    if self.provider.account_catalogs.refresh_due(account.id(), account.revision())
-                        && let Err(error) = self.provider.account_catalog(account.id(), false).await {
+                    if self
+                        .provider
+                        .account_catalogs
+                        .refresh_due(account.id(), account.revision())
+                        && let Err(error) = self.provider.account_catalog(account.id(), false).await
+                    {
                         tracing::warn!(provider = "gemini", account_id = %account.id(),
                             operation = "gemini_catalog_worker", error_kind = ?error.kind(),
                             "Gemini catalog sync unavailable");
                     }
-                }).await;
+                })
+                .await;
             Ok(())
         })
     }

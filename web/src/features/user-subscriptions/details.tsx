@@ -1,13 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { RecordDetailsDialog } from '@/components/record-details-dialog'
 import {
   type UserSubscription,
   personalSubscriptionStatus,
@@ -18,10 +10,12 @@ import { SubscriptionStatusBadge } from './presentation'
 
 export function SubscriptionDetails({
   record,
+  open,
   onClose,
   restoreFocus,
 }: {
   record: UserSubscription
+  open: boolean
   onClose: () => void
   restoreFocus: () => void
 }) {
@@ -31,8 +25,8 @@ export function SubscriptionDetails({
   const fields = [
     [tr('id'), record.id],
     [tr('paid'), format.cents(record.priceCents)],
-    [tr('startsAt'), format.date(record.startsAt)],
-    [tr('expiresAt'), format.date(record.expiresAt)],
+    [t('userSubscriptions.startsAt'), format.date(record.startsAt)],
+    [t('userSubscriptions.expiresAt'), format.date(record.expiresAt)],
     ...quotaPeriods.map((period) => [
       tr(period),
       record.quotas[period].limitMicros === null
@@ -41,21 +35,14 @@ export function SubscriptionDetails({
     ]),
   ]
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        className='flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-md'
-        onCloseAutoFocus={(event) => {
-          event.preventDefault()
-          restoreFocus()
-        }}
-      >
-        <DialogHeader className='border-b px-5 py-4 text-left'>
-          <DialogTitle>{tr('details')}</DialogTitle>
-          <DialogDescription className='sr-only'>
-            {tr('detailsDescription')}
-          </DialogDescription>
-        </DialogHeader>
-        <div className='min-h-0 space-y-5 overflow-y-auto p-5'>
+    <RecordDetailsDialog
+      open={open}
+      title={tr('details')}
+      description={tr('detailsDescription')}
+      closeLabel={t('common.close')}
+      onClose={onClose}
+      restoreFocus={restoreFocus}
+    >
           <div className='flex flex-wrap items-center justify-between gap-2'>
             <h3 className='text-lg font-semibold'>{record.plan}</h3>
             <SubscriptionStatusBadge
@@ -75,13 +62,6 @@ export function SubscriptionDetails({
               </div>
             ))}
           </dl>
-        </div>
-        <DialogFooter className='border-t px-5 py-4'>
-          <Button variant='outline' onClick={onClose}>
-            {t('common.close')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    </RecordDetailsDialog>
   )
 }

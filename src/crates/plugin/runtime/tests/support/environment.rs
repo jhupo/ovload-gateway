@@ -677,6 +677,7 @@ impl Environment {
             },
             self.store.admin_ports(),
             ovload_admin::AdminRuntimePorts {
+                legal_renderer: None,
                 timezone: Default::default(),
                 service_middleware: {
                     let snapshots = core.snapshots();

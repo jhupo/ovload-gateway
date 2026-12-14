@@ -1,3 +1,4 @@
+import { seedIdentitySession } from '@/test-utils/identity-session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   CustomerProfile,
@@ -35,7 +36,7 @@ const profile: CustomerProfile = {
 describe('identity session lifecycle', () => {
   beforeEach(() => {
     useIdentitySession.getState().clear()
-    useIdentitySession.getState().setSession(session)
+    seedIdentitySession(session)
     useIdentitySession.getState().setProfile(profile)
   })
   afterEach(() => {
@@ -61,7 +62,7 @@ describe('identity session lifecycle', () => {
       grants: [],
       sessionExpired: true,
     })
-    useIdentitySession.getState().setSession({ ...session, id: 'session-b' })
+    seedIdentitySession({ ...session, id: 'session-b' })
     expect(useIdentitySession.getState().invalidateSession(session.id)).toBe(
       false
     )
@@ -132,6 +133,34 @@ describe('identity session lifecycle', () => {
     expect(useIdentitySession.getState().session).toBeNull()
   })
 
+  it('keeps an explicit sign-in when an anonymous session check falls back to the customer audience', async () => {
+    useIdentitySession.getState().clear()
+    localStorage.removeItem('ovload.last-audience')
+    let finishManagement!: (response: Response) => void
+    let finishSignIn!: (response: IdentitySession) => void
+    const managementCheck = new Promise<Response>((resolve) => { finishManagement = resolve })
+    const signInResponse = new Promise<IdentitySession>((resolve) => { finishSignIn = resolve })
+    const fetch = vi.fn((url: string) =>
+      url.endsWith('/admin/v1/session')
+        ? managementCheck
+        : Promise.resolve(Response.json(profile))
+    )
+    vi.stubGlobal('fetch', fetch)
+
+    const restore = restoreBrowserSession()
+    const signIn = useIdentitySession.getState().initialize(() => signInResponse, vi.fn())
+    finishManagement(
+      Response.json({ code: 'identity.unauthorized' }, { status: 401 })
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    finishSignIn(session)
+
+    await expect(signIn).resolves.toEqual(session)
+    await expect(restore).resolves.toEqual(session)
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/admin/v1/session', '/api/v1/profile'])
+    expect(useIdentitySession.getState().profile).toEqual(profile)
+  })
+
   it('keeps existing profile visible while restoring the same owner', async () => {
     let resolveProfile!: (response: Response) => void
     vi.stubGlobal(
@@ -166,9 +195,7 @@ describe('identity session lifecycle', () => {
       )
     )
     const refresh = useIdentitySession.getState().refreshProfile()
-    useIdentitySession
-      .getState()
-      .setSession({ ...session, id: 'session-b', user_id: 'user-b' })
+    seedIdentitySession({ ...session, id: 'session-b', user_id: 'user-b' })
     resolveProfile(Response.json(profile))
     await refresh
     expect(useIdentitySession.getState().session?.id).toBe('session-b')
@@ -203,7 +230,7 @@ describe('identity session lifecycle', () => {
       created_at: profile.created_at,
       updated_at: profile.updated_at,
     }
-    useIdentitySession.getState().setSession(management)
+    seedIdentitySession(management)
     useIdentitySession.setState({ profile: operator, grants: [grant] })
     let resolveProfile!: (response: Response) => void
     let resolvePermissions!: (response: Response) => void

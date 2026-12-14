@@ -1,3 +1,4 @@
+import { RequestErrorToast } from '@/components/request-error-toast'
 import { useEffect, useRef, useState } from 'react'
 import { Bold, Italic, List, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -27,6 +28,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DateTimePicker } from '@/components/date-time-picker'
+import {
+  canSendMail,
+  useRecipientCount,
+} from '@/features/mail-settings/campaign-api'
 import { AnnouncementContent } from './content'
 import { type Announcement, localDateInput } from './data'
 
@@ -48,10 +53,11 @@ export function AnnouncementEditor({
       | 'content'
       | 'status'
       | 'delivery'
+      | 'syncMail'
       | 'groupIds'
       | 'startsAt'
       | 'endsAt'
-    >
+    > & { requestId: string; mailCount?: number }
   ) => Promise<void>
   onClose: () => void
   restoreFocus: () => void
@@ -61,6 +67,7 @@ export function AnnouncementEditor({
     title: item?.title ?? '',
     content: item?.content ?? '',
     status: item?.status ?? 'draft',
+    syncMail: item?.syncMail ?? false,
     delivery: item?.delivery ?? 'silent',
     audience: item?.groupIds.length ? 'conditional' : 'all',
     groupIds: item?.groupIds ?? [],
@@ -68,6 +75,39 @@ export function AnnouncementEditor({
     end: localDateInput(item?.endsAt ?? null),
   }))
   const [draft, setDraft] = useState(initial)
+  const [requestId] = useState(() => crypto.randomUUID())
+  const [confirmMail, setConfirmMail] = useState(false)
+  const sending = draft.syncMail && draft.status === 'published'
+  const recipientCount = useRecipientCount(
+    draft.audience === 'all'
+      ? { kind: 'all' }
+      : { kind: 'groups', ids: draft.groupIds },
+    sending
+  )
+  const mailBlocked =
+    sending &&
+    (!recipientCount.data?.available ||
+      !recipientCount.data.total ||
+      recipientCount.isFetching ||
+      !!recipientCount.error)
+  function submit() {
+    if (mailBlocked || busy) return
+    setConfirmMail(false)
+    void onSave({
+      title: draft.title.trim(),
+      syncMail: draft.syncMail,
+      requestId,
+      mailCount: recipientCount.data?.total,
+      content: draft.content,
+      status: draft.status,
+      delivery: draft.delivery,
+      groupIds: draft.audience === 'all' ? [] : draft.groupIds,
+      startsAt: draft.start ? new Date(draft.start).toISOString() : null,
+      endsAt: draft.end ? new Date(draft.end).toISOString() : null,
+    }).catch(() => {
+      if (sending) void recipientCount.refetch()
+    })
+  }
   const [tab, setTab] = useState('edit')
   const [query, setQuery] = useState('')
   const [invalid, setInvalid] = useState(false)
@@ -162,20 +202,15 @@ export function AnnouncementEditor({
               setInvalid(true)
               if (busy) return
               if (Object.values(errors).some(Boolean)) {
-                toast.error(t(`announcements.${errors.title ? 'requiredTitle' : errors.content ? 'requiredBody' : errors.time ? 'invalidTime' : 'requiredGroup'}`))
+                toast.error(
+                  t(
+                    `announcements.${errors.title ? 'requiredTitle' : errors.content ? 'requiredBody' : errors.time ? 'invalidTime' : 'requiredGroup'}`
+                  )
+                )
                 return
               }
-              void onSave({
-                title: draft.title.trim(),
-                content: draft.content,
-                status: draft.status,
-                delivery: draft.delivery,
-                groupIds: draft.audience === 'all' ? [] : draft.groupIds,
-                startsAt: draft.start
-                  ? new Date(draft.start).toISOString()
-                  : null,
-                endsAt: draft.end ? new Date(draft.end).toISOString() : null,
-              }).catch(() => {})
+              if (sending && draft.audience === 'all') setConfirmMail(true)
+              else submit()
             }}
           >
             <fieldset disabled={busy} className='contents'>
@@ -204,7 +239,7 @@ export function AnnouncementEditor({
                   className='gap-0 overflow-hidden rounded-md border'
                 >
                   <div className='flex items-center gap-2 border-b p-2'>
-                    <TabsList className='h-8'>
+                    <TabsList>
                       <TabsTrigger value='edit'>
                         {t('announcements.editTab')}
                       </TabsTrigger>
@@ -415,18 +450,52 @@ export function AnnouncementEditor({
                   </div>
                 )}
               </fieldset>
+              {canSendMail() && (
+                <div className='space-y-2'>
+                  <Label className='flex items-center gap-2'>
+                    <Checkbox
+                      checked={draft.syncMail}
+                      onCheckedChange={(v) => change('syncMail', v === true)}
+                    />
+                    {t('campaign.sync')}
+                  </Label>
+                  {sending && (recipientCount.error ? (
+                    <RequestErrorToast message={recipientCount.error.message} retry={recipientCount.refetch} busy={recipientCount.isFetching} />
+                  ) : recipientCount.data?.available === false ? (
+                    <RequestErrorToast message={t('campaign.unavailable')} />
+                  ) : (
+                    <p className='text-sm text-muted-foreground'>
+                      {t('campaign.count', { count: recipientCount.data?.total ?? 0 })}
+                    </p>
+                  ))}
+                </div>
+              )}
             </fieldset>
           </form>
           <DialogFooter className='shrink-0 flex-row justify-end gap-2 border-t bg-background px-5 py-4 sm:px-6'>
             <Button variant='outline' onClick={close}>
               {t('announcements.cancel')}
             </Button>
-            <Button type='submit' form='announcement-editor' disabled={busy}>
+            <Button
+              type='submit'
+              form='announcement-editor'
+              disabled={busy || mailBlocked}
+            >
               {t('announcements.save')}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={confirmMail}
+        onOpenChange={setConfirmMail}
+        title={t('campaign.confirm')}
+        desc={t('campaign.confirmCount', {
+          count: recipientCount.data?.total ?? 0,
+        })}
+        disabled={mailBlocked || busy}
+        handleConfirm={submit}
+      />
       <ConfirmDialog
         open={discard}
         onOpenChange={setDiscard}

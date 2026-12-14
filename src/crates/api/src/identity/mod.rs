@@ -19,10 +19,12 @@ mod engagement;
 pub(crate) mod extract;
 mod handlers;
 mod keys;
+mod legal;
 mod lifecycle;
 mod management_security;
 mod monitoring;
 mod profile_avatar;
+mod referrals;
 mod retail_pricing;
 mod security;
 mod site_settings;
@@ -60,6 +62,7 @@ where
 {
     let mut router = Router::new()
         .merge(lifecycle::router::<S>(audience))
+        .merge(legal::router::<S>(audience))
         .merge(security::router::<S>(audience))
         .merge(customer_oauth::router::<S>(audience))
         .merge(profile_avatar::router::<S>())
@@ -81,6 +84,7 @@ where
         .route("/api-key-groups", get(keys::groups::<S>));
     router = match audience {
         IdentityAudience::Customer => router
+            .merge(referrals::router::<S>())
             .route("/models", get(keys::catalog::<S>))
             .route("/sessions", get(handlers::customer_sessions::<S>))
             .route(

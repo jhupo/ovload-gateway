@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from 'react'
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
+import { FieldLayout, fieldControlProps } from '@/components/field-layout'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -46,18 +47,15 @@ export function Field({
 }) {
   const id = useId()
   return (
-    <div className='min-w-0 space-y-2'>
-      <Label htmlFor={id}>{label}</Label>
+    <FieldLayout id={id} label={label} error={error}>
       <div className='relative'>
         <Input
-          id={id}
+          {...fieldControlProps(id, error)}
           name={id}
           type={type}
           disabled={disabled}
           value={value}
           maxLength={maxLength}
-          aria-invalid={Boolean(error)}
-          aria-describedby={error ? id + '-error' : undefined}
           onChange={(e) => onChange(e.target.value)}
           className={cn('min-w-0', suffix && 'pr-10')}
         />
@@ -67,12 +65,7 @@ export function Field({
           </span>
         )}
       </div>
-      {error && (
-        <p id={id + '-error'} role='alert' className='sr-only'>
-          {error}
-        </p>
-      )}
-    </div>
+    </FieldLayout>
   )
 }
 export function Choice({

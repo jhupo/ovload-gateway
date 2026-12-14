@@ -1,70 +1,61 @@
-import { Fragment } from 'react'
+import { useId } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Checkbox } from '@/components/ui/checkbox'
-import { RequestErrorToast } from '@/components/request-error-toast'
-import { useAuthPolicy } from './use-auth-policy'
+import type { useAuthConsent } from './use-auth-policy'
 
 export function Consent({
-  revision,
-  onChange,
-  enabled = true,
+  state,
+  from,
 }: {
-  revision: number | null
-  onChange: (value: number | null) => void
-  enabled?: boolean
+  state: ReturnType<typeof useAuthConsent>
+  from: 'sign-in' | 'sign-up'
 }) {
-  const { t, i18n } = useTranslation()
-  const policy = useAuthPolicy()
-  const agreement = policy.data?.agreement
-
-  if (!enabled) return null
-  if (policy.isError) {
-    return (
-      <RequestErrorToast
-        message={policy.error.message}
-        retry={() => void policy.refetch()}
-      />
-    )
-  }
-  if (!policy.data || !agreement?.enabled) return null
-
-  const documents = agreement.documents
-  const separator = i18n.language.toLowerCase().startsWith('zh') ? '、' : ', '
+  const id = useId()
+  const { t } = useTranslation()
+  const { locale, requirement, consent, setAccepted } = state
+  if (requirement?.kind !== 'required') return null
 
   return (
-    <label className='flex cursor-pointer items-start gap-2.5 text-xs leading-5 text-muted-foreground select-none'>
-      <Checkbox
-        className='mt-0.5 border-input data-[state=checked]:border-blue-600 data-[state=checked]:bg-blue-600 data-[state=checked]:text-white'
-        checked={revision === policy.data.revision}
-        onCheckedChange={(checked) =>
-          onChange(checked === true ? policy.data.revision : null)
-        }
-      />
-      <span>
-        {documents.length > 0 ? (
-          <>
-            {t('authConsent.agree_prefix')}
-            {documents.map((doc, index) => (
-              <Fragment key={doc.id}>
-                {index > 0 && separator}
-                <Link
-                  to='/legal/$slug'
-                  params={{ slug: doc.slug }}
-                  target='_blank'
-                  rel='noopener noreferrer'
-                  onClick={(event) => event.stopPropagation()}
-                  className='font-medium text-blue-600 underline-offset-4 hover:underline dark:text-blue-400'
-                >
-                  {doc.title}
-                </Link>
-              </Fragment>
-            ))}
-          </>
-        ) : (
-          t('authConsent.accept')
-        )}
+    <div className='min-w-0 text-sm leading-snug text-muted-foreground'>
+      <div className='relative isolate grid min-h-11 content-center'>
+        <Checkbox
+          id={id}
+          aria-describedby={`${id}-documents ${id}-new-tab`}
+          className='relative z-10 col-start-1 row-start-1 size-5 self-start'
+          checked={!!consent}
+          onCheckedChange={(checked) => setAccepted(checked === true)}
+        />
+        <label
+          htmlFor={id}
+          className='col-start-1 row-start-1 cursor-pointer ps-7 before:absolute before:inset-0'
+        >
+          {t('authConsent.accept')}
+        </label>
+      </div>
+      <ul
+        id={`${id}-documents`}
+        role='list'
+        className='auth-documents ps-7'
+      >
+        {requirement.documents.map((doc) => (
+          <li key={doc.release_id} className='max-w-full'>
+            <Link
+              to='/legal/$slug/versions/$releaseId'
+              params={{ slug: doc.slug, releaseId: doc.release_id }}
+              search={{ lang: locale, from }}
+              target='_blank'
+              rel='noopener noreferrer'
+              className='flex h-full items-center rounded-sm font-medium wrap-anywhere text-primary underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring'
+            >
+              {doc.titles[locale]}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <span id={`${id}-new-tab`} className='sr-only'>
+        {t('authConsent.new_tab')}
       </span>
-    </label>
+    </div>
   )
 }

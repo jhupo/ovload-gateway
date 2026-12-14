@@ -35,7 +35,7 @@ export function ScheduleSettings({
   const [pending, setPending] = useState(false)
   const values = draft ?? {
     scheduleEnabled: settings.scheduleEnabled,
-    cronExpression: settings.cronExpression ?? '',
+    cronExpression: settings.cronExpression ?? '0 2 * * *',
     retentionDays: settings.retentionDays,
     retentionCount: settings.retentionCount,
   }
@@ -55,7 +55,8 @@ export function ScheduleSettings({
     )
       return
     if (
-      !values.cronExpression.trim() ||
+      values.cronExpression.trim().split(/\s+/).length !== 5 ||
+      values.retentionDays > 36_500 ||
       [values.retentionDays, values.retentionCount].some(
         (value) =>
           !Number.isSafeInteger(value) || value < 0 || value > 4294967295
@@ -91,7 +92,12 @@ export function ScheduleSettings({
           id='backup-schedule-enabled'
           size='sm'
           containedMotion
-          disabled={disabled || pending || !settings.storageEnabled}
+          disabled={
+            disabled ||
+            pending ||
+            !settings.storageEnabled ||
+            !settings.verified
+          }
           aria-label={t('dataBackup.enableSchedule')}
           checked={values.scheduleEnabled}
           onCheckedChange={(value) => change('scheduleEnabled', value)}
@@ -119,7 +125,7 @@ export function ScheduleSettings({
                 type='number'
                 required
                 min={0}
-                max={4294967295}
+                max={key === 'retentionDays' ? 36_500 : 4294967295}
                 step={1}
                 value={values[key]}
                 onChange={(event) => change(key, Number(event.target.value))}

@@ -26,15 +26,20 @@ use ovload_admin::{
             PreparedAuthorizationCredential, PreparedCredentialCreate, PreparedCredentialImport,
             PreparedCredentialRotation, PreparedCredentialRotationFacts, ProviderDocument,
             ProviderExport, ProviderExportCredentialInput, ProviderModel, ProviderModels,
-            ProviderProfileStatistics,
-            ProviderQuota, ProviderQuotaRequest, ProviderQuotaWindow, QuotaLocalUsageAttribution,
+            ProviderProfileStatistics, ProviderQuota, ProviderQuotaRequest, ProviderQuotaWindow,
+            QuotaLocalUsageAttribution,
         },
     },
-    ports::provider::{ProfileCredentialRevisions, ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind},
+    ports::provider::{
+        ProfileCredentialRevisions, ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind,
+    },
 };
 use ovload_core::{
     account::{CredentialRevision, OpaqueProviderData, ProviderAccountId},
-    operation::{GenerateRequest, ImageRequest, ImageRequestKind, Operation, OperationKind, ProtocolPayload, RawJsonPayload},
+    operation::{
+        GenerateRequest, ImageRequest, ImageRequestKind, Operation, OperationKind, ProtocolPayload,
+        RawJsonPayload,
+    },
     provider_ports::{
         NewOAuthPendingFlow, OAuthPendingBinding, OAuthPendingClaimOutcome,
         OAuthPendingConsumeOutcome, OAuthPendingFlowPort, OAuthPendingPutOutcome,
@@ -236,10 +241,12 @@ impl GeminiAdminProvider {
             .send()
             .await;
         let (status, token_resp): (_, OAuthTokenResponse) =
-            read_json("oauth_code_exchange", response).await.map_err(|failure| {
-                failure.warn(None);
-                bad_gateway()
-            })?;
+            read_json("oauth_code_exchange", response)
+                .await
+                .map_err(|failure| {
+                    failure.warn(None);
+                    bad_gateway()
+                })?;
 
         if !token_resp
             .token_type
@@ -404,10 +411,12 @@ async fn google_userinfo(
     client: &reqwest::Client,
     token: &str,
 ) -> Result<GoogleUserInfo, ProviderAdminError> {
-    fetch_google_userinfo(client, token).await.map_err(|failure| {
-        failure.warn(None);
-        bad_gateway()
-    })
+    fetch_google_userinfo(client, token)
+        .await
+        .map_err(|failure| {
+            failure.warn(None);
+            bad_gateway()
+        })
 }
 
 async fn fetch_google_userinfo(
@@ -480,7 +489,11 @@ fn admin_err(kind: ProviderAdminErrorKind) -> ProviderAdminError {
 }
 
 fn probe_model_kind(operations: &std::collections::BTreeSet<OperationKind>) -> &'static str {
-    if operations.contains(&OperationKind::GenerateImage) { "image" } else { "text" }
+    if operations.contains(&OperationKind::GenerateImage) {
+        "image"
+    } else {
+        "text"
+    }
 }
 
 fn invalid() -> ProviderAdminError {
@@ -582,14 +595,21 @@ impl ProviderAdmin for GeminiAdminProvider {
     async fn profile_statistics_with_revision(
         &self,
         account_id: &ProviderAccountId,
-    ) -> Result<(ProviderProfileStatistics, Option<ProfileCredentialRevisions>), ProviderAdminError> {
+    ) -> Result<
+        (
+            ProviderProfileStatistics,
+            Option<ProfileCredentialRevisions>,
+        ),
+        ProviderAdminError,
+    > {
         self.oauth_profile_statistics(account_id).await
     }
 
     async fn profile_avatar(
         &self,
         account_id: &ProviderAccountId,
-    ) -> Result<ovload_admin::model::provider_credentials::ProviderProfileAvatar, ProviderAdminError> {
+    ) -> Result<ovload_admin::model::provider_credentials::ProviderProfileAvatar, ProviderAdminError>
+    {
         self.oauth_profile_avatar(account_id).await
     }
 
@@ -672,12 +692,17 @@ impl ProviderAdmin for GeminiAdminProvider {
         _account: &AccountRecord,
     ) -> Result<Vec<AccountTestModel>, ProviderAdminError> {
         let observation = self.provider.account_catalog(account_id, false).await?;
-        Ok(observation.catalog.public_models().into_iter().map(|model| AccountTestModel {
-            id: model.id,
-            label: model.display_name,
-            kind: probe_model_kind(&model.operations),
-            compact: false,
-        }).collect())
+        Ok(observation
+            .catalog
+            .public_models()
+            .into_iter()
+            .map(|model| AccountTestModel {
+                id: model.id,
+                label: model.display_name,
+                kind: probe_model_kind(&model.operations),
+                compact: false,
+            })
+            .collect())
     }
 
     async fn resolve_connection_test_kind(
@@ -688,9 +713,13 @@ impl ProviderAdmin for GeminiAdminProvider {
     ) -> Result<Option<&'static str>, ProviderAdminError> {
         let observation = self.provider.account_catalog(account_id, false).await?;
         let catalog = &observation.catalog;
-        Ok(if catalog.image_model(model).is_some() { Some("image") }
-        else if catalog.resolve_upstream_model(model, None).is_some() { Some("text") }
-        else { None })
+        Ok(if catalog.image_model(model).is_some() {
+            Some("image")
+        } else if catalog.resolve_upstream_model(model, None).is_some() {
+            Some("text")
+        } else {
+            None
+        })
     }
 
     async fn connection_test_operation_for_kind(
@@ -701,17 +730,28 @@ impl ProviderAdmin for GeminiAdminProvider {
         effort: Option<&str>,
     ) -> Result<Operation, ProviderAdminError> {
         if kind != "image" {
-            return self.connection_test_operation_with_reasoning(model, input, effort).await;
+            return self
+                .connection_test_operation_with_reasoning(model, input, effort)
+                .await;
         }
-        if effort.is_some_and(|effort| !effort.trim().is_empty() && !effort.eq_ignore_ascii_case("default")) {
+        if effort.is_some_and(|effort| {
+            !effort.trim().is_empty() && !effort.eq_ignore_ascii_case("default")
+        }) {
             return Err(invalid());
         }
-        let body = serde_json::to_vec(&json!({"model": model.as_str(), "prompt": input})).map_err(|_| invalid())?;
+        let body = serde_json::to_vec(&json!({"model": model.as_str(), "prompt": input}))
+            .map_err(|_| invalid())?;
         let payload = RawJsonPayload::new("openai", body.into()).map_err(|_| invalid())?;
-        Ok(Operation::GenerateImage(ImageRequest::from_raw_json(ImageRequestKind::Generation, payload)))
+        Ok(Operation::GenerateImage(ImageRequest::from_raw_json(
+            ImageRequestKind::Generation,
+            payload,
+        )))
     }
 
-    fn connection_test_images(&self, wire: &[ovload_core::event::ProtocolWireEvent]) -> Vec<String> {
+    fn connection_test_images(
+        &self,
+        wire: &[ovload_core::event::ProtocolWireEvent],
+    ) -> Vec<String> {
         crate::provider::images::probe_images(wire)
     }
 
@@ -1191,11 +1231,7 @@ impl ProviderAdmin for GeminiAdminProvider {
             .build_account_reqwest_client(account.outbound_proxy())
             .map_err(|_| unavailable())?;
         let form = build_refresh_form(&client_id, &client_secret, refresh_secret.expose_secret());
-        let response = client
-            .post(GOOGLE_OAUTH_TOKEN_URL)
-            .form(&form)
-            .send()
-            .await;
+        let response = client.post(GOOGLE_OAUTH_TOKEN_URL).form(&form).send().await;
         let (_, refreshed): (_, OAuthTokenResponse) = read_json("oauth_manual_refresh", response)
             .await
             .map_err(|failure| {
@@ -1249,8 +1285,12 @@ impl ProviderAdmin for GeminiAdminProvider {
             self.provider
                 .account_catalog(&request.account_id, true)
                 .await?;
-            account = self.provider.repository().get_account(&request.account_id)
-                .await.map_err(|_| admin_err(ProviderAdminErrorKind::NotFound))?;
+            account = self
+                .provider
+                .repository()
+                .get_account(&request.account_id)
+                .await
+                .map_err(|_| admin_err(ProviderAdminErrorKind::NotFound))?;
         }
         let data = self.provider.catalog_document(&account).await?;
         let observed_at = data

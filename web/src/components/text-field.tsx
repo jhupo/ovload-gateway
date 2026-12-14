@@ -1,6 +1,6 @@
 import { useId, type ComponentProps } from 'react'
 import { Input } from '@/components/ui/input'
-import { FieldLayout } from '@/components/field-layout'
+import { FieldLayout, fieldControlProps } from '@/components/field-layout'
 
 export function TextField({
   label,
@@ -15,9 +15,7 @@ export function TextField({
     <FieldLayout id={id} label={label} error={error}>
       <Input
         {...props}
-        id={id}
-        aria-invalid={!!error}
-        aria-describedby={error ? id + '-error' : undefined}
+        {...fieldControlProps(id, error)}
       />
     </FieldLayout>
   )

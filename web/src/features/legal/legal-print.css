@@ -1,0 +1,55 @@
+@page legal-document {
+  size: A4;
+  margin: 20mm 18mm;
+}
+
+.legal-pdf {
+  color: #171717;
+  font: 11pt/1.65 "Noto Sans CJK SC", "Noto Sans", sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.legal-pdf header {
+  border-bottom: 1px solid #d4d4d4;
+  margin-bottom: 18pt;
+}
+
+.legal-pdf h1,
+.legal-pdf h2,
+.legal-pdf h3 {
+  line-height: 1.3;
+}
+
+.legal-pdf pre {
+  white-space: pre-wrap;
+}
+
+.legal-pdf table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.legal-pdf :is(th, td) {
+  border: 1px solid #d4d4d4;
+  padding: 4pt 6pt;
+}
+
+.legal-pdf a {
+  color: #171717;
+  text-decoration: underline;
+}
+
+@media print {
+  .legal-pdf {
+    page: legal-document;
+  }
+
+  .legal-pdf :is(h2, h3) {
+    break-after: avoid;
+  }
+
+  .legal-pdf :is(p, li) {
+    orphans: 3;
+    widows: 3;
+  }
+}

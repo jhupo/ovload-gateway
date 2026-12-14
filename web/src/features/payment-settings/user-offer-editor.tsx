@@ -27,7 +27,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { UserIdentity } from '@/features/users/components/user-identity'
+import { UserIdentity } from '@/components/user-identity'
 import {
   normalizeUserOffer,
   userOfferErrors,

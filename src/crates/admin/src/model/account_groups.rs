@@ -60,9 +60,10 @@ impl Default for AccountGroupPolicy {
 impl AccountGroupPolicy {
     pub fn validate(&self) -> Result<(), super::AdminModelError> {
         if self.controls.validate(&self.pricing).is_err()
-            || self.platform.as_ref().is_some_and(|p| {
-                !ovload_core::identity::is_builtin_provider_kind(p)
-            })
+            || self
+                .platform
+                .as_ref()
+                .is_some_and(|p| !ovload_core::identity::is_builtin_provider_kind(p))
             || self.pricing.validate(self.retail_multiplier_bps).is_err()
             || self.retail_multiplier_bps > 1_000_000
             || self.model_routes.as_ref().is_some_and(|routes| {

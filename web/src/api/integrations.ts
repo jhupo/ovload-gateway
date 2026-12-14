@@ -27,11 +27,14 @@ export const integrations = {
         { method: 'PATCH', revision, body: { values, secrets } }
       )
     ).data,
-  mailTest: async (recipient?: string) =>
+  mailTest: async (
+    recipient?: string,
+    content?: { subject: string; body: string }
+  ) =>
     (
       await apiRequest('management', '/settings/mail/test', {
         method: 'POST',
-        body: { recipient: recipient || null },
+        body: { recipient: recipient || null, content },
       })
     ).data,
   auditTest: async (id: string) =>

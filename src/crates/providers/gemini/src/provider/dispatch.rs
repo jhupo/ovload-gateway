@@ -676,7 +676,8 @@ async fn dispatch_single_origin(
         .send()
         .await
         .map_err(|error| {
-            RpcFailure::transport("streamGenerateContent", error).at_origin(origin_url)
+            RpcFailure::transport("streamGenerateContent", error)
+                .at_origin(origin_url)
                 .warn(Some(account.id().as_str()));
             ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent)
         })?;
@@ -1034,7 +1035,10 @@ fn operation_to_generate_content(
         _ => return Err(invalid()),
     };
     if payload.generation_config.as_ref().is_some_and(|config| {
-        config.response_modalities.iter().any(|modality| modality.eq_ignore_ascii_case("image"))
+        config
+            .response_modalities
+            .iter()
+            .any(|modality| modality.eq_ignore_ascii_case("image"))
     }) {
         return Err(invalid());
     }

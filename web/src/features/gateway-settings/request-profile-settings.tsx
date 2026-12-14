@@ -1,7 +1,7 @@
+import { RequestErrorToast } from '@/components/request-error-toast'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { platformIds, type AccountPlatform } from '@/lib/upstream-platforms'
-import { Button } from '@/components/ui/button'
 import {
   Card,
   CardContent,
@@ -46,7 +46,7 @@ function RequestHeaders({
 function RequestProfileCard({ provider }: { provider: AccountPlatform }) {
   const { t } = useTranslation('gatewayProfiles')
   const client = clients[provider]
-  const { data, isPending, isError, refetch } = useQuery({
+  const { data, isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ['gateway-settings', 'effective-client-profile', provider],
     queryFn: ({ signal }) => fetchEffectiveProfile(provider, signal),
     refetchInterval: 60_000,
@@ -67,21 +67,7 @@ function RequestProfileCard({ provider }: { provider: AccountPlatform }) {
             <Skeleton className='h-16 w-full' />
           </div>
         )}
-        {isError && (
-          <div className='flex flex-wrap items-center justify-between gap-2'>
-            <p role='status' className='text-sm text-destructive'>
-              {t('loadFailed')}
-            </p>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              onClick={() => void refetch()}
-            >
-              {t('retry')}
-            </Button>
-          </div>
-        )}
+        {isError && <RequestErrorToast message={t('loadFailed')} retry={refetch} retryLabel={t('retry')} busy={isFetching} />}
         {data && (
           <>
             <dl className='grid grid-cols-1 gap-3 text-sm sm:grid-cols-2'>
@@ -112,7 +98,7 @@ function RequestProfileCard({ provider }: { provider: AccountPlatform }) {
                 </dd>
               </div>
             </dl>
-            {data.error && <p className='text-sm text-destructive'>{t('releaseCheckFailed')}</p>}
+            {data.error && <RequestErrorToast message={t('releaseCheckFailed')} />}
             <RequestHeaders title={t('headers')} headers={data.headers} />
             <RequestHeaders title={t('httpSse')} headers={data.httpSseHeaders} />
             <RequestHeaders title='WebSocket' headers={data.websocketHeaders} />

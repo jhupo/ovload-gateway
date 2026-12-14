@@ -1,37 +1,5 @@
-export type Plan = {
-  subscriberCount?: number
-  id: string
-  revision?: number
-  name: string
-  originalPriceCents: number
-  weeklyCents: number
-  unlimited: { daily: boolean; weekly: boolean; monthly: boolean }
-  sort: number
-  currencyLabel: string
-  features: string
-  priceCents: number
-  days: number
-  dailyCents: number
-  monthlyCents: number
-  resetTime: string
-  timezone: 'Asia/Shanghai' | 'UTC'
-  description: string
-  notes: string
-  published: boolean
-}
-export type Subscription = {
-  id: string
-  revision?: number
-  userId: string
-  plan: Plan
-  start: string
-  end: string
-  weeklyUsed?: number
-  dailyUsed: number
-  monthlyUsed: number
-  revoked: boolean
-  notes: string
-}
+import type { Subscription, Plan } from '@/api/contracts/commerce'
+
 export const day = 86_400_000
 export function statusOf(row: Subscription, now: number) {
   return row.revoked

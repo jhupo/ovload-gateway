@@ -1,5 +1,5 @@
 import i18n from '@/i18n'
-import { sessionPort } from './session-port'
+import { assertSessionOwner, sessionPort } from './session-port'
 import { ApiError } from './errors'
 import {
   codeValue,
@@ -16,6 +16,7 @@ type RequestOptions = {
   idempotencyKey?: string
   signal?: AbortSignal
   public?: boolean
+  publicCache?: boolean
   responseType?: 'blob'
 }
 
@@ -38,7 +39,8 @@ export async function apiRequest<T>(
     throw new Error('API paths must be relative to the identity namespace')
   }
   const method = options.method ?? 'GET'
-  const initiatingSessionId = sessionPort().getSession()?.id
+  const session = sessionPort().getSession()
+  const initiatingSessionId = session?.audience === audience ? session.id : undefined
   const response = await transportRequest({
     audience,
     path,
@@ -47,6 +49,7 @@ export async function apiRequest<T>(
     signal: options.signal,
     accept: options.responseType === 'blob' ? 'text/csv' : 'application/json',
     public: options.public,
+    publicCache: options.publicCache,
     revision: options.revision,
     idempotencyKey: options.idempotencyKey,
   })
@@ -83,6 +86,7 @@ export async function apiRequest<T>(
       initiatingSessionId
     )
   }
+  if (!options.public) assertSessionOwner(initiatingSessionId)
   if (response.status !== 204 && payload === undefined) {
     throw new ApiError(
       503,

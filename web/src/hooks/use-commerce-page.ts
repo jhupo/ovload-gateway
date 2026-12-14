@@ -5,36 +5,54 @@ import type {
   PaginationState,
   SortingState,
 } from '@tanstack/react-table'
-import i18n from '@/i18n'
-import { apiRequest } from '@/api/client'
+import {
+  commercePageKey,
+  readCommercePage,
+  type CommerceFilters,
+} from '@/api/commerce'
+import type {
+  CommercePageCollections,
+  CommerceScope,
+} from '@/api/contracts/commerce'
 import { useIdentitySession } from '@/stores/identity-session'
 import type { ServerTableState } from '@/components/data-table/server-state'
-import { useCommerce, type Commerce } from './use-commerce'
-import { useErrorToast } from './use-error-toast'
 
-export function useCommercePage(
-  scope: string,
-  filters: Record<string, string> = {},
+const emptyPages: CommercePageCollections = {
+  orders: { orders: [] },
+  plans: { plans: [], records: [], users: [] },
+  subscriptions: { plans: [], records: [], users: [] },
+  subscribers: { records: [], users: [] },
+  records: { records: [] },
+  users: { users: [] },
+  codes: { codes: [] },
+  'code-history': { history: [] },
+  redemptions: { redemptions: [] },
+}
+
+export function useCommercePage<S extends CommerceScope>(
+  scope: S,
+  filters: CommerceFilters = {},
   pageSize = 10
 ) {
   const session = useIdentitySession((s) => s.session)
-  const mutation = useCommerce()
-  const key = JSON.stringify(filters)
-  const [page, setPage] = useState({ key, pageIndex: 0, pageSize })
+  const key = JSON.stringify([session?.id, scope, filters])
+  const [page, setPage] = useState({ key, pageIndex: 0, pageSize, total: 0 })
   const [sorting, setSorting] = useState<SortingState>(
     scope === 'plans' ? [{ id: 'sort', desc: false }] : []
   )
+  if (page.key !== key)
+    setPage({ key, pageIndex: 0, pageSize: page.pageSize, total: 0 })
   const pagination = {
     pageIndex: page.key === key ? page.pageIndex : 0,
     pageSize: page.pageSize,
   }
   const onPaginationChange: OnChangeFn<PaginationState> = (change) => {
     const next = typeof change === 'function' ? change(pagination) : change
-    setPage({ key, ...next })
+    setPage({ key, ...next, total: page.total })
   }
   const onSortingChange: OnChangeFn<SortingState> = (change) => {
     setSorting(typeof change === 'function' ? change(sorting) : change)
-    setPage({ key, pageIndex: 0, pageSize: pagination.pageSize })
+    setPage({ ...page, key, pageIndex: 0 })
   }
   const params = new URLSearchParams({
     ...filters,
@@ -46,84 +64,39 @@ export function useCommercePage(
     params.set('desc', String(sorting[0].desc))
   }
   const audience = session?.audience ?? 'customer'
+  const request = { audience, sessionId: session?.id, scope, params }
   const query = useQuery({
     queryKey: [
-      'engagement',
-      audience,
-      session?.id,
-      'page',
-      scope,
+      ...commercePageKey(audience, session?.id, scope),
       params.toString(),
-    ],
-    queryFn: async ({ signal }) =>
-      (
-        await apiRequest<Commerce & { total: number }>(
-          audience,
-          `/commerce/${scope}?${params}`,
-          { signal }
-        )
-      ).data,
+    ] as const,
+    queryFn: ({ queryKey: [, audience, sessionId, , scope, search], signal }) =>
+      readCommercePage({ audience, sessionId, scope, params: new URLSearchParams(search) }, signal),
     enabled: !!session,
-    placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[2] === session?.id ? previous : undefined,
     retry: false,
     refetchInterval:
       scope === 'subscriptions' || scope === 'records' ? 30000 : false,
   })
-  const total = query.data?.total
-  const lastPage =
-    total === undefined
-      ? undefined
-      : Math.max(0, Math.ceil(total / pagination.pageSize) - 1)
-  if (
-    !query.isPlaceholderData &&
-    lastPage !== undefined &&
-    page.key === key &&
-    page.pageIndex > lastPage
-  ) {
-    setPage({ ...page, pageIndex: lastPage })
+  const total = query.data?.total ?? (page.key === key ? page.total : 0)
+  if (query.data && page.key === key) {
+    const lastPage = Math.max(0, Math.ceil(total / pagination.pageSize) - 1)
+    const pageIndex = Math.min(page.pageIndex, lastPage)
+    if (total !== page.total || pageIndex !== page.pageIndex)
+      setPage({ ...page, total, pageIndex })
   }
-  useErrorToast(query.error?.message, `commerce-page-${scope}`)
   return {
-    ...mutation,
-    ...query.data,
-    ready: !!query.data && !(query.isError && query.isPlaceholderData),
+    ...(query.data ?? emptyPages[scope]),
+    ready: !!query.data,
     error: query.error,
+    fetching: query.isFetching,
     refresh: query.refetch,
-    busy: mutation.busy || query.isPlaceholderData,
+    request,
     tableState: {
       pagination,
       sorting,
       onPaginationChange,
       onSortingChange,
-      total: query.data?.total ?? 0,
+      total,
     } satisfies ServerTableState,
-    async exportAll() {
-      const result: Commerce = {
-        plans: [],
-        records: [],
-        users: [],
-        codes: [],
-        orders: [],
-        redemptions: [],
-      }
-      for (let page = 1; ; page++) {
-        const next = new URLSearchParams(params)
-        next.set('page', String(page))
-        next.set('size', '200')
-        const data = (
-          await apiRequest<Commerce & { total: number }>(
-            audience,
-            `/commerce/${scope}?${next}`
-          )
-        ).data
-        if (useIdentitySession.getState().session?.id !== session?.id)
-          throw new Error('Session changed')
-        if (data.total > 10000) throw new Error(i18n.t('usage.exportTooLarge'))
-        for (const name of Object.keys(result) as (keyof Commerce)[])
-          (result[name] as unknown[]).push(...(data[name] ?? []))
-        if (page * 200 >= data.total) return result
-      }
-    },
   }
 }

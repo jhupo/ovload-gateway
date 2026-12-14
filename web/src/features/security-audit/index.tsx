@@ -4,14 +4,12 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from 'react'
 import {
   type ColumnDef,
   type ColumnFiltersState,
   type SortingState,
   type VisibilityState,
-  flexRender,
   getCoreRowModel,
   getFilteredRowModel,
   getFacetedRowModel,
@@ -20,15 +18,14 @@ import {
   getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table'
+import { useQuery } from '@tanstack/react-query'
 import { FileText, KeyRound, ShieldCheck, UsersRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { FeatureSettingsValues } from '@/api/workspace-settings'
 import { useEngagement } from '@/hooks/use-engagement'
 import { useSettingsGroups } from '@/hooks/use-settings-options'
-import {
-  useWorkspaceSettings,
-  useWorkspaceVisibility,
-} from '@/hooks/use-workspace-settings'
+import { featureSettingsQuery } from '@/api/workspace-settings'
+import { allows, useIdentitySession } from '@/stores/identity-session'
+import { useWorkspaceVisibility } from '@/hooks/use-workspace-settings'
 import {
   AlertDialog,
   AlertDialogContent,
@@ -40,7 +37,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -62,49 +58,13 @@ import {
   DataTablePagination,
   DataTableToolbar,
 } from '@/components/data-table'
+import { DataTableRows } from '@/components/data-table/rows'
+import { TableViewport } from '@/components/data-table/viewport'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
-import { defaultAuditDraft } from '@/features/feature-settings/audit-draft'
-import { defaultReferralDraft } from '@/features/feature-settings/referral-draft'
+import { MetricCard } from '@/components/metric-card'
+import { QueryState } from '@/components/query-state'
 import { filterAuditRecords, type AuditRecord } from './data'
-
-function Metric({
-  label,
-  value,
-  status,
-  icon,
-  loading,
-}: {
-  label: string
-  value: ReactNode
-  status: ReactNode
-  icon: ReactNode
-  loading?: boolean
-}) {
-  return (
-    <Card className='flex-row items-center gap-3 rounded-lg px-3.5 py-3 shadow-none sm:px-4 sm:py-4'>
-      <div className='flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground sm:size-9'>
-        {icon}
-      </div>
-      <div className='min-w-0 space-y-0.5 sm:space-y-1'>
-        <h2 className='truncate text-xs text-muted-foreground'>{label}</h2>
-        <div className='flex flex-wrap items-baseline gap-x-2 gap-y-1'>
-          {loading ? (
-            <Skeleton className='h-6 w-12' />
-          ) : (
-            <span className='text-lg font-semibold tabular-nums sm:text-xl'>
-              {value}
-            </span>
-          )}
-          {status ? (
-            <span className='text-xs text-muted-foreground'>{status}</span>
-          ) : null}
-        </div>
-      </div>
-    </Card>
-  )
-}
 
 const highest = (record: AuditRecord) =>
   record.risks.length
@@ -121,9 +81,13 @@ export function SecurityAudit() {
     [groups]
   )
   const visibility = useWorkspaceVisibility()
-  const settings = useWorkspaceSettings<FeatureSettingsValues>('features', {
-    audit: defaultAuditDraft,
-    referral: defaultReferralDraft,
+  const owner = useIdentitySession(({ session }) => session?.id)
+  useIdentitySession(({ grants }) => grants)
+  const canReadSettings = !!owner && allows('security.settings.manage')
+  const scope = useQuery({
+    ...featureSettingsQuery(owner),
+    enabled: canReadSettings,
+    select: (document) => document.values.audit.shared.groupIds.length,
   })
   const { t, i18n } = useTranslation()
   const tr = useCallback(
@@ -335,16 +299,16 @@ export function SecurityAudit() {
       {
         id: 'operations',
         size: 120,
-        header: () => <div className='text-end'>{tr('operations')}</div>,
-        meta: { label: tr('operations') },
+        header: () => <span className='sr-only'>{tr('operations')}</span>,
+        meta: { label: tr('operations'), rowActions: true },
         enableSorting: false,
         enableHiding: false,
         cell: ({ row }) => {
           const record = row.original
           return (
-            <div className='flex items-center justify-end gap-1 text-xs'>
+            <div className='flex items-center justify-end gap-0.5 text-xs'>
               <Button
-                variant='outline'
+                variant='ghost'
                 size='sm'
                 onClick={(event) => open(record, event.currentTarget)}
                 aria-label={tr('details') + ' ' + record.id}
@@ -415,11 +379,8 @@ export function SecurityAudit() {
   const { pageIndex, pageSize } = table.getState().pagination
   const rows = table.getRowModel().rows
   const visibleColumns = table.getVisibleLeafColumns()
-  const hasStickyOperations = rows.length > 0
   useEffect(() => {
-    tableViewport.current
-      ?.querySelector('[data-slot="table-container"]')
-      ?.scrollTo({ top: 0 })
+    tableViewport.current?.scrollTo({ top: 0 })
   }, [pageIndex, pageSize, sorting, columnFilters, query])
   useEffect(() => {
     const maxPage = Math.max(0, table.getPageCount() - 1)
@@ -427,9 +388,7 @@ export function SecurityAudit() {
   }, [table, pageIndex])
   return (
     <>
-      <Header fixed className='bg-background'>
-        <ProfileDropdown />
-      </Header>
+      <Header fixed className='bg-background' />
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
@@ -440,44 +399,37 @@ export function SecurityAudit() {
           </h1>
         </div>
         <div className='flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto sm:gap-5 lg:overflow-hidden'>
-          <div className='grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4'>
-            <Metric
+          <dl className='grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4'>
+            <MetricCard
               label={tr('runtime')}
-              value={
-                visibility.data
-                  ? tr(visibility.data.securityAudit ? 'enabled' : 'disabled')
-                  : '—'
-              }
-              status=''
-              loading={!visibility.data}
-              icon={<ShieldCheck className='size-4' aria-hidden='true' />}
+              value={visibility.data
+                ? tr(visibility.data.securityAudit ? 'enabled' : 'disabled')
+                : visibility.isPending ? <Skeleton className='h-6 w-12' /> : '—'}
+              icon={<ShieldCheck />}
             />
-            <Metric
+            <MetricCard
               label='API Key'
-              value={new Set(records.map((r) => r.keyId ?? r.keyName)).size}
-              status=''
-              loading={isInitialLoading}
-              icon={<KeyRound className='size-4' aria-hidden='true' />}
+              value={isInitialLoading
+                ? <Skeleton className='h-6 w-12' />
+                : new Set(records.map((record) => record.keyId ?? record.keyName)).size}
+              icon={<KeyRound />}
             />
-            <Metric
+            <MetricCard
               label={tr('scope')}
-              value={
-                settings.ready
-                  ? settings.draft.audit.shared.groupIds.length
-                  : '—'
-              }
-              status=''
-              loading={!settings.ready}
-              icon={<UsersRound className='size-4' aria-hidden='true' />}
+              value={canReadSettings && scope.isPending
+                ? <Skeleton className='h-6 w-12' />
+                : canReadSettings ? scope.data ?? '—' : '—'}
+              icon={<UsersRound />}
             />
-            <Metric
+            <MetricCard
               label={tr('records')}
-              value={records.length}
-              status=''
-              loading={isInitialLoading}
-              icon={<FileText className='size-4' aria-hidden='true' />}
+              value={isInitialLoading ? <Skeleton className='h-6 w-12' /> : records.length}
+              icon={<FileText />}
             />
-          </div>
+          </dl>
+          {canReadSettings && scope.isError && (
+            <QueryState error={scope.error} retry={scope.refetch} busy={scope.isFetching} />
+          )}
           <section
             aria-labelledby='audit-records-title'
             className='flex min-h-0 flex-1 flex-col gap-3 sm:gap-4'
@@ -519,106 +471,80 @@ export function SecurityAudit() {
                 ]}
               />
             </div>
-            <div
+            <TableViewport
               ref={tableViewport}
-              className='@container min-h-56 shrink-0 overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm lg:min-h-0 lg:flex-1 [&>[data-slot=table-container]]:h-full [&>[data-slot=table-container]]:overflow-auto'
+              className='@container min-h-56 flex-none rounded-xl border-border/70 shadow-sm lg:min-h-0 lg:flex-1'
             >
-              <Table
-                aria-label={tr('records')}
-                className='table-fixed border-separate border-spacing-0'
-                style={{
-                  minWidth: visibleColumns.reduce(
-                    (sum, column) => sum + column.getSize(),
-                    0
-                  ),
-                }}
-              >
-                <TableHeader className='sticky top-0 z-10 bg-card'>
-                  {table.getHeaderGroups().map((group) => (
-                    <TableRow key={group.id} className='group/row border-0'>
-                      {group.headers.map((header) => (
-                        <TableHead
-                          key={header.id}
-                          style={{ width: header.getSize() }}
-                          className={
-                            header.column.id === 'operations'
-                              ? hasStickyOperations
-                                ? 'border-b border-border/70 bg-card px-3 text-end md:sticky md:right-0 md:z-20 md:border-l md:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.06)]'
-                                : 'border-b border-border/70 bg-card px-3 text-end'
-                              : 'border-b border-border/70 bg-card px-3.5'
-                          }
+              <div className='md:hidden'>
+                {isInitialLoading ? (
+                  <div className='space-y-3 p-3' role='status'>
+                    <span className='sr-only'>{t('common.loading')}</span>
+                    {Array.from({ length: 4 }, (_, index) => (
+                      <Skeleton key={index} className='h-14 w-full' />
+                    ))}
+                  </div>
+                ) : rows.length ? (
+                  <ul aria-label={tr('records')} className='divide-y'>
+                    {rows.map(({ original: record }) => (
+                      <li key={record.id}>
+                        <button
+                          type='button'
+                          className='grid min-h-11 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 text-start hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring'
+                          aria-label={tr('view') + ' ' + record.id}
+                          onClick={(event) => open(record, event.currentTarget)}
                         >
-                          {flexRender(
-                            header.column.columnDef.header,
-                            header.getContext()
-                          )}
-                        </TableHead>
-                      ))}
-                    </TableRow>
-                  ))}
-                </TableHeader>
-                <TableBody>
-                  {isInitialLoading ? (
-                    Array.from({ length: 5 }).map((_, rowIndex) => (
-                      <TableRow key={`skeleton-${rowIndex}`} className='border-0'>
-                        {visibleColumns.map((column) => (
-                          <TableCell
-                            key={column.id}
-                            className='border-b border-border/60 bg-card px-3.5 py-3'
-                          >
-                            <Skeleton
-                              className={
-                                column.id === 'operations'
-                                  ? 'ms-auto h-7 w-20'
-                                  : column.id === 'preview'
-                                    ? 'h-4 w-44'
-                                    : column.id === 'result'
-                                      ? 'h-5 w-14'
-                                      : 'h-4 w-24'
-                              }
-                            />
-                          </TableCell>
-                        ))}
-                      </TableRow>
-                    ))
-                  ) : rows.length > 0 ? (
-                    rows.map((row) => (
-                      <TableRow
-                        key={row.id}
-                        className='group/row border-0 transition-colors hover:bg-muted'
-                      >
-                        {row.getVisibleCells().map((cell) => (
-                          <TableCell
-                            key={cell.id}
-                            className={
-                              cell.column.id === 'operations'
-                                ? 'border-b border-border/60 bg-card px-3 py-2.5 text-end transition-colors group-hover/row:bg-muted md:sticky md:right-0 md:z-10 md:border-l md:shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.06)]'
-                                : 'border-b border-border/60 bg-card px-3.5 py-2.5 transition-colors group-hover/row:bg-muted'
-                            }
-                          >
-                            {flexRender(
-                              cell.column.columnDef.cell,
-                              cell.getContext()
-                            )}
-                          </TableCell>
-                        ))}
-                      </TableRow>
-                    ))
-                  ) : (
-                    <TableRow className='border-0'>
-                      <TableCell
-                        colSpan={visibleColumns.length}
-                        className='border-0 p-0'
-                      >
-                        <div className='sticky left-0 flex h-24 w-[100cqw] max-w-full items-center justify-center text-muted-foreground'>
-                          {t('data_table.no_results')}
+                          <span className='grid min-w-0 gap-1'>
+                            <span className='truncate font-medium'>
+                              {record.user || record.email || record.keyName || '—'}
+                            </span>
+                            <time dateTime={record.at} className='text-xs text-muted-foreground'>
+                              {date(record.at)}
+                            </time>
+                          </span>
+                          {resultBadge(record)}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className='p-4 text-sm text-muted-foreground'>
+                    {t('data_table.no_results')}
+                  </p>
+                )}
+              </div>
+              <DataTableRows
+                table={table}
+                label={tr('records')}
+                containerClassName='hidden md:block'
+                className='table-fixed border-separate border-spacing-0'
+                style={{ minWidth: visibleColumns.reduce((sum, column) => sum + column.getSize(), 0) }}
+                fixedColumnWidths
+                stickyHeader
+                headClassName='border-b border-border/70 bg-card px-3.5'
+                cellClassName='border-b border-border/60 bg-card px-3.5 py-2.5 transition-colors group-hover/row:bg-muted'
+                rowClassName='border-0 hover:bg-muted'
+                empty={
+                  isInitialLoading ? (
+                    <div role='status' className='divide-y'>
+                      <span className='sr-only'>{t('common.loading')}</span>
+                      {Array.from({ length: 5 }, (_, index) => (
+                        <div key={index} className='flex' aria-hidden='true'>
+                          {visibleColumns.map((column) => (
+                            <div key={column.id} className='p-3.5' style={{ flexGrow: column.getSize(), flexBasis: 0 }}>
+                              <Skeleton className='h-4 w-12' />
+                            </div>
+                          ))}
                         </div>
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className='sticky left-0 grid h-24 w-[100cqw] max-w-full place-items-center text-muted-foreground'>
+                      {t('data_table.no_results')}
+                    </p>
+                  )
+                }
+              />
+            </TableViewport>
             <DataTablePagination table={table} className='shrink-0' />
           </section>
         </div>
@@ -630,7 +556,7 @@ export function SecurityAudit() {
         }}
       >
         <DialogContent
-          className='max-h-[85dvh] overflow-y-auto sm:max-w-3xl'
+          className='max-h-[85dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl'
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             returnFocus.current?.focus()
@@ -645,7 +571,7 @@ export function SecurityAudit() {
             </DialogDescription>
           </DialogHeader>
           {selected && (
-            <div className='space-y-5'>
+            <div className='min-w-0 space-y-5'>
               <div className='flex flex-wrap items-center gap-2'>
                 {resultBadge(selected)}
                 <span className='font-mono text-xs text-muted-foreground'>
@@ -669,7 +595,7 @@ export function SecurityAudit() {
                 ).map(([key, value]) => (
                   <div key={key} className='min-w-0'>
                     <dt className='text-xs text-muted-foreground'>{tr(key)}</dt>
-                    <dd className='mt-0.5 text-xs break-words sm:text-sm'>
+                    <dd className='mt-0.5 text-xs wrap-anywhere sm:text-sm'>
                       {value}
                     </dd>
                   </div>
@@ -750,6 +676,14 @@ export function SecurityAudit() {
                   {selected.summary}
                 </pre>
               </section>
+              <Button
+                type='button'
+                variant='outline'
+                className='min-h-11 text-destructive md:hidden'
+                onClick={() => setRemoving(selected)}
+              >
+                {tr('delete')}
+              </Button>
             </div>
           )}
         </DialogContent>

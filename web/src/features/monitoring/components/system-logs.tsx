@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   type ColumnDef,
   type PaginationState,
-  flexRender,
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
@@ -21,17 +20,10 @@ import {
   SelectItem,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { DataTableRows } from '@/components/data-table/rows'
+import { TableViewport } from '@/components/data-table/viewport'
 import { DataTablePagination } from '@/components/data-table'
 import { QueryState } from '@/components/query-state'
-import { RequestErrorToast } from '@/components/request-error-toast'
 import { LogControls } from './log-controls'
 import { logMessage } from './log-message'
 
@@ -111,7 +103,6 @@ export function SystemLogs({
     queryFn: ({ signal }) => monitoringApi.logs(query, signal),
     enabled,
     retry: false,
-    placeholderData: keepPreviousData,
   })
 
   const levelVariant = (lvl: string) => {
@@ -165,6 +156,7 @@ export function SystemLogs({
     },
     {
       id: 'details',
+      meta: { thClassName: 'w-full', tdClassName: 'whitespace-normal' },
       header: tr('table.details'),
       cell: ({ row }) => {
         const inlineFields = formatLogInlineFields(row.original)
@@ -277,17 +269,17 @@ export function SystemLogs({
         >
           <SelectTrigger
             aria-label={tr('table.time')}
-            className='h-9 w-36 text-xs'
+            className='h-9 min-w-36 max-w-full text-xs'
           >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value='inherit'>跟随监控窗口</SelectItem>
-            <SelectItem value='15m'>最近 15 分钟</SelectItem>
-            <SelectItem value='1h'>最近 1 小时</SelectItem>
-            <SelectItem value='6h'>最近 6 小时</SelectItem>
-            <SelectItem value='24h'>最近 24 小时</SelectItem>
-            <SelectItem value='7d'>最近 7 天</SelectItem>
+            <SelectItem value='inherit'>{tr('monitoringWindow')}</SelectItem>
+            <SelectItem value='15m'>{tr('last15Minutes')}</SelectItem>
+            <SelectItem value='1h'>{tr('lastHour')}</SelectItem>
+            <SelectItem value='6h'>{tr('last6Hours')}</SelectItem>
+            <SelectItem value='24h'>{tr('lastDay')}</SelectItem>
+            <SelectItem value='7d'>{tr('last7Days')}</SelectItem>
           </SelectContent>
         </Select>
         {(search || level !== 'all' || timeRange !== 'inherit') && (
@@ -307,74 +299,20 @@ export function SystemLogs({
       </div>
 
       {logs.isError && (
-        <RequestErrorToast
-          message={logs.error.message}
-          retry={() => void logs.refetch()}
-        />
+        <QueryState error={logs.error} retry={logs.refetch} busy={logs.isFetching} />
       )}
-      {logs.isError || !logs.data ? (
-        <QueryState error={logs.error} retry={() => logs.refetch()} />
-      ) : (
+      {logs.isPending && <QueryState />}
+      {logs.data && (
         <>
-          <div
-            className='hidden overflow-x-auto rounded-md border bg-card md:block'
-            aria-busy={logs.isFetching}
-          >
-            <Table aria-label={tr('title')} className='w-full'>
-              <TableHeader className='bg-muted/40'>
-                {table.getHeaderGroups().map((group) => (
-                  <TableRow key={group.id}>
-                    {group.headers.map((header) => (
-                      <TableHead
-                        key={header.id}
-                        className={
-                          header.column.id === 'details'
-                            ? 'h-10 w-full text-xs'
-                            : 'h-10 text-xs whitespace-nowrap'
-                        }
-                      >
-                        {flexRender(
-                          header.column.columnDef.header,
-                          header.getContext()
-                        )}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableHeader>
-              <TableBody>
-                {table.getRowModel().rows.map((row) => (
-                  <TableRow key={row.id}>
-                    {row.getVisibleCells().map((cell) => (
-                      <TableCell
-                        key={cell.id}
-                        className={
-                          cell.column.id === 'details'
-                            ? 'py-2.5 align-top text-left whitespace-normal'
-                            : 'py-2.5 align-top text-left whitespace-nowrap'
-                        }
-                      >
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext()
-                        ) ?? '—'}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-                {!logs.data.items.length && (
-                  <TableRow>
-                    <TableCell
-                      colSpan={table.getVisibleLeafColumns().length}
-                      className='h-24 text-center text-muted-foreground'
-                    >
-                      {t('data_table.no_results')}
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
+          <TableViewport className='hidden md:block' aria-busy={logs.isFetching}>
+            <DataTableRows
+              table={table}
+              label={tr('title')}
+              headClassName='bg-muted/40 text-xs'
+              cellClassName='py-2.5 align-top'
+              empty={<p className='grid h-24 place-items-center text-muted-foreground'>{t('data_table.no_results')}</p>}
+            />
+          </TableViewport>
           <div className='space-y-2.5 md:hidden'>
             {logs.data.items.map((row) => {
               const inlineFields = formatLogInlineFields(row)

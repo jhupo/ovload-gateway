@@ -1,75 +1,75 @@
+import { RequestErrorToast } from '@/components/request-error-toast'
 import { useState } from 'react'
 import { z } from 'zod'
-import { useForm, useWatch, type FieldErrors } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { KeyRound, Loader2, Lock, Mail, UserPlus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { apiRequest } from '@/api/client'
 import { Button } from '@/components/ui/button'
-import { RequestErrorToast } from '@/components/request-error-toast'
 import { HumanVerification } from '@/features/auth/human-verification'
+import { emailAddress, newPassword } from '../../auth-validation'
 import { AuthField } from '../../auth-field'
+import { AuthPolicyNotice } from '../../auth-policy-notice'
 import '../../auth.css'
 import { Consent } from '../../consent'
 import { OAuthButtons } from '../../oauth-buttons'
-import { useAuthPolicy } from '../../use-auth-policy'
-import { EmailVerification } from './email-verification'
+import { isAgreementChanged, useAuthConsent, useAuthPolicy } from '../../use-auth-policy'
 
-type Registration = {
-  email: string
-  password: string
-}
+const schema = z.object({ email: emailAddress, password: newPassword })
 
 function deriveDisplayName(email: string) {
   const local = email.trim().split('@')[0]?.trim() || 'user'
   return local.slice(0, 160)
 }
 
-export function SignUpForm() {
+export function SignUpForm({
+  agreementChanged,
+  email,
+  invitation,
+  onInvitationChange,
+  onRegistered,
+}: {
+  agreementChanged: boolean
+  email: string
+  invitation: string
+  onInvitationChange: (value: string) => void
+  onRegistered: (address: string, needsVerification: boolean) => Promise<void>
+}) {
   const { t } = useTranslation()
-  const [verifying, setVerifying] = useState(
-    () => window.location.hash === '#verify-email'
-  )
   const policy = useAuthPolicy()
-  const [invitation, setInvitation] = useState(
-    () => new URLSearchParams(window.location.search).get('ref') ?? ''
-  )
-  const [consent, setConsent] = useState<number | null>(null)
-  const schema = z.object({
-    email: z.email(t('auth.email_invalid')),
-    password: z
-      .string()
-      .min(12, t('identity.passwordLength'))
-      .max(256, t('identity.passwordLength')),
-  })
+  const inviteOnly = policy.data?.registration_enabled === false
+  const consentState = useAuthConsent(policy)
+  const { consent, setAccepted } = consentState
+  const [reviewAgreement, setReviewAgreement] = useState(agreementChanged)
+  const [submitError, setSubmitError] = useState<string>()
+  const blocked = consentState.blocked || consentState.publicationPending ||
+    (!policy.data?.registration_enabled && !invitation.trim())
+
+  function refreshAgreement() {
+    setAccepted(false)
+    setReviewAgreement(true)
+    void policy.refetch()
+  }
   const {
     register,
     control,
     handleSubmit,
-    getValues,
     resetField,
-    formState: { errors, isSubmitting },
-  } = useForm<Registration>({
+    formState: { errors, isSubmitting, submitCount },
+  } = useForm({
     resolver: zodResolver(schema),
     defaultValues: {
-      email: '',
+      email,
       password: '',
     },
   })
   const oauthEmail = useWatch({ control, name: 'email' })
 
-  function onInvalid(fieldErrors: FieldErrors<Registration>) {
-    toast.error(
-      Object.values(fieldErrors)
-        .map((error) => error?.message)
-        .filter(Boolean)
-        .join(' · '),
-      { id: 'sign-up-error' }
-    )
-  }
-
-  async function submit(data: Registration) {
+  async function submit(data: z.infer<typeof schema>) {
+    if (blocked) return
+    setSubmitError(undefined)
     try {
       await apiRequest('customer', '/auth/registrations', {
         method: 'POST',
@@ -79,47 +79,38 @@ export function SignUpForm() {
           display_name: deriveDisplayName(data.email),
           password: data.password,
           invitation_code: invitation.trim() || undefined,
-          ...(policy.data?.supports_consent
-            ? { consent_revision: consent }
-            : {}),
+          consent,
         },
       })
       resetField('password')
       toast.success(t('identity.requestAccepted'))
-      if (policy.data?.verification_required) setVerifying(true)
+      await onRegistered(data.email, policy.data?.verification_required === true)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('auth.error'), {
-        id: 'sign-up-error',
-      })
+      if (isAgreementChanged(error)) {
+        refreshAgreement()
+        return
+      }
+      setSubmitError(error instanceof Error ? error.message : t('auth.error'))
     }
   }
 
-  if (verifying) {
-    return (
-      <EmailVerification
-        email={getValues('email')}
-        onBack={() => setVerifying(false)}
-      />
-    )
-  }
-
+  const validation = errors.email?.message ?? errors.password?.message
   return (
     <form
       noValidate
-      onSubmit={handleSubmit(submit, onInvalid)}
-      className='auth-step grid gap-4'
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (blocked || isSubmitting) return
+        void handleSubmit(submit)(event)
+      }}
+      className='auth-step grid gap-3 sm:gap-4'
     >
-      {policy.isError ? (
-        <RequestErrorToast
-          message={policy.error.message}
-          retry={() => void policy.refetch()}
-        />
-      ) : policy.data && !policy.data.registration_enabled ? (
+      {inviteOnly ? (
         <div
           role='status'
           className='rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground'
         >
-          {t('identity.registrationDisabled')}
+          {t('auth.invite_only')}
         </div>
       ) : null}
 
@@ -129,42 +120,40 @@ export function SignUpForm() {
         type='email'
         placeholder={t('auth.email_placeholder')}
         autoComplete='username'
-        error={errors.email?.message}
+        error={errors.email?.message && t(errors.email.message)}
         {...register('email')}
       />
       <AuthField
         label={t('auth.password')}
         icon={Lock}
         type='password'
-        placeholder={t('auth.create_password_placeholder')}
         hint={t('auth.password_min_hint')}
         autoComplete='new-password'
-        error={errors.password?.message}
+        error={errors.password?.message && t(errors.password.message)}
         {...register('password')}
       />
       <AuthField
-        label={t('commerce.invitationCode')}
-        optionalLabel={t('auth.optional')}
+        label={inviteOnly ? t('auth.invitation_required') : t('auth.invitation_code')}
         icon={KeyRound}
         type='text'
         placeholder={t('auth.invitation_placeholder')}
         autoComplete='off'
         maxLength={32}
         value={invitation}
-        onChange={(event) => setInvitation(event.target.value)}
+        onChange={(event) => onInvitationChange(event.target.value)}
       />
-      <Consent revision={consent} onChange={setConsent} />
+      <AuthPolicyNotice policy={policy} purpose='sign-up' />
+      <RequestErrorToast
+        message={validation ? t(validation) : submitError}
+        attempt={submitCount}
+      />
+      {reviewAgreement && !consent && <RequestErrorToast message={t('auth.agreement_changed')} />}
+      <Consent state={consentState} from='sign-up' />
       <HumanVerification />
       <Button
         type='submit'
-        className='h-10 w-full rounded-lg bg-blue-600 text-sm font-medium text-white shadow-xs hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500'
-        disabled={
-          isSubmitting ||
-          (!policy.data?.registration_enabled && !invitation.trim()) ||
-          Boolean(
-            policy.data?.agreement?.enabled && consent !== policy.data.revision
-          )
-        }
+        className='h-11 w-full'
+        disabled={isSubmitting || blocked}
       >
         {isSubmitting ? (
           <Loader2 className='size-4 animate-spin' aria-hidden='true' />
@@ -173,11 +162,15 @@ export function SignUpForm() {
         )}
         {t('auth.continue')}
       </Button>
-      {policy.data?.registration_enabled && (
+      {!consentState.publicationPending && (policy.data?.registration_enabled || invitation.trim()) && (
         <OAuthButtons
           consent={consent}
+          policy={policy.data}
+          blocked={blocked || isSubmitting}
+          onConflict={refreshAgreement}
           email={oauthEmail}
           displayName={oauthEmail ? deriveDisplayName(oauthEmail) : undefined}
+          invitation={invitation.trim() || undefined}
         />
       )}
     </form>

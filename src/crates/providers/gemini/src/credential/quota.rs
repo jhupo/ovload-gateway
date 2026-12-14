@@ -7,8 +7,8 @@ use chrono::{DateTime, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
-use crate::credential::model::GeminiChannelKind;
 use super::rpc::{RpcFailure, read_json};
+use crate::credential::model::GeminiChannelKind;
 use crate::transport::catalog::{
     GeminiCatalogSnapshot, channel_supports_model, split_thinking_effort_suffix,
 };
@@ -409,9 +409,13 @@ impl AvailableModelsResponse {
             let raw = self.models.get(id);
             let image_generation = row.sources.contains("imageGenerationModelIds");
             let text_generation = row.visible_generation_candidate
-                && (!image_generation || raw.is_some_and(|model| {
-                    model.supported_output_modalities.iter().any(|value| value.eq_ignore_ascii_case("text"))
-                }));
+                && (!image_generation
+                    || raw.is_some_and(|model| {
+                        model
+                            .supported_output_modalities
+                            .iter()
+                            .any(|value| value.eq_ignore_ascii_case("text"))
+                    }));
             row.reason = if id.trim() != id || id.is_empty() {
                 "invalid_model_id"
             } else if raw.is_none() {
@@ -521,7 +525,9 @@ pub async fn fetch_available_models_and_credits(
     deadline: tokio::time::Instant,
 ) -> Result<GeminiQuotaSyncResult, RpcFailure> {
     if project_id.trim().is_empty() {
-        return Err(RpcFailure::new("fetchAvailableModels", None, "project_unavailable").at_origin(origin));
+        return Err(
+            RpcFailure::new("fetchAvailableModels", None, "project_unavailable").at_origin(origin),
+        );
     }
     let url = format!("{origin}/v1internal:fetchAvailableModels");
     let body = json!({ "project": project_id });
@@ -609,7 +615,10 @@ pub async fn fetch_available_models_and_credits(
             .post(url)
             .timeout(quota_timeout)
             .bearer_auth(access_token.expose_secret())
-            .header(reqwest::header::USER_AGENT, crate::config::GATEWAY_USER_AGENT)
+            .header(
+                reqwest::header::USER_AGENT,
+                crate::config::GATEWAY_USER_AGENT,
+            )
             .json(&body)
             .send()
             .await;

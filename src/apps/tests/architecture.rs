@@ -341,7 +341,10 @@ const PACKAGE_TO_MEMBER: &[(&str, &str)] = &[
 const ADAPTER_PUBLIC_MODULES: &[(&str, &[&str])] = &[
     ("src/crates/plugin/sdk", &["call", "client"]),
     ("src/crates/plugin/runtime", &[]),
-    ("src/crates/api", &["admin", "auth", "claude", "gemini", "openai"]),
+    (
+        "src/crates/api",
+        &["admin", "auth", "claude", "gemini", "openai"],
+    ),
     (
         "src/crates/host",
         &[

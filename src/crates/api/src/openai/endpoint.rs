@@ -121,12 +121,12 @@ where
                         .await
                 } else {
                     service
-                    .start_prepared_provider_endpoint(
-                        prepared, operation,
-                        // 原生端点的模型语义由 Provider 从正文提取并检查账号政策
-                        None, client_ip, user_agent, endpoint,
-                    )
-                    .await
+                        .start_prepared_provider_endpoint(
+                            prepared, operation,
+                            // 原生端点的模型语义由 Provider 从正文提取并检查账号政策
+                            None, client_ip, user_agent, endpoint,
+                        )
+                        .await
                 };
                 let started = match started {
                     Ok(started) => started,

@@ -255,6 +255,10 @@ where
             get(backup_records::<S>),
         )
         .route(
+            "/api/admin/settings/backups/export",
+            post(export_backup::<S>),
+        )
+        .route(
             "/api/admin/settings/backups/create",
             post(create_backup::<S>),
         )
@@ -535,6 +539,33 @@ where
     ))
 }
 
+async fn export_backup<S: SessionState + Send + Sync>(
+    auth: AdminAuth,
+    State(state): State<S>,
+) -> Result<impl IntoResponse, AdminError> {
+    use axum::http::header;
+
+    let archive = state
+        .admin_services()
+        .backups()
+        .export(&auth.context().mutation_context())
+        .await
+        .map_err(map_service_error)?;
+    let headers = [
+        (header::CONTENT_TYPE, "application/gzip".to_owned()),
+        (header::CONTENT_LENGTH, archive.size_bytes.to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_owned()),
+        (
+            header::CONTENT_DISPOSITION,
+            format!(
+                "attachment; filename=ovload-{}.sql.gz",
+                Utc::now().format("%Y%m%d-%H%M%S")
+            ),
+        ),
+    ];
+    Ok((headers, axum::body::Body::from_stream(archive.content)))
+}
+
 async fn create_backup<S>(
     auth: AdminAuth,
     State(state): State<S>,
@@ -544,8 +575,11 @@ where
     S: SessionState + Send + Sync,
 {
     let time = crate::time::TimePresenter::new(state.admin_services().timezone());
-    let expires_at = body
-        .and_then(|body| body.0.expires_in_days)
+    let days = body.and_then(|body| body.0.expires_in_days);
+    if days.is_some_and(|value| value > 36_500) {
+        return Err(AdminError::bad_request("备份有效期不能超过 36500 天"));
+    }
+    let expires_at = days
         .filter(|&days| days > 0)
         .map(|days| Utc::now() + chrono::Duration::days(i64::from(days)));
     let record = state

@@ -4493,7 +4493,10 @@ async fn legacy_request_profile_resolves_to_automatic_cli_headers() {
     };
     let effective = crate::support::xai_wire_profile().snapshot();
     assert_eq!(header("x-grok-client-version"), effective.client_version);
-    assert_eq!(header("x-grok-client-identifier"), effective.client_identifier);
+    assert_eq!(
+        header("x-grok-client-identifier"),
+        effective.client_identifier
+    );
     assert_eq!(header("x-grok-client-mode"), effective.client_mode);
     assert_eq!(header("user-agent"), effective.user_agent());
 }

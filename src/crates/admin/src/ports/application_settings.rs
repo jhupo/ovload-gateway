@@ -1,12 +1,21 @@
 use crate::model::{
     application_settings::IntegrationDocument,
     identity_access::{IdentityError, IdentityResult, IdentitySession},
+    workspace_settings::{FeatureSettings, UpdateFeatureSettings},
 };
 use async_trait::async_trait;
 use serde_json::Value;
 
 #[async_trait]
 pub trait ApplicationSettingsStore: Send + Sync {
+    async fn feature_settings(
+        &self,
+        _session: &IdentitySession,
+        _update: Option<(u64, UpdateFeatureSettings)>,
+    ) -> IdentityResult<FeatureSettings> {
+        Err(IdentityError::Unavailable)
+    }
+
     async fn backup_storage(
         &self,
         _s: &IdentitySession,
@@ -24,7 +33,7 @@ pub trait ApplicationSettingsStore: Send + Sync {
         &self,
         _id: uuid::Uuid,
         _lease: uuid::Uuid,
-        _ok: bool,
+        _failure: Option<&str>,
     ) -> IdentityResult<()> {
         Ok(())
     }
@@ -47,6 +56,7 @@ pub trait ApplicationSettingsStore: Send + Sync {
         current: &IdentitySession,
         input: Value,
         origin: &str,
+        payer_ip: Option<std::net::IpAddr>,
     ) -> IdentityResult<Value>;
     async fn wechat_notification(
         &self,
@@ -85,6 +95,7 @@ impl ApplicationSettingsStore for UnavailableApplicationSettings {
         _: &IdentitySession,
         _: Value,
         _: &str,
+        _: Option<std::net::IpAddr>,
     ) -> IdentityResult<Value> {
         Err(IdentityError::Unavailable)
     }

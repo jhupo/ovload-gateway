@@ -18,8 +18,14 @@ where
         )
         .route("/api/admin/accounts/detail", get(account_detail::<S>))
         .route("/api/admin/accounts/import", post(import_accounts::<S>))
-        .route("/api/admin/accounts/connection-test/models", post(connection_test_models::<S>))
-        .route("/api/admin/accounts/models/preview", post(preview_account_models::<S>))
+        .route(
+            "/api/admin/accounts/connection-test/models",
+            post(connection_test_models::<S>),
+        )
+        .route(
+            "/api/admin/accounts/models/preview",
+            post(preview_account_models::<S>),
+        )
         .route("/api/admin/accounts/refresh", post(refresh_account::<S>))
         .route("/api/admin/accounts/recover", post(recover_account::<S>))
         .route("/api/admin/accounts/update", post(update_account::<S>))
@@ -153,11 +159,21 @@ async fn preview_account_models<S>(
 where
     S: SessionState + Send + Sync,
 {
-    let (provider, command) = request.into_command(auth.context().mutation_context())
+    let (provider, command) = request
+        .into_command(auth.context().mutation_context())
         .map_err(map_wire_error)?;
-    let result = state.admin_services().credentials().for_provider(&provider)
-        .map_err(map_service_error)?.preview_models(command).await.map_err(map_service_error)?;
-    Ok(AdminResponse::new(StatusCode::OK, AdminEnvelope::ok(account_models_data(result))))
+    let result = state
+        .admin_services()
+        .credentials()
+        .for_provider(&provider)
+        .map_err(map_service_error)?
+        .preview_models(command)
+        .await
+        .map_err(map_service_error)?;
+    Ok(AdminResponse::new(
+        StatusCode::OK,
+        AdminEnvelope::ok(account_models_data(result)),
+    ))
 }
 
 async fn import_accounts<S>(
@@ -650,9 +666,23 @@ where
     ))
 }
 
-async fn connection_test_models<S>(_auth: AdminAuth, State(state): State<S>, AdminJson(request): AdminJson<AccountActionRequest>) -> Result<impl IntoResponse, AdminError>
-where S: SessionState + Send + Sync {
+async fn connection_test_models<S>(
+    _auth: AdminAuth,
+    State(state): State<S>,
+    AdminJson(request): AdminJson<AccountActionRequest>,
+) -> Result<impl IntoResponse, AdminError>
+where
+    S: SessionState + Send + Sync,
+{
     let id = request.into_id().map_err(map_wire_error)?;
-    let models = state.admin_services().accounts().connection_test_models(&id).await.map_err(map_service_error)?;
-    Ok(AdminResponse::new(StatusCode::OK, AdminEnvelope::ok(serde_json::json!({"models": models}))))
+    let models = state
+        .admin_services()
+        .accounts()
+        .connection_test_models(&id)
+        .await
+        .map_err(map_service_error)?;
+    Ok(AdminResponse::new(
+        StatusCode::OK,
+        AdminEnvelope::ok(serde_json::json!({"models": models})),
+    ))
 }

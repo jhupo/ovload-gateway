@@ -577,10 +577,14 @@ fn reused_client_is_reauthenticated_by_the_current_frontend_plan_without_identit
             vec![ProviderKind::new("openai").unwrap()],
             vec![],
             vec![ClientPolicy::new(
-                ClientApiKeyId::new("child").unwrap(), 1,
-                client.snapshot().all_account_scope(), true, RateLimits::unlimited(),
+                ClientApiKeyId::new("child").unwrap(),
+                1,
+                client.snapshot().all_account_scope(),
+                true,
+                RateLimits::unlimited(),
             )],
-        ).unwrap();
+        )
+        .unwrap();
         snapshots.publish(replacement.with_extensions(Some(authentication_generation(
             &authentication,
             "authentication-second",
@@ -2920,7 +2924,10 @@ fn assert_persisted_probe(store: &TrackingExecutionStore, model: &str) {
     let request = &requests[0];
     assert_eq!(request.protocol, "admin_connection_test");
     assert_eq!(request.endpoint, "/api/admin/accounts/connection-test");
-    assert_eq!(request.request_kind.as_deref(), Some("account_connection_test"));
+    assert_eq!(
+        request.request_kind.as_deref(),
+        Some("account_connection_test")
+    );
     assert_eq!(request.requested_model.as_ref().unwrap().as_str(), model);
     assert!(request.model_key_identity.is_none());
     assert_eq!(request.client_api_key_ref.as_str(), "admin_connection_test");
@@ -2932,7 +2939,10 @@ fn account_probe_persists_a_request_when_the_tariff_is_deleted() {
     let snapshot = probe_snapshot();
     let pricing = BTreeMap::from([(
         "openai".to_owned(),
-        BTreeMap::from([("gpt-probe".to_owned(), ovload_core::metering::ModelPriceOverride::deleted())]),
+        BTreeMap::from([(
+            "gpt-probe".to_owned(),
+            ovload_core::metering::ModelPriceOverride::deleted(),
+        )]),
     )]);
     let settings = snapshot.settings().clone().with_pricing(pricing);
     let service = DefaultExecutionService::new(
@@ -2965,7 +2975,10 @@ fn account_probe_persists_a_request_when_the_tariff_is_deleted() {
     assert_eq!(error.source(), AccountProbeErrorSource::Gateway);
     assert_eq!(error.send_state(), None);
     assert_persisted_probe(&store, "gpt-probe");
-    assert_eq!(store.requests.lock().unwrap()[0].id.as_str(), "req_admin_probe_test");
+    assert_eq!(
+        store.requests.lock().unwrap()[0].id.as_str(),
+        "req_admin_probe_test"
+    );
 }
 
 #[test]
@@ -2973,9 +2986,12 @@ fn image_probe_routes_without_requiring_a_text_catalog_entry() {
     let store = Arc::new(TrackingExecutionStore::default());
     let service = DefaultExecutionService::new(
         crate::execution_prices::catalog(),
-        RuntimeSnapshotHandle::new(probe_snapshot().with_account_directory(Arc::new(RuntimeAccountDirectory::new(BTreeMap::from([(
-            ProviderAccountId::new("acct_probe").unwrap(), RuntimeAccount::new(ProviderKind::new("openai").unwrap(), BTreeSet::new())
-        )]))))),
+        RuntimeSnapshotHandle::new(probe_snapshot().with_account_directory(Arc::new(
+            RuntimeAccountDirectory::new(BTreeMap::from([(
+                ProviderAccountId::new("acct_probe").unwrap(),
+                RuntimeAccount::new(ProviderKind::new("openai").unwrap(), BTreeSet::new()),
+            )])),
+        ))),
         (
             std::sync::Arc::new(crate::model_keys::FixtureAuthority::default()),
             Arc::new(RecordingClientApiKeyUsage::default()),
@@ -2987,16 +3003,25 @@ fn image_probe_routes_without_requiring_a_text_catalog_entry() {
         Arc::new(crate::RecordingDiagnostics::default()),
     );
 
-    let error = block_on(service.probe(
-        AccountProbeRequest {
-            probe_id: None,
-            account_id: ProviderAccountId::new("acct_probe").expect("account ID"),
-            provider_kind: ProviderKind::new("openai").expect("provider kind"),
-            upstream_model: UpstreamModelId::new("gpt-image-2").expect("model ID"),
-            operation: Operation::GenerateImage(ImageRequest::from_raw_json(ImageRequestKind::Generation, RawJsonPayload::new("openai", bytes::Bytes::from_static(br#"{"model":"gpt-image-2","prompt":"cat"}"#)).unwrap())),
-        },
-        None,
-    ))
+    let error = block_on(
+        service.probe(
+            AccountProbeRequest {
+                probe_id: None,
+                account_id: ProviderAccountId::new("acct_probe").expect("account ID"),
+                provider_kind: ProviderKind::new("openai").expect("provider kind"),
+                upstream_model: UpstreamModelId::new("gpt-image-2").expect("model ID"),
+                operation: Operation::GenerateImage(ImageRequest::from_raw_json(
+                    ImageRequestKind::Generation,
+                    RawJsonPayload::new(
+                        "openai",
+                        bytes::Bytes::from_static(br#"{"model":"gpt-image-2","prompt":"cat"}"#),
+                    )
+                    .unwrap(),
+                )),
+            },
+            None,
+        ),
+    )
     .expect_err("empty Provider registry should stop the probe after it starts");
 
     assert_eq!(error.kind(), GatewayErrorKind::NoAvailableProvider);
@@ -3200,11 +3225,15 @@ impl Provider for RealtimeCatalogProvider {
         ProviderCatalogGeneration::default()
     }
 
-    async fn query_model_capabilities(&self) -> Result<Vec<ProviderModelCapabilities>, ProviderError> {
+    async fn query_model_capabilities(
+        &self,
+    ) -> Result<Vec<ProviderModelCapabilities>, ProviderError> {
         Ok(Vec::new())
     }
 
-    fn account_scheduler(self: Arc<Self>) -> Arc<dyn ovload_core::engine::provider::AccountScheduler> {
+    fn account_scheduler(
+        self: Arc<Self>,
+    ) -> Arc<dyn ovload_core::engine::provider::AccountScheduler> {
         Arc::new(FailingProvider)
     }
 
@@ -3232,7 +3261,13 @@ fn direct_realtime_models_follow_scope_without_a_token_tariff() {
                 });
             let snapshot = RuntimeSnapshot::new(
                 ConfigRevision::new(1).unwrap(),
-                ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+                ovload_core::settings::SettingsValues::new(
+                    1,
+                    "smart",
+                    Default::default(),
+                    None,
+                    None,
+                ),
                 vec![provider.clone()],
                 vec![],
                 vec![ClientPolicy::new(
@@ -3265,10 +3300,18 @@ fn direct_realtime_models_follow_scope_without_a_token_tariff() {
             let model = PublicModelId::new(model).unwrap();
             assert_eq!(
                 service.public_models(&client, PublicModelProtocol::OpenAi),
-                if allow_live { vec![model.clone()] } else { vec![] },
+                if allow_live {
+                    vec![model.clone()]
+                } else {
+                    vec![]
+                },
             );
             assert_eq!(service.contains_public_model(&client, &model), allow_live);
-            assert!(service.public_models(&client, PublicModelProtocol::Claude).is_empty());
+            assert!(
+                service
+                    .public_models(&client, PublicModelProtocol::Claude)
+                    .is_empty()
+            );
         }
     }
 }

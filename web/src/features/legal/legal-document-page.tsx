@@ -1,156 +1,195 @@
-import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Calendar, FileText } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { Rocket } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import ReactMarkdown from 'react-markdown'
-import { Logo } from '@/assets/logo'
-import { cn } from '@/lib/utils'
-import { useSiteIdentity } from '@/hooks/use-site-identity'
+import { ApiError } from '@/api/errors'
+import { type LegalLocale, type LegalRelease } from '@/api/legal'
+import { QueryState } from '@/components/query-state'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
-import { LanguageSwitch } from '@/components/language-switch'
-import { ThemeSwitch } from '@/components/theme-switch'
-import { useAuthPolicy } from '@/features/auth/use-auth-policy'
-import '@/features/auth/auth.css'
+import { useSiteIdentity } from '@/hooks/use-site-identity'
+import { LegalArticle } from './article'
+import { LegalDesktopContents, LegalMobileContents } from './contents'
+import { legalCopy, type LegalCopy } from './copy'
+import { DocumentDetails, LegalDate } from './document-details'
+import { resolveLegalLocale, type LegalLocationSearch } from './location'
+import { currentLegalDocument, isInvalidLegalRoute, legalQueries } from './query'
+import { LegalTopbar } from './topbar'
+import { focusLegalHeading, legalScrollBehavior, useReadingPosition } from './use-reading-position'
+import './article.css'
+import './reader.css'
 
-export function LegalDocumentPage({ slug }: { slug: string }) {
-  const { t } = useTranslation()
-  const identity = useSiteIdentity()
-  const policy = useAuthPolicy()
+type PageProps = { slug?: string; releaseId?: string; pathname: string; search: LegalLocationSearch }
 
-  const brand =
-    identity.data?.name ||
-    (typeof document !== 'undefined' && document.title) ||
-    'Ovload Gateway'
-  const logoUrl = identity.data?.logo_url ?? null
-  const agreement = policy.data?.agreement
-  const documents = agreement?.documents ?? []
-  const normalizedSlug = slug.trim().toLowerCase()
-  const activeDoc = documents.find(
-    (doc) => doc.slug.trim().toLowerCase() === normalizedSlug
-  )
+function ReleaseArticle({ release, current, copy, search, support, selectSection, backToTop }: {
+  release: LegalRelease
+  current?: string
+  copy: LegalCopy
+  search: LegalLocationSearch
+  support?: string
+  selectSection: (section: string) => void
+  backToTop: () => void
+}) {
+  const body = useRef<HTMLElement>(null)
+  const { active, progress, atTop } = useReadingPosition(body, release)
+  const isCurrent = current === release.release_id
+  const contents = { sections: release.sections, active, progress, copy, onSelect: selectSection }
 
   return (
-    <div className='auth-page !justify-start !pt-0'>
-      <header className='sticky top-0 z-20 w-full border-b border-border/60 bg-background/80 backdrop-blur-md'>
-        <div className='mx-auto flex h-14 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6'>
-          <Link
-            to='/sign-in'
-            className='flex items-center gap-2.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring'
-          >
-            <span className='flex size-8 items-center justify-center overflow-hidden rounded-lg border border-border/60 bg-card shadow-xs'>
-              {logoUrl ? (
-                <img
-                  src={logoUrl}
-                  alt={brand}
-                  className='size-6 object-contain'
-                />
-              ) : (
-                <Logo className='size-5' aria-hidden='true' />
-              )}
-            </span>
-            <span className='text-sm font-semibold tracking-tight text-foreground'>
-              {brand}
-            </span>
-          </Link>
-          <div className='flex items-center gap-2'>
-            <Button asChild variant='ghost' size='sm' className='h-8 gap-1.5 text-xs'>
-              <Link to='/sign-in'>
-                <ArrowLeft className='size-3.5' aria-hidden='true' />
-                {t('auth.back_to_login')}
-              </Link>
-            </Button>
-            <ThemeSwitch />
-            <LanguageSwitch />
-          </div>
-        </div>
-      </header>
-
-      <main className='relative z-10 mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:px-6 sm:py-10'>
-        {documents.length > 1 && (
-          <nav
-            aria-label={t('generalSettings.agreement')}
-            className='mb-6 flex flex-wrap gap-2'
-          >
-            {documents.map((doc) => {
-              const isActive =
-                doc.slug.trim().toLowerCase() === normalizedSlug
-              return (
-                <Link
-                  key={doc.id}
-                  to='/legal/$slug'
-                  params={{ slug: doc.slug }}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors',
-                    isActive
-                      ? 'border-blue-600 bg-blue-600 text-white shadow-xs dark:border-blue-500 dark:bg-blue-600'
-                      : 'border-border/70 bg-card/80 text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground'
-                  )}
-                >
-                  <FileText className='size-3.5 shrink-0' aria-hidden='true' />
-                  {doc.title}
+    <div className='legal-reading-layout'>
+      <LegalDesktopContents {...contents} />
+      <article className='legal-article' ref={body} lang={release.locale}>
+        <header className='legal-heading'>
+          <h1 id='_legal-title' tabIndex={-1}>{release.title}</h1>
+          <dl className='legal-metadata'>
+            <div><dt>{copy.version}</dt><dd>{release.version}</dd></div>
+            <div><dt>{copy.published}</dt><dd><LegalDate value={release.published_at} locale={release.locale} /></dd></div>
+            <div><dt>{copy.effective}</dt><dd><LegalDate value={release.effective_at} locale={release.locale} /></dd></div>
+          </dl>
+          {current && (
+            <div className='legal-version-state'>
+              <span>{isCurrent ? copy.current : copy.archived}</span>
+              {!isCurrent && (
+                <Link to='/legal/$slug' params={{ slug: release.slug }} search={search} resetScroll={false} className='legal-text-link'>
+                  {copy.viewCurrent}
                 </Link>
-              )
-            })}
-          </nav>
-        )}
-
-        <article className='auth-card rounded-2xl border p-6 sm:p-10'>
-          {policy.isLoading && !policy.data ? (
-            <div className='space-y-4'>
-              <Skeleton className='h-8 w-56' />
-              <Skeleton className='h-4 w-36' />
-              <div className='space-y-2.5 pt-4'>
-                <Skeleton className='h-4 w-full' />
-                <Skeleton className='h-4 w-11/12' />
-                <Skeleton className='h-4 w-4/5' />
-              </div>
-            </div>
-          ) : activeDoc ? (
-            <>
-              <header className='border-b border-border/60 pb-5'>
-                <h1 className='text-2xl font-bold tracking-tight text-foreground sm:text-3xl'>
-                  {activeDoc.title}
-                </h1>
-                {agreement?.updated && (
-                  <p className='mt-2.5 inline-flex items-center gap-1.5 text-xs text-muted-foreground'>
-                    <Calendar className='size-3.5' aria-hidden='true' />
-                    <time dateTime={agreement.updated}>
-                      {t('legal.updated_at', { date: agreement.updated })}
-                    </time>
-                  </p>
-                )}
-              </header>
-              <div className='mt-6 space-y-4 text-sm leading-7 text-foreground/90 [&_a]:text-blue-600 [&_a]:underline [&_a]:underline-offset-4 dark:[&_a]:text-blue-400 [&_blockquote]:border-s-2 [&_blockquote]:border-border [&_blockquote]:ps-4 [&_blockquote]:text-muted-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h1]:mt-6 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:mt-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mt-5 [&_h3]:text-base [&_h3]:font-semibold [&_hr]:border-border/60 [&_li]:ms-5 [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_p]:break-words [&_ul]:list-disc [&_ul]:space-y-1.5'>
-                {activeDoc.content.trim() ? (
-                  <ReactMarkdown skipHtml>{activeDoc.content}</ReactMarkdown>
-                ) : (
-                  <p className='text-muted-foreground'>
-                    {t('legal.empty_content')}
-                  </p>
-                )}
-              </div>
-            </>
-          ) : (
-            <div className='py-12 text-center'>
-              <div className='mx-auto mb-3 flex size-12 items-center justify-center rounded-xl bg-muted text-muted-foreground'>
-                <FileText className='size-6' aria-hidden='true' />
-              </div>
-              <h1 className='text-lg font-semibold text-foreground'>
-                {t('legal.not_found_title')}
-              </h1>
-              <p className='mt-1.5 text-sm text-muted-foreground'>
-                {t('legal.not_found_desc')}
-              </p>
-              <Button asChild className='mt-6 bg-blue-600 text-white hover:bg-blue-700'>
-                <Link to='/sign-in'>{t('auth.back_to_login')}</Link>
-              </Button>
+              )}
             </div>
           )}
-        </article>
+        </header>
+        <DocumentDetails release={release} current={current} copy={copy} search={search} support={support} />
+        <LegalArticle sections={release.sections} />
+      </article>
+      <div className='legal-reader-actions'>
+        <LegalMobileContents {...contents} />
+        <Button type='button' variant='outline' size='icon' className='legal-back-to-top size-11 rounded-full' aria-label={copy.backToTop} title={copy.backToTop} hidden={atTop} onClick={backToTop}>
+          <Rocket aria-hidden='true' />
+        </Button>
+      </div>
+    </div>
+  )
+}
 
-        <footer className='mt-8 text-center text-xs text-muted-foreground/75'>
-          © {new Date().getFullYear()} {brand}. All rights reserved.
-        </footer>
+export function LegalDocumentPage({ slug, releaseId, pathname, search }: PageProps) {
+  const { i18n } = useTranslation()
+  const identity = useSiteIdentity()
+  const navigate = useNavigate()
+  const hash = useLocation({
+    select: (location) => location.pathname.replace(/\/$/, '') === pathname.replace(/\/$/, '') ? location.hash : '',
+  })
+  const locale = resolveLegalLocale(search.lang, i18n.resolvedLanguage)
+  const viewSearch = { lang: locale, from: search.from }
+  const copy = legalCopy[locale]
+  const brand = identity.data?.name || 'Ovload Gateway'
+  const catalog = useQuery(legalQueries.catalog(locale))
+  const documents = catalog.data?.items ?? []
+  const current = currentLegalDocument(documents, slug)
+  const activeSlug = slug ?? current?.slug
+  const activeId = releaseId ?? current?.release_id
+  const invalid = isInvalidLegalRoute({ slug, releaseId })
+  const version = useQuery({
+    ...legalQueries.release(activeSlug ?? '', activeId ?? '', locale),
+    enabled: !!(activeSlug && activeId && !invalid),
+  })
+  const release = version.data
+  const selectedSection = useRef<string>(null)
+  const visibleDocument = useRef<string>(undefined)
+  const notFound = invalid || (version.error instanceof ApiError && version.error.status === 404) ||
+    (!!slug && !releaseId && !!catalog.data && !current)
+  const empty = !slug && !!catalog.data && !catalog.data.items.length
+  const documentKey = release && !notFound && !empty ? `${slug ?? ''}:${releaseId ?? ''}:${release.release_id}` : undefined
+  const releaseLocale = release?.locale
+
+  useLayoutEffect(() => {
+    const documentChanged = visibleDocument.current !== documentKey
+    if (hash && documentKey) {
+      const behavior = !documentChanged && selectedSection.current === hash ? legalScrollBehavior() : 'instant'
+      focusLegalHeading(hash, behavior)
+    } else if ((documentChanged && documentKey) || notFound || empty) {
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    }
+    selectedSection.current = null
+    visibleDocument.current = documentKey
+  }, [documentKey, hash, releaseLocale, notFound, empty])
+
+  useEffect(() => {
+    const oldTitle = document.title
+    const title = release?.title ?? current?.title ?? copy.center
+    const archived = release && current && release.release_id !== current.release_id
+    document.title = `${title}${archived ? ` (${release.version})` : ''} · ${brand}`
+    return () => { document.title = oldTitle }
+  }, [brand, copy.center, current, release])
+
+  function visit(lang: LegalLocale, section: string, replace = false) {
+    const search = { lang, from: viewSearch.from }
+    const options = { search, hash: section, resetScroll: false, hashScrollIntoView: false, replace }
+    if (slug && releaseId) {
+      void navigate({ to: '/legal/$slug/versions/$releaseId', params: { slug, releaseId }, ...options })
+    } else if (slug) {
+      void navigate({ to: '/legal/$slug', params: { slug }, ...options })
+    } else {
+      void navigate({ to: '/legal', ...options })
+    }
+  }
+
+  function backToTop() {
+    if (hash) visit(locale, '', true)
+    document.getElementById('_legal-title')?.focus({ preventScroll: true })
+    window.scrollTo({ top: 0, behavior: legalScrollBehavior() })
+  }
+
+  function selectSection(section: string) {
+    if (hash === section) {
+      focusLegalHeading(section, legalScrollBehavior())
+      return
+    }
+    selectedSection.current = section
+    visit(locale, section)
+  }
+
+  return (
+    <div className='legal-page' lang={locale}>
+      <a href='#_legal-main' className='legal-skip' onClick={(event) => {
+        event.preventDefault()
+        focusLegalHeading(release ? '_legal-title' : '_legal-main')
+      }}>{copy.skip}</a>
+      <LegalTopbar
+        brand={brand}
+        logo={identity.data?.logo_url}
+        documents={documents}
+        slug={activeSlug}
+        search={viewSearch}
+        copy={copy}
+        revision={catalog.data?.revision}
+        changeLocale={(next) => {
+          if (locale === next) return false
+          visit(next, hash)
+          return !!hash
+        }}
+      />
+      <main className='legal-main' id='_legal-main' tabIndex={-1}>
+        {notFound || empty ? (
+          <div className='legal-message'>
+            <h1>{empty ? copy.indexEmpty : copy.missing}</h1>
+            {!empty && <Link to='/legal' search={viewSearch} resetScroll={false} className='legal-text-link'>{copy.backToCenter}</Link>}
+          </div>
+        ) : release ? (
+          <ReleaseArticle
+            key={`${release.slug}:${release.release_id}:${release.locale}`}
+            release={release}
+            current={current?.release_id}
+            copy={copy}
+            search={viewSearch}
+            support={identity.data?.support}
+            selectSection={selectSection}
+            backToTop={backToTop}
+          />
+        ) : (
+          <div className='legal-message'>
+            {activeId ? <QueryState error={version.error} retry={version.refetch} busy={version.isFetching} /> :
+              <QueryState error={catalog.error} retry={catalog.refetch} busy={catalog.isFetching} />}
+          </div>
+        )}
       </main>
     </div>
   )

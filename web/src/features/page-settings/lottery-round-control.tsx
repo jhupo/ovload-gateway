@@ -35,6 +35,9 @@ export function LotteryRoundControl() {
         }
       >
         <LotteryWinnersTable
+          winners={state.data?.winners ?? []}
+          loading={state.isPending}
+          failed={state.isError}
           actions={
             <Button
               ref={trigger}

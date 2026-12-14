@@ -21,6 +21,12 @@ impl ApplicationSettingsService {
     ) -> IdentityResult<Value> {
         self.store.backup_storage(s, revision, enabled).await
     }
+    pub async fn mail_ready(&self) -> bool {
+        match &self.mail {
+            Some(sender) => sender.available().await,
+            None => false,
+        }
+    }
     pub async fn deliver_mail(&self) -> IdentityResult<()> {
         let Some(mail) = &self.mail else {
             return Ok(());
@@ -28,6 +34,19 @@ impl ApplicationSettingsService {
         if !mail.available().await {
             return Ok(());
         }
+        // At most four deliveries per two-second worker cycle. System mail sorts first.
+        let mut deliveries = futures::stream::FuturesUnordered::new();
+        for _ in 0..4 {
+            deliveries.push(self.deliver_one(mail.as_ref()));
+        }
+        use futures::StreamExt as _;
+        let mut result = Ok(());
+        while let Some(delivery) = deliveries.next().await {
+            result = result.and(delivery);
+        }
+        result
+    }
+    async fn deliver_one(&self, mail: &dyn IdentityNotificationSender) -> IdentityResult<()> {
         let Some((id, lease, email, purpose, variables)) = self.store.claim_mail().await? else {
             return Ok(());
         };
@@ -43,7 +62,12 @@ impl ApplicationSettingsService {
         .await
         .map_err(|_| IdentityError::Unavailable)
         .and_then(|r| r);
-        self.store.finish_mail(id, lease, result.is_ok()).await?;
+        let failure = match &result {
+            Ok(()) => None,
+            Err(IdentityError::Invalid) => Some("invalid"),
+            Err(_) => Some("transport"),
+        };
+        self.store.finish_mail(id, lease, failure).await?;
         result
     }
     pub fn new(
@@ -70,17 +94,39 @@ impl ApplicationSettingsService {
             .await?
             .public())
     }
+    pub async fn feature_settings(
+        &self,
+        session: &IdentitySession,
+        update: Option<(u64, crate::model::workspace_settings::UpdateFeatureSettings)>,
+    ) -> IdentityResult<crate::model::workspace_settings::FeatureSettings> {
+        self.store.feature_settings(session, update).await
+    }
     pub async fn test_mail(
         &self,
         s: &IdentitySession,
         recipient: Option<String>,
+        content: Option<crate::model::mail_campaign::MailContent>,
     ) -> IdentityResult<Value> {
         self.store.load("mail", Some(s)).await?;
-        self.mail
-            .as_ref()
-            .ok_or(IdentityError::Unavailable)?
-            .test(recipient)
+        let mail = self.mail.as_ref().ok_or(IdentityError::Unavailable)?;
+        if let Some(content) = content {
+            content.validate()?;
+            let email = recipient.ok_or(IdentityError::Invalid)?;
+            let variables = json!({
+                "subject":content.subject,
+                "body":content.body,
+                "recipient_name":"Demo user",
+            });
+            mail.send(crate::ports::identity_notification::IdentityNotification {
+                email,
+                purpose: "campaign".into(),
+                token: secrecy::SecretString::from(String::new()),
+                variables,
+            })
             .await?;
+        } else {
+            mail.test(recipient).await?;
+        }
         Ok(json!({"ok":true}))
     }
     pub async fn audit_probe(&self, s: &IdentitySession, id: &str) -> IdentityResult<Value> {
@@ -91,8 +137,9 @@ impl ApplicationSettingsService {
         s: &IdentitySession,
         input: Value,
         origin: &str,
+        payer_ip: Option<std::net::IpAddr>,
     ) -> IdentityResult<Value> {
-        self.store.payment_command(s, input, origin).await
+        self.store.payment_command(s, input, origin, payer_ip).await
     }
     pub async fn wechat_notify(
         &self,

@@ -2,15 +2,15 @@ import type { UpstreamAccount } from '@/api/upstream-accounts'
 
 export type AccountQuotaWindow = UpstreamAccount['quota']['windows'][number]
 
-export const FIVE_HOUR_WINDOW_SECONDS = 18_000
-export const WEEKLY_WINDOW_SECONDS = 604_800
+const FIVE_HOUR_WINDOW_SECONDS = 18_000
+const WEEKLY_WINDOW_SECONDS = 604_800
 
-export type QuotaSlot = {
+type QuotaSlot = {
   duration: string
   window: AccountQuotaWindow | null
 }
 
-export type QuotaPoolGroup = {
+type QuotaPoolGroup = {
   id: string
   label: string
   slots: QuotaSlot[]

@@ -2,13 +2,7 @@ import { useForm } from 'react-hook-form'
 import { describe, expect, it } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-} from '@/components/ui/form'
+import { FieldLayout } from '@/components/field-layout'
 import { PasswordInput } from './password-input'
 
 describe('PasswordInput', () => {
@@ -61,29 +55,18 @@ describe('PasswordInput', () => {
     await expect.element(passwordInput).toBeDisabled()
   })
 
-  it('works with FormLabel and react-hook-form field spread', async () => {
+  it('associates the label and accepts a registered form field', async () => {
     function PasswordInLabeledForm() {
       const form = useForm<{ password: string }>({
         defaultValues: { password: '' },
       })
 
       return (
-        <Form {...form}>
-          <form>
-            <FormField
-              control={form.control}
-              name='password'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Password</FormLabel>
-                  <FormControl>
-                    <PasswordInput {...field} />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
-          </form>
-        </Form>
+        <form>
+          <FieldLayout id='password' label='Password'>
+            <PasswordInput id='password' {...form.register('password')} />
+          </FieldLayout>
+        </form>
       )
     }
 

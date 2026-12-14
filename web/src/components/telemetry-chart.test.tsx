@@ -3,18 +3,34 @@ import '@/styles/index.css'
 import { getInstanceByDom } from 'echarts/core'
 import { expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
-import { TelemetryChart } from './telemetry-chart'
+import { TelemetryChart, telemetryLine } from './telemetry-chart'
 
 const option =
-  (values: number[], extra = false) =>
+  (values: number[], extra = false, max = 100) =>
   () => ({
     xAxis: { type: 'category', data: ['a', 'b', 'c'] },
-    yAxis: { type: 'value', max: 100 },
+    yAxis: { type: 'value', max },
     series: [
-      { id: 'input', type: 'line', data: values },
-      ...(extra ? [{ id: 'output', type: 'line', data: [15, 25, 35] }] : []),
+      telemetryLine('input', 'Input', values, '#3b82f6', { area: true }),
+      ...(extra ? [telemetryLine('output', 'Output', [15, 25, 35], '#f59e0b')] : []),
     ],
   })
+
+it('keeps isolated measurements visible in a long series with gaps', () => {
+  const points = Array.from({ length: 40 }, (_, index) =>
+    [5, 20, 21, 39].includes(index) ? index : null
+  )
+  const line = telemetryLine('latency', 'Latency', points, '#3b82f6')
+  expect(line.connectNulls).toBe(false)
+  expect(line.showSymbol).toBe(true)
+  expect(line.showAllSymbol).toBe(true)
+  const { symbol } = line
+  if (typeof symbol !== 'function') throw new Error('Expected per-point symbols')
+  const visibleIndices = points.flatMap((value, dataIndex) =>
+    symbol(value, { dataIndex }) === 'circle' ? [dataIndex] : []
+  )
+  expect(visibleIndices).toEqual([5, 39])
+})
 
 it('does not evaluate options before deferred chart initialization', async () => {
   const deferredOption = vi.fn(option([10, 20, 30]))
@@ -53,6 +69,8 @@ it('updates the same live chart, animates data changes, removes old series and d
     .poll(() => getInstanceByDom(element), { timeout: 15_000 })
     .toBeDefined()
   const chart = getInstanceByDom(element)!
+  expect(chart.getOption().animationDuration).toBe(900)
+  expect(chart.getOption().animationDurationUpdate).toBe(850)
   expect(chart.getZr().animation.isFinished()).toBe(false)
   await expect.poll(() => chart.getZr().animation.isFinished(), { timeout: 4000 }).toBe(true)
   await view.rerender(
@@ -64,10 +82,18 @@ it('updates the same live chart, animates data changes, removes old series and d
   )
   expect(getInstanceByDom(element)).toBe(chart)
   expect(chart.getOption().series).toEqual([
-    expect.objectContaining({ id: 'input', data: [70, 80, 90] }),
+    expect.objectContaining({ id: 'input', data: [70, 80, 90], smooth: 0.3, connectNulls: false }),
   ])
   expect(chart.getZr().animation.isFinished()).toBe(false)
   await expect.poll(() => chart.getZr().animation.isFinished(), { timeout: 4000 }).toBe(true)
+  await view.rerender(
+    <StrictMode>
+      <div style={{ width: 600 }}>
+        <TelemetryChart label='Telemetry' option={option([70, 80, 90], false, 120)} />
+      </div>
+    </StrictMode>
+  )
+  expect(chart.getOption().yAxis).toEqual([expect.objectContaining({ max: 120 })])
   document.documentElement.classList.toggle('dark')
   await expect.poll(() => getInstanceByDom(element)).toBe(chart)
   await expect.poll(() => chart.getOption().animation).toBe(false)

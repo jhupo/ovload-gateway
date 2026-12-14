@@ -141,7 +141,11 @@ async fn import_tasks_should_require_admin_and_enforce_input_bounds() {
         assert_eq!(
             send(&fixture, method, uri, body, false).await.0,
             // Mutations require CSRF before checking session identity.
-            if method == "POST" { StatusCode::FORBIDDEN } else { StatusCode::UNAUTHORIZED }
+            if method == "POST" {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::UNAUTHORIZED
+            }
         );
     }
     for count in [0, 201] {

@@ -1,0 +1,22 @@
+.legal-prose {
+  min-inline-size: 0;
+  font-size: 1.0625rem;
+  line-height: 1.75;
+  padding-block-start: .45rem;
+}
+.legal-prose :is(h2, h3) { font-weight: 650; line-height: 1.3; text-wrap: pretty; }
+.legal-prose h2 { margin-block: 2rem .7rem; font-size: 1.48rem; }
+.legal-prose h3 { margin-block: 1.6rem .55rem; font-size: 1.16rem; }
+.legal-prose :is(p, ul, ol, blockquote, pre, hr, .legal-table) { margin-block: .7em 1em; }
+.legal-prose :is(ol, ul) { padding-inline-start: 1.45em; }
+.legal-prose ul { list-style: disc; }
+.legal-prose ol { list-style: decimal; }
+.legal-prose li + li { margin-block-start: .35em; }
+.legal-prose blockquote { border-inline-start: 3px solid var(--border); padding-inline-start: 1rem; color: var(--muted-foreground); }
+.legal-prose code { background: var(--muted); border-radius: .3em; padding-inline: .25em; font-size: .9em; white-space: pre-wrap; }
+.legal-prose pre { background: var(--muted); padding: 1rem; border-radius: .5rem; white-space: pre-wrap; }
+.legal-prose pre code { padding: 0; }
+.legal-table { overflow-x: auto; padding: .125rem; }
+.legal-table table { min-inline-size: 100%; border-collapse: collapse; text-align: start; line-height: 1.5; }
+.legal-table :is(td, th) { border: 1px solid var(--border); padding: .45rem .65rem; min-inline-size: 7rem; }
+.legal-table th { background: var(--muted); font-weight: 650; }

@@ -31,20 +31,20 @@ export type CustomerDirectoryQuery = {
   sort?: 'id' | 'display_name' | 'balance_usd' | 'created_at'
   order?: 'asc' | 'desc'
 }
-export type CustomerDirectoryPage = {
+type CustomerDirectoryPage = {
   items: CustomerSummary[]
   total: number
   page: number
   page_size: number
 }
-export type CustomerFields = {
+type CustomerFields = {
   email: string
   display_name: string
   max_concurrency: number
   requests_per_minute: number
   notes: string
 }
-export type CustomerInviteInput = {
+type CustomerInviteInput = {
   email: string
   display_name?: string
   role?: 'user'

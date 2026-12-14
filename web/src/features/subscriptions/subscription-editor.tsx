@@ -2,12 +2,14 @@ import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useClock } from '@/hooks/use-clock'
+import { useCommerceCommand } from '@/hooks/use-commerce'
 import { useCommercePage } from '@/hooks/use-commerce-page'
-import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { ServerPagination } from '@/components/data-table/server-pagination'
 import { DateTimePicker } from '@/components/date-time-picker'
-import { type Plan, type Subscription, day, money } from './data'
+import { FieldLayout, fieldControlProps } from '@/components/field-layout'
+import type { Plan, Subscription } from '@/api/contracts/commerce'
+import { day, money } from './data'
 import { Editor } from './editor'
 import { SearchChoice } from './fields'
 
@@ -27,10 +29,12 @@ export function SubscriptionEditor({
   restoreFocus: () => void
 }) {
   const [userSearch, setUserSearch] = useState(initial?.userId ?? '')
-  const { users, execute, busy, tableState } = useCommercePage('users', {
+  const { users, fetching, tableState } = useCommercePage('users', {
     search: userSearch,
-    status: 'active',
+    status: initial ? 'all' : 'active',
   })
+  const { execute, busy: saving } = useCommerceCommand()
+  const busy = saving || fetching
   const { t } = useTranslation()
   const id = useId()
   const [userId, setUserId] = useState(initial?.userId ?? '')
@@ -50,7 +54,7 @@ export function SubscriptionEditor({
     : now + (plan?.days ?? 0) * day
   const valid =
     plan &&
-    users.some((u) => u.id === userId && (initial || u.status === 'active')) &&
+    userId &&
     Number.isFinite(expiry) &&
     expiry > now &&
     expiry <= now + 3650 * day
@@ -60,6 +64,8 @@ export function SubscriptionEditor({
     notes !== (initial?.notes ?? '') ||
     end !== (initial ? inputTime(initial.end, initial.plan.timezone) : '')
   const user = users.find((u) => u.id === userId)
+  const expiryId = `${id}-expires`
+  const expiryError = submitted && !valid ? t('subscriptions.invalid.end') : undefined
   return (
     <Editor
       title={t('subscriptions.' + (initial ? 'adjust' : 'assign'))}
@@ -74,17 +80,18 @@ export function SubscriptionEditor({
           toast.error(t('subscriptions.invalid.assignment'))
           return
         }
-        void execute(
-          initial
-            ? {
-                action: 'adjust',
-                id: initial.id,
-                revision: initial.revision,
-                ends_at: new Date(expiry).toISOString(),
-                notes,
-              }
-            : { action: 'assign', user_id: userId, plan_id: planId, notes }
-        )
+        if (initial) {
+          const { id, revision } = initial
+          if (revision === undefined) {
+            toast.error(t('errors.something_went_wrong'))
+            return
+          }
+          void execute({ action: 'adjust', id, revision, ends_at: new Date(expiry).toISOString(), notes })
+            .then(onClose)
+            .catch(() => {})
+          return
+        }
+        void execute({ action: 'assign', user_id: userId, plan_id: planId, notes })
           .then(onClose)
           .catch(() => {})
       }}
@@ -92,7 +99,7 @@ export function SubscriptionEditor({
       <div className='space-y-5'>
         {initial ? (
           <div className='space-y-1'>
-            <p className='font-medium'>{user?.username}</p>
+            <p className='font-medium'>{user?.username ?? initial.userId}</p>
             <p className='text-sm text-muted-foreground'>{user?.email}</p>
             <p className='pt-2 text-sm'>{plan?.name}</p>
           </div>
@@ -156,30 +163,14 @@ export function SubscriptionEditor({
               </div>
             </div>
             {initial ? (
-              <div className='space-y-2'>
-                <Label htmlFor={`${id}-expires`}>
-                  {t('subscriptions.expires')}
-                </Label>
+              <FieldLayout id={expiryId} label={t('subscriptions.expires')} error={expiryError}>
                 <DateTimePicker
-                  id={`${id}-expires`}
+                  {...fieldControlProps(expiryId, expiryError)}
                   label={t('subscriptions.expires')}
                   value={end}
                   onChange={setEnd}
-                  aria-invalid={submitted && !valid}
-                  aria-describedby={
-                    submitted && !valid ? `${id}-expires-error` : undefined
-                  }
                 />
-                {submitted && !valid && (
-                  <p
-                    id={`${id}-expires-error`}
-                    role='alert'
-                    className='sr-only'
-                  >
-                    {t('subscriptions.invalid.end')}
-                  </p>
-                )}
-              </div>
+              </FieldLayout>
             ) : (
               <div className='grid grid-cols-2 gap-4 text-sm'>
                 <div>
@@ -209,8 +200,7 @@ export function SubscriptionEditor({
             <p className='text-xs text-muted-foreground'>{plan.timezone}</p>
           </>
         )}
-        <div className='space-y-2'>
-          <Label htmlFor={id}>{t('subscriptions.notes')}</Label>
+        <FieldLayout id={id} label={t('subscriptions.notes')}>
           <Textarea
             id={id}
             value={notes}
@@ -218,12 +208,7 @@ export function SubscriptionEditor({
             onChange={(e) => setNotes(e.target.value)}
             className='min-h-20'
           />
-        </div>
-        {submitted && !valid && !initial && (
-          <p role='alert' className='sr-only'>
-            {t('subscriptions.invalid.assignment')}
-          </p>
-        )}
+        </FieldLayout>
       </div>
     </Editor>
   )

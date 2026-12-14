@@ -3,17 +3,20 @@ import { Eye, EyeOff } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
+import { Input } from './ui/input'
 
 type PasswordInputProps = Omit<
   React.InputHTMLAttributes<HTMLInputElement>,
   'type'
 > & {
+  inputClassName?: string
   ref?: React.Ref<HTMLInputElement>
 }
 
 export function PasswordInput({
   className,
   disabled,
+  inputClassName,
   ref,
   ...props
 }: PasswordInputProps) {
@@ -22,9 +25,9 @@ export function PasswordInput({
 
   return (
     <div className={cn('relative rounded-md', className)}>
-      <input
+      <Input
         type={showPassword ? 'text' : 'password'}
-        className='flex h-9 w-full rounded-md border border-input bg-transparent py-1 ps-3 pe-11 text-base shadow-xs transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm'
+        className={cn('ps-3 pe-11 sm:text-sm', inputClassName)}
         ref={ref}
         disabled={disabled}
         {...props}
@@ -37,7 +40,7 @@ export function PasswordInput({
         className='absolute inset-e-0 top-1/2 size-11 -translate-y-1/2 touch-manipulation rounded-md text-muted-foreground hover:bg-transparent hover:text-foreground'
         onClick={() => setShowPassword((prev) => !prev)}
       >
-        {showPassword ? <Eye size={18} /> : <EyeOff size={18} />}
+        {showPassword ? <EyeOff aria-hidden='true' /> : <Eye aria-hidden='true' />}
         <span className='sr-only'>
           {showPassword ? t('common.hide_password') : t('common.show_password')}
         </span>
