@@ -1,8 +1,9 @@
 import { RequestErrorToast } from '@/components/request-error-toast'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
+  type CustomerUsageFilter,
   getCustomerOverview,
   getCustomerUsageTrend,
   listCustomerUsage,
@@ -14,12 +15,11 @@ import { useWallet } from '@/hooks/use-wallet'
 import { Main } from '@/components/layout/main'
 import { OverviewCards } from './overview-cards'
 import { RecentRequests } from './recent-requests'
-import { DashboardTrend, type Period } from './trend'
+import { DashboardTrend } from './trend'
 
 const recentLimit = 30
 
-function windowFor(period: Period, now: number, timeZone: string) {
-  const days = period === 'today' ? 1 : period === '7d' ? 7 : 30
+function windowFor(days: number, now: number, timeZone: string) {
   const date = addCalendarDays(calendarDate(now, timeZone), 1 - days)
   const from = Math.min(calendarDayStart(date, timeZone), now - 1)
   return { from: new Date(from).toISOString(), to: new Date(now).toISOString() }
@@ -33,8 +33,11 @@ export function UserDashboard() {
 function DashboardContent({ timeZone }: { timeZone: string }) {
   const { t } = useTranslation()
   const session = useIdentitySession((state) => state.session)
-  const [period, setPeriod] = useState<Period>('today')
   const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
   const wallet = useWallet()
   const enabled = session?.audience === 'customer'
   const options = { enabled, retry: false }
@@ -46,27 +49,25 @@ function DashboardContent({ timeZone }: { timeZone: string }) {
     refetchInterval: 60_000,
   })
   const recentFilter = useMemo(
-    () => windowFor('30d', now, timeZone),
+    () => windowFor(30, now, timeZone),
     [now, timeZone]
   )
   const recent = useQuery({
     ...options,
     queryKey: ['customer-usage-recent', session?.id, recentFilter],
+    placeholderData: (previous, query) => query?.queryKey[1] === session?.id ? previous : undefined,
     queryFn: ({ signal }) =>
       listCustomerUsage(recentFilter, undefined, recentLimit, signal),
   })
-  const filter = useMemo(
-    () => (period === '30d' ? recentFilter : windowFor(period, now, timeZone)),
-    [period, now, timeZone, recentFilter]
-  )
-  const bucket = period === 'today' ? 'hour' : 'day'
+  const filter = useMemo(() => windowFor(1, now, timeZone), [now, timeZone])
   const trend = useQuery({
     ...options,
-    queryKey: ['customer-usage-trend', session?.id, period, timeZone, filter, bucket],
-    queryFn: ({ signal }) => getCustomerUsageTrend(filter, signal, bucket),
+    queryKey: ['customer-usage-trend', session?.id, 'today', timeZone, filter],
+    queryFn: ({ signal }) => getCustomerUsageTrend(filter, signal, 'hour'),
     placeholderData: (previous, query) =>
       query?.queryKey[1] === session?.id &&
-      query?.queryKey[2] === period &&
+      query?.queryKey[2] === 'today' &&
+      (query.queryKey[4] as CustomerUsageFilter)?.from === filter.from &&
       query?.queryKey[3] === timeZone
         ? previous
         : undefined,
@@ -111,12 +112,8 @@ function DashboardContent({ timeZone }: { timeZone: string }) {
         </div>
         <DashboardTrend
           data={trend.data}
-          period={period}
           timeZone={timeZone}
           filter={filter}
-          onPeriodChange={setPeriod}
-          refresh={refresh}
-          busy={busy}
           loading={trend.isPending}
         />
       </div>

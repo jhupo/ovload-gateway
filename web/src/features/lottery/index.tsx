@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Gift, History, Sparkles, Trophy } from 'lucide-react'
+import { Gift, History, Sparkles, Ticket, Trophy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useEngagement, type LotteryState } from '@/hooks/use-engagement'
@@ -81,10 +81,10 @@ export function Lottery() {
         </div>
         <div className='grid min-w-0 gap-5 @4xl/lottery:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]'>
           <Card
-            className='min-w-0 gap-0 rounded-lg py-0 shadow-none'
+            className='relative min-w-0 gap-0 overflow-hidden rounded-2xl py-0 shadow-xs'
             data-testid='lottery-current'
           >
-            <div className='flex flex-wrap items-center justify-between gap-3 border-b px-4 py-4 sm:px-5'>
+            <div className='flex flex-wrap items-center justify-between gap-3 px-5 pt-5'>
               <div className='flex items-center gap-3'>
                 <span className='flex size-9 items-center justify-center rounded-md bg-primary/10 text-primary'>
                   <Gift aria-hidden='true' className='size-5' />
@@ -105,7 +105,12 @@ export function Lottery() {
                 )}
               </div>
             ) : <div className='flex flex-1 flex-col gap-5 p-4 sm:p-5'>
-              <dl className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+              <div className='relative isolate overflow-hidden rounded-xl bg-primary px-5 py-5 text-primary-foreground'>
+                <Ticket className='absolute -end-4 -top-5 -z-10 size-36 -rotate-12 opacity-10' aria-hidden />
+                <p className='text-xs font-medium opacity-80'>{t('workspaceUi.pool')}</p>
+                <p className='mt-1 text-3xl font-semibold tracking-tight tabular-nums'>{reward(current.rewardCents * current.winnerCount)}</p>
+              </div>
+              <dl className='grid grid-cols-2 gap-4 @3xl/lottery:grid-cols-4'>
                 {(
                   [
                     [
@@ -136,6 +141,7 @@ export function Lottery() {
               </dl>
               <Separator />
               <div className='flex items-center gap-3'>
+                <span className='text-xs text-muted-foreground'>{tr('progress')}</span>
                 <Progress
                   value={
                     current
@@ -143,7 +149,7 @@ export function Lottery() {
                       : 0
                   }
                   aria-label={tr('progress')}
-                  className='h-2 flex-1 rounded-full'
+                  className='h-2 min-w-10 flex-1 rounded-full'
                 />
                 <span className='shrink-0 text-xs text-muted-foreground tabular-nums'>
                   {current
@@ -151,7 +157,7 @@ export function Lottery() {
                     : '0 / —'}
                 </span>
               </div>
-              <div className='mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-4'>
+              {user && <div className='mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-4'>
                 <span className='text-xs text-muted-foreground'>
                   {current?.joined ? tr('joined') : ''}
                 </span>
@@ -163,14 +169,14 @@ export function Lottery() {
                   <Sparkles aria-hidden='true' className='size-4' />
                   {tr('join')}
                 </Button>
-              </div>
+              </div>}
             </div>}
           </Card>
-          <section aria-labelledby='recent-winners' className='min-w-0'>
+          <section aria-labelledby='recent-winners' className='min-w-0 rounded-2xl border bg-card px-5 shadow-xs'>
             <div className='flex h-16 items-center justify-between gap-3 border-b'>
               <h2
                 id='recent-winners'
-                className='flex items-center gap-2 text-sm font-semibold'
+                className='flex items-center gap-2 text-base font-semibold tracking-tight'
               >
                 <Trophy
                   aria-hidden='true'
@@ -179,10 +185,10 @@ export function Lottery() {
                 {tr('recentWinners')}
               </h2>
             </div>
-            <ul className='divide-y' data-testid='recent-winners-list'>
+            <ul className='max-h-96 divide-y overflow-y-auto' data-testid='recent-winners-list'>
               {recentWinners.map((winner) => (
                 <li key={winner.id} className='flex items-center gap-3 py-4'>
-                  <span className='flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-medium uppercase'>
+                  <span className='flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium uppercase'>
                     {winner.name.slice(0, 1)}
                   </span>
                   <span className='min-w-0 flex-1 truncate text-sm'>
@@ -204,11 +210,11 @@ export function Lottery() {
             </ul>
           </section>
         </div>
-        <section aria-labelledby='my-winnings' className='min-w-0 space-y-4'>
+        {user && <section aria-labelledby='my-winnings' className='mt-5 min-w-0 space-y-4 rounded-xl border bg-card px-5 pb-4'>
           <div className='flex flex-wrap items-center justify-between gap-3 border-b py-3'>
             <h2
               id='my-winnings'
-              className='flex items-center gap-2 text-sm font-semibold'
+              className='flex items-center gap-2 text-base font-semibold tracking-tight'
             >
               <Gift
                 aria-hidden='true'
@@ -224,7 +230,7 @@ export function Lottery() {
             {personalWinnings.map((win) => (
               <li
                 key={win.id}
-                className='flex items-center justify-between gap-3 rounded-lg border px-4 py-3'
+                className='flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-4 py-3'
               >
                 <div className='space-y-1'>
                   <p className='text-sm font-medium'>
@@ -253,12 +259,12 @@ export function Lottery() {
               </li>
             )}
           </ul>
-        </section>
-        <section aria-labelledby='past-rounds' className='min-w-0 space-y-4'>
+        </section>}
+        <section aria-labelledby='past-rounds' className='mt-5 min-w-0 space-y-4'>
           <div className='border-b py-3'>
             <h2
               id='past-rounds'
-              className='flex items-center gap-2 text-sm font-semibold'
+              className='flex items-center gap-2 text-base font-semibold tracking-tight'
             >
               <History
                 aria-hidden='true'

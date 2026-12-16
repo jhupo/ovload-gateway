@@ -1,6 +1,6 @@
 import { useRef, type ChangeEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Camera, Loader2, Trash2 } from 'lucide-react'
+import { Camera, Loader2, ShieldCheck, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { ApiError } from '@/api/errors'
@@ -86,7 +86,10 @@ export function ProfileSummary() {
     uploadMutation.mutate(file)
   }
 
-  const stats = [
+  const stats = audience === 'management' ? [
+    [t('workspaceUi.accountType'), t('workspaceUi.admin')],
+    [t('personalProfile.registered'), profile.registeredAt ? new Date(profile.registeredAt).toLocaleDateString(i18n.language) : unknown],
+  ] : [
     [
       t('personalProfile.balance'),
       formatUsd(wallet.data?.available_usd, i18n.language),
@@ -108,9 +111,10 @@ export function ProfileSummary() {
     <section
       aria-label={t('personalProfile.account')}
       data-testid='profile-summary'
-      className='grid min-w-0 items-center gap-6 @3xl/profile:grid-cols-[minmax(0,16rem)_max-content] @3xl/profile:gap-8'
+      className='relative flex min-w-0 flex-col gap-5 overflow-hidden rounded-xl border bg-card p-5 shadow-xs @3xl/profile:col-span-1 @3xl/profile:row-span-2 @3xl/profile:self-start'
     >
-      <div className='flex min-w-0 items-center gap-4'>
+      <div className='absolute inset-x-0 top-0 h-20 bg-gradient-to-br from-primary/15 via-muted to-muted/40' aria-hidden='true' />
+      <div className='relative flex min-w-0 flex-col items-start gap-3 pt-5'>
         <input
           ref={fileInputRef}
           type='file'
@@ -127,12 +131,12 @@ export function ProfileSummary() {
               disabled={!avatarReady || busy}
               aria-label={t('personalProfile.chooseAvatar')}
               onClick={() => fileInputRef.current?.click()}
-              className='group relative size-14 shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-60'
+              className='group relative size-20 ring-4 ring-card shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-60'
             >
               <ProfileAvatar
                 username={profile.username}
                 avatar={profile.avatar}
-                className='size-14 text-base'
+                className='size-20 text-xl'
               />
               <span
                 aria-hidden='true'
@@ -152,9 +156,10 @@ export function ProfileSummary() {
           <h2 className='text-base font-semibold break-all'>
             {profile.username}
           </h2>
-          <p className='text-sm break-all text-muted-foreground'>
-            {profile.email}
-          </p>
+          {profile.email && <p className='text-sm break-all text-muted-foreground'>{profile.email}</p>}
+          <div className='inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium'>
+            <ShieldCheck className='size-3.5' />{t(audience === 'management' ? 'workspaceUi.admin' : 'workspaceUi.customer')}
+          </div>
           {avatarMeta?.has_avatar && (
             <Button
               type='button'
@@ -170,14 +175,14 @@ export function ProfileSummary() {
           )}
         </div>
       </div>
-      <dl className='grid min-w-0 gap-x-8 gap-y-4 @xl/profile:grid-cols-[auto_auto_auto]'>
+      <dl className='grid min-w-0 divide-y border-t'>
         {stats.map(([label, value]) => (
           <div
             key={label}
-            className='flex min-w-0 items-center justify-between gap-4 @xl/profile:block @xl/profile:space-y-2'
+            className='flex min-w-0 items-center justify-between gap-3 py-3 last:pb-0'
           >
             <dt className='shrink-0 text-xs text-muted-foreground'>{label}</dt>
-            <dd className='min-w-0 text-end text-sm font-semibold break-all tabular-nums @xl/profile:max-w-64 @xl/profile:text-start @xl/profile:text-base'>
+            <dd className='min-w-0 text-end text-sm font-semibold break-all tabular-nums'>
               {value}
             </dd>
           </div>

@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 import type { CustomerUsageRecord } from '@/api/customer-usage'
-import { MobileRequest, ModelName, Reasoning, RequestType } from '@/features/user-usage/request-summary'
+import { MobileRequest, ModelName, Reasoning, RequestOutcome, RequestType } from '@/features/user-usage/request-summary'
 import { Card } from '@/components/ui/card'
 import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
 import { useUsageFormat } from '@/features/user-usage/format'
@@ -81,6 +81,13 @@ export function RecentRequests({
       filterFn: (row, id, values: string[]) =>
         values.includes(row.getValue(id)),
       cell: ({ row }) => <ModelName record={row.original} truncate />,
+    },
+    {
+      accessorKey: 'outcome',
+      size: 96,
+      header: t('userDashboard.status'),
+      enableHiding: false,
+      cell: ({ row }) => <RequestOutcome record={row.original} />,
     },
     {
       accessorFn: (row) => row.context?.reasoning_effort,
@@ -164,7 +171,7 @@ export function RecentRequests({
             },
           ]}
           className='lg:gap-2'
-          viewportClassName='lg:min-h-30 lg:[contain:size] lg:[scrollbar-gutter:stable] [&_table]:min-w-[910px] [&_th]:px-2 [&_td]:px-2 [&_td]:py-2 [&_th]:bg-muted/50'
+          viewportClassName='lg:min-h-30 lg:[contain:size] lg:[scrollbar-gutter:stable] [&_table]:min-w-[1006px] [&_th]:px-2 [&_td]:px-2 [&_td]:py-2 [&_th]:bg-muted/50'
           mobile={(record) => (
             <MobileRequest
               record={record}

@@ -93,6 +93,8 @@ pub struct Plan {
     pub features: String,
     pub reset_time: String,
     pub timezone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sale_ends_at: Option<chrono::DateTime<chrono::Utc>>,
     pub published: bool,
 }
 #[derive(Debug, Deserialize, Serialize)]

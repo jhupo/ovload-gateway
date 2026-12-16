@@ -29,7 +29,7 @@ pub(super) async fn view_selected(
         }
     };
     let plans: Value = if scope == "all" || scope == "plans" || scope == "subscriptions" {
-        sqlx::query_scalar("select coalesce(jsonb_agg((case when $1 then document else document||jsonb_build_object('notes','') end)||jsonb_build_object('id',id,'revision',revision,'subscriberCount',case when $1 then (select count(distinct s.user_id) from commerce_subscriptions s where s.plan_id=commerce_plans.id and not s.revoked and s.starts_at<=now() and s.ends_at>now()) else 0 end) order by (document->>'sort')::int,id),'[]') from commerce_plans where not deleted and ($1 or document->>'published'='true') and ($2::uuid[] is null or id=any($2))").bind(user.is_none()).bind(if scope == "plans" { selected } else { None }).fetch_one(&mut **tx).await.map_err(db_error)?
+        sqlx::query_scalar("select coalesce(jsonb_agg((case when $1 then document else document||jsonb_build_object('notes','') end)||jsonb_build_object('id',id,'revision',revision,'subscriberCount',case when $1 then (select count(distinct s.user_id) from commerce_subscriptions s where s.plan_id=commerce_plans.id and not s.revoked and s.starts_at<=now() and s.ends_at>now()) else 0 end) order by (document->>'sort')::int,id),'[]') from commerce_plans where not deleted and ($1 or (document->>'published'='true' and coalesce((document->>'saleEndsAt')::timestamptz,'infinity')>now())) and ($2::uuid[] is null or id=any($2))").bind(user.is_none()).bind(if scope == "plans" { selected } else { None }).fetch_one(&mut **tx).await.map_err(db_error)?
     } else {
         json!([])
     };

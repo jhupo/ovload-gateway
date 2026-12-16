@@ -361,11 +361,21 @@ async fn quote_product(
         return Ok((settings.quote(recharge_amount(input)?, user)?, None));
     }
     let plan = commerce::plan(tx, parse_id(input, "planId")?).await?;
-    if plan["revision"] != input["revision"] {
+    if plan["revision"] != input["revision"] || !sale_open(&plan, chrono::Utc::now()) {
         return Err(IdentityError::Conflict);
     }
     let price = plan["priceCents"].as_i64().ok_or(IdentityError::Invalid)?;
     Ok((settings.subscription_quote(price)?, Some(plan)))
+}
+
+fn sale_open(plan: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
+    match plan.get("saleEndsAt") {
+        None | Some(Value::Null) => true,
+        Some(value) => value
+            .as_str()
+            .and_then(|end| chrono::DateTime::parse_from_rfc3339(end).ok())
+            .is_some_and(|end| end > now),
+    }
 }
 
 fn parse_id(v: &Value, k: &str) -> IdentityResult<Uuid> {
@@ -506,4 +516,20 @@ async fn settle(
     sqlx::query("insert into integration_mail_outbox(id,email,purpose,variables) select $1,u.email,'rechargeSuccess',jsonb_build_object('recharge_amount',o.amount_cny::text,'order_id',o.id::text,'current_balance',(w.balance_usd-w.held_usd)::text,'recipient_name',u.display_name) from payment_orders o join identity_users u on u.id=o.user_id join identity_tenant_wallets w on w.tenant_id=o.tenant_id where o.id=$1 and u.email is not null on conflict(id) do nothing").bind(id).execute(&mut *tx).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod plan_sale_tests {
+    use super::*;
+
+    #[test]
+    fn sale_deadline_excludes_the_boundary_and_preserves_undated_plans() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z")
+            .expect("valid fixture")
+            .to_utc();
+        assert!(sale_open(&json!({}), now));
+        assert!(sale_open(&json!({"saleEndsAt":"2026-12-01T08:01:00+08:00"}), now));
+        assert!(!sale_open(&json!({"saleEndsAt":"2026-12-01T08:00:00+08:00"}), now));
+        assert!(!sale_open(&json!({"saleEndsAt":"2026-11-30T23:00:00Z"}), now));
+    }
 }

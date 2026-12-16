@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type {
   CustomerUsageDay,
@@ -7,24 +6,13 @@ import type {
   CustomerUsageSummary,
 } from '@/api/customer-usage'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { TelemetryChart, telemetryLine } from '@/components/telemetry-chart'
 import { usageTrendBuckets } from '@/features/user-usage/trend-buckets'
 
-const periods = ['today', '7d', '30d'] as const
-export type Period = (typeof periods)[number]
-
 const chartHeight =
-  'h-40 sm:h-60 lg:h-[clamp(7rem,calc(100svh-46rem),15rem)] lg:[@media(max-height:54rem)]:h-26'
+  'h-40 sm:h-60 lg:h-[clamp(10rem,calc(100svh-43rem),18rem)]'
 
 type Series = {
   name: string
@@ -71,38 +59,27 @@ const metrics = [
 
 export function DashboardTrend({
   data,
-  period,
   filter,
   timeZone,
   loading,
-  busy,
-  refresh,
-  onPeriodChange,
 }: {
   data?: CustomerUsageDay[]
-  period: Period
   filter: CustomerUsageFilter
   timeZone: string
   loading: boolean
-  busy: boolean
-  refresh: () => void
-  onPeriodChange: (period: Period) => void
 }) {
   const { t, i18n } = useTranslation()
   const tr = (key: string) => t('liveDashboard.' + key)
   const [{ name, series }, setMetric] = useState(metrics[0])
-  const hourly = period === 'today'
   const { stamps, rows } = usageTrendBuckets({
     items: data ?? [],
     filter,
-    hourly,
+    hourly: true,
     timeZone,
   })
   const date = new Intl.DateTimeFormat(
     i18n.language,
-    hourly
-      ? { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
-      : { timeZone: 'UTC', month: 'short', day: 'numeric' }
+    { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
   )
   const number = new Intl.NumberFormat(i18n.language, {
     notation: 'compact',
@@ -120,43 +97,8 @@ export function DashboardTrend({
     (name === 'errorRate' ? '%' : name === 'latency' ? ' ms' : '')
 
   return (
-    <section className='min-w-0' aria-labelledby='customer-trend-title'>
+    <section className='min-w-0' aria-label={tr('trend')}>
       <Card className='h-full gap-2 p-3 shadow-none sm:p-4 lg:gap-2 lg:[@media(max-height:54rem)]:p-3'>
-        <div className='flex flex-wrap items-center justify-between gap-2'>
-          <h2 id='customer-trend-title' className='text-base font-semibold'>
-            {tr('trend')}
-          </h2>
-          <div className='flex items-center gap-2'>
-            <Select
-              value={period}
-              onValueChange={(value) => {
-                const next = periods.find((item) => item === value)
-                if (next) onPeriodChange(next)
-              }}
-            >
-              <SelectTrigger className='h-8' aria-label={tr('range')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {periods.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {tr(value)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              variant='outline'
-              size='icon-sm'
-              aria-label={tr('refresh')}
-              title={tr('refresh')}
-              onClick={refresh}
-              disabled={busy}
-            >
-              <RefreshCw aria-hidden='true' className='size-4' />
-            </Button>
-          </div>
-        </div>
         <Tabs
           value={name}
           onValueChange={(value) => {
@@ -185,9 +127,9 @@ export function DashboardTrend({
                   className={chartHeight}
                   option={(palette) => ({
                     grid: {
-                      left: 8,
-                      right: 10,
-                      bottom: 4,
+                      left: 16,
+                      right: 22,
+                      bottom: 12,
                       top: series.length > 1 ? 34 : 10,
                       containLabel: true,
                     },
@@ -214,9 +156,9 @@ export function DashboardTrend({
                       type: 'category',
                       boundaryGap: false,
                       data: stamps.map((stamp) => date.format(stamp)),
-                      axisLine: { show: false },
-                      axisTick: { show: false },
-                      axisLabel: { color: palette.text, fontSize: 10, hideOverlap: true },
+                      axisLine: { show: true, onZero: false, lineStyle: { color: palette.grid } },
+                      axisTick: { show: true, alignWithLabel: true },
+                      axisLabel: { show: true, showMinLabel: true, showMaxLabel: true, color: palette.text, fontSize: 11, hideOverlap: true },
                     },
                     yAxis: {
                       type: 'value',
@@ -230,7 +172,7 @@ export function DashboardTrend({
                     },
                     series: series.map((line, index) => ({
                       ...telemetryLine(
-                        line.name, tr(line.name), showZeroLine ? [] : points[index],
+                        line.name, tr(line.name), points[index],
                         palette.colors[line.color],
                         { area: index === 0 }
                       ),

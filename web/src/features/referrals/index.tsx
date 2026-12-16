@@ -9,7 +9,8 @@ import {
   getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { Download, X } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { Coins, Download, ListFilter, Users, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { addCalendarDays, calendarDayStart } from '@/lib/calendar'
 import { downloadCsv } from '@/lib/csv'
@@ -108,7 +109,7 @@ function Records({
       <div className='truncate text-xs text-muted-foreground' title={p.email}>
         {p.email}
       </div>
-      <div className='text-xs text-muted-foreground'>#{p.id}</div>
+      <div className='truncate font-mono text-[11px] text-muted-foreground' title={p.id}>#{p.id}</div>
     </div>
   )
   const columns: ColumnDef<LedgerRow>[] = []
@@ -143,7 +144,7 @@ function Records({
     add(
       'order',
       tr('order'),
-      (r) => <span className='font-mono text-xs break-all'>{r.id}</span>,
+      (r) => <span className='block truncate font-mono text-xs' title={r.id}>{r.id}</span>,
       170
     )
   add(
@@ -284,8 +285,18 @@ function Records({
       ]),
     ])
   }
+  const total = data.reduce((sum, entry) => sum + entry.amount, 0)
+  const count = new Set(data.map((entry) => entry.user.id)).size
+  const pending = loading || state.isError || invalid
   return (
-    <div className='flex min-h-0 flex-1 flex-col gap-4'>
+    <div className='flex min-h-0 flex-1 flex-col gap-3'>
+      <dl className='grid shrink-0 grid-cols-2 gap-3 sm:grid-cols-3'>
+        <MetricCard label={tr(kind)} value={pending ? '—' : data.length} icon={<ListFilter />} />
+        <MetricCard label={tr(kind === 'withdrawals' ? 'user' : 'inviter')} value={pending ? '—' : count} icon={<Users />} />
+        <div className='col-span-2 grid sm:col-span-1'>
+          <MetricCard label={kind === 'withdrawals' ? tr('amount') : t('workspaceUi.total')} value={pending ? '—' : money(total)} icon={<Coins />} iconClassName='bg-badge-success text-badge-success-foreground' />
+        </div>
+      </dl>
       <DataTableToolbarLayout
         actions={
           <>
@@ -350,17 +361,18 @@ function Records({
           {tr('invalidRange')}
         </p>
       )}
+      {state.isError && <QueryState error={state.error} retry={state.refetch} busy={state.isFetching} />}
       <TableViewport aria-busy={loading}>
         <DataTableRows
           table={table}
           label={tr(kind)}
           loading={loading && !invalid}
-          className='table-fixed'
+          className='table-fixed [&_td]:align-middle'
           containerClassName='hidden lg:block'
           stickyHeader
           fixedColumnWidths
-          headClassName='px-3'
-          cellClassName='px-3 py-4'
+          headClassName='bg-muted/50 px-3'
+          cellClassName='px-3 py-2.5'
         />
         <div className='divide-y lg:hidden'>
           {loading && !invalid && <QueryState />}
@@ -434,9 +446,18 @@ export function ReferralPage({ kind }: { kind: RecordKind }) {
       <Main fixed id='content' className='min-h-0'>
         <div data-slot='page-heading' className='flex items-center gap-2'>
           <h1 ref={heading} tabIndex={-1} className='text-2xl font-semibold tracking-tight'>
-            {t(`referrals.${kind}`)}
+            {t('sidebar.referrals')}
           </h1>
         </div>
+        <nav aria-label={t('sidebar.referrals')} className='mb-3 inline-grid shrink-0 grid-cols-3 gap-1 self-start rounded-lg bg-muted p-1'>
+          {(['invitations', 'rebates', 'withdrawals'] as const).map((page) => (
+            <Link key={page} to={`/referrals/${page}` as const}
+              aria-current={page === kind ? 'page' : undefined}
+              className='rounded-md px-2 py-1.5 text-center text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-background aria-[current=page]:text-foreground aria-[current=page]:shadow-sm sm:px-4 sm:text-sm'>
+              {t(`referrals.${page}`)}
+            </Link>
+          ))}
+        </nav>
         <Records key={kind} kind={kind} onPerson={open} />
       </Main>
       <Dialog

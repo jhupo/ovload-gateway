@@ -355,6 +355,10 @@ function SubscriptionWorkspace({
       cell: ({ row }) => (
         <span className='block truncate font-medium' title={row.original.name}>
           {row.original.name}
+          {row.original.saleEndsAt && <span className='block text-xs font-normal text-muted-foreground'>
+            {Date.parse(row.original.saleEndsAt) <= Date.now() ? t('workspaceUi.ended') :
+              t('workspaceUi.deadline', { date: new Date(row.original.saleEndsAt).toLocaleString() })}
+          </span>}
         </span>
       ),
     },

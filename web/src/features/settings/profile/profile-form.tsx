@@ -148,11 +148,11 @@ function ProfileFormContent() {
           </>,
           actionTarget
         )}
-      <div className='max-w-3xl space-y-5'>
+      <div className='grid max-w-5xl items-start gap-5 @3xl/profile:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)]'>
         <ProfileSummary />
         {customer && (
-          <Card className='gap-4 py-5 shadow-none'>
-            <CardHeader className='px-5'>
+          <Card className='min-w-0 gap-5 py-5 shadow-xs'>
+            <CardHeader className='border-b px-5 pb-4'>
               <CardTitle className='flex items-center gap-2 text-base font-semibold'>
                 <UserRound
                   className='size-4 text-muted-foreground'
@@ -167,7 +167,7 @@ function ProfileFormContent() {
                 onSubmit={save}
                 className='space-y-4'
               >
-                <div className='grid gap-4 sm:grid-cols-2'>
+                <div className='grid gap-4 @4xl/profile:grid-cols-2'>
                   <FieldLayout id={`${id}-name`} label={t('identity.displayName')}>
                     <Input
                       id={`${id}-name`}
@@ -201,10 +201,10 @@ function ProfileFormContent() {
           </Card>
         )}
         <Card
-          className='gap-4 py-5 shadow-none'
+          className='min-w-0 gap-5 py-5 shadow-xs'
           aria-labelledby={`${id}-password-title`}
         >
-          <CardHeader className='px-5'>
+          <CardHeader className='border-b px-5 pb-4'>
             <CardTitle
               id={`${id}-password-title`}
               className='flex items-center gap-2 text-base font-semibold'
@@ -236,7 +236,7 @@ function ProfileFormContent() {
                   disabled={pending}
                 />
               </FieldLayout>
-              <div className='grid gap-4 sm:grid-cols-2'>
+              <div className='grid gap-4 @4xl/profile:grid-cols-2'>
                 <FieldLayout id={`${id}-new_password`} label={t('identity.newPassword')}>
                   <PasswordInput
                     id={`${id}-new_password`}

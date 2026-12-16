@@ -19,7 +19,7 @@ export function SettingsProfile() {
       {customer && (
         <div
           id='mail-preference'
-          className='mt-5 flex max-w-3xl items-center justify-between gap-4 rounded-xl border bg-card p-5'
+          className='mt-5 flex max-w-5xl items-center justify-between gap-4 rounded-xl border bg-card p-5'
         >
           <div>
             <label className='font-medium' htmlFor='mail-subscription'>

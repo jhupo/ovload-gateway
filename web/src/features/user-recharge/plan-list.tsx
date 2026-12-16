@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Box, Check, Gem, Layers, PackageOpen } from 'lucide-react'
+import { ArrowRight, Timer, Box, Check, Gem, Layers, PackageOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { Plan } from '@/api/contracts/commerce'
 import { payments, type RechargeMethod } from '@/api/payments'
@@ -56,11 +56,26 @@ export function PlanList({
   const method =
     preferred && methods.includes(preferred) ? preferred : methods[0]
   const cny = amountFormatter(i18n.language, { currency: 'CNY' })
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const deadlines = [...published, selected].flatMap((p) =>
+      p?.saleEndsAt ? [Date.parse(p.saleEndsAt)] : []
+    ).filter((end) => end > now)
+    if (!deadlines.length) return
+    const end = Math.min(...deadlines)
+    const timer = window.setTimeout(() => {
+      const next = Date.now()
+      setNow(next)
+      if (next >= end) void refresh()
+    }, Math.min(2_147_483_647, Math.max(0, end - Date.now())))
+    return () => window.clearTimeout(timer)
+  }, [published, selected, now, refresh])
+  const expired = !!selected?.saleEndsAt && Date.parse(selected.saleEndsAt) <= now
   const planId = selected?.id
   const revision = selected?.revision
   const quote = useQuery({
     queryKey: ['subscription-quote', owner, planId, revision, method, simulation],
-    enabled: !!planId && revision !== undefined && !!method,
+    enabled: !expired && !!planId && revision !== undefined && !!method,
     queryFn: ({ signal }) => {
       if (!planId || revision === undefined)
         throw new Error('Missing plan revision')
@@ -72,6 +87,7 @@ export function PlanList({
   const price = quote.isSuccess && !quote.isFetching ? quote.data : undefined
   const preview = simulation || !!price?.simulation
   async function purchase() {
+    if (expired || (selected?.saleEndsAt && Date.parse(selected.saleEndsAt) <= Date.now())) return
     if (busy || !price || !planId || revision === undefined || !method) return
     if (!checkout.canCheckout(price.mobileRedirect)) return
     if (preview) {
@@ -103,11 +119,13 @@ export function PlanList({
       )}
       <div className='grid items-stretch gap-4 @2xl/recharge:grid-cols-2 @5xl/recharge:grid-cols-3'>
         {published.map((plan, index) => {
+          const ended = !!plan.saleEndsAt && Date.parse(plan.saleEndsAt) <= now
+          const highlight = !ended && (!!plan.saleEndsAt || plan.originalPriceCents > plan.priceCents)
           const { Icon, color } = icons[index % icons.length]
           return (
             <Card
               key={plan.id}
-              className='min-w-0 gap-4 p-4 sm:p-5 @2xl/recharge:row-span-5 @2xl/recharge:grid @2xl/recharge:grid-rows-subgrid'
+              className={`relative isolate min-w-0 gap-5 rounded-2xl p-5 shadow-none transition-shadow hover:shadow-md sm:p-6 @2xl/recharge:row-span-5 @2xl/recharge:grid @2xl/recharge:grid-rows-subgrid ${highlight ? 'plan-shine' : ''}`}
               data-testid='available-plan'
             >
               <div className='flex items-center gap-3'>
@@ -117,7 +135,10 @@ export function PlanList({
                   <Icon className='size-5' aria-hidden />
                 </div>
                 <div className='min-w-0 space-y-1 wrap-anywhere'>
-                  <h3 className='text-lg font-semibold'>{plan.name}</h3>
+                  <h3 className='flex flex-wrap items-center gap-2 text-lg font-semibold tracking-tight'>{plan.name}
+                    {plan.saleEndsAt && <Badge variant='secondary' className='gap-1 bg-badge-warning text-badge-warning-foreground'><Timer className='size-3' />{t(ended ? 'workspaceUi.ended' : 'workspaceUi.offer')}</Badge>}
+                  </h3>
+                  {plan.saleEndsAt && <time dateTime={plan.saleEndsAt} className='block text-xs tabular-nums text-muted-foreground'>{t('workspaceUi.deadline', { date: new Date(plan.saleEndsAt).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }) })} · {t('workspaceUi.local')}</time>}
                   {plan.description && (
                     <p className='text-sm text-muted-foreground'>
                       {plan.description}
@@ -180,9 +201,9 @@ export function PlanList({
                   ))}
               </ul>
               <Button
-                variant='outline'
-                className='mt-auto w-full'
-                disabled={busy || plan.revision === undefined}
+                variant={highlight ? 'default' : 'outline'}
+                className='mt-auto h-10 w-full'
+                disabled={busy || ended || plan.revision === undefined}
                 onClick={() => setSelected(plan)}
               >
                 {t('commerce.buyPlan')}
@@ -207,10 +228,11 @@ export function PlanList({
           </span>
         }
         confirmText={tr(preview ? 'previewPayment' : 'confirmPayment')}
-        disabled={busy || !price}
+        disabled={busy || expired || !price}
         isLoading={checkout.pending}
         handleConfirm={() => void purchase()}
       >
+        {expired && <p role="status">{t('workspaceUi.ended')}</p>}
         <PaymentMethods
           methods={methods}
           selected={method}

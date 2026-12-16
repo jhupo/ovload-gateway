@@ -188,3 +188,20 @@
     height: 0;
   }
 }
+
+/* The highlight is confined to the edge so text and controls keep their contrast. */
+.plan-shine::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: linear-gradient(115deg, #818cf8, #22d3ee, transparent 35%, #a78bfa 55%, #38bdf8, transparent 85%, #818cf8) 0 0 / 240% 100%;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .plan-shine::after { animation: plan-shine 7s ease-in-out infinite alternate; }
+}
+@keyframes plan-shine { to { background-position: 100% 0; } }

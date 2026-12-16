@@ -909,6 +909,26 @@
     "orders": "我的订单",
     "redeem": "兑换"
   },
+  "workspaceUi": {
+    "inbox": "通知公告",
+    "latest": "最近 10 条公告",
+    "read": "已读",
+    "unread": "未读",
+    "contact": "联系客服",
+    "copy": "复制联系方式",
+    "offer": "限时套餐",
+    "until": "停售时间",
+    "ended": "已停售",
+    "optional": "可选，按本机时区填写。留空表示不限时，不影响已购订阅。",
+    "redeem": "兑换后，余额、套餐或并发额度将自动添加到账户。",
+    "total": "返利合计",
+    "admin": "管理员",
+    "customer": "普通用户",
+    "pool": "本期奖池",
+    "deadline": "截至 {{date}}",
+    "local": "当地时间",
+    "accountType": "账户类型"
+  },
   "userDashboard": {
     "balance": "账户余额",
     "consumption": "消费金额",

@@ -2,6 +2,8 @@ import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useCommerceCommand } from '@/hooks/use-commerce'
+import { Input } from '@/components/ui/input'
+import { localDateInput } from '@/features/announcements/data'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
@@ -44,6 +46,7 @@ export function PlanEditor({
     resetTime: initial.resetTime,
     timezone: initial.timezone,
     notes: initial.notes,
+    saleEndsAt: localDateInput(initial.saleEndsAt ?? null),
     published: initial.published,
   }
   const [draft, setDraft] = useState(original)
@@ -114,6 +117,8 @@ export function PlanEditor({
           features: draft.features,
           resetTime: draft.resetTime,
           timezone: draft.timezone,
+          saleEndsAt: draft.saleEndsAt === original.saleEndsAt ? initial.saleEndsAt :
+            draft.saleEndsAt ? new Date(draft.saleEndsAt).toISOString() : null,
           published: draft.published,
         }
         const revision = initial.revision
@@ -255,6 +260,12 @@ export function PlanEditor({
             onChange={(e) => update('notes', e.target.value)}
             className='min-h-20'
           />
+        </div>
+        <div className='space-y-2 rounded-lg border bg-muted/20 p-3'>
+          <Label htmlFor={id + '-sale'}>{t('workspaceUi.until')}</Label>
+          <Input type='datetime-local' id={id + '-sale'} value={draft.saleEndsAt}
+            onChange={(e) => update('saleEndsAt', e.target.value)} />
+          <p className='text-xs text-muted-foreground'>{t('workspaceUi.optional')}</p>
         </div>
         <div className='flex items-center justify-between'>
           <Label htmlFor={id + '-published'}>

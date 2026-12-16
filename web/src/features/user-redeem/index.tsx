@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { type ColumnDef } from '@tanstack/react-table'
-import { Gift } from 'lucide-react'
+import { ArrowRight, Gift, History } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { ApiError } from '@/api/errors'
@@ -86,7 +86,7 @@ export function UserRedeem() {
       header: tr('benefit'),
       cell: ({ row }) =>
         row.original.creditCents !== null ? (
-          <span className='font-medium tabular-nums'>
+          <span className='font-semibold text-badge-success-foreground tabular-nums'>
             +{format.money(row.original.creditCents)}
           </span>
         ) : (
@@ -114,7 +114,7 @@ export function UserRedeem() {
     <ContentSection title={t('userWorkspace.redeem')} fill>
       <div className='flex min-h-0 flex-1 flex-col gap-6'>
         <form
-          className='max-w-xl flex-none space-y-3'
+          className='flex-none space-y-4 rounded-xl border bg-card p-4 shadow-xs sm:p-5'
           onSubmit={(event) => {
             event.preventDefault()
             if (!code.trim() || busy) return
@@ -131,7 +131,13 @@ export function UserRedeem() {
               })
           }}
         >
-          <Label htmlFor='personal-redemption-code'>{tr('code')}</Label>
+          <div className='flex items-center gap-3'>
+            <span className='grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary'><Gift className='size-5' /></span>
+            <div className='space-y-1'>
+              <Label className='font-semibold' htmlFor='personal-redemption-code'>{tr('code')}</Label>
+              <p className='text-xs text-muted-foreground'>{t('workspaceUi.redeem')}</p>
+            </div>
+          </div>
           <div className='flex flex-wrap items-center gap-3'>
             <Input
               id='personal-redemption-code'
@@ -147,11 +153,10 @@ export function UserRedeem() {
               aria-invalid={!!redeemError || undefined}
               aria-describedby={redeemError ? 'personal-redemption-error' : undefined}
               placeholder={tr('placeholder')}
-              className='min-w-0 flex-1 basis-56 font-mono'
+              className='h-10 min-w-0 flex-1 basis-56 bg-background font-mono tracking-wide'
             />
-            <Button type='submit' disabled={busy || !code.trim()}>
-              <Gift className='size-4' />
-              {tr('submit')}
+            <Button type='submit' className='h-10 w-full @lg/profile:w-auto @lg/profile:min-w-28' disabled={busy || !code.trim()}>
+              {tr('submit')} <ArrowRight />
             </Button>
           </div>
           {redeemError && (
@@ -164,9 +169,9 @@ export function UserRedeem() {
         >
           <h4
             id='personal-redemption-history'
-            className='flex-none text-base font-semibold'
+            className='flex flex-none items-center gap-2 text-base font-semibold'
           >
-            {tr('history')}
+            <History className='size-4 text-muted-foreground' /> {tr('history')}
           </h4>
           {ready && warning}
           <DataTableFrame
@@ -197,7 +202,7 @@ export function UserRedeem() {
               {
                 columnId: 'type',
                 title: tr('type'),
-                options: ['balance', 'plan'].map((value) => ({
+                options: ['balance', 'plan', 'concurrency', 'invitation'].map((value) => ({
                   value,
                   label: tr(value),
                 })),

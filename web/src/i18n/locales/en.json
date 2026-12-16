@@ -909,6 +909,26 @@
     "orders": "My orders",
     "redeem": "Redeem"
   },
+  "workspaceUi": {
+    "inbox": "Announcements",
+    "latest": "10 most recent announcements",
+    "read": "Read",
+    "unread": "Unread",
+    "contact": "Contact support",
+    "copy": "Copy contact",
+    "offer": "Limited offer",
+    "until": "Sales end",
+    "ended": "Sales ended",
+    "optional": "Optional, in your local time. Leave blank for no deadline. Existing subscriptions are unaffected.",
+    "redeem": "Balance, subscription or concurrency credits are applied to your account.",
+    "total": "Total rebates",
+    "admin": "Administrator",
+    "customer": "Customer",
+    "pool": "Prize pool",
+    "deadline": "Until {{date}}",
+    "local": "Local time",
+    "accountType": "Account type"
+  },
   "userDashboard": {
     "balance": "Account balance",
     "consumption": "Consumption",

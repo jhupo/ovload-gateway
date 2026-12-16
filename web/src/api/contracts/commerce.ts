@@ -67,6 +67,7 @@ const planDocument = z.object({
   timezone: z.enum(['Asia/Shanghai', 'UTC']),
   description: z.string(),
   notes: z.string(),
+  saleEndsAt: z.iso.datetime({ offset: true }).nullish(),
   published: z.boolean(),
 })
 export const planSchema = planDocument.extend({
