@@ -190,10 +190,48 @@ async fn management_referrals(
         .map_err(db_error)?;
         json!({"code":code,"invited":invited,"total":total,"available":available,"frozen":frozen,"rewarded":rewarded})
     } else {
-        json!({})
+        // Dashboard totals cover the entire ledger, independently of the recent rows below.
+        sqlx::query_scalar::<_, Value>(
+            "select jsonb_build_object(
+                'invited', (select count(*) from referral_invitations),
+                'available', (r.total - r.frozen - t.transferred)::text,
+                'frozen', r.frozen::text, 'total', r.total::text)
+             from (
+                select coalesce(sum(amount_usd), 0) total,
+                       coalesce(sum(amount_usd) filter (where available_at > statement_timestamp()), 0) frozen
+                from referral_rebates
+             ) r cross join (
+                select coalesce(sum(amount_usd), 0) transferred from referral_transfers
+             ) t",
+        )
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db_error)?
     };
-    let invitations: Value = sqlx::query_scalar("select coalesce(jsonb_agg(v),'[]') from (select jsonb_build_object('id',i.invitee_id,'user',jsonb_build_object('id',a.id,'name',a.display_name,'email',a.email),'invitee',jsonb_build_object('id',u.id,'name',u.display_name,'email',u.email),'at',i.created_at,'code',i.code,'registeredAt',i.created_at,'inviteeName',u.display_name) v from referral_invitations i join identity_users u on u.id=i.invitee_id join identity_users a on a.id=i.inviter_id where ($1::uuid is null or i.inviter_id=$1) order by i.created_at desc limit 500) s")
-        .bind(user).fetch_one(&mut **tx).await.map_err(db_error)?;
+    let invitations: Value = sqlx::query_scalar(
+        "with recent as (
+            select inviter_id, invitee_id, code, created_at from referral_invitations
+            where ($1::uuid is null or inviter_id = $1)
+            order by created_at desc, invitee_id limit 500
+         ), earned as (
+            select b.inviter_id, b.invitee_id, round(sum(b.amount_usd) * 100)::bigint amount
+            from referral_rebates b join recent i using (inviter_id, invitee_id)
+            group by b.inviter_id, b.invitee_id
+         )
+         select coalesce(jsonb_agg(jsonb_build_object(
+             'id', i.invitee_id, 'user', jsonb_build_object('id', a.id, 'name', a.display_name, 'email', a.email),
+             'invitee', jsonb_build_object('id', u.id, 'name', u.display_name, 'email', u.email),
+             'at', i.created_at, 'code', i.code, 'amount', coalesce(e.amount, 0),
+             'registeredAt', i.created_at, 'inviteeName', u.display_name
+         ) order by i.created_at desc, i.invitee_id), '[]'::jsonb)
+         from recent i left join earned e using (inviter_id, invitee_id)
+         join identity_users u on u.id = i.invitee_id
+         join identity_users a on a.id = i.inviter_id",
+    )
+    .bind(user)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db_error)?;
     let rebates: Value = sqlx::query_scalar("select coalesce(jsonb_agg(v),'[]') from (select jsonb_build_object('id',r.id,'user',jsonb_build_object('id',a.id,'name',a.display_name,'email',a.email),'invitee',jsonb_build_object('id',u.id,'name',u.display_name,'email',u.email),'inviteeName',u.display_name,'at',r.created_at,'createdAt',r.created_at,'availableAt',r.available_at,'rate',r.rate::text,'amount',round(r.amount_usd*100)::bigint,'rebateCents',round(r.amount_usd*100)::bigint,'credited',round(c.amount_usd*100)::bigint,'purchaseCents',round(c.amount_usd*100)::bigint,'paid',round(c.paid_cny*100)::bigint,'status',case when r.available_at>clock_timestamp() then 'frozen' else 'released' end) v from referral_rebates r join confirmed_recharges c on c.id=r.recharge_id join identity_users u on u.id=r.invitee_id join identity_users a on a.id=r.inviter_id where ($1::uuid is null or r.inviter_id=$1) order by r.created_at desc limit 500) s")
         .bind(user).fetch_one(&mut **tx).await.map_err(db_error)?;
     let transfers: Value = sqlx::query_scalar("select coalesce(jsonb_agg(v),'[]') from (select jsonb_build_object('id',r.id,'user',jsonb_build_object('id',u.id,'name',u.display_name,'email',u.email),'at',r.created_at,'createdAt',r.created_at,'amount',round(r.amount_usd*100)::bigint,'amountCents',round(r.amount_usd*100)::bigint,'balance',round(r.wallet_balance_after_usd*100)::bigint,'available',0,'frozen',round(r.frozen_usd*100)::bigint,'total',round(r.total_usd*100)::bigint) v from referral_transfers r join identity_users u on u.id=r.user_id where ($1::uuid is null or r.user_id=$1) order by r.created_at desc limit 500) s")

@@ -149,19 +149,20 @@ export function useSidebarData(): SidebarData {
           {
             title: t('sidebar.referrals'),
             icon: Handshake,
-            items: [
+            url: '/referrals/rebates',
+            pages: [
               {
-                title: t('sidebar.invitation_records'),
+                title: t('personalReferrals.invitations'),
                 url: '/referrals/invitations',
                 icon: UserPlus,
               },
               {
-                title: t('sidebar.rebate_records'),
+                title: t('personalReferrals.rebates'),
                 url: '/referrals/rebates',
                 icon: BadgeDollarSign,
               },
               {
-                title: t('sidebar.withdrawal_records'),
+                title: t('personalReferrals.transfers'),
                 url: '/referrals/withdrawals',
                 icon: Wallet,
               },

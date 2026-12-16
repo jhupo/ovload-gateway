@@ -335,3 +335,39 @@ test('managed referral date filters and record timestamps use the site time zone
   await expect(after).toBeVisible()
   await expect(before).toHaveCount(0)
 })
+
+
+test('management referrals use one sidebar link and shared overview across all record tabs', async ({ page }) => {
+  await mockManagementDirectory(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.route('**/api/admin/v1/engagement/referrals', (route) => route.fulfill({
+    json: {
+      summary: { available: '12.50', frozen: '2.25', total: '20.75', invited: 9 },
+      invitations: [{
+        id: 'invited', at: '2026-12-10T00:00:00Z', code: 'INVITE', amount: 150,
+        user: { id: 'inviter', name: 'Inviter', email: 'owner@example.invalid' },
+        invitee: { id: 'invited', name: 'Invitee', email: 'invited@example.invalid' },
+      }],
+      rebates: [], withdrawals: [],
+    },
+  }))
+  await page.goto('/referrals/withdrawals')
+  const sidebar = page.locator('[data-slot=sidebar-inner]')
+  const entry = sidebar.getByRole('link', { name: 'Referral Rewards', exact: true })
+  await expect(entry).toHaveAttribute('data-active', 'true')
+  await expect(sidebar.locator('a[href^="/referrals/"]')).toHaveCount(1)
+  await entry.click()
+  await expect(page.getByRole('tab', { name: 'Rebates' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('referral-available')).toHaveText('$12.50')
+  await expect(page.getByTestId('referral-frozenBalance')).toHaveText('$2.25')
+  await expect(page.getByTestId('referral-total')).toHaveText('$20.75')
+  await expect(page.getByTestId('referral-invited')).toHaveText('9')
+  await page.getByRole('tab', { name: 'Invitations' }).click()
+  await expect(page.getByRole('table')).toContainText('$1.50')
+  await expect(page.getByTestId('referral-total')).toHaveText('$20.75')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('listitem').filter({ hasText: 'INVITE' }).last()).toContainText('$1.50')
+  await page.getByRole('tab', { name: 'Transfers' }).click()
+  await expect(page).toHaveURL(/\/referrals\/withdrawals$/)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})

@@ -9,8 +9,8 @@ import {
   getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { Link } from '@tanstack/react-router'
-import { Coins, Download, ListFilter, Users, X } from 'lucide-react'
+import { useNavigate } from '@tanstack/react-router'
+import { Download, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { addCalendarDays, calendarDayStart } from '@/lib/calendar'
 import { downloadCsv } from '@/lib/csv'
@@ -29,14 +29,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  DataTableColumnHeader,
-  DataTablePagination,
-} from '@/components/data-table'
-import { DataTableRows } from '@/components/data-table/rows'
-import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
-import { DataTableViewOptions } from '@/components/data-table/view-options'
-import { TableViewport } from '@/components/data-table/viewport'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
+import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
+import { RecordFields } from '@/components/record-summary'
+import { ReferralOverview, ReferralTabList, type ReferralTotals } from './overview'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { DateFilter } from '@/components/date-filter'
@@ -67,7 +63,9 @@ function Records({
   const [sorting, setSorting] = useState<SortingState>([]),
     [visibility, setVisibility] = useState<VisibilityState>({})
   const invalid = Boolean(from && to && from > to)
-  const state = useEngagementQuery<Record<RecordKind, LedgerRow[]>>('referrals')
+  const navigate = useNavigate()
+  const tab = kind === 'withdrawals' ? 'transfers' : kind
+  const state = useEngagementQuery<Record<RecordKind, LedgerRow[]> & { summary: ReferralTotals }>('referrals')
   const ledgers = state.data ?? emptyLedgers
   const loading = state.isPending && !state.data
   useErrorToast(invalid ? tr('invalidRange') : undefined, 'referral-range')
@@ -143,7 +141,7 @@ function Records({
   if (kind === 'rebates')
     add(
       'order',
-      tr('order'),
+      t('personalReferrals.rebateId'),
       (r) => <span className='block truncate font-mono text-xs' title={r.id}>{r.id}</span>,
       170
     )
@@ -181,7 +179,7 @@ function Records({
     )
     add('amount', tr('rebate'), (r) => (
       <div className='space-y-1 tabular-nums'>
-        <div className='font-medium'>{money(r.amount)}</div>
+        <div className='font-medium text-emerald-600 dark:text-emerald-400'>{money(r.amount)}</div>
         <div className='text-xs text-muted-foreground'>{r.rate ?? '0'}%</div>
       </div>
     ))
@@ -199,7 +197,7 @@ function Records({
         >
           {r.status === 'frozen'
             ? t('personalReferrals.frozen')
-            : tr('completed')}
+            : t('personalReferrals.released')}
         </Badge>
       ),
       100
@@ -285,121 +283,93 @@ function Records({
       ]),
     ])
   }
-  const total = data.reduce((sum, entry) => sum + entry.amount, 0)
-  const count = new Set(data.map((entry) => entry.user.id)).size
-  const pending = loading || state.isError || invalid
   return (
-    <div className='flex min-h-0 flex-1 flex-col gap-3'>
-      <dl className='grid shrink-0 grid-cols-2 gap-3 sm:grid-cols-3'>
-        <MetricCard label={tr(kind)} value={pending ? '—' : data.length} icon={<ListFilter />} />
-        <MetricCard label={tr(kind === 'withdrawals' ? 'user' : 'inviter')} value={pending ? '—' : count} icon={<Users />} />
-        <div className='col-span-2 grid sm:col-span-1'>
-          <MetricCard label={kind === 'withdrawals' ? tr('amount') : t('workspaceUi.total')} value={pending ? '—' : money(total)} icon={<Coins />} iconClassName='bg-badge-success text-badge-success-foreground' />
-        </div>
-      </dl>
-      <DataTableToolbarLayout
-        actions={
-          <>
-            <Button
-              type='button'
-              size='sm'
-              variant='outline'
-              disabled={!data.length || invalid}
-              onClick={exportRecords}
-            >
-              <Download className='size-4' />
-              {tr('export')}
-            </Button>
-            <DataTableViewOptions table={table} />
-          </>
-        }
+    <div className='@container/referrals flex min-h-0 min-w-0 flex-1 flex-col gap-3 lg:overflow-y-auto'>
+      <ReferralOverview data={state.data?.summary} />
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          const next = value === 'invitations' || value === 'rebates' ? value : 'withdrawals'
+          void navigate({ to: `/referrals/${next}`, resetScroll: false })
+        }}
+        className='min-w-0 flex-1 gap-3 lg:min-h-64'
       >
-        <Input
-          className='h-8 w-full text-base sm:w-56 md:text-sm'
-          aria-label={tr('search')}
-          placeholder={tr('search')}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value)
-            table.setPageIndex(0)
-          }}
-        />
-        <DateFilter
-          label={tr('from')}
-          value={from}
-          onChange={(v) => {
-            setFrom(v)
-            table.setPageIndex(0)
-          }}
-        />
-        <DateFilter
-          label={tr('to')}
-          value={to}
-          onChange={(v) => {
-            setTo(v)
-            table.setPageIndex(0)
-          }}
-        />
-        {(from || to || query) && (
-          <Button
-            size='icon'
-            className='size-8'
-            variant='ghost'
-            aria-label={tr('clear')}
-            onClick={() => {
-              setFrom('')
-              setTo('')
-              setQuery('')
-            }}
-          >
-            <X className='size-4' />
-          </Button>
-        )}
-      </DataTableToolbarLayout>
-      {invalid && (
-        <p role='alert' className='sr-only'>
-          {tr('invalidRange')}
-        </p>
-      )}
-      {state.isError && <QueryState error={state.error} retry={state.refetch} busy={state.isFetching} />}
-      <TableViewport aria-busy={loading}>
-        <DataTableRows
-          table={table}
-          label={tr(kind)}
-          loading={loading && !invalid}
-          className='table-fixed [&_td]:align-middle'
-          containerClassName='hidden lg:block'
-          stickyHeader
-          fixedColumnWidths
-          headClassName='bg-muted/50 px-3'
-          cellClassName='px-3 py-2.5'
-        />
-        <div className='divide-y lg:hidden'>
-          {loading && !invalid && <QueryState />}
-          {!invalid &&
-            table.getRowModel().rows.map((row) => (
-              <div
-                key={row.id}
-                className='grid grid-cols-2 gap-x-4 gap-y-3 p-4'
-              >
-                {row.getVisibleCells().map((c) => (
-                  <div key={c.id} className='min-w-0'>
-                    <div className='mb-1 text-xs text-muted-foreground'>
-                      {c.column.columnDef.meta?.label}
-                    </div>
-                    {flexRender(c.column.columnDef.cell, c.getContext())}
-                  </div>
-                ))}
-              </div>
-            ))}
-        </div>
-        {((!loading && !state.error && !data.length) || invalid) && (
-          <div className='p-12 text-center text-sm text-muted-foreground'>
-            {invalid ? t('referrals.invalidRange') : t('data_table.no_results')}
-          </div>
-        )}
-      </TableViewport>
-      <DataTablePagination table={table} />
+        <ReferralTabList />
+        <TabsContent value={tab} className='flex min-h-0 min-w-0 flex-col'>
+          <DataTableFrame
+            table={table}
+            label={t(`personalReferrals.${tab}`)}
+            loading={loading && !invalid}
+            error={state.isError && <QueryState error={state.error} retry={state.refetch} busy={state.isFetching} />}
+            empty={invalid ? tr('invalidRange') : tr('empty')}
+            className='gap-3 [&_td]:px-2 [&_td]:py-2.5 [&_td]:wrap-anywhere [&_th]:px-2 [&_th]:wrap-anywhere [&_th]:whitespace-normal'
+            toolbar={
+              <>
+                <Input
+                  className='h-8 w-full text-base sm:w-56 md:text-sm'
+                  aria-label={tr('search')}
+                  placeholder={tr('search')}
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value)
+                    table.setPageIndex(0)
+                  }}
+                />
+                <DateFilter
+                  label={tr('from')}
+                  value={from}
+                  onChange={(v) => {
+                    setFrom(v)
+                    table.setPageIndex(0)
+                  }}
+                />
+                <DateFilter
+                  label={tr('to')}
+                  value={to}
+                  onChange={(v) => {
+                    setTo(v)
+                    table.setPageIndex(0)
+                  }}
+                />
+                {(from || to || query) && (
+                  <Button
+                    size='icon'
+                    className='size-8'
+                    variant='ghost'
+                    aria-label={tr('clear')}
+                    onClick={() => {
+                      setFrom('')
+                      setTo('')
+                      setQuery('')
+                      table.setPageIndex(0)
+                    }}
+                  >
+                    <X className='size-4' />
+                  </Button>
+                )}
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  disabled={!data.length || invalid}
+                  onClick={exportRecords}
+                >
+                  <Download className='size-4' />
+                  {tr('export')}
+                </Button>
+              </>
+            }
+            mobile={(_, row) => (
+              <RecordFields
+                fields={row.getVisibleCells().map((cell) => [
+                  cell.column.columnDef.meta?.label ?? cell.column.id,
+                  flexRender(cell.column.columnDef.cell, cell.getContext()),
+                ])}
+              />
+            )}
+          />
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }
@@ -443,21 +413,12 @@ export function ReferralPage({ kind }: { kind: RecordKind }) {
   return (
     <>
       <Header fixed className='bg-background' />
-      <Main fixed id='content' className='min-h-0'>
+      <Main fixed id='content' className='min-h-0 gap-3'>
         <div data-slot='page-heading' className='flex items-center gap-2'>
-          <h1 ref={heading} tabIndex={-1} className='text-2xl font-semibold tracking-tight'>
+          <h1 ref={heading} tabIndex={-1} className='text-lg font-semibold min-[360px]:text-xl sm:text-2xl'>
             {t('sidebar.referrals')}
           </h1>
         </div>
-        <nav aria-label={t('sidebar.referrals')} className='mb-3 inline-grid shrink-0 grid-cols-3 gap-1 self-start rounded-lg bg-muted p-1'>
-          {(['invitations', 'rebates', 'withdrawals'] as const).map((page) => (
-            <Link key={page} to={`/referrals/${page}` as const}
-              aria-current={page === kind ? 'page' : undefined}
-              className='rounded-md px-2 py-1.5 text-center text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-background aria-[current=page]:text-foreground aria-[current=page]:shadow-sm sm:px-4 sm:text-sm'>
-              {t(`referrals.${page}`)}
-            </Link>
-          ))}
-        </nav>
         <Records key={kind} kind={kind} onPerson={open} />
       </Main>
       <Dialog

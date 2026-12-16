@@ -35,7 +35,7 @@ export function canOpenManagementPath(path: string): boolean {
   )
     return allows('provider_accounts.read')
   if (
-    ['/orders', '/subscriptions', '/redemption-codes'].some(
+    ['/orders', '/subscriptions', '/redemption-codes', '/referrals'].some(
       (prefix) => path === prefix || path.startsWith(`${prefix}/`)
     )
   )

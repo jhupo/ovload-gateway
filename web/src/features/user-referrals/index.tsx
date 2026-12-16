@@ -2,15 +2,7 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import {
-  ArrowRightLeft,
-  Clock,
-  Coins,
-  Copy,
-  Link2,
-  Users,
-  Wallet,
-} from 'lucide-react'
+import { ArrowRightLeft, Copy, Link2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -22,10 +14,10 @@ import { useIdentitySession } from '@/stores/identity-session'
 import { formatUsd } from '@/lib/usd'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Main } from '@/components/layout/main'
-import { MetricCard } from '@/components/metric-card'
+import { ReferralOverview, ReferralTabList } from '@/features/referrals/overview'
 import { QueryState } from '@/components/query-state'
 import { useReferralSessionId, useReferralTransfer } from './query'
 import { InvitationRecords, RebateRecords, TransferRecords } from './records'
@@ -143,32 +135,6 @@ function ReferralPage({ sessionId }: { sessionId: string | undefined }) {
     )
 
   const canTransfer = !state.isError && Number(data.available) > 0
-  const stats = [
-    {
-      key: 'available',
-      icon: Wallet,
-      tone: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-      value: formatUsd(data.available, i18n.language),
-    },
-    {
-      key: 'frozenBalance',
-      icon: Clock,
-      tone: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-      value: formatUsd(data.frozen, i18n.language),
-    },
-    {
-      key: 'total',
-      icon: Coins,
-      tone: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
-      value: formatUsd(data.total, i18n.language),
-    },
-    {
-      key: 'invited',
-      icon: Users,
-      tone: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
-      value: data.invited,
-    },
-  ]
   return (
     <Main fixed className='gap-3'>
       <div
@@ -195,21 +161,7 @@ function ReferralPage({ sessionId }: { sessionId: string | undefined }) {
             busy={state.isFetching}
           />
         )}
-        <dl
-          aria-label={tr('overview')}
-          className='grid shrink-0 grid-cols-2 gap-2 @xl/referrals:grid-cols-4 [&_dd]:mt-auto [&_dt]:text-xs @4xl/referrals:[&_dt]:text-sm max-sm:[&>[data-slot=card]]:p-2 sm:[&>[data-slot=card]]:py-2'
-        >
-          {stats.map(({ key, value, icon: Icon, tone }) => (
-            <MetricCard
-              key={key}
-              label={tr(key)}
-              icon={<Icon />}
-              iconClassName={tone}
-              testId={`referral-${key}`}
-              value={value}
-            />
-          ))}
-        </dl>
+        <ReferralOverview data={data} />
         {data.enabled ? (
           <InvitationBar {...data} />
         ) : (
@@ -225,20 +177,7 @@ function ReferralPage({ sessionId }: { sessionId: string | undefined }) {
           }
           className='min-w-0 flex-1 gap-3 lg:min-h-56'
         >
-          <TabsList
-            aria-label={tr('records')}
-            className='grid w-full shrink-0 grid-cols-3 sm:w-fit'
-          >
-            {referralHistoryKind.options.map((kind) => (
-              <TabsTrigger
-                key={kind}
-                value={kind}
-                className='min-h-10 px-1 text-xs sm:min-h-8 sm:px-3 sm:text-sm'
-              >
-                {tr(kind)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+          <ReferralTabList />
           {referralHistoryKind.options.map((kind) => {
             const Records = histories[kind]
             return (
