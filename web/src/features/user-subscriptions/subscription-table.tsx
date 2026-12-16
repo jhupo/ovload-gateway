@@ -18,7 +18,7 @@ import { type UserSubscription, personalSubscriptionStatus } from './data'
 import { useSubscriptionFormat } from './format'
 import { SubscriptionStatusBadge } from './presentation'
 
-export function SubscriptionHistory({
+export function SubscriptionTable({
   records,
   onDetails,
   server,
@@ -168,16 +168,16 @@ export function SubscriptionHistory({
           }
         />
       )}
-      label={tr('history')}
+      label={t('userWorkspace.subscriptions')}
       searchPlaceholder={tr('search')}
 
       initialVisibility={{ id: false }}
-      source={{ kind: 'page', page: server, onFilterChange: onFilterChange, filterState: filters }}
+      source={{ kind: 'page', page: server, onFilterChange, filterState: filters }}
       facetedFilters={[
         {
           columnId: 'status',
           title: tr('status'),
-          options: ['expired', 'revoked'].map((value) => ({
+          options: ['active', 'scheduled', 'expired', 'revoked'].map((value) => ({
             value,
             label: tr(value),
           })),

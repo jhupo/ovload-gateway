@@ -1,19 +1,12 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 import { useCommercePage } from '@/hooks/use-commerce-page'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ServerPagination } from '@/components/data-table/server-pagination'
 import type { ServerFilters } from '@/components/data-table/server-state'
 import { QueryState } from '@/components/query-state'
 import { type UserSubscription } from './data'
 import { SubscriptionDetails } from './details'
-import { SubscriptionHistory } from './history-table'
-import { SubscriptionCard } from './subscription-card'
+import { SubscriptionTable } from './subscription-table'
 
 export function UserSubscriptions() {
-  const { t } = useTranslation()
-  const tr = (key: string) => t(`userSubscriptions.${key}`)
-  const [view, setView] = useState('current')
   const [filters, setFilters] = useState<ServerFilters>({
     search: '',
     columns: [],
@@ -23,12 +16,12 @@ export function UserSubscriptions() {
       filters.columns.find((c) => c.id === 'status')?.value as
         | string[]
         | undefined
-    )?.join(',') || 'history'
+    )?.join(',') || 'all'
   const { records, ready, error, fetching, refresh, tableState } = useCommercePage(
     'records',
     {
-      search: view === 'current' ? '' : filters.search,
-      status: view === 'current' ? 'current' : status,
+      search: filters.search,
+      status,
     }
   )
   const personalSubscriptions = useMemo<UserSubscription[]>(
@@ -65,7 +58,7 @@ export function UserSubscriptions() {
   )
   const [details, setDetails] = useState<{ record: UserSubscription; open: boolean } | null>(null)
   const trigger = useRef<HTMLElement | null>(null)
-  const views = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   const showDetails = useCallback((record: UserSubscription, element: HTMLElement) => {
     trigger.current = element
     setDetails({ record, open: true })
@@ -73,58 +66,18 @@ export function UserSubscriptions() {
   const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
     <>
-      <Tabs
-        value={view}
-        onValueChange={setView}
-        className='@container/subscriptions flex min-h-0 min-w-0 flex-1 flex-col gap-5'
-      >
-        <TabsList
-          ref={views}
-          aria-label={tr('views')}
-          className='grid w-full flex-none grid-cols-2 self-start sm:w-fit'
-        >
-          <TabsTrigger className='min-h-11 whitespace-normal sm:min-h-8' value='current'>{tr('current')}</TabsTrigger>
-          <TabsTrigger className='min-h-11 whitespace-normal sm:min-h-8' value='history'>{tr('history')}</TabsTrigger>
-        </TabsList>
+      <div ref={list} tabIndex={-1} className='flex min-h-0 flex-1 flex-col gap-2 outline-none'>
         {ready && warning}
-        <TabsContent
-          value='current'
-          className='m-0 flex min-h-0 flex-1 flex-col gap-4 overflow-hidden'
-        >
-          <div className='min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain'>
-            {!ready ? (warning || <QueryState />) : personalSubscriptions.length ? (
-              personalSubscriptions.map((record) => (
-                <SubscriptionCard
-                  key={record.id}
-                  record={record}
-                  onDetails={showDetails}
-                />
-              ))
-            ) : (
-              <div className='flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground'>
-                {t('commerce.noSubscriptions')}
-              </div>
-            )}
-          </div>
-          <div className='mt-auto shrink-0'>
-            <ServerPagination state={tableState} />
-          </div>
-        </TabsContent>
-        <TabsContent
-          value='history'
-          className='m-0 flex min-h-0 flex-1 flex-col'
-        >
-          <SubscriptionHistory
-            records={personalSubscriptions}
-            loading={!ready && !error}
-            error={!ready && warning}
-            onDetails={showDetails}
-            server={tableState}
-            onFilterChange={setFilters}
-            filters={filters}
-          />
-        </TabsContent>
-      </Tabs>
+        <SubscriptionTable
+          records={personalSubscriptions}
+          loading={!ready && !error}
+          error={!ready && warning}
+          onDetails={showDetails}
+          server={tableState}
+          onFilterChange={setFilters}
+          filters={filters}
+        />
+      </div>
       {details && (
         <SubscriptionDetails
           record={details.record}
@@ -134,7 +87,7 @@ export function UserSubscriptions() {
             const source = trigger.current
             const target = source?.isConnected && source.getClientRects().length
               ? source
-              : views.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+              : list.current
             target?.focus()
             setDetails((current) => current?.open ? current : null)
           }}

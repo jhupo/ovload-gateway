@@ -170,7 +170,11 @@ pub(super) async fn read(
     } else {
         " asc"
     };
-    sql.push("), selected as (select id from matches order by ").push(sort).push(direction).push(",id limit ").push_bind(size).push(" offset ").push_bind((page-1)*size)
+    sql.push("), selected as (select id from matches order by ");
+    if customer.is_some() && request.scope == "records" {
+        sql.push("case status when 'active' then 0 when 'scheduled' then 1 else 2 end, ");
+    }
+    sql.push(sort).push(direction).push(",id limit ").push_bind(size).push(" offset ").push_bind((page-1)*size)
         .push(") select jsonb_build_object('ids',coalesce((select jsonb_agg(id) from selected),'[]'),'total',(select count(*) from matches))");
     let result: Value = sql
         .build_query_scalar()

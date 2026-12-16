@@ -4,6 +4,7 @@ import {
   type UserSubscription,
   personalSubscriptionStatus,
   quotaPeriods,
+  quotaState,
 } from './data'
 import { useSubscriptionFormat } from './format'
 import { SubscriptionStatusBadge } from './presentation'
@@ -27,13 +28,24 @@ export function SubscriptionDetails({
     [tr('paid'), format.cents(record.priceCents)],
     [t('userSubscriptions.startsAt'), format.date(record.startsAt)],
     [t('userSubscriptions.expiresAt'), format.date(record.expiresAt)],
-    ...quotaPeriods.map((period) => [
-      tr(period),
-      record.quotas[period].limitMicros === null
-        ? tr('unlimited')
-        : format.micros(record.quotas[period].limitMicros),
-    ]),
-  ]
+    ...quotaPeriods.map((period) => {
+      const quota = record.quotas[period]
+      const { remainingMicros, exhausted } = quotaState(quota)
+      const limit = quota.limitMicros === null ? tr('unlimited') : format.micros(quota.limitMicros)
+      const remaining = remainingMicros === null
+        ? ''
+        : exhausted
+          ? tr('quotaReached')
+          : `${tr('remaining')} ${format.micros(remainingMicros)}`
+      return [
+        tr(period),
+        <span key={period} className='block tabular-nums'>
+          {format.micros(quota.usedMicros)} / {limit}
+          {remaining && <span className='block text-xs text-muted-foreground'>{remaining}</span>}
+        </span>,
+      ] as const
+    }),
+  ] as const
   return (
     <RecordDetailsDialog
       open={open}
