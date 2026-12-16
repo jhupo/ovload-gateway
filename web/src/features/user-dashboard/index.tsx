@@ -52,7 +52,7 @@ function DashboardContent({ timeZone }: { timeZone: string }) {
     () => windowFor(30, now, timeZone),
     [now, timeZone]
   )
-  const recent = useQuery({
+  const recent = useQuery<Awaited<ReturnType<typeof listCustomerUsage>>>({
     ...options,
     queryKey: ['customer-usage-recent', session?.id, recentFilter],
     placeholderData: (previous, query) => query?.queryKey[1] === session?.id ? previous : undefined,

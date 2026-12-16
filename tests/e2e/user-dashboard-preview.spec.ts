@@ -46,8 +46,8 @@ for (const [width, locale, theme] of [
         const headings = await requestTable.locator('th').allTextContents()
         // Sort controls expose the current direction to assistive technology.
         expect(headings.map((name) => name.split(',')[0])).toEqual(
-          zh ? ['时间', '模型', '推理', '类型', 'Token', '费用', '延迟']
-            : ['Time', 'Model', 'Reasoning', 'Type', 'Token', 'Cost', 'Latency'],
+          zh ? ['时间', '模型', '状态', '推理', '类型', 'Token', '费用', '延迟']
+            : ['Time', 'Model', 'Status', 'Reasoning', 'Type', 'Token', 'Cost', 'Latency'],
         )
       }
       const detailNames = zh ? ['Token 结构', '费用明细', '延迟明细'] : ['Token breakdown', 'Charge breakdown', 'Latency breakdown']
@@ -75,9 +75,10 @@ for (const [width, locale, theme] of [
         await page.getByRole('tab', { name, exact: true }).click()
         await expect(page.getByRole('img', { name, exact: true })).toBeVisible()
       }
-      await page.getByRole('combobox', { name: zh ? '时间范围' : 'Time range' }).click()
-      await page.getByRole('option', { name: zh ? '最近 30 天' : 'Last 30 days', exact: true }).click()
-      await expect.poll(() => usage.trendQueries.at(-1)?.get('bucket')).toBe('day')
+      await expect(trend.getByRole('combobox')).toHaveCount(0)
+      await expect(trend.getByRole('heading')).toHaveCount(0)
+      await expect(trend.getByRole('button')).toHaveCount(0)
+      expect(usage.trendQueries.every((query) => query.get('bucket') === 'hour')).toBe(true)
       await expect(overview).toContainText('$40.00')
       const search = recent.getByRole('textbox', { name: zh ? '搜索模型或请求 ID' : 'Search model or request ID' })
       await search.fill('gemini-fixture')
@@ -306,4 +307,27 @@ test('customer routes require an authenticated session', async ({ page }) => {
   }))
   await page.goto('/user/dashboard')
   await expect(page).toHaveURL(/\/sign-in(?:\?|$)/)
+})
+
+test('customer inbox shows ten newest notices and returns to the list from details', async ({ page }) => {
+  await mockWorkspaceSession(page, 'customer')
+  await mockCustomerUsage(page)
+  const notices = Array.from({ length: 12 }, (_, index) => ({
+    id: String(index), title: `Notice ${index}`, content: `Content ${index}`,
+    revision: 1, delivery: 'silent', read: false,
+    createdAt: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
+  }))
+  await page.route('**/api/v1/engagement/announcements', (route) => route.fulfill({ json: notices }))
+  await page.goto('/user/dashboard')
+  await page.getByRole('button', { name: 'Announcements', exact: true }).click()
+  const inbox = page.getByRole('dialog', { name: 'Announcements', exact: true })
+  await expect(inbox.locator('tbody tr')).toHaveCount(10)
+  await expect(inbox.locator('tbody tr').first()).toContainText('Notice 11')
+  await inbox.getByRole('button', { name: 'Notice 11' }).click()
+  await expect(page.getByRole('dialog', { name: 'Notice 11' })).toContainText('Content 11')
+  await page.keyboard.press('Escape')
+  await expect(inbox).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Contact support' }).click()
+  await expect(page.getByRole('link', { name: 'Help center' }).last()).toBeVisible()
 })
