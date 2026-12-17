@@ -39,13 +39,14 @@ For future application changes, complete the following steps in order without wa
 5. **不做兼容**：直接采用最终确定的接口。
 6. **不过度设计**：不为尚不存在的需求增加复杂度。
 7. **不重复校验**：同一约束由一个明确的模块负责。
-8. **源码英文**：代码、注释、Docstring 使用英文，用户文案使用 i18n，设计文档使用中文。
-9. **现代 Python 设计**：以项目支持的最低 Python 版本为基准，优先使用原生语法和惯用写法，如 `list[str]`、`str | None`。按职责选择函数、类或组合，避免照搬其他语言的设计模式，不为使用新语法牺牲可读性。
+8. **源码英文**：前端与 Rust 代码、注释及文档注释使用英文，用户界面文案使用 i18n，设计文档使用中文。
+9. **遵循项目语言与框架**：前端使用项目现有 React、TypeScript、Tailwind CSS 和 shadcn/ui 组件。优先扩展或组合仓库已有组件，遵循其可访问性和交互约定。后端使用 Rust 2024 edition，遵循 workspace 的类型、错误处理、异步和安全约束，不引入未经选定的框架。
 
 ## 命名与格式化
 
-- **命名**：遵循 [Google Python Style Guide §3.16](https://google.github.io/styleguide/pyguide.html#316-naming)。包、模块、函数、方法、参数和变量使用 `snake_case`，类和异常使用 `CapWords`，常量使用 `UPPER_SNAKE_CASE`。名称应表达用途，避免含糊的缩写。
-- **格式化**：Python 源码和示例统一使用 Ruff，目标行宽为 120 个字符。显式传参时使用 `"--line-length", "120"`。
+- **前端**：使用项目现有 ESLint、TypeScript 和 Prettier 配置。React 组件和类型使用 `PascalCase`，变量、函数和 hook 使用 `camelCase`，遵循既有文件名约定，不为局部风格新增配置。
+- **Rust**：遵循 Rust API Guidelines 与项目现有惯例，模块、函数、变量和字段使用 `snake_case`，类型和 trait 使用 `PascalCase`，常量和静态变量使用 `UPPER_SNAKE_CASE`。使用 `cargo fmt`，并遵循 workspace 中 Clippy 和 Rust lint 配置。
+- `tests/tooling` 中的既有 Python 工具继续遵循其现有 Ruff 与测试配置。Python 仅用于这些仓库工具，不作为应用前后端的实现语言。
 
 ## 开发前检查与依赖选择
 

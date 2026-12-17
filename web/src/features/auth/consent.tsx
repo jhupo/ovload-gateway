@@ -16,7 +16,7 @@ export function Consent({
   const { locale, requirement, consent, setAccepted } = state
   if (requirement?.kind !== 'required') return null
 
-  if (from === 'sign-in') {
+  if (requirement.documents.length > 0) {
     const terms = requirement.documents.find((doc) => doc.slug === 'terms') ?? requirement.documents[0]
     return (
       <div className='flex min-h-10 flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground'>

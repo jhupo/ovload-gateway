@@ -135,6 +135,22 @@ test('password mismatch focuses confirmation and a valid change uses the separat
   expect(browserStorage).not.toContain(replacement)
 })
 
+test('wrong current password does not log out a valid customer session', async ({ page }) => {
+  await mockProfile(page)
+  await page.route('**/api/v1/profile/password-change', route => route.fulfill({
+    status: 401,
+    json: { error: { code: 'identity.unauthorized' } },
+  }))
+  await page.goto('/user/settings')
+  await page.getByLabel('Current password', { exact: true }).fill('incorrect-current-password')
+  await page.getByLabel('New password', { exact: true }).fill('replacement-password')
+  await page.getByLabel('Confirm password', { exact: true }).fill('replacement-password')
+  await page.getByRole('button', { name: 'Change password', exact: true }).click()
+  await expect(page.getByText('Current password is incorrect.')).toBeVisible()
+  await expect(page.getByLabel('Current password', { exact: true })).toBeEnabled()
+  await expect(page).toHaveURL(/\/user\/settings$/)
+})
+
 test('avatar validation rejects the wrong file type before uploading and sends a revisioned image', async ({ page }) => {
   await mockProfile(page)
   const metadata: ProfileAvatarMetadata = {

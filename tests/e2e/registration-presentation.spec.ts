@@ -40,7 +40,7 @@ test.beforeEach(async ({ page }) => {
   )
 })
 
-test('320px English registration aligns the form, controls, and required documents', async ({ page }, testInfo) => {
+test('320px English registration aligns the form and single terms link', async ({ page }, testInfo) => {
   await page.route('**/api/v1/auth/registration-policy', route => route.fulfill({
     json: {
       ...policy,
@@ -70,15 +70,14 @@ test('320px English registration aligns the form, controls, and required documen
   expect(brandBox.x).toBeCloseTo(emailBox.x, 0)
   expect(languageBox.x + languageBox.width).toBeCloseTo(emailBox.x + emailBox.width, 0)
   expect(languageBox.height).toBeGreaterThanOrEqual(44)
-  for (const doc of requiredConsent.documents) {
-    const link = page.getByRole('link', { name: doc.titles.en, exact: true })
-    await expect(link).toBeInViewport({ ratio: 1 })
-    const linkBox = await link.boundingBox()
-    if (!linkBox) throw new Error(`Missing layout for ${doc.titles.en}`)
-    expect(linkBox.x).toBeGreaterThanOrEqual(checkboxBox.x + checkboxBox.width)
-    expect(linkBox.x + linkBox.width).toBeLessThanOrEqual(emailBox.x + emailBox.width)
-  }
-  await page.getByText('I have read and accept the documents below', { exact: true }).click()
+  const link = page.getByRole('link', { name: 'Terms of Service', exact: true })
+  await expect(link).toBeInViewport({ ratio: 1 })
+  await expect(page.locator('form a[href*="/legal/"]')).toHaveCount(1)
+  const linkBox = await link.boundingBox()
+  if (!linkBox) throw new Error('Missing layout for service terms link')
+  expect(linkBox.x).toBeGreaterThanOrEqual(checkboxBox.x + checkboxBox.width)
+  expect(linkBox.x + linkBox.width).toBeLessThanOrEqual(emailBox.x + emailBox.width)
+  await page.getByRole('checkbox').check()
   await expect(checkbox).toBeChecked()
   await expect(submit).toBeEnabled()
   expect(await page.evaluate(() =>
@@ -110,6 +109,10 @@ test.describe('three OAuth providers on a small phone', () => {
 
       await page.goto(path)
       await expect(page.locator('html')).toHaveClass(new RegExp(theme))
+      await expect(page.locator('form a[href*="/legal/"]')).toHaveCount(1)
+      await expect(page.getByRole('link', {
+        name: locale === 'zh' ? '服务条款' : 'Terms of Service', exact: true,
+      })).toBeVisible()
       if (path === '/sign-in') {
         const links = page.locator('form a[href*="/legal/"]')
         await expect(links).toHaveCount(1)
@@ -210,7 +213,7 @@ test('verification follows the URL and preserves invitation and email when retur
 })
 
 for (const path of ['/sign-in', '/sign-up']) {
-  test(`${path} centers the mobile card while the four-document policy loads`, async ({ page }) => {
+  test(`${path} centers the mobile card while its single terms link loads`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 752 })
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
     await page.addInitScript(() => localStorage.setItem('i18nextLng', 'zh'))
@@ -228,6 +231,7 @@ for (const path of ['/sign-in', '/sign-up']) {
     const start = await first.boundingBox()
     release()
     await expect(page.getByRole('checkbox')).toBeVisible()
+    await expect(page.locator('form a[href*="/legal/"]')).toHaveCount(1)
     const box = await card.boundingBox()
     if (!box || !start) throw new Error('Missing auth layout')
     expect(box.y + box.height / 2).toBeCloseTo(376, 0)

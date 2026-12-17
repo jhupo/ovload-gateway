@@ -7,6 +7,7 @@ import { DotsHorizontalIcon } from '@radix-ui/react-icons'
 import {
   Copy,
   Download,
+  ExternalLink,
   Plus,
   RefreshCw,
   SquareTerminal,
@@ -24,6 +25,7 @@ import {
 import { downloadCsv } from '@/lib/csv'
 import { useIdentitySession } from '@/stores/identity-session'
 import { useClock } from '@/hooks/use-clock'
+import { useSiteIdentity } from '@/hooks/use-site-identity'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import {
@@ -47,6 +49,7 @@ import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
 import { ApiKeyTable } from './table'
 import { KeyEditor } from './editor'
+import { ccSwitchImportLink } from './cc-switch'
 
 type KeyAction = 'toggle' | 'rotate' | 'revoke'
 
@@ -68,6 +71,7 @@ function ApiKeysContent() {
   const { t } = useTranslation()
   const tr = (key: string) => t(`liveKeys.${key}`)
   const session = useIdentitySession((state) => state.session)
+  const site = useSiteIdentity()
   const owner = session?.id
   const client = useQueryClient()
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 })
@@ -145,7 +149,11 @@ function ApiKeysContent() {
       if (useIdentitySession.getState().session?.id !== command.owner) return
       setIssued((previous) => {
         const next = { ...previous }
-        if (command.type === 'rotate' || command.type === 'revoke')
+        if (
+          command.type === 'rotate' ||
+          command.type === 'revoke' ||
+          (command.type === 'toggle' && command.record.enabled)
+        )
           delete next[command.record.id]
         if ('key' in result) {
           const value = disclosedSecret(result)
@@ -173,6 +181,9 @@ function ApiKeysContent() {
   const secret = mutation.data && 'key' in mutation.data && mutation.variables?.owner === owner
     ? disclosedSecret(mutation.data)
     : null
+  const secretLink = secret && mutation.data && 'key' in mutation.data && mutation.data.key.enabled
+    ? ccsLink(mutation.data.key.name, secret)
+    : null
   async function copySecret(value: string) {
     if (!value || useIdentitySession.getState().session?.id !== owner) return
     try {
@@ -180,6 +191,14 @@ function ApiKeysContent() {
       toast.success(tr('copied'))
     } catch {
       toast.error(tr('copyFailed'))
+    }
+  }
+  function ccsLink(name: string, secret: string) {
+    const endpoint = site.data?.endpoint.trim() || window.location.origin
+    try {
+      return ccSwitchImportLink(`Ovload · ${name}`, endpoint, secret)
+    } catch {
+      return null
     }
   }
   const sendCommand = (command: Command) => {
@@ -264,12 +283,24 @@ function ApiKeysContent() {
         copyKey={(record) => {
           const value = issued[record.id]
           if (!value) return null
+          const link = record.enabled && !record.revoked_at &&
+            (!record.expires_at || Date.parse(record.expires_at) > now)
+            ? ccsLink(record.name, value)
+            : null
           return (
-            <Button type='button' variant='ghost' size='icon' className='size-7 shrink-0'
-              title={tr('copy')} aria-label={tr('copy')}
-              onClick={() => void copySecret(value)}>
-              <Copy aria-hidden='true' />
-            </Button>
+            <span className='inline-flex shrink-0 items-center gap-0.5'>
+              <Button type='button' variant='ghost' size='icon' className='size-7'
+                title={tr('copyFullKey')} aria-label={tr('copyFullKey')}
+                onClick={() => void copySecret(value)}>
+                <Copy aria-hidden='true' />
+              </Button>
+              {link && (
+                <Button asChild variant='ghost' size='icon' className='size-7'
+                  title={tr('exportCcs')} aria-label={`${tr('exportCcs')}: ${record.name}`}>
+                  <a href={link}><ExternalLink aria-hidden='true' /></a>
+                </Button>
+              )}
+            </span>
           )
         }}
         tableState={{
@@ -361,11 +392,19 @@ function ApiKeysContent() {
             onFocus={(event) => event.currentTarget.select()}
             className='min-w-0 font-mono text-xs'
           />
+          {secretLink && (
+            <p className='text-xs text-muted-foreground'>{tr('ccsRequirement')}</p>
+          )}
           <div className='flex flex-col-reverse gap-2 sm:flex-row sm:justify-end'>
             <Button asChild variant='outline'><Link to='/user/developer'>{t('helpCenter.title')}</Link></Button>
+            {secretLink && (
+              <Button asChild variant='outline'>
+                <a href={secretLink}><ExternalLink aria-hidden='true' />{tr('exportCcs')}</a>
+              </Button>
+            )}
             <Button type='button' onClick={() => secret && copySecret(secret)}>
               <Copy aria-hidden='true' />
-              {tr('copy')}
+              {tr('copyFullKey')}
             </Button>
           </div>
         </DialogContent>

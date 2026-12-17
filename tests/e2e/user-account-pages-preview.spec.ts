@@ -41,6 +41,21 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
 })
 
+test('customer sign out returns to sign-in without rendering an authenticated error page', async ({ page }) => {
+  await page.route('**/api/v1/auth/session', route =>
+    route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 204 })
+      : route.fallback()
+  )
+  await page.goto('/user/orders')
+  await page.getByRole('button', { name: 'Account', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page).toHaveURL(/\/sign-in$/)
+  await expect(page.getByRole('heading', { name: 'Sign in', level: 1 })).toBeVisible()
+  await expect(page.getByText(/Something went wrong|Application error/i)).toHaveCount(0)
+})
+
 test('orders render server status filters and user-visible payment details', async ({ page }) => {
   const queries = await mockOrders(page)
   await page.route('**/api/v1/site-settings', (route) => route.fulfill({

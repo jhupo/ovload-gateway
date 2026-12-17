@@ -176,7 +176,9 @@ function GeneralSettingsPage({ canManage, legal, initialTab }: { canManage: bool
               label: tr('registrationLogin'),
               icon: LogIn,
             },
-            { id: 'legal', label: t('legalSettings.title'), icon: FileText },
+            ...(canManage
+              ? [{ id: 'legal', label: t('legalSettings.title'), icon: FileText }]
+              : []),
           ]}
         >
           <div className='min-w-0'>
