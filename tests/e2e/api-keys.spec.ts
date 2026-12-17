@@ -150,6 +150,8 @@ test('sorts, filters and jumps between server pages of API keys', async ({ page 
   expect((await mobileExamples.boundingBox())?.width).toBe(44)
   expect((await mobileMenu.boundingBox())?.width).toBe(44)
   await mobileMenu.click()
+  await expect(page.getByRole('menuitem', { name: 'Edit key', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
   await expect(mobileMenu).toBeFocused()
   await mobileMenu.click()
   await page.getByRole('menuitem', { name: 'Edit key', exact: true }).click()
