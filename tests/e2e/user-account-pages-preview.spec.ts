@@ -72,7 +72,7 @@ test('customer sign out returns to sign-in without rendering an authenticated er
   await page.getByRole('menuitem', { name: 'Sign out' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Sign out', exact: true }).click()
   await expect(page).toHaveURL(/\/sign-in$/)
-  await expect(page.getByRole('heading', { name: 'Sign in', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Welcome back', level: 1 })).toBeVisible()
   await expect(page.getByText(/Something went wrong|Application error/i)).toHaveCount(0)
 })
 
