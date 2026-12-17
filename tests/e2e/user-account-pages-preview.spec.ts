@@ -51,7 +51,7 @@ test('customer sign out returns to sign-in without rendering an authenticated er
     if (signedOut) return route.fulfill({ status: 401 })
     return route.fallback()
   })
-  await page.goto('/user/dashboard')
+  await page.goto('/user/api-keys')
   await page.getByRole('button', { name: 'Account', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Sign out' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Sign out', exact: true }).click()
