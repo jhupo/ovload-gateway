@@ -97,7 +97,7 @@ test('sorts, filters and jumps between server pages of API keys', async ({ page 
   await expect(table.getByRole('columnheader', { name: 'Billing', exact: true })).toBeVisible()
   const concurrency = table.getByRole('columnheader', { name: 'Concurrency', exact: true })
   expect((await concurrency.boundingBox())?.width).toBeLessThan(128)
-  await expect(table.getByRole('columnheader', { name: 'Key prefix' })).toBeVisible()
+  await expect(table.getByRole('columnheader', { name: 'Key', exact: true })).toBeVisible()
   await expect(first.getByRole('button', { name: /Copy/ })).toHaveCount(0)
   const downloading = page.waitForEvent('download')
   await exportDetails.click()

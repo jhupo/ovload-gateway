@@ -110,6 +110,11 @@ test.describe('three OAuth providers on a small phone', () => {
 
       await page.goto(path)
       await expect(page.locator('html')).toHaveClass(new RegExp(theme))
+      if (path === '/sign-in') {
+        const links = page.locator('form a[href*="/legal/"]')
+        await expect(links).toHaveCount(1)
+        await expect(links).toHaveText(requiredConsent.documents[0].titles[locale])
+      }
       const buttons = ['Google', 'GitHub', 'Linux.do'].map(name => page.getByRole('button', { name, exact: true }))
       await expect(buttons[0]).toBeVisible()
       await page.evaluate(() => document.fonts.ready)

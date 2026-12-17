@@ -36,6 +36,13 @@ export function UserRedeem() {
     )
       ?.map((v) => (id === 'type' && v === 'plan' ? 'subscription' : v))
       .join(',') ?? 'all'
+  const selectedTypes = (tableFilters.columns.find((column) => column.id === 'type')?.value as string[] | undefined) ?? []
+  function toggleType(value: string) {
+    const types = selectedTypes.includes(value)
+      ? selectedTypes.filter((item) => item !== value)
+      : [...selectedTypes, value]
+    setTableFilters({ ...tableFilters, columns: types.length ? [{ id: 'type', value: types }] : [] })
+  }
   const { redemptions, fetching, ready, error, refresh, tableState } =
     useCommercePage('redemptions', {
       search: tableFilters.search,
@@ -178,8 +185,7 @@ export function UserRedeem() {
           {ready && warning}
           <div className='flex flex-wrap gap-1' role='group' aria-label={tr('type')}>
             {['balance', 'plan', 'concurrency', 'invitation'].map((value) => {
-              const selected = tableFilters.columns.find((column) => column.id === 'type')?.value as string[] | undefined
-              const active = selected?.includes(value) ?? false
+              const active = selectedTypes.includes(value)
               return (
                 <Button
                   key={value}
@@ -187,10 +193,7 @@ export function UserRedeem() {
                   size='sm'
                   variant={active ? 'secondary' : 'outline'}
                   aria-pressed={active}
-                  onClick={() => setTableFilters((current) => ({
-                    ...current,
-                    columns: active && selected?.length === 1 ? [] : [{ id: 'type', value: active ? selected?.filter((item) => item !== value) : [...(selected ?? []), value] }],
-                  }))}
+                  onClick={() => toggleType(value)}
                 >
                   {tr(value)}
                 </Button>

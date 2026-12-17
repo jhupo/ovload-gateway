@@ -139,7 +139,9 @@ function ProfileFormContent() {
         }
         if (useIdentitySession.getState().session?.id !== sessionId) return
         toast.error(t('identity.wrongPassword'))
-        form.querySelector<HTMLInputElement>('[name=current_password]')?.select()
+        requestAnimationFrame(() => {
+          if (form.isConnected) form.querySelector<HTMLInputElement>('[name=current_password]')?.select()
+        })
         return
       }
       toast.error(error instanceof Error ? error.message : t('auth.error'))
