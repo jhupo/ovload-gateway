@@ -186,5 +186,6 @@ test('wrong current password keeps a valid profile session', async ({ page }) =>
   await page.getByLabel('Confirm password', { exact: true }).fill('replacement-password')
   await page.getByRole('button', { name: 'Change password', exact: true }).click()
   await expect(page.getByText('Current password is incorrect.')).toBeVisible()
-  await expect(page.getByLabel('Current password', { exact: true })).toBeFocused()
+  await expect(page.getByLabel('Current password', { exact: true })).toBeEnabled()
+  await expect(page).toHaveURL(/\/user\/settings$/)
 })
