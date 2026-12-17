@@ -233,6 +233,8 @@ function ApiKeysContent() {
         disabled={mutation.isPending || keys.isRefetchError}
         toggleLabel={actionLabel('toggle', record)}
         mobile={mobile}
+        exportLink={(value) => ccsLink(record.name, value)}
+        issuedKey={issued[record.id]}
         onOpenDialog={(type) => {
           actionKeyId.current = record.id
           if (type === 'edit') setEditor({ record })
@@ -281,24 +283,12 @@ function ApiKeysContent() {
         copyKey={(record) => {
           const value = issued[record.id]
           if (!value) return null
-          const link = record.enabled && !record.revoked_at &&
-            (!record.expires_at || Date.parse(record.expires_at) > now)
-            ? ccsLink(record.name, value)
-            : null
           return (
-            <span className='inline-flex shrink-0 items-center gap-0.5'>
-              <Button type='button' variant='ghost' size='icon' className='size-7'
+            <Button type='button' variant='ghost' size='icon' className='size-7'
                 title={tr('copyFullKey')} aria-label={tr('copyFullKey')}
                 onClick={() => void copySecret(value)}>
                 <Copy aria-hidden='true' />
               </Button>
-              {link && (
-                <Button asChild variant='ghost' size='icon' className='size-7'
-                  title={tr('exportCcs')} aria-label={`${tr('exportCcs')}: ${record.name}`}>
-                  <a href={link}><ExternalLink aria-hidden='true' /></a>
-                </Button>
-              )}
-            </span>
           )
         }}
         tableState={{
@@ -424,6 +414,8 @@ function ApiKeyActions({
   disabled,
   toggleLabel,
   mobile,
+  issuedKey,
+  exportLink,
   onOpenDialog,
 }: {
   record: ListedModelKey
@@ -431,10 +423,20 @@ function ApiKeyActions({
   disabled: boolean
   toggleLabel: string
   mobile: boolean
+  issuedKey?: string
+  exportLink: (value: string) => string | null
   onOpenDialog: (type: 'edit' | KeyAction) => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`liveKeys.${key}`)
+  const [pasting, setPasting] = useState(false)
+  const [input, setInput] = useState('')
+  const value = input.trim()
+  const matches = value.startsWith(record.prefix) && value.length > record.prefix.length && !/\s|•/.test(value)
+  const available = record.enabled && !expired && !disabled
+  const direct = available && issuedKey ? exportLink(issuedKey) : null
+  const manual = available && matches ? exportLink(value) : null
+  const label = tr('exportDetails')
   const openingDialog = useRef(false)
   const openDialog = (type: 'edit' | KeyAction) => {
     openingDialog.current = true
@@ -443,6 +445,40 @@ function ApiKeyActions({
 
   return (
     <div className='inline-flex shrink-0 items-center gap-0.5 align-middle'>
+      {!mobile && (
+        direct ? (
+          <Button asChild variant='ghost' size='icon-sm'>
+            <a href={direct} title={label} aria-label={label + ': ' + record.name}>
+              <ExternalLink aria-hidden='true' />
+            </a>
+          </Button>
+        ) : (
+          <Button type='button' variant='ghost' size='icon-sm' disabled={!available}
+            title={label} aria-label={label + ': ' + record.name} onClick={() => setPasting(true)}>
+            <ExternalLink aria-hidden='true' />
+          </Button>
+        )
+      )}
+      {pasting && available && (
+        <Dialog open onOpenChange={() => { setInput(''); setPasting(false) }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{label}</DialogTitle>
+              <DialogDescription>{tr('pasteCcs')}</DialogDescription>
+            </DialogHeader>
+            <p className='break-all text-sm'>{record.name} · {record.prefix}••••••</p>
+            <Input type='password' autoComplete='off' aria-label={tr('key')}
+              placeholder={tr('key')} value={input} onChange={(event) => setInput(event.target.value)} />
+            {value && !manual && <p role='alert' className='text-sm text-destructive'>
+              {tr('wrongPrefix')}
+            </p>}
+            <p className='text-xs text-muted-foreground'>{tr('ccsRequirement')}</p>
+            {manual ? (
+              <Button asChild><a href={manual}>{tr('exportCcs')}</a></Button>
+            ) : <Button disabled>{tr('exportCcs')}</Button>}
+          </DialogContent>
+        </Dialog>
+      )}
       <Button asChild variant='ghost' size='icon-sm' className='size-11 lg:size-8'>
         <Link
           to='/user/developer'
@@ -475,6 +511,11 @@ function ApiKeyActions({
             openingDialog.current = false
           }}
         >
+          {mobile && (direct ? (
+            <DropdownMenuItem asChild><a href={direct}>{label}</a></DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem disabled={!available} onSelect={() => setPasting(true)}>{label}</DropdownMenuItem>
+          ))}
           <DropdownMenuItem disabled={disabled} onSelect={() => openDialog('edit')}>
             {tr('edit')}
           </DropdownMenuItem>
