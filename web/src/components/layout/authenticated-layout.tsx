@@ -1,4 +1,5 @@
 import { Navigate, Outlet, useMatches } from '@tanstack/react-router'
+import { useIdentitySession } from '@/stores/identity-session'
 import { getCookie } from '@/lib/cookies'
 import { managementHomePath } from '@/lib/route-authority'
 import { cn } from '@/lib/utils'
@@ -20,6 +21,8 @@ type AuthenticatedLayoutProps = {
 }
 
 export function AuthenticatedLayout({ children, pending = false }: AuthenticatedLayoutProps) {
+  const signedIn = useIdentitySession((state) => !!state.session)
+  if (!pending && !signedIn) return null
   const defaultOpen = getCookie('sidebar_state') !== 'false'
   return (
     <SearchProvider>

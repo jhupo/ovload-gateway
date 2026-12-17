@@ -496,9 +496,9 @@
     "rotateWarning": "The current key stops working immediately. Active requests may be interrupted.",
     "revokeWarning": "This key will stop working and cannot be restored.",
     "newSecret": "New API key",
-    "secretWarning": "Copy and save the full key now. Only the prefix will be visible later. If you lose the key, rotate it from the actions menu.",
+    "secretWarning": "Save the full key before leaving this page. Only the prefix will remain available. Rotate a lost key.",
     "exportDetails": "Export key details",
-    "keyPrefix": "Key prefix",
+    "keyPrefix": "Key",
     "usageExamples": "API request examples",
     "copy": "Copy full key",
     "copied": "Key copied",
@@ -521,6 +521,9 @@
     "recoveryDisabled": "Password recovery is disabled",
     "loading": "Loading",
     "retry": "Retry",
+    "wrongPassword": "Current password is incorrect.",
+    "passwordUnchanged": "Choose a different password.",
+    "passwordRule": "Use at least 12 characters and up to 256 bytes. Sign in again after the change.",
     "passwordChanged": "Password changed. Sign in again.",
     "profileUnavailable": "Profile unavailable",
     "noLimit": "Unlimited",
@@ -3770,11 +3773,13 @@
     }
   },
   "authConsent": {
+    "shortAccept": "I have read and accept",
     "accept": "I have read and accept the documents below",
     "new_tab": "Document links open in a new tab",
     "pending": "Customer sign-in and registration will resume once the updated terms are published."
   },
   "legalSettings": {
+    "editorHint": "Select a document to edit its bilingual draft or create a new one.",
     "title": "Legal documents",
     "openReader": "View published terms",
     "documents": "Documents",

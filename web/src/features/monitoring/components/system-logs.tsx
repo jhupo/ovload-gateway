@@ -20,9 +20,7 @@ import {
   SelectItem,
   SelectValue,
 } from '@/components/ui/select'
-import { DataTableRows } from '@/components/data-table/rows'
-import { TableViewport } from '@/components/data-table/viewport'
-import { DataTablePagination } from '@/components/data-table'
+import { DataTableFrame } from '@/components/data-table'
 import { QueryState } from '@/components/query-state'
 import { LogControls } from './log-controls'
 import { logMessage } from './log-message'
@@ -205,158 +203,135 @@ export function SystemLogs({
       aria-labelledby='system-logs-title'
       className='min-w-0 space-y-4 rounded-xl border border-border/70 bg-card p-4 shadow-xs sm:p-5'
     >
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        {/* ai-design-check-ignore-next-line use-shared-looks -- Existing section-heading style; this project has no shared Heading component. */}
-        <h2 id='system-logs-title' className='text-sm font-semibold'>
-          {tr('title')}
-        </h2>
-        <div className='flex flex-wrap items-center gap-2'>
-          <Button
-            variant='outline'
-            size='icon'
-            className='size-8'
-            aria-label={t('adminObservability.refresh')}
-            disabled={logs.isFetching || !enabled}
-            onClick={() => void logs.refetch()}
-          >
-            <RefreshCw
-              className={`size-3.5 ${logs.isFetching ? 'animate-spin' : ''}`}
+      <h2 id='system-logs-title' className='text-sm font-semibold'>{tr('title')}</h2>
+      <DataTableFrame
+        table={table}
+        label={tr('title')}
+        columnSizing='content'
+        loading={logs.isPending}
+        error={logs.isError && <QueryState error={logs.error} retry={logs.refetch} busy={logs.isFetching} />}
+        toolbar={
+          <>
+            <Input
+              className='h-9 w-44 text-xs sm:w-56'
+              aria-label={tr('searchPlaceholder')}
+              placeholder={tr('searchPlaceholder')}
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value.slice(0, 200))
+                resetPage()
+              }}
             />
-          </Button>
-          <LogControls owner={owner} refresh={() => void logs.refetch()} />
-        </div>
-      </div>
-
-      <div className='flex flex-wrap items-center gap-2'>
-        <Input
-          className='h-9 w-44 text-xs sm:w-56'
-          aria-label={tr('searchPlaceholder')}
-          placeholder={tr('searchPlaceholder')}
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value.slice(0, 200))
-            resetPage()
-          }}
-        />
-        <Select
-          value={level}
-          onValueChange={(value) => {
-            setLevel(value)
-            resetPage()
-          }}
-        >
-          <SelectTrigger
-            aria-label={tr('level')}
-            className='h-9 w-28 text-xs sm:w-32'
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value='all'>{tr('allLevels')}</SelectItem>
-            {['DEBUG', 'INFO', 'WARN', 'ERROR'].map((value) => (
-              <SelectItem value={value} key={value}>
-                {value}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={timeRange}
-          onValueChange={(value: LogTimeRange) => {
-            setTimeRange(value)
-            resetPage()
-          }}
-        >
-          <SelectTrigger
-            aria-label={tr('table.time')}
-            className='h-9 min-w-36 max-w-full text-xs'
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value='inherit'>{tr('monitoringWindow')}</SelectItem>
-            <SelectItem value='15m'>{tr('last15Minutes')}</SelectItem>
-            <SelectItem value='1h'>{tr('lastHour')}</SelectItem>
-            <SelectItem value='6h'>{tr('last6Hours')}</SelectItem>
-            <SelectItem value='24h'>{tr('lastDay')}</SelectItem>
-            <SelectItem value='7d'>{tr('last7Days')}</SelectItem>
-          </SelectContent>
-        </Select>
-        {(search || level !== 'all' || timeRange !== 'inherit') && (
-          <Button
-            variant='ghost'
-            className='col-span-2 h-9 text-xs sm:col-span-1 sm:w-auto'
-            onClick={() => {
-              setSearch('')
-              setLevel('all')
-              setTimeRange('inherit')
-              resetPage()
-            }}
-          >
-            {tr('reset')}
-          </Button>
-        )}
-      </div>
-
-      {logs.isError && (
-        <QueryState error={logs.error} retry={logs.refetch} busy={logs.isFetching} />
-      )}
-      {logs.isPending && <QueryState />}
-      {logs.data && (
-        <>
-          <TableViewport className='hidden md:block' aria-busy={logs.isFetching}>
-            <DataTableRows
-              table={table}
-              label={tr('title')}
-              headClassName='bg-muted/40 text-xs'
-              cellClassName='py-2.5 align-top'
-              empty={<p className='grid h-24 place-items-center text-muted-foreground'>{t('data_table.no_results')}</p>}
-            />
-          </TableViewport>
-          <div className='space-y-2.5 md:hidden'>
-            {logs.data.items.map((row) => {
-              const inlineFields = formatLogInlineFields(row)
-              return (
-                <article
-                  key={row.id}
-                  className='space-y-1.5 rounded-lg border border-border/70 bg-muted/15 p-3'
-                >
-                  <div className='flex items-center justify-between gap-2'>
-                    <div className='flex min-w-0 items-center gap-1.5'>
-                      <Badge
-                        variant={levelVariant(row.level)}
-                        className='h-5 shrink-0 px-1.5 font-mono text-[10px]'
-                      >
-                        {row.level}
-                      </Badge>
-                      <span className='truncate font-mono text-[11px] text-muted-foreground'>
-                        {row.component}
-                      </span>
-                    </div>
-                    <span className='shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums'>
-                      {format.date(row.occurredAt)}
-                    </span>
-                  </div>
-                  <p className='text-xs leading-relaxed font-medium break-words text-foreground'>
-                    {logMessage(row.message)}
-                  </p>
-                  {inlineFields.length > 0 && (
-                    <p className='font-mono text-[11px] leading-relaxed break-all text-muted-foreground'>
-                      {inlineFields.join('  ')}
-                    </p>
-                  )}
-                </article>
-              )
-            })}
-            {!logs.data.items.length && (
-              <p className='py-6 text-center text-sm text-muted-foreground'>
-                {t('data_table.no_results')}
-              </p>
+            <Select
+              value={level}
+              onValueChange={(value) => {
+                setLevel(value)
+                resetPage()
+              }}
+            >
+              <SelectTrigger
+                aria-label={tr('level')}
+                className='h-9 w-28 text-xs sm:w-32'
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='all'>{tr('allLevels')}</SelectItem>
+                {['DEBUG', 'INFO', 'WARN', 'ERROR'].map((value) => (
+                  <SelectItem value={value} key={value}>
+                    {value}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={timeRange}
+              onValueChange={(value: LogTimeRange) => {
+                setTimeRange(value)
+                resetPage()
+              }}
+            >
+              <SelectTrigger
+                aria-label={tr('table.time')}
+                className='h-9 min-w-36 max-w-full text-xs'
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='inherit'>{tr('monitoringWindow')}</SelectItem>
+                <SelectItem value='15m'>{tr('last15Minutes')}</SelectItem>
+                <SelectItem value='1h'>{tr('lastHour')}</SelectItem>
+                <SelectItem value='6h'>{tr('last6Hours')}</SelectItem>
+                <SelectItem value='24h'>{tr('lastDay')}</SelectItem>
+                <SelectItem value='7d'>{tr('last7Days')}</SelectItem>
+              </SelectContent>
+            </Select>
+            {(search || level !== 'all' || timeRange !== 'inherit') && (
+              <Button
+                variant='ghost'
+                className='col-span-2 h-9 text-xs sm:col-span-1 sm:w-auto'
+                onClick={() => {
+                  setSearch('')
+                  setLevel('all')
+                  setTimeRange('inherit')
+                  resetPage()
+                }}
+              >
+                {tr('reset')}
+              </Button>
             )}
-          </div>
-          <DataTablePagination table={table} />
-        </>
-      )}
+            <div className='ms-auto flex flex-wrap items-center justify-end gap-2'>
+              <Button
+                variant='outline'
+                size='icon'
+                className='size-9'
+                aria-label={t('adminObservability.refresh')}
+                disabled={logs.isFetching || !enabled}
+                onClick={() => void logs.refetch()}
+              >
+                <RefreshCw
+                  className={`size-3.5 ${logs.isFetching ? 'animate-spin' : ''}`}
+                />
+              </Button>
+              <LogControls owner={owner} refresh={() => void logs.refetch()} />
+            </div>
+          </>
+        }
+        mobile={(row) => {
+          const inlineFields = formatLogInlineFields(row)
+          return (
+            <article
+              key={row.id}
+              className='space-y-1.5 rounded-lg border border-border/70 bg-muted/15 p-3'
+            >
+              <div className='flex items-center justify-between gap-2'>
+                <div className='flex min-w-0 items-center gap-1.5'>
+                  <Badge
+                    variant={levelVariant(row.level)}
+                    className='h-5 shrink-0 px-1.5 font-mono text-[10px]'
+                  >
+                    {row.level}
+                  </Badge>
+                  <span className='truncate font-mono text-[11px] text-muted-foreground'>
+                    {row.component}
+                  </span>
+                </div>
+                <span className='shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums'>
+                  {format.date(row.occurredAt)}
+                </span>
+              </div>
+              <p className='text-xs leading-relaxed font-medium break-words text-foreground'>
+                {logMessage(row.message)}
+              </p>
+              {inlineFields.length > 0 && (
+                <p className='font-mono text-[11px] leading-relaxed break-all text-muted-foreground'>
+                  {inlineFields.join('  ')}
+                </p>
+              )}
+            </article>
+          )
+        }}
+      />
     </section>
   )
 }

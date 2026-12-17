@@ -12,6 +12,7 @@ import { RecordFields, RecordSummary } from '@/components/record-summary'
 import { UpstreamPlatformIcon } from '@/components/upstream-platform-icon'
 
 export function ApiKeyTable({
+  copyKey,
   tableState,
   filters,
   onFilterChange,
@@ -22,6 +23,7 @@ export function ApiKeyTable({
   now,
   actions,
 }: {
+  copyKey: (record: ModelKey) => ReactNode
   tableState: ServerTableState
   filters: ServerFilters
   onFilterChange: (filters: ServerFilters) => void
@@ -66,9 +68,12 @@ export function ApiKeyTable({
     )
   }
   const keyPrefix = (record: ModelKey) => (
-    <code className='block min-w-0 truncate font-mono text-xs' title={record.prefix}>
+    <span className='inline-flex max-w-full items-center gap-1'>
+      <code className='block min-w-0 truncate font-mono text-xs' title={record.prefix}>
       {record.prefix}<span className='text-[9px] tracking-tight text-muted-foreground' aria-hidden='true'>••••••</span>
-    </code>
+      </code>
+      {copyKey(record)}
+    </span>
   )
   const groupBadge = (record: ListedModelKey) => (
     <Badge variant='outline' className='max-w-full font-normal'>

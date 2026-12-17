@@ -55,7 +55,9 @@ export function UserRedeem() {
     plan:
       r.type === 'concurrency'
         ? '+' + r.value + ' ' + t('redemption.concurrency')
-        : r.planName,
+        : r.type === 'invitation'
+          ? tr('invitation')
+          : r.planName,
     redeemedAt: r.at,
   }))
   const columns: ColumnDef<PersonalRedemption>[] = [
@@ -174,6 +176,27 @@ export function UserRedeem() {
             <History className='size-4 text-muted-foreground' /> {tr('history')}
           </h4>
           {ready && warning}
+          <div className='flex flex-wrap gap-1' role='group' aria-label={tr('type')}>
+            {['balance', 'plan', 'concurrency', 'invitation'].map((value) => {
+              const selected = tableFilters.columns.find((column) => column.id === 'type')?.value as string[] | undefined
+              const active = selected?.includes(value) ?? false
+              return (
+                <Button
+                  key={value}
+                  type='button'
+                  size='sm'
+                  variant={active ? 'secondary' : 'outline'}
+                  aria-pressed={active}
+                  onClick={() => setTableFilters((current) => ({
+                    ...current,
+                    columns: active && selected?.length === 1 ? [] : [{ id: 'type', value: active ? selected?.filter((item) => item !== value) : [...(selected ?? []), value] }],
+                  }))}
+                >
+                  {tr(value)}
+                </Button>
+              )
+            })}
+          </div>
           <DataTableFrame
             className='min-h-0 flex-1'
             source={{ kind: 'page', page: tableState, onFilterChange: setTableFilters, filterState: tableFilters }}
@@ -198,16 +221,6 @@ export function UserRedeem() {
             searchPlaceholder={tr('search')}
 
             initialSorting={[{ id: 'redeemedAt', desc: true }]}
-            facetedFilters={[
-              {
-                columnId: 'type',
-                title: tr('type'),
-                options: ['balance', 'plan', 'concurrency', 'invitation'].map((value) => ({
-                  value,
-                  label: tr(value),
-                })),
-              },
-            ]}
           />
         </section>
       </div>

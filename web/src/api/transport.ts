@@ -127,7 +127,9 @@ export async function transportRequest({
       }
     }
     assertSessionOwner(owner)
-    if (response.status === 401 && owner) sessionPort().invalidateSession(owner)
+    // A wrong current password also returns 401. The form verifies the session separately.
+    if (response.status === 401 && owner && path !== '/profile/password-change')
+      sessionPort().invalidateSession(owner)
     return response
   } finally {
     if (isPublic && method !== 'GET') resetHumanVerification()

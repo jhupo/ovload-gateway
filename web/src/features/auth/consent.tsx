@@ -16,6 +16,26 @@ export function Consent({
   const { locale, requirement, consent, setAccepted } = state
   if (requirement?.kind !== 'required') return null
 
+  if (from === 'sign-in') {
+    const terms = requirement.documents.find((doc) => doc.slug === 'terms') ?? requirement.documents[0]
+    return (
+      <div className='flex min-h-10 flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground'>
+        <Checkbox id={id} checked={!!consent} aria-describedby={`${id}-documents`}
+          onCheckedChange={(checked) => setAccepted(checked === true)} />
+        <label htmlFor={id} className='cursor-pointer'>{t('authConsent.shortAccept')}</label>
+        <Link to='/legal/$slug/versions/$releaseId'
+          params={{ slug: terms.slug, releaseId: terms.release_id }}
+          search={{ lang: locale, from }} target='_blank' rel='noopener noreferrer'
+          className='font-medium text-foreground underline underline-offset-4'>
+          {terms.titles[locale]}
+        </Link>
+        <span id={`${id}-documents`} className='sr-only'>
+          {requirement.documents.map((doc) => doc.titles[locale]).join(', ')} {t('authConsent.new_tab')}
+        </span>
+      </div>
+    )
+  }
+
   return (
     <div className='min-w-0 text-sm leading-snug text-muted-foreground'>
       <div className='relative isolate grid min-h-11 content-center'>

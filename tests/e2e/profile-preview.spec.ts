@@ -174,3 +174,17 @@ test('avatar validation rejects the wrong file type before uploading and sends a
   await expect(summary(page).locator('img')).toHaveCount(0)
   expect(methods.filter((method) => method !== 'GET')).toEqual(['PUT', 'DELETE'])
 })
+
+test('wrong current password keeps a valid profile session', async ({ page }) => {
+  await mockProfile(page)
+  await page.route('**/api/v1/profile/password-change', route => route.fulfill({
+    status: 401, json: { error: { code: 'identity.unauthorized' } },
+  }))
+  await page.goto('/user/settings')
+  await page.getByLabel('Current password', { exact: true }).fill('wrong-password')
+  await page.getByLabel('New password', { exact: true }).fill('replacement-password')
+  await page.getByLabel('Confirm password', { exact: true }).fill('replacement-password')
+  await page.getByRole('button', { name: 'Change password', exact: true }).click()
+  await expect(page.getByText('Current password is incorrect.')).toBeVisible()
+  await expect(page.getByLabel('Current password', { exact: true })).toBeFocused()
+})

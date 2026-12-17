@@ -72,6 +72,7 @@ function ApiKeysContent() {
   const client = useQueryClient()
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 })
   const [sorting, setSorting] = useState<SortingState>([])
+  const [issued, setIssued] = useState<Record<string, string>>({})
   const [knownTotal, setKnownTotal] = useState(0)
   const [editor, setEditor] = useState<{ record?: ModelKey } | null>(null)
   const [confirmation, setConfirmation] = useState<{
@@ -142,6 +143,16 @@ function ApiKeysContent() {
     },
     onSuccess: (result, command) => {
       if (useIdentitySession.getState().session?.id !== command.owner) return
+      setIssued((previous) => {
+        const next = { ...previous }
+        if (command.type === 'rotate' || command.type === 'revoke')
+          delete next[command.record.id]
+        if ('key' in result) {
+          const value = disclosedSecret(result)
+          if (value) next[result.key.id] = value
+        }
+        return next
+      })
       pendingCommand.current = null
       setEditor(null)
       setConfirmation(null)
@@ -162,10 +173,10 @@ function ApiKeysContent() {
   const secret = mutation.data && 'key' in mutation.data && mutation.variables?.owner === owner
     ? disclosedSecret(mutation.data)
     : null
-  async function copySecret() {
-    if (!secret) return
+  async function copySecret(value: string) {
+    if (!value || useIdentitySession.getState().session?.id !== owner) return
     try {
-      await navigator.clipboard.writeText(secret)
+      await navigator.clipboard.writeText(value)
       toast.success(tr('copied'))
     } catch {
       toast.error(tr('copyFailed'))
@@ -250,6 +261,17 @@ function ApiKeysContent() {
         <QueryState error={keys.error} retry={keys.refetch} busy={keys.isFetching} />
       )}
       <ApiKeyTable
+        copyKey={(record) => {
+          const value = issued[record.id]
+          if (!value) return null
+          return (
+            <Button type='button' variant='ghost' size='icon' className='size-7 shrink-0'
+              title={tr('copy')} aria-label={tr('copy')}
+              onClick={() => void copySecret(value)}>
+              <Copy aria-hidden='true' />
+            </Button>
+          )
+        }}
         tableState={{
           pagination,
           sorting,
@@ -341,7 +363,7 @@ function ApiKeysContent() {
           />
           <div className='flex flex-col-reverse gap-2 sm:flex-row sm:justify-end'>
             <Button asChild variant='outline'><Link to='/user/developer'>{t('helpCenter.title')}</Link></Button>
-            <Button type='button' onClick={copySecret}>
+            <Button type='button' onClick={() => secret && copySecret(secret)}>
               <Copy aria-hidden='true' />
               {tr('copy')}
             </Button>

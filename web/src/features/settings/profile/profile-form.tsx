@@ -4,6 +4,7 @@ import { KeyRound, Save, UserRound } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { ApiError } from '@/api/errors'
 import { apiRequest } from '@/api/client'
 import type { CustomerProfile } from '@/api/types'
 import {
@@ -94,6 +95,16 @@ function ProfileFormContent() {
     const sessionId = session!.id
     if (!form.reportValidity()) return
     const values = new FormData(form)
+    const password = String(values.get('new_password'))
+    if (password === values.get('current_password')) {
+      toast.error(t('identity.passwordUnchanged'))
+      form.querySelector<HTMLInputElement>('[name=new_password]')?.focus()
+      return
+    }
+    if (new TextEncoder().encode(password).length > 256) {
+      toast.error(t('identity.passwordRule'))
+      return
+    }
     if (values.get('new_password') !== values.get('confirmation')) {
       setPasswordMismatch(true)
       toast.error(t('identity.passwordMismatch'), { id: `${id}-confirmation` })
@@ -118,6 +129,19 @@ function ProfileFormContent() {
       useIdentitySession.getState().clear()
     } catch (error) {
       if (useIdentitySession.getState().session?.id !== sessionId) return
+      if (error instanceof ApiError && error.status === 401) {
+        try {
+          await apiRequest(session!.audience, '/session')
+        } catch (verificationError) {
+          if (useIdentitySession.getState().session?.id === sessionId)
+            toast.error(verificationError instanceof Error ? verificationError.message : t('auth.error'))
+          return
+        }
+        if (useIdentitySession.getState().session?.id !== sessionId) return
+        toast.error(t('identity.wrongPassword'))
+        form.querySelector<HTMLInputElement>('[name=current_password]')?.select()
+        return
+      }
       toast.error(error instanceof Error ? error.message : t('auth.error'))
     } finally {
       setPending(false)
@@ -225,6 +249,7 @@ function ProfileFormContent() {
               }}
               className='space-y-4'
             >
+              <p className='text-sm text-muted-foreground'>{t('identity.passwordRule')}</p>
               <FieldLayout id={`${id}-current_password`} label={t('identity.currentPassword')}>
                 <PasswordInput
                   id={`${id}-current_password`}

@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { Link, useBlocker } from '@tanstack/react-router'
+import { useNavigate, useBlocker } from '@tanstack/react-router'
 import { Globe, ImagePlus, Save, Trash2, LogIn, FileText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -66,7 +66,9 @@ function Field({
   )
 }
 
-export function GeneralSettings() {
+type SettingsProps = { legal?: React.ReactNode; initialTab?: string }
+
+export function GeneralSettings({ legal, initialTab }: SettingsProps = {}) {
   const sessionId = useIdentitySession((state) => state.session?.id)
   const canManage = useIdentitySession(
     (state) =>
@@ -77,14 +79,18 @@ export function GeneralSettings() {
     <GeneralSettingsPage
       key={`${sessionId}:${canManage}`}
       canManage={canManage}
+      legal={legal}
+      initialTab={initialTab}
     />
   )
 }
 
-function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
+function GeneralSettingsPage({ canManage, legal, initialTab }: { canManage: boolean } & SettingsProps) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`generalSettings.${key}`)
-  const [tab, setTab] = useState('basic')
+  const navigate = useNavigate()
+  const [selected, setTab] = useState(initialTab ?? 'basic')
+  const tab = legal ? 'legal' : selected
   const siteSettings = useSiteSettings(canManage)
   const authSettings = useAuthSettings(canManage)
   const { formRef: authFormRef } = authSettings
@@ -120,7 +126,7 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
     enableBeforeUnload: dirty || settings.pending || settings.readingLogo,
     withResolver: true,
   })
-  const actions = (
+  const actions = !legal && (
     <>
       <Button
         variant='outline'
@@ -157,7 +163,10 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
         <TabsVertical
           value={tab}
           onValueChange={(value) => {
-            if (!busy) setTab(value)
+            if (busy) return
+            if (value === 'legal') void navigate({ to: '/legal-settings' })
+            else if (legal) void navigate({ to: '/general-settings', search: { tab: value } })
+            else setTab(value)
           }}
           label={tr('title')}
           items={[
@@ -167,10 +176,11 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
               label: tr('registrationLogin'),
               icon: LogIn,
             },
+            { id: 'legal', label: t('legalSettings.title'), icon: FileText },
           ]}
         >
           <div className='min-w-0'>
-            {tab === 'basic' ? (
+            {legal ?? (tab === 'basic' ? (
               <div className='@container/settings min-w-0'>
                 <form
                   id='general-settings-form'
@@ -395,20 +405,12 @@ function GeneralSettingsPage({ canManage }: { canManage: boolean }) {
                         />
                   </fieldset>
                 )}
-                {canManage && (
-                  <Button asChild variant='outline'>
-                    <Link to='/legal-settings'>
-                      <FileText aria-hidden='true' />
-                      {t('legalSettings.title')}
-                    </Link>
-                  </Button>
-                )}
               </form>
-            )}
+            ))}
           </div>
         </TabsVertical>
       </Main>
-      <MobileSettingsActions>{actions}</MobileSettingsActions>
+      {!legal && <MobileSettingsActions>{actions}</MobileSettingsActions>}
       <ConfirmDialog
         open={!!discard || blocker.status === 'blocked'}
         isLoading={settings.pending}

@@ -2,13 +2,12 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 import { useEffect, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useBlocker } from '@tanstack/react-router'
-import { ArrowDown, ArrowUp, Plus } from 'lucide-react'
+import { ArrowDown, ArrowUp, FileText, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { legalAdminApi, type LegalCatalog, type LegalDocument, type LegalDraftInput } from '@/api/legal-admin'
 import { ApiError } from '@/api/errors'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Header } from '@/components/layout/header'
-import { Main } from '@/components/layout/main'
+import { GeneralSettings } from '../general-settings'
 import { QueryState } from '@/components/query-state'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -33,18 +32,11 @@ export function LegalSettings(props: Props) {
   const owner = useIdentitySession((state) => state.session?.id)
   const allowed = useIdentitySession(() => allows('security.settings.manage'))
   return (
-    <>
-      <Header fixed className='bg-background' />
-      <Main id='content' fixed>
-        <div data-slot='page-heading' className='flex flex-wrap items-center justify-between gap-3'>
-          <h1 className='text-2xl font-semibold'>{t('legalSettings.title')}</h1>
-          <Button asChild variant='outline'><Link to='/legal'>{t('legalSettings.openReader')}</Link></Button>
-        </div>
-        {allowed && owner
-          ? <LegalSettingsContent key={owner} owner={owner} {...props} />
-          : <RequestErrorToast persistent message={t('generalSettings.forbidden')} />}
-      </Main>
-    </>
+    <GeneralSettings legal={
+      allowed && owner
+        ? <LegalSettingsContent key={owner} owner={owner} {...props} />
+        : <RequestErrorToast persistent message={t('generalSettings.forbidden')} />
+    } />
   )
 }
 
@@ -86,13 +78,16 @@ function LegalSettingsContent({ owner, publication, onPublication }: Props & { o
   )
   return (
     <div className='space-y-5'>
-      <div className='flex flex-wrap gap-2'>
+      <div className='flex flex-wrap items-center justify-between gap-3 border-b pb-4'>
+        <div className='flex items-center rounded-lg bg-muted p-1'>
         {(['documents', 'acceptances'] as const).map((tab) => (
-          <Button key={tab} variant={tab === view ? 'secondary' : 'outline'}
+          <Button key={tab} size='sm' variant={tab === view ? 'default' : 'ghost'}
             aria-pressed={tab === view} onClick={() => setView(tab)}>
             {t(`legalSettings.${tab}`)}
           </Button>
         ))}
+        </div>
+        <Button asChild variant='outline' size='sm'><Link to='/legal'>{t('legalSettings.openReader')}</Link></Button>
       </div>
       {publication && (
         <section className='flex flex-wrap items-center gap-3 rounded-lg border p-3' aria-live='polite'>
@@ -216,11 +211,11 @@ function CatalogEditor({
     changeRequired(reordered)
   }
   return (
-    <div hidden={hidden} className='grid items-start gap-5 xl:grid-cols-[minmax(18rem,1fr)_minmax(0,1.55fr)]'>
+    <div hidden={hidden} className={hidden ? 'hidden' : 'grid items-start gap-5 xl:grid-cols-[minmax(18rem,1fr)_minmax(0,1.55fr)]'}>
       <div className='min-w-0 space-y-5'>
-        <section className='space-y-3 rounded-xl border p-4'>
+        <section className='space-y-3 rounded-xl border bg-card p-5 shadow-xs'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
-            <h2 className='text-lg font-semibold'>{t('legalSettings.documents')}</h2>
+            <h2 className='text-base font-semibold'>{t('legalSettings.documents')}</h2>
             <Button size='sm' variant='outline' disabled={busy} onClick={() => showEditor(createEditor('', 0, blankDraft))}>
               <Plus aria-hidden='true' />{t('legalSettings.newDocument')}
             </Button>
@@ -231,7 +226,9 @@ function CatalogEditor({
               <li key={doc.slug} className='space-y-2 py-3'>
                 <div className='flex flex-wrap items-center justify-between gap-2'>
                   <div className='min-w-0'>
-                    <p className='font-medium break-all'>{doc.slug}</p>
+                    <p className='flex items-center gap-2 text-sm font-semibold break-all'>
+                      <FileText className='size-4 shrink-0 text-muted-foreground' />{doc.slug}
+                    </p>
                     <p className='text-sm text-muted-foreground'>
                       {doc.current_version
                         ? t('legalSettings.currentVersion', { version: doc.current_version })
@@ -259,8 +256,8 @@ function CatalogEditor({
             ))}
           </ul>
         </section>
-        <section className='space-y-3 rounded-xl border p-4'>
-          <h2 className='text-lg font-semibold'>{t('legalSettings.consent')}</h2>
+        <section className='space-y-3 rounded-xl border bg-card p-5 shadow-xs'>
+          <h2 className='text-base font-semibold'>{t('legalSettings.consent')}</h2>
           <p className='text-sm text-muted-foreground'>{t('legalSettings.consentHint')}</p>
           <fieldset disabled={busy || publishing} className='space-y-3'>
             {eligible.map((doc) => (
@@ -285,7 +282,7 @@ function CatalogEditor({
               </ol>
             )}
           </fieldset>
-          <Button disabled={!canPublish} onClick={() => {
+          <Button className='w-full' disabled={!canPublish} onClick={() => {
             publish.reset()
             setConfirmation({ revision: catalog.revision, key: crypto.randomUUID(), body: { drafts, required_slugs: required } })
           }}>{t('legalSettings.publish')}</Button>
@@ -297,6 +294,16 @@ function CatalogEditor({
           discard.reset()
           void onRefresh()
         }} />}
+        {!activeEditor && (
+          <div className='flex flex-col items-center gap-3 rounded-xl border border-dashed bg-muted/20 px-6 py-12 text-center'>
+            <FileText className='size-8 text-muted-foreground' />
+            <h2 className='font-semibold'>{t('legalSettings.title')}</h2>
+            <p className='text-sm text-muted-foreground'>{t('legalSettings.editorHint')}</p>
+            <Button disabled={busy} onClick={() => showEditor(createEditor('', 0, blankDraft))}>
+              <Plus />{t('legalSettings.newDocument')}
+            </Button>
+          </div>
+        )}
         {activeEditor && <DraftEditor key={`${activeEditor.canRename ? 'new' : activeEditor.slug}:${activeEditor.revision}`}
           editor={activeEditor} dirty={changed} busy={busy} onChange={setEditor}
           onSave={() => { discard.reset(); save.mutate(activeEditor) }}
@@ -357,8 +364,8 @@ function Acceptances({ owner }: { owner: string }) {
   const items = query.data.pages.flatMap((page) => page.items)
   const time = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' })
   return (
-    <section className='space-y-3 rounded-xl border p-4'>
-      <h2 className='text-lg font-semibold'>{t('legalSettings.acceptances')}</h2>
+    <section className='space-y-3 rounded-xl border bg-card p-5 shadow-xs'>
+      <h2 className='text-base font-semibold'>{t('legalSettings.acceptances')}</h2>
       {items.length === 0 && <p className='text-muted-foreground'>{t('legalSettings.noAcceptances')}</p>}
       <ul className='divide-y'>
         {items.map((record) => (

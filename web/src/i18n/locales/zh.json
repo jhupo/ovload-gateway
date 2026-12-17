@@ -496,9 +496,9 @@
     "rotateWarning": "当前密钥将立即失效，正在执行的请求可能中断。",
     "revokeWarning": "该密钥将失效且无法恢复。",
     "newSecret": "新 API 密钥",
-    "secretWarning": "请复制并保存完整密钥。关闭后只能查看前缀，如遗失可在操作菜单中轮换密钥。",
+    "secretWarning": "请保存完整密钥。离开此页后只能查看前缀，如遗失可轮换密钥。",
     "exportDetails": "导出密钥信息",
-    "keyPrefix": "密钥前缀",
+    "keyPrefix": "密钥",
     "usageExamples": "API 调用示例",
     "copy": "复制完整密钥",
     "copied": "密钥已复制",
@@ -521,6 +521,9 @@
     "recoveryDisabled": "密码找回已关闭",
     "loading": "加载中",
     "retry": "重试",
+    "wrongPassword": "当前密码错误，请重新输入。",
+    "passwordUnchanged": "新密码不能与当前密码相同。",
+    "passwordRule": "新密码至少 12 个字符，最多 256 字节。修改成功后需重新登录。",
     "passwordChanged": "密码已修改，请重新登录。",
     "profileUnavailable": "无法读取个人资料",
     "noLimit": "不限制",
@@ -3763,11 +3766,13 @@
     }
   },
   "authConsent": {
+    "shortAccept": "我已阅读并同意",
     "accept": "我已阅读并同意以下文件",
     "new_tab": "条款链接在新标签页中打开",
     "pending": "服务条款正在更新，客户登录和注册将在发布后恢复。"
   },
   "legalSettings": {
+    "editorHint": "选择一份文件编辑中英文草稿，或新建条款。",
     "title": "条款管理",
     "openReader": "查看公开条款",
     "documents": "条款文件",
