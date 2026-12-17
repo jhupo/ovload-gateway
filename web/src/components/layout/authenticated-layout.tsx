@@ -22,7 +22,7 @@ type AuthenticatedLayoutProps = {
 
 export function AuthenticatedLayout({ children, pending = false }: AuthenticatedLayoutProps) {
   const signedIn = useIdentitySession((state) => !!state.session)
-  if (!pending && !signedIn) return null
+  if (!pending && !signedIn) return <Navigate to='/sign-in' replace />
   const defaultOpen = getCookie('sidebar_state') !== 'false'
   return (
     <SearchProvider>
