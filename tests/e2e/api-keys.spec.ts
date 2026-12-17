@@ -251,8 +251,9 @@ test('validates the form and sends an idempotent key creation request', async ({
   expect(requests).toEqual([expect.stringMatching(/^[a-f0-9-]{36}$/)])
   await page.keyboard.press('Escape')
   await expect(page.getByRole('table')).toContainText('Local client')
-  await expect(page.getByRole('link', { name: 'Import to CC Switch: Local client' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Import to CC Switch: Local client' })).toHaveCount(1)
   await page.reload()
+  await expect(page.getByRole('link', { name: 'Import to CC Switch: Local client' })).toHaveCount(0)
   await expect(page.getByRole('table')).toContainText('Local client')
   await expect(issued).toHaveCount(0)
   await page.route('**/api/v1/api-keys/fixture-key/rotate', (route) => route.fulfill({

@@ -42,13 +42,17 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('customer sign out returns to sign-in without rendering an authenticated error page', async ({ page }) => {
-  await page.route('**/api/v1/auth/session', route =>
-    route.request().method() === 'DELETE'
-      ? route.fulfill({ status: 204 })
-      : route.fallback()
-  )
+  let signedOut = false
+  await page.route('**/api/v1/auth/session', route => {
+    if (route.request().method() === 'DELETE') {
+      signedOut = true
+      return route.fulfill({ status: 204 })
+    }
+    if (signedOut) return route.fulfill({ status: 401 })
+    return route.fallback()
+  })
   await page.goto('/user/orders')
-  await page.getByRole('button', { name: 'Account', exact: true }).click()
+  await page.getByRole('button', { name: 'My account', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Sign out' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Sign out', exact: true }).click()
   await expect(page).toHaveURL(/\/sign-in$/)
@@ -112,8 +116,7 @@ test('redemption submits an idempotent command and displays only masked history'
   const history = page.getByRole('table', { name: 'Redemption history', exact: true })
   await expect(history).toContainText('OVLD…XY29')
   await expect(history).not.toContainText('CODE-FIXTURE-XY29')
-  await page.getByRole('button', { name: 'Type', exact: true }).click()
-  await page.getByRole('option', { name: /Subscription plan/ }).click()
+  await page.getByRole('button', { name: 'Subscription plan', exact: true }).click()
   await page.keyboard.press('Escape')
   await expect(history.locator('tbody tr')).toHaveCount(1)
   await expect(history).toContainText('Fixture Pro')

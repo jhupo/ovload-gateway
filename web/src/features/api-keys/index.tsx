@@ -393,7 +393,14 @@ function ApiKeysContent() {
             className='min-w-0 font-mono text-xs'
           />
           {secretLink && (
-            <p className='text-xs text-muted-foreground'>{tr('ccsRequirement')}</p>
+            <p className='text-xs text-muted-foreground'>
+              {tr('ccsRequirement')}{' '}
+              <a href='https://github.com/farion1231/cc-switch'
+                target='_blank' rel='noopener noreferrer'
+                className='font-medium text-primary underline underline-offset-4'>
+                {tr('ccsInstall')}
+              </a>
+            </p>
           )}
           <div className='flex flex-col-reverse gap-2 sm:flex-row sm:justify-end'>
             <Button asChild variant='outline'><Link to='/user/developer'>{t('helpCenter.title')}</Link></Button>

@@ -498,12 +498,16 @@
     "newSecret": "New API key",
     "secretWarning": "Save the full key before leaving this page. Only the prefix will remain available. Rotate a lost key.",
     "exportDetails": "Export key details",
-    "key": "Key",
     "keyPrefix": "Key prefix",
     "usageExamples": "API request examples",
     "copy": "Copy full key",
-    "copied": "Key copied",
-    "copyFailed": "Could not access the clipboard."
+    "copied": "API key copied",
+    "copyFailed": "Could not copy. Check clipboard permissions.",
+    "keyColumn": "Key",
+    "copyFullKey": "Copy full key",
+    "exportCcs": "Import to CC Switch",
+    "ccsRequirement": "CC Switch must be installed with its ccswitch:// handler. The import link contains the full API key. Open it only on a trusted device, then select a model supported by this key's group.",
+    "ccsInstall": "Get CC Switch"
   },
   "identity": {
     "registrationPolicy": "Customer registration policy",

@@ -498,12 +498,16 @@
     "newSecret": "新 API 密钥",
     "secretWarning": "请保存完整密钥。离开此页后只能查看前缀，如遗失可轮换密钥。",
     "exportDetails": "导出密钥信息",
-    "key": "密钥",
     "keyPrefix": "密钥前缀",
     "usageExamples": "API 调用示例",
     "copy": "复制完整密钥",
-    "copied": "密钥已复制",
-    "copyFailed": "无法访问剪贴板。"
+    "copied": "API 密钥已复制",
+    "copyFailed": "复制失败，请检查剪贴板权限。",
+    "keyColumn": "密钥",
+    "copyFullKey": "复制完整密钥",
+    "exportCcs": "导入到 CC Switch",
+    "ccsRequirement": "需要安装并注册 CC Switch 的 ccswitch:// 协议。导入链接包含完整 API 密钥，请仅在可信设备上打开。导入后可在 CC Switch 中选择此分组支持的模型。",
+    "ccsInstall": "获取 CC Switch"
   },
   "identity": {
     "email": "邮箱",

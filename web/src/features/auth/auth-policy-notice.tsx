@@ -38,18 +38,9 @@ export function AuthPolicyNotice({
 export function ConsentSkeleton() {
   const { t } = useTranslation()
   return (
-    <div role='status' aria-label={t('common.loading')}>
-      <div className='flex h-11 items-center gap-2'>
-        <Skeleton className='size-5' />
-        <Skeleton className='h-4 w-4/5' />
-      </div>
-      <div className='auth-documents ps-7'>
-        {[0, 1, 2, 3].map(index => (
-          <div key={index} className='grid items-center'>
-            <Skeleton className='h-4 w-4/5' />
-          </div>
-        ))}
-      </div>
+    <div role='status' aria-label={t('common.loading')} className='flex h-11 items-center gap-2'>
+      <Skeleton className='size-5 shrink-0' />
+      <Skeleton className='h-4 w-4/5' />
     </div>
   )
 }

@@ -13,7 +13,7 @@ For future application changes, complete the following steps in order without wa
 2. Connect to the server using `scripts/ovload_ssh.py`. In `/opt/ovload-gateway/repo`, check the branch and working tree, then pull the pushed branch with `git pull --ff-only`. Preserve existing server changes. If needed, use an isolated clean Ovload worktree. Verify that the build checkout matches the pushed SHA.
 3. Build and test that revision on the server. Prefer the server's HTTP/SOCKS5 proxy on port `12334` for dependency downloads. Use `127.0.0.1:12334` from the host or a host-networked build container. Keep proxy settings scoped to the build.
 4. After successful builds and tests, deploy the verified revision directly to the production `ovload-gateway` Compose project. Preserve the existing production configuration and data. If a required build or test fails, resolve the failure before deploying.
-5. Verify the running image revision, container health, and public endpoints at `https://gateway.ovload.com` (HTTP 200) and `/healthz` (HTTP 204). Report the results and any skipped checks.
+5. Verify the running image revision and container health. Open the deployed site in a real browser, exercise the changed user-facing flow with safe test data, and check the browser console for errors. Then verify the public endpoints at `https://gateway.ovload.com` (HTTP 200) and `/healthz` (HTTP 204). Report the results and any skipped checks.
 
 本项目已获授权按上述流程提交、推送和部署应用变更。仅修改文档时跳过部署。
 

@@ -125,7 +125,7 @@ export function ApiKeyTable({
     },
     {
       accessorKey: 'prefix',
-      header: tr('key'),
+      header: tr('keyColumn'),
       enableSorting: false,
       meta: { className: 'w-px px-3' },
       cell: ({ row }) => keyPrefix(row.original),

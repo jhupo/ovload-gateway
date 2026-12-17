@@ -8,6 +8,7 @@ export default defineConfig({
   use: {
     ...devices['Desktop Chrome'],
     baseURL: 'http://127.0.0.1:5191',
+    launchOptions: { executablePath: '/usr/bin/chromium' },
     trace: 'retain-on-failure',
   },
   webServer: {

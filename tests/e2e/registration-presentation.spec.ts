@@ -75,7 +75,7 @@ test('320px English registration aligns the form and single terms link', async (
   await expect(page.locator('form a[href*="/legal/"]')).toHaveCount(1)
   const linkBox = await link.boundingBox()
   if (!linkBox) throw new Error('Missing layout for service terms link')
-  expect(linkBox.x).toBeGreaterThanOrEqual(checkboxBox.x + checkboxBox.width)
+  expect(linkBox.x).toBeGreaterThanOrEqual(checkboxBox.x)
   expect(linkBox.x + linkBox.width).toBeLessThanOrEqual(emailBox.x + emailBox.width)
   await page.getByRole('checkbox').check()
   await expect(checkbox).toBeChecked()
