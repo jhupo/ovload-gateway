@@ -264,7 +264,7 @@ test('validates the form and sends an idempotent key creation request', async ({
   await page.getByRole('menuitem', { name: 'Rotate key' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Rotate key' }).click()
   await expect(copy).toBeInViewport({ ratio: 1 })
-  const rotatedImport = page.locator('a[href^=\"ccswitch:\"]')
+  const rotatedImport = page.locator('a[href^=\"ccswitch:\"]').first()
   await expect(rotatedImport).toHaveAttribute('href', /fixture-rotated-key/)
   await copy.click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('fixture-rotated-key')
