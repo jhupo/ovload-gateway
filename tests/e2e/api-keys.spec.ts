@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { expect, test } from '../../web/node_modules/@playwright/test'
 import type { ListedModelKey } from '../../web/src/api/model-keys'
 import { mockWorkspaceSession } from './workspace-fixture'
@@ -65,14 +64,11 @@ test('sorts, filters and jumps between server pages of API keys', async ({ page 
   await expect.poll(() => platformIcon.evaluate((node) => node instanceof HTMLImageElement && node.naturalWidth > 0)).toBe(true)
   await expect(table.getByRole('img', { name: 'Claude' }).first()).toBeVisible()
   const actions = first.getByRole('cell').last()
-  const exportDetails = actions.getByRole('button', { name: 'Export key details: Fixture 00' })
   const examples = actions.getByRole('link', { name: 'API request examples: Fixture 00' })
   const menu = actions.getByRole('button', { name: 'Key actions: Fixture 00' })
-  await expect(actions.getByRole('button')).toHaveCount(2)
-  await expect(exportDetails).toBeInViewport({ ratio: 1 })
+  await expect(actions.getByRole('button')).toHaveCount(1)
   await expect(examples).toBeInViewport({ ratio: 1 })
   await expect(menu).toBeInViewport({ ratio: 1 })
-  expect((await exportDetails.boundingBox())?.width).toBe(32)
   expect((await examples.boundingBox())?.width).toBe(32)
   expect((await menu.boundingBox())?.width).toBe(32)
   expect((await actions.boundingBox())?.width).toBeLessThanOrEqual(117)
@@ -99,14 +95,6 @@ test('sorts, filters and jumps between server pages of API keys', async ({ page 
   expect((await concurrency.boundingBox())?.width).toBeLessThan(128)
   await expect(table.getByRole('columnheader', { name: 'Key', exact: true })).toBeVisible()
   await expect(first.getByRole('button', { name: /Copy/ })).toHaveCount(0)
-  const downloading = page.waitForEvent('download')
-  await exportDetails.click()
-  const download = await downloading
-  expect(download.suggestedFilename()).toBe('api-key.csv')
-  expect(await readFile(await download.path(), 'utf8')).toBe(
-    '\uFEFF"Name","Key prefix","Group","Billing","Concurrency limit","RPM limit","Expires (UTC)","Status"\r\n' +
-    '"Fixture 00","sk-prefix-0","Workspace","Subscription","4","60","Never","Disabled"'
-  )
   await menu.press('Enter')
   await page.getByRole('menuitem', { name: 'Edit key', exact: true }).press('Enter')
   const editDialog = page.getByRole('dialog', { name: 'Edit key', exact: true })
@@ -162,9 +150,6 @@ test('sorts, filters and jumps between server pages of API keys', async ({ page 
   expect((await mobileExamples.boundingBox())?.width).toBe(44)
   expect((await mobileMenu.boundingBox())?.width).toBe(44)
   await mobileMenu.click()
-  const mobileDownload = page.waitForEvent('download')
-  await page.getByRole('menuitem', { name: 'Export key details', exact: true }).click()
-  expect((await mobileDownload).suggestedFilename()).toBe('api-key.csv')
   await expect(mobileMenu).toBeFocused()
   await mobileMenu.click()
   await page.getByRole('menuitem', { name: 'Edit key', exact: true }).click()

@@ -6,7 +6,6 @@ import type { PaginationState, SortingState } from '@tanstack/react-table'
 import { DotsHorizontalIcon } from '@radix-ui/react-icons'
 import {
   Copy,
-  Download,
   ExternalLink,
   Plus,
   RefreshCw,
@@ -22,7 +21,6 @@ import {
   type ModelKey,
   type ModelKeyInput,
 } from '@/api/model-keys'
-import { downloadCsv } from '@/lib/csv'
 import { useIdentitySession } from '@/stores/identity-session'
 import { useClock } from '@/hooks/use-clock'
 import { useSiteIdentity } from '@/hooks/use-site-identity'
@@ -443,45 +441,8 @@ function ApiKeyActions({
     onOpenDialog(type)
   }
 
-  function exportDetails() {
-    downloadCsv('api-key.csv', [
-      [
-        tr('name'),
-        tr('keyPrefix'),
-        tr('group'),
-        tr('billing'),
-        tr('concurrency'),
-        tr('rpm'),
-        tr('expires'),
-        tr('status'),
-      ],
-      [
-        record.name,
-        record.prefix,
-        record.group_name ?? record.group_id,
-        tr(record.billing_source),
-        record.limits.max_concurrency,
-        record.limits.requests_per_minute,
-        record.expires_at ?? tr('never'),
-        tr(!record.enabled ? 'disabled' : expired ? 'expired' : 'active'),
-      ],
-    ])
-  }
-
   return (
     <div className='inline-flex shrink-0 items-center gap-0.5 align-middle'>
-      {!mobile && (
-        <Button
-          type='button'
-          variant='ghost'
-          size='icon-sm'
-          title={tr('exportDetails')}
-          aria-label={`${tr('exportDetails')}: ${record.name}`}
-          onClick={exportDetails}
-        >
-          <Download aria-hidden='true' />
-        </Button>
-      )}
       <Button asChild variant='ghost' size='icon-sm' className='size-11 lg:size-8'>
         <Link
           to='/user/developer'
@@ -514,9 +475,6 @@ function ApiKeyActions({
             openingDialog.current = false
           }}
         >
-          {mobile && (
-            <DropdownMenuItem onSelect={exportDetails}>{tr('exportDetails')}</DropdownMenuItem>
-          )}
           <DropdownMenuItem disabled={disabled} onSelect={() => openDialog('edit')}>
             {tr('edit')}
           </DropdownMenuItem>
