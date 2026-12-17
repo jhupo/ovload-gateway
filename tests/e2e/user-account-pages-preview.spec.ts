@@ -57,6 +57,16 @@ test('customer sign out returns to sign-in without rendering an authenticated er
   await page.route('**/api/admin/v1/session', route =>
     route.fulfill({ status: 401 })
   )
+  await page.route('**/api/v1/auth/registration-policy', route => route.fulfill({
+    json: {
+      revision: 1, registration_enabled: true, verification_required: false,
+      recovery_enabled: false, mail_available: false, oauth_providers: [],
+      oauth_available: [], consent: { kind: 'disabled' },
+    },
+  }))
+  await page.route('**/api/v1/auth/security-policy', route => route.fulfill({
+    json: { humanVerification: false, siteKey: '' },
+  }))
   await page.goto('/user/api-keys')
   await page.getByRole('button', { name: 'My account', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Sign out' }).click()
