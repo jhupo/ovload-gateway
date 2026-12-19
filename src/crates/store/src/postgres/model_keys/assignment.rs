@@ -98,7 +98,7 @@ pub(super) async fn assign(
         &command.reason,
     )
     .await?;
-    let result = load(&mut tx, owner, &command.id, false).await?;
+    let result = load(&mut tx, owner, &command.id, false, None).await?;
     tx.commit().await.map_err(db_error)?;
     Ok(result)
 }

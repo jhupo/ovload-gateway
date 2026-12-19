@@ -6,7 +6,7 @@ with funding as materialized (
           and commerce_subscription_available(s, 0.0000000001)
     ) as has_subscription
 ), owned as (
-    select k.id, k.tenant_id, k.user_id, k.account_group_id, k.name, k.label, k.key_prefix,
+    select k.id, k.tenant_id, k.user_id, k.account_group_id, k.name, k.label, k.key_prefix, k.encrypted_secret,
            k.enabled, k.max_concurrency, k.requests_per_minute, k.expires_at,
            k.revoked_at, k.revision, k.created_at, k.updated_at, k.supersedes_key_id,
            g.name as group_name, g.platform as group_platform, g.retail_multiplier_bps,

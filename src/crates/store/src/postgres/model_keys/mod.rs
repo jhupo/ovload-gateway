@@ -24,20 +24,43 @@ use ovload_core::{
     policy::{ClientApiKeyId, RateLimits},
     routing::AccountGroupId,
 };
+use secrecy::{ExposeSecret, SecretString};
+use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
-use super::identity::{access, db_error};
+use super::{
+    ProviderCredentialCipher,
+    identity::{access, db_error},
+};
+use crate::JsonObject;
 
 #[derive(Clone)]
 pub struct PgModelKeyStore {
     pool: PgPool,
+    cipher: ProviderCredentialCipher,
 }
 
 impl PgModelKeyStore {
     #[must_use]
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub const fn new(pool: PgPool, cipher: ProviderCredentialCipher) -> Self {
+        Self { pool, cipher }
+    }
+
+    fn read_cipher(&self, actor: &IdentitySession) -> Option<&ProviderCredentialCipher> {
+        matches!(actor.owner, IdentityOwner::Customer { .. }).then_some(&self.cipher)
+    }
+
+    fn seal_secret(&self, id: &ClientApiKeyId, secret: &SecretString) -> IdentityResult<Value> {
+        let value = JsonObject::try_from_value(
+            "model key credential",
+            json!({ "secret": secret.expose_secret() }),
+            1024,
+        )
+        .map_err(|_| IdentityError::Unavailable)?;
+        self.cipher
+            .seal(&format!("client_api_key:{}", id.as_str()), &value)
+            .map_err(|_| IdentityError::Unavailable)
     }
 
     async fn begin(&self) -> IdentityResult<Transaction<'_, Postgres>> {
@@ -207,6 +230,7 @@ async fn load(
     owner: ModelKeyOwner,
     id: &ClientApiKeyId,
     lock: bool,
+    cipher: Option<&ProviderCredentialCipher>,
 ) -> IdentityResult<ModelKeyRecord> {
     let query = if lock {
         "select * from client_api_keys where tenant_id=$1 and user_id=$2 and id=$3 for update"
@@ -221,13 +245,35 @@ async fn load(
         .await
         .map_err(db_error)?
         .ok_or(IdentityError::NotFound)?;
-    record(&row, current_revision(tx).await?)
+    record(&row, current_revision(tx).await?, cipher)
 }
 
-fn record(row: &PgRow, config_revision: Revision) -> IdentityResult<ModelKeyRecord> {
+fn record(
+    row: &PgRow,
+    config_revision: Revision,
+    cipher: Option<&ProviderCredentialCipher>,
+) -> IdentityResult<ModelKeyRecord> {
+    let id = key_id(row.try_get("id").map_err(db_error)?)?;
+    let secret = if let Some(cipher) = cipher {
+        row.try_get::<Option<Value>, _>("encrypted_secret")
+            .map_err(db_error)?
+            .map(|value| {
+                let opened = cipher
+                    .open(&format!("client_api_key:{}", id.as_str()), value)
+                    .map_err(|_| IdentityError::Unavailable)?;
+                opened.as_value()["secret"]
+                    .as_str()
+                    .map(|secret| SecretString::from(secret.to_owned()))
+                    .ok_or(IdentityError::Unavailable)
+            })
+            .transpose()?
+    } else {
+        None
+    };
     Ok(ModelKeyRecord {
         config_revision,
-        id: key_id(row.try_get("id").map_err(db_error)?)?,
+        id,
+        secret,
         owner: ModelKeyOwner {
             tenant_id: TenantId::new(row.try_get("tenant_id").map_err(db_error)?),
             user_id: UserId::new(row.try_get("user_id").map_err(db_error)?),

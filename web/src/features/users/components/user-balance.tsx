@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { ArrowDownLeft, ArrowUpRight, Plus, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { allows } from '@/stores/identity-session'
-import { formatUsd } from '@/lib/usd'
+import { formatBalanceUsd, formatUsd } from '@/lib/usd'
 import { useUserWallet, useUserWalletCredits } from '@/hooks/use-user-wallet'
 import { QueryState } from '@/components/query-state'
 import { Button } from '@/components/ui/button'
@@ -41,9 +41,9 @@ export function UserBalance({ user }: { user: User }) {
       >
         <span
           className='max-w-40 truncate'
-          title={formatUsd(user.balanceUsd, i18n.language)}
+          title={formatBalanceUsd(user.balanceUsd, i18n.language)}
         >
-          {formatUsd(user.balanceUsd, i18n.language)}
+          {formatBalanceUsd(user.balanceUsd, i18n.language)}
         </span>
         <ArrowUpRight
           className='size-3 text-muted-foreground'
@@ -137,7 +137,7 @@ export function UserBalanceDialog({
                 {t('users.available_balance')}
               </dt>
               <dd className='mt-1.5 text-2xl font-semibold break-all tabular-nums'>
-                {formatUsd(wallet.data?.available_usd, i18n.language)}
+                {formatBalanceUsd(wallet.data?.available_usd, i18n.language)}
               </dd>
             </dl>
             <Button
@@ -156,7 +156,7 @@ export function UserBalanceDialog({
             <p className='text-xs text-muted-foreground'>
               {t('users.total_credited')}{' '}
               <span className='tabular-nums'>
-                {formatUsd(total, i18n.language)}
+                {formatBalanceUsd(total, i18n.language)}
               </span>
             </p>
           </div>

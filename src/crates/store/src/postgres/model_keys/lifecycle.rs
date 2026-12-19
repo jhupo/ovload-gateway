@@ -1,4 +1,4 @@
-//! Owned key reads and lifecycle changes; secret material never enters storage.
+//! Owned key reads and lifecycle changes with encrypted secret storage.
 
 use super::*;
 
@@ -47,7 +47,7 @@ pub(super) async fn list(
             .is_some()
         {
             items.push(ModelKeyListItem {
-                record: record(row, revision)?,
+                record: record(row, revision, store.read_cipher(actor))?,
                 label: row.try_get("label").map_err(db_error)?,
                 group_name: row.try_get("group_name").map_err(db_error)?,
                 group_platform: row.try_get("group_platform").map_err(db_error)?,
@@ -86,7 +86,7 @@ pub(super) async fn get(
 ) -> IdentityResult<ModelKeyRecord> {
     let mut tx = store.begin().await?;
     authorize(&mut tx, actor, owner, false, false).await?;
-    let result = load(&mut tx, owner, id, false).await?;
+    let result = load(&mut tx, owner, id, false, store.read_cipher(actor)).await?;
     if matches!(actor.owner, IdentityOwner::Management(_)) {
         audit(
             &mut tx,
@@ -137,10 +137,12 @@ pub(super) async fn create(
     // Runtime configuration always precedes key/group locks, matching imported writes.
     bump_revision(&mut tx).await?;
     grants::require(&mut tx, owner, &command.group_id).await?;
-    sqlx::query("insert into client_api_keys(id,name,key_digest,key_prefix,tenant_id,user_id,account_group_id,wallet_tenant_id,max_concurrency,requests_per_minute,created_at,updated_at) values($1,$2,$3,$4,$5,$6,$7,$5,$8,$9,now(),now())")
+    let encrypted_secret = store.seal_secret(&command.id, &command.secret)?;
+    sqlx::query("insert into client_api_keys(id,name,key_digest,key_prefix,tenant_id,user_id,account_group_id,wallet_tenant_id,max_concurrency,requests_per_minute,created_at,updated_at,encrypted_secret) values($1,$2,$3,$4,$5,$6,$7,$5,$8,$9,now(),now(),$10)")
         .bind(command.id.as_str()).bind(&command.name).bind(command.digest.as_slice()).bind(&command.prefix)
         .bind(owner.tenant_id.as_uuid()).bind(owner.user_id.as_uuid()).bind(command.group_id.as_str())
         .bind(integer(command.limits.max_concurrency)?).bind(integer(command.limits.requests_per_minute)?)
+        .bind(encrypted_secret)
         .execute(&mut *tx).await.map_err(db_error)?;
     sqlx::query("update client_api_keys set expires_at=$2 where id=$1")
         .bind(command.id.as_str())
@@ -168,7 +170,7 @@ pub(super) async fn create(
         &command.reason,
     )
     .await?;
-    let record = load(&mut tx, owner, &command.id, false).await?;
+    let record = load(&mut tx, owner, &command.id, false, None).await?;
     tx.commit().await.map_err(db_error)?;
     Ok(ModelKeyWrite {
         record,
@@ -187,7 +189,7 @@ pub(super) async fn update(
     let mut tx = store.begin().await?;
     authorize(&mut tx, actor, owner, true, command.enabled).await?;
     bump_revision(&mut tx).await?;
-    let existing = load(&mut tx, owner, &command.id, true).await?;
+    let existing = load(&mut tx, owner, &command.id, true, None).await?;
     if existing.revision != command.expected_revision || existing.revoked_at.is_some() {
         return Err(IdentityError::Conflict);
     }
@@ -207,7 +209,7 @@ pub(super) async fn update(
         &command.reason,
     )
     .await?;
-    let result = load(&mut tx, owner, &command.id, false).await?;
+    let result = load(&mut tx, owner, &command.id, false, None).await?;
     tx.commit().await.map_err(db_error)?;
     Ok(result)
 }
@@ -222,7 +224,7 @@ pub(super) async fn revoke(
     let mut tx = store.begin().await?;
     authorize(&mut tx, actor, owner, true, false).await?;
     bump_revision(&mut tx).await?;
-    let existing = load(&mut tx, owner, &command.id, true).await?;
+    let existing = load(&mut tx, owner, &command.id, true, None).await?;
     if existing.revision != command.expected_revision {
         return Err(IdentityError::Conflict);
     }
@@ -239,7 +241,7 @@ pub(super) async fn revoke(
         )
         .await?;
     }
-    let result = load(&mut tx, owner, &command.id, false).await?;
+    let result = load(&mut tx, owner, &command.id, false, None).await?;
     tx.commit().await.map_err(db_error)?;
     Ok(result)
 }
@@ -275,7 +277,7 @@ pub(super) async fn rotate(
         return Err(IdentityError::Invalid);
     }
     bump_revision(&mut tx).await?;
-    let old = load(&mut tx, owner, &command.id, true).await?;
+    let old = load(&mut tx, owner, &command.id, true, None).await?;
     if old.revision != command.expected_revision
         || old.revoked_at.is_some()
         || old.expires_at.is_some_and(|v| v <= Utc::now())
@@ -283,10 +285,11 @@ pub(super) async fn rotate(
         return Err(IdentityError::Conflict);
     }
     grants::require(&mut tx, owner, &old.group_id).await?;
+    let encrypted_secret = store.seal_secret(&command.replacement_id, &command.secret)?;
     revoke_row(&mut tx, &command.id).await?;
-    sqlx::query("insert into client_api_keys(id,name,label,key_digest,key_prefix,tenant_id,user_id,account_group_id,wallet_tenant_id,enabled,max_concurrency,requests_per_minute,daily_limit_usd,weekly_limit_usd,provider_request_profiles_json,expires_at,supersedes_key_id,created_at,updated_at) select $2,name,label,$3,$4,tenant_id,user_id,account_group_id,wallet_tenant_id,$5,max_concurrency,requests_per_minute,daily_limit_usd,weekly_limit_usd,provider_request_profiles_json,expires_at,id,now(),now() from client_api_keys where id=$1")
+    sqlx::query("insert into client_api_keys(id,name,label,key_digest,key_prefix,tenant_id,user_id,account_group_id,wallet_tenant_id,enabled,max_concurrency,requests_per_minute,daily_limit_usd,weekly_limit_usd,provider_request_profiles_json,expires_at,supersedes_key_id,created_at,updated_at,encrypted_secret) select $2,name,label,$3,$4,tenant_id,user_id,account_group_id,wallet_tenant_id,$5,max_concurrency,requests_per_minute,daily_limit_usd,weekly_limit_usd,provider_request_profiles_json,expires_at,id,now(),now(),$6 from client_api_keys where id=$1")
         .bind(command.id.as_str()).bind(command.replacement_id.as_str()).bind(command.digest.as_slice()).bind(&command.prefix)
-        .bind(old.enabled)
+        .bind(old.enabled).bind(encrypted_secret)
         .execute(&mut *tx).await.map_err(db_error)?;
     save_receipt(
         &mut tx,
@@ -308,7 +311,7 @@ pub(super) async fn rotate(
         &command.reason,
     )
     .await?;
-    let record = load(&mut tx, owner, &command.replacement_id, false).await?;
+    let record = load(&mut tx, owner, &command.replacement_id, false, None).await?;
     tx.commit().await.map_err(db_error)?;
     Ok(ModelKeyWrite {
         record,
@@ -317,7 +320,7 @@ pub(super) async fn rotate(
 }
 
 async fn revoke_row(tx: &mut Transaction<'_, Postgres>, id: &ClientApiKeyId) -> IdentityResult<()> {
-    sqlx::query("update client_api_keys set enabled=false,revoked_at=clock_timestamp(),revision=revision+1,authority_generation=authority_generation+1,updated_at=clock_timestamp() where id=$1 and revoked_at is null")
+    sqlx::query("update client_api_keys set enabled=false,revoked_at=clock_timestamp(),encrypted_secret=null,revision=revision+1,authority_generation=authority_generation+1,updated_at=clock_timestamp() where id=$1 and revoked_at is null")
         .bind(id.as_str()).execute(&mut **tx).await.map_err(db_error)?;
     Ok(())
 }
@@ -358,7 +361,7 @@ async fn receipt(
         return Err(IdentityError::Conflict);
     }
     let id = key_id(row.try_get("key_id").map_err(db_error)?)?;
-    load(tx, owner, &id, false).await.map(Some)
+    load(tx, owner, &id, false, None).await.map(Some)
 }
 
 async fn save_receipt(

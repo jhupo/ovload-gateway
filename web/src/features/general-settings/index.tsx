@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { useNavigate, useBlocker } from '@tanstack/react-router'
+import { useBlocker } from '@tanstack/react-router'
 import { Globe, ImagePlus, Save, Trash2, LogIn, FileText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -20,6 +20,7 @@ import { MobileSettingsActions } from '@/components/settings-actions'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { useAuthPolicy } from '../auth/use-auth-policy'
+import { LegalSettingsContent } from '../legal-settings'
 import { createLoginSettings } from './login'
 import { RegistrationSettings, QuickLoginSettings } from './login-settings'
 import { useAuthSettings } from './use-auth-settings'
@@ -66,9 +67,16 @@ function Field({
   )
 }
 
-type SettingsProps = { legal?: React.ReactNode; initialTab?: string }
+export type SettingsTab = 'basic' | 'login' | 'legal'
 
-export function GeneralSettings({ legal, initialTab }: SettingsProps = {}) {
+type SettingsProps = {
+  tab: SettingsTab
+  publication?: string
+  onTabChange: (tab: SettingsTab) => void
+  onPublication: (id?: string) => void
+}
+
+export function GeneralSettings(props: SettingsProps) {
   const sessionId = useIdentitySession((state) => state.session?.id)
   const canManage = useIdentitySession(
     (state) =>
@@ -79,18 +87,18 @@ export function GeneralSettings({ legal, initialTab }: SettingsProps = {}) {
     <GeneralSettingsPage
       key={`${sessionId}:${canManage}`}
       canManage={canManage}
-      legal={legal}
-      initialTab={initialTab}
+      owner={sessionId}
+      {...props}
     />
   )
 }
 
-function GeneralSettingsPage({ canManage, legal, initialTab }: { canManage: boolean } & SettingsProps) {
+function GeneralSettingsPage({
+  canManage, owner, tab, publication, onTabChange, onPublication,
+}: { canManage: boolean; owner?: string } & SettingsProps) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`generalSettings.${key}`)
-  const navigate = useNavigate()
-  const [selected, setTab] = useState(initialTab ?? 'basic')
-  const tab = legal ? 'legal' : selected
+  const legal = tab === 'legal'
   const siteSettings = useSiteSettings(canManage)
   const authSettings = useAuthSettings(canManage)
   const { formRef: authFormRef } = authSettings
@@ -120,10 +128,11 @@ function GeneralSettingsPage({ canManage, legal, initialTab }: { canManage: bool
   const busy = settings.loading || settings.pending
   const blocked = !canManage || !settings.ready || busy || settings.loadFailed
   const blocker = useBlocker({
-    shouldBlockFn: () =>
-      hasIdentitySession() &&
+    shouldBlockFn: ({ next }) =>
+      !legal && hasIdentitySession() &&
+      (next.routeId !== '/_authenticated/general-settings' || next.search.tab === 'legal') &&
       (dirty || settings.pending || settings.readingLogo),
-    enableBeforeUnload: dirty || settings.pending || settings.readingLogo,
+    enableBeforeUnload: !legal && (dirty || settings.pending || settings.readingLogo),
     withResolver: true,
   })
   const actions = !legal && (
@@ -163,10 +172,9 @@ function GeneralSettingsPage({ canManage, legal, initialTab }: { canManage: bool
         <TabsVertical
           value={tab}
           onValueChange={(value) => {
-            if (busy) return
-            if (value === 'legal') void navigate({ to: '/legal-settings' })
-            else if (legal) void navigate({ to: '/general-settings', search: { tab: value } })
-            else setTab(value)
+            if (!legal && busy) return
+            if (value === 'basic' || value === 'login' || (value === 'legal' && canManage))
+              onTabChange(value)
           }}
           label={tr('title')}
           items={[
@@ -176,13 +184,17 @@ function GeneralSettingsPage({ canManage, legal, initialTab }: { canManage: bool
               label: tr('registrationLogin'),
               icon: LogIn,
             },
-            ...(canManage
+            ...(canManage || legal
               ? [{ id: 'legal', label: t('legalSettings.title'), icon: FileText }]
               : []),
           ]}
         >
           <div className='min-w-0'>
-            {legal ?? (tab === 'basic' ? (
+            {legal ? (
+              canManage && owner
+                ? <LegalSettingsContent owner={owner} publication={publication} onPublication={onPublication} />
+                : <RequestErrorToast persistent message={tr('forbidden')} />
+            ) : tab === 'basic' ? (
               <div className='@container/settings min-w-0'>
                 <form
                   id='general-settings-form'
@@ -408,7 +420,7 @@ function GeneralSettingsPage({ canManage, legal, initialTab }: { canManage: bool
                   </fieldset>
                 )}
               </form>
-            ))}
+            )}
           </div>
         </TabsVertical>
       </Main>
@@ -427,12 +439,10 @@ function GeneralSettingsPage({ canManage, legal, initialTab }: { canManage: bool
         cancelBtnText={tr('cancel')}
         confirmText={tr('discardAction')}
         handleConfirm={() => {
+          siteSettings.reset()
+          authSettings.reset()
+          setDiscard(null)
           if (blocker.status === 'blocked') blocker.proceed()
-          else {
-            siteSettings.reset()
-            authSettings.reset()
-            setDiscard(null)
-          }
         }}
       />
     </>

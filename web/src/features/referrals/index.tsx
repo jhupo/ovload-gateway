@@ -12,6 +12,7 @@ import {
 import { useNavigate } from '@tanstack/react-router'
 import { Download, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { formatBalanceUsd } from '@/lib/usd'
 import { addCalendarDays, calendarDayStart } from '@/lib/calendar'
 import { downloadCsv } from '@/lib/csv'
 import { useEngagementQuery } from '@/hooks/use-engagement'
@@ -214,7 +215,11 @@ function Records({
       add(
         key,
         tr(key),
-        (r) => <span className='tabular-nums'>{money(r[key])}</span>,
+        (r) => (
+          <span className='tabular-nums'>
+            {key === 'amount' ? money(r.amount) : formatBalanceUsd((r[key] / 100).toFixed(2), i18n.language)}
+          </span>
+        ),
         125
       )
   add(
@@ -397,18 +402,13 @@ export function ReferralPage({ kind }: { kind: RecordKind }) {
     trigger.current = button
     setPerson(p)
   }
-  const dollars = new Intl.NumberFormat(i18n.language, {
-    style: 'currency',
-    currency: 'USD',
-    currencyDisplay: 'narrowSymbol',
-  })
   const metrics = detail.data && {
     code: <span className='font-mono text-sm'>{detail.data.summary.code}</span>,
     rate: `${detail.data.rate}%`,
     invited: detail.data.summary.invited,
     rewarded: detail.data.summary.rewarded,
-    withdrawable: dollars.format(Number(detail.data.summary.available)),
-    historical: dollars.format(Number(detail.data.summary.total)),
+    withdrawable: formatBalanceUsd(detail.data.summary.available, i18n.language),
+    historical: formatBalanceUsd(detail.data.summary.total, i18n.language),
   }
   return (
     <>

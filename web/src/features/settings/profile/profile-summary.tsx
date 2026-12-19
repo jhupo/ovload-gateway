@@ -11,7 +11,7 @@ import {
   uploadProfileAvatar,
   type ProfileAvatarMetadata,
 } from '@/api/profile-avatar'
-import { formatUsd } from '@/lib/usd'
+import { formatBalanceUsd } from '@/lib/usd'
 import { useWallet } from '@/hooks/use-wallet'
 import { useWorkspaceProfile } from '@/hooks/use-workspace-profile'
 import { Button } from '@/components/ui/button'
@@ -92,7 +92,7 @@ export function ProfileSummary() {
   ] : [
     [
       t('personalProfile.balance'),
-      formatUsd(wallet.data?.available_usd, i18n.language),
+      formatBalanceUsd(wallet.data?.available_usd, i18n.language),
     ],
     [
       t('personalProfile.concurrency'),

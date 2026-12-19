@@ -9,6 +9,7 @@ export type ModelKey = {
   billing_source: 'wallet' | 'subscription'
   name: string
   prefix: string
+  secret?: string | null
   enabled: boolean
   limits: { max_concurrency: number; requests_per_minute: number }
   expires_at: string | null

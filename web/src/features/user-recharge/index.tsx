@@ -4,7 +4,7 @@ import { Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { payments } from '@/api/payments'
 import { useIdentitySession } from '@/stores/identity-session'
-import { formatUsd } from '@/lib/usd'
+import { formatBalanceUsd } from '@/lib/usd'
 import { useWallet } from '@/hooks/use-wallet'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -94,7 +94,7 @@ function UserRechargeContent({ owner }: { owner: string }) {
                   data-testid='recharge-balance'
                   className='ms-auto text-lg font-semibold text-foreground tabular-nums'
                 >
-                  {formatUsd(wallet.data?.available_usd, i18n.language)}
+                  {formatBalanceUsd(wallet.data?.available_usd, i18n.language)}
                 </strong>
               </div>
             )}

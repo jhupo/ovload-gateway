@@ -95,6 +95,7 @@ impl ModelKeyService {
                 actor,
                 owner,
                 NewModelKey {
+                    secret: secret.clone(),
                     id: new_id()?,
                     group_id: command.group_id,
                     name: command.name,
@@ -167,6 +168,7 @@ impl ModelKeyService {
                 actor,
                 owner,
                 RotateModelKey {
+                    secret: secret.clone(),
                     id,
                     expected_revision: revision,
                     replacement_id: new_id()?,

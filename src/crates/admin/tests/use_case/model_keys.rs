@@ -1,4 +1,4 @@
-//! Issuance passes only a verifier to persistence and never recovers a secret.
+//! Issuance passes a debug-redacted secret to the store and withholds it on replay.
 
 use std::sync::{Arc, Mutex};
 
@@ -84,6 +84,7 @@ impl ModelKeyStore for IssuanceStore {
             return Err(IdentityError::Invalid);
         }
         let record = ModelKeyRecord {
+            secret: None,
             config_revision: Revision::new(1).unwrap(),
             id: command.id.clone(),
             owner,
@@ -190,7 +191,7 @@ fn command() -> CreateModelKey {
 }
 
 #[tokio::test]
-async fn issuance_persists_only_verifier_and_replay_never_discloses_a_secret() {
+async fn issuance_redacts_secrets_in_debug_output_and_withholds_them_on_replay() {
     let store = Arc::new(IssuanceStore::default());
     let service = ModelKeyService::new(store.clone(), Arc::new(super::NoopSnapshot));
     let actor = actor();

@@ -513,7 +513,7 @@ async fn settle(
     }
     sqlx::query("insert into wallet_ledger_entries(id,tenant_id,direction,entry_kind,amount_usd,source_id,idempotency_key) select $2,tenant_id,'credit','payment_credit',credit_usd,id,'payment:'||id::text from payment_orders where id=$1").bind(id).bind(Uuid::now_v7()).execute(&mut *tx).await.map_err(db_error)?;
     sqlx::query("insert into confirmed_recharges(id,tenant_id,amount_usd,paid_cny) select id,tenant_id,credit_usd,amount_cny from payment_orders where id=$1").bind(id).execute(&mut *tx).await.map_err(db_error)?;
-    sqlx::query("insert into integration_mail_outbox(id,email,purpose,variables) select $1,u.email,'rechargeSuccess',jsonb_build_object('recharge_amount',o.amount_cny::text,'order_id',o.id::text,'current_balance',(w.balance_usd-w.held_usd)::text,'recipient_name',u.display_name) from payment_orders o join identity_users u on u.id=o.user_id join identity_tenant_wallets w on w.tenant_id=o.tenant_id where o.id=$1 and u.email is not null on conflict(id) do nothing").bind(id).execute(&mut *tx).await.map_err(db_error)?;
+    sqlx::query("insert into integration_mail_outbox(id,email,purpose,variables) select $1,u.email,'rechargeSuccess',jsonb_build_object('recharge_amount',o.amount_cny::text,'order_id',o.id::text,'current_balance',trim_scale(trunc(w.balance_usd-w.held_usd,2))::text,'recipient_name',u.display_name) from payment_orders o join identity_users u on u.id=o.user_id join identity_tenant_wallets w on w.tenant_id=o.tenant_id where o.id=$1 and u.email is not null on conflict(id) do nothing").bind(id).execute(&mut *tx).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     Ok(())
 }

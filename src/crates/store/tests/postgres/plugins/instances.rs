@@ -24,7 +24,7 @@ use ovload_store::postgres::{PgModelKeyStore, PgPluginStore};
 use secrecy::ExposeSecret as _;
 
 use super::{
-    super::TestDatabase,
+    super::{TestDatabase, credential_cipher},
     artifacts::{artifact, context, initialize_revision},
 };
 
@@ -642,7 +642,7 @@ async fn client_key_revocation_revision_prevents_a_stale_authentication_mapping_
         client_key_id
     );
 
-    let keys = PgModelKeyStore::new(database.pool.clone());
+    let keys = PgModelKeyStore::new(database.pool.clone(), credential_cipher());
     let revoked = keys
         .revoke(
             &key_fixture.session,

@@ -1,7 +1,7 @@
 import { Clock, Coins, Users, Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { referralHistoryKind, type ReferralSummary } from '@/api/contracts/engagement'
-import { formatUsd } from '@/lib/usd'
+import { formatBalanceUsd } from '@/lib/usd'
 import { MetricCard } from '@/components/metric-card'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 
@@ -15,19 +15,19 @@ export function ReferralOverview({ data }: { data?: ReferralTotals }) {
       key: 'available',
       icon: Wallet,
       tone: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-      value: formatUsd(data?.available, i18n.language),
+      value: formatBalanceUsd(data?.available, i18n.language),
     },
     {
       key: 'frozenBalance',
       icon: Clock,
       tone: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-      value: formatUsd(data?.frozen, i18n.language),
+      value: formatBalanceUsd(data?.frozen, i18n.language),
     },
     {
       key: 'total',
       icon: Coins,
       tone: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
-      value: formatUsd(data?.total, i18n.language),
+      value: formatBalanceUsd(data?.total, i18n.language),
     },
     {
       key: 'invited',

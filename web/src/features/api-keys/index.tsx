@@ -74,7 +74,6 @@ function ApiKeysContent() {
   const client = useQueryClient()
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 })
   const [sorting, setSorting] = useState<SortingState>([])
-  const [copyTarget, setCopyTarget] = useState<ModelKey | null>(null)
   const [issued, setIssued] = useState<Record<string, string>>({})
   const [knownTotal, setKnownTotal] = useState(0)
   const [editor, setEditor] = useState<{ record?: ModelKey } | null>(null)
@@ -117,16 +116,21 @@ function ApiKeysContent() {
     mutationFn: async (command: Command & { owner: string }) => {
       if (useIdentitySession.getState().session?.id !== command.owner)
         throw new Error(tr('sessionExpired'))
-      const signature = JSON.stringify(command)
-      if (pendingCommand.current?.signature !== signature)
-        pendingCommand.current = { signature, key: crypto.randomUUID() }
+      const idempotencyKey = (signature: string) => {
+        if (pendingCommand.current?.signature !== signature)
+          pendingCommand.current = { signature, key: crypto.randomUUID() }
+        return pendingCommand.current.key
+      }
       if (command.type === 'create')
         return modelKeys.create(
           { ...command.input, group_id: command.group },
-          pendingCommand.current.key
+          idempotencyKey(JSON.stringify(command))
         )
       if (command.type === 'rotate')
-        return modelKeys.rotate(command.record, pendingCommand.current.key)
+        return modelKeys.rotate(
+          command.record,
+          idempotencyKey(JSON.stringify([command.type, command.record.id, command.record.revision]))
+        )
       if (command.type === 'revoke') return modelKeys.revoke(command.record)
       const input =
         command.type === 'edit'
@@ -163,9 +167,8 @@ function ApiKeysContent() {
       pendingCommand.current = null
       setEditor(null)
       setConfirmation(null)
-      if ('key' in result && !disclosedSecret(result)) toast.warning(tr('secretUnavailable'))
-      else toast.success(tr('saved'))
-      void client.invalidateQueries({
+      toast.success(tr('saved'))
+      return client.invalidateQueries({
         queryKey: ['model-keys', command.owner],
       })
     },
@@ -183,11 +186,11 @@ function ApiKeysContent() {
   const secretLink = secret && mutation.data && 'key' in mutation.data && mutation.data.key.enabled
     ? ccsLink(mutation.data.key.name, secret)
     : null
-  async function copySecret(value: string, message = tr('copied')) {
+  async function copySecret(value: string) {
     if (!value || useIdentitySession.getState().session?.id !== owner) return
     try {
       await navigator.clipboard.writeText(value)
-      toast.success(message)
+      toast.success(tr('copied'))
     } catch {
       toast.error(tr('copyFailed'))
     }
@@ -235,7 +238,7 @@ function ApiKeysContent() {
         toggleLabel={actionLabel('toggle', record)}
         mobile={mobile}
         exportLink={(value) => ccsLink(record.name, value)}
-        issuedKey={issued[record.id]}
+        issued={issued}
         onOpenDialog={(type) => {
           actionKeyId.current = record.id
           if (type === 'edit') setEditor({ record })
@@ -282,8 +285,8 @@ function ApiKeysContent() {
       )}
       <ApiKeyTable
         copyKey={(record) => {
-          const value = issued[record.id]
-          const label = tr(value ? 'copyFullKey' : 'copyOptions')
+          const fullKey = record.secret ?? issued[record.id]
+          const label = tr('copyFullKey')
           return (
             <Button
               type='button'
@@ -292,8 +295,11 @@ function ApiKeysContent() {
               className='size-8 shrink-0'
               title={label}
               aria-label={label + ': ' + record.name}
-              aria-haspopup={value ? undefined : 'dialog'}
-              onClick={() => value ? void copySecret(value) : setCopyTarget(record)}
+              disabled={!!record.revoked_at || mutation.isPending || keys.isRefetchError}
+              onClick={() => {
+                if (fullKey) void copySecret(fullKey)
+                else toast.warning(tr('rotateToRecover'))
+              }}
             >
               <Copy aria-hidden='true' />
             </Button>
@@ -335,25 +341,6 @@ function ApiKeysContent() {
           busy={groups.isFetching}
         />
       )}
-      <Dialog open={!!copyTarget} onOpenChange={(open) => { if (!open) setCopyTarget(null) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{tr('copyOptions')}</DialogTitle>
-            <DialogDescription>{tr('copyUnavailable')}</DialogDescription>
-          </DialogHeader>
-          <p className='break-all text-sm'>{copyTarget?.name} · <code>{copyTarget?.prefix}••••••</code></p>
-          <Button
-            variant='outline'
-            onClick={() => {
-              if (copyTarget) void copySecret(copyTarget.prefix, tr('prefixCopied'))
-              setCopyTarget(null)
-            }}
-          >
-            <Copy aria-hidden='true' />
-            {tr('copyPrefix')}
-          </Button>
-        </DialogContent>
-      </Dialog>
       {editor && (
         <KeyEditor
           record={editor.record}
@@ -441,7 +428,7 @@ function ApiKeyActions({
   disabled,
   toggleLabel,
   mobile,
-  issuedKey,
+  issued,
   exportLink,
   onOpenDialog,
 }: {
@@ -450,20 +437,17 @@ function ApiKeyActions({
   disabled: boolean
   toggleLabel: string
   mobile: boolean
-  issuedKey?: string
+  issued: Record<string, string>
   exportLink: (value: string) => string | null
   onOpenDialog: (type: 'edit' | KeyAction) => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`liveKeys.${key}`)
-  const [pasting, setPasting] = useState(false)
-  const [input, setInput] = useState('')
-  const value = input.trim()
-  const matches = value.startsWith(record.prefix) && value.length > record.prefix.length && !/\s|•/.test(value)
+  const fullKey = record.secret ?? issued[record.id]
   const available = record.enabled && !expired && !disabled
-  const direct = available && issuedKey ? exportLink(issuedKey) : null
-  const manual = available && matches ? exportLink(value) : null
+  const direct = available && fullKey ? exportLink(fullKey) : null
   const label = tr('exportDetails')
+  const unavailable = () => toast.warning(tr(fullKey ? 'invalidEndpoint' : 'rotateToRecover'))
   const openingDialog = useRef(false)
   const openDialog = (type: 'edit' | KeyAction) => {
     openingDialog.current = true
@@ -481,30 +465,10 @@ function ApiKeyActions({
           </Button>
         ) : (
           <Button type='button' variant='ghost' size='icon-sm' disabled={!available}
-            title={label} aria-label={label + ': ' + record.name} onClick={() => setPasting(true)}>
+            title={label} aria-label={label + ': ' + record.name} onClick={unavailable}>
             <ExternalLink aria-hidden='true' />
           </Button>
         )
-      )}
-      {pasting && available && (
-        <Dialog open onOpenChange={() => { setInput(''); setPasting(false) }}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{label}</DialogTitle>
-              <DialogDescription>{tr('pasteCcs')}</DialogDescription>
-            </DialogHeader>
-            <p className='break-all text-sm'>{record.name} · {record.prefix}••••••</p>
-            <Input type='password' autoComplete='off' aria-label={tr('key')}
-              placeholder={tr('key')} value={input} onChange={(event) => setInput(event.target.value)} />
-            {value && !manual && <p role='alert' className='text-sm text-destructive'>
-              {tr('wrongPrefix')}
-            </p>}
-            <p className='text-xs text-muted-foreground'>{tr('ccsRequirement')}</p>
-            {manual ? (
-              <Button asChild><a href={manual}>{tr('exportCcs')}</a></Button>
-            ) : <Button disabled>{tr('exportCcs')}</Button>}
-          </DialogContent>
-        </Dialog>
       )}
       <Button asChild variant='ghost' size='icon-sm' className='size-11 lg:size-8'>
         <Link
@@ -541,7 +505,7 @@ function ApiKeyActions({
           {mobile && (direct ? (
             <DropdownMenuItem asChild><a href={direct}>{label}</a></DropdownMenuItem>
           ) : (
-            <DropdownMenuItem disabled={!available} onSelect={() => setPasting(true)}>{label}</DropdownMenuItem>
+            <DropdownMenuItem disabled={!available} onSelect={unavailable}>{label}</DropdownMenuItem>
           ))}
           <DropdownMenuItem disabled={disabled} onSelect={() => openDialog('edit')}>
             {tr('edit')}

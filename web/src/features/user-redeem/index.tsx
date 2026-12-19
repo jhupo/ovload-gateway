@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { type ColumnDef } from '@tanstack/react-table'
-import { ArrowRight, Gift, History } from 'lucide-react'
+import { ArrowRight, History } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { ApiError } from '@/api/errors'
@@ -10,7 +10,6 @@ import { useRecordFormat } from '@/hooks/use-record-format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { FieldError } from '@/components/field-layout'
 import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
 import type { ServerFilters } from '@/components/data-table/server-state'
@@ -36,13 +35,6 @@ export function UserRedeem() {
     )
       ?.map((v) => (id === 'type' && v === 'plan' ? 'subscription' : v))
       .join(',') ?? 'all'
-  const selectedTypes = (tableFilters.columns.find((column) => column.id === 'type')?.value as string[] | undefined) ?? []
-  function toggleType(value: string) {
-    const types = selectedTypes.includes(value)
-      ? selectedTypes.filter((item) => item !== value)
-      : [...selectedTypes, value]
-    setTableFilters({ ...tableFilters, columns: types.length ? [{ id: 'type', value: types }] : [] })
-  }
   const { redemptions, fetching, ready, error, refresh, tableState } =
     useCommercePage('redemptions', {
       search: tableFilters.search,
@@ -140,13 +132,6 @@ export function UserRedeem() {
               })
           }}
         >
-          <div className='flex items-center gap-3'>
-            <span className='grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary'><Gift className='size-5' /></span>
-            <div className='space-y-1'>
-              <Label className='font-semibold' htmlFor='personal-redemption-code'>{tr('code')}</Label>
-              <p className='text-xs text-muted-foreground'>{t('workspaceUi.redeem')}</p>
-            </div>
-          </div>
           <div className='flex flex-wrap items-center gap-3'>
             <Input
               id='personal-redemption-code'
@@ -160,6 +145,7 @@ export function UserRedeem() {
               autoComplete='off'
               spellCheck={false}
               aria-invalid={!!redeemError || undefined}
+              aria-label={tr('code')}
               aria-describedby={redeemError ? 'personal-redemption-error' : undefined}
               placeholder={tr('placeholder')}
               className='h-10 min-w-0 flex-1 basis-56 bg-background font-mono tracking-wide'
@@ -183,28 +169,19 @@ export function UserRedeem() {
             <History className='size-4 text-muted-foreground' /> {tr('history')}
           </h4>
           {ready && warning}
-          <div className='flex flex-wrap gap-1' role='group' aria-label={tr('type')}>
-            {['balance', 'plan', 'concurrency', 'invitation'].map((value) => {
-              const active = selectedTypes.includes(value)
-              return (
-                <Button
-                  key={value}
-                  type='button'
-                  size='sm'
-                  variant={active ? 'secondary' : 'outline'}
-                  aria-pressed={active}
-                  onClick={() => toggleType(value)}
-                >
-                  {tr(value)}
-                </Button>
-              )
-            })}
-          </div>
           <DataTableFrame
             className='min-h-0 flex-1'
             source={{ kind: 'page', page: tableState, onFilterChange: setTableFilters, filterState: tableFilters }}
             data={personalRedemptions}
             columns={columns}
+            columnSizing='content'
+            facetedFilters={[{
+              columnId: 'type',
+              title: tr('type'),
+              options: ['balance', 'plan', 'concurrency', 'invitation'].map((value) => ({
+                label: tr(value), value,
+              })),
+            }]}
             loading={!ready && !error}
             error={!ready && warning}
             mobile={(record) => (

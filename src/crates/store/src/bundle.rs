@@ -220,7 +220,10 @@ async fn connect(
         pool.clone(),
         observability_query_budget.clone(),
     ));
-    let model_keys = Arc::new(postgres::PgModelKeyStore::new(pool.clone()));
+    let model_keys = Arc::new(postgres::PgModelKeyStore::new(
+        pool.clone(),
+        credential_cipher.clone(),
+    ));
     let retail_billing = Arc::new(postgres::PgRetailBillingStore::new(pool.clone()));
     let site_settings = Arc::new(postgres::PgSiteSettingsStore::new(pool.clone()));
     let commerce = Arc::new(postgres::PgCommerceStore::new(pool.clone()));

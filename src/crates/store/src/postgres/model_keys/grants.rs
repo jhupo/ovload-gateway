@@ -97,7 +97,7 @@ pub(super) async fn set(
     sqlx::query("insert into model_key_group_grants(tenant_id,user_id,account_group_id,granted) values($1,$2,$3,$4) on conflict(tenant_id,user_id,account_group_id) do update set granted=excluded.granted,revision=model_key_group_grants.revision+1,updated_at=clock_timestamp()")
         .bind(owner.tenant_id.as_uuid()).bind(owner.user_id.as_uuid()).bind(command.group_id.as_str()).bind(command.granted).execute(&mut *tx).await.map_err(db_error)?;
     if !command.granted {
-        sqlx::query("update client_api_keys set enabled=false,revoked_at=clock_timestamp(),authority_generation=authority_generation+1,revision=revision+1,updated_at=clock_timestamp() where tenant_id=$1 and user_id=$2 and account_group_id=$3 and revoked_at is null")
+        sqlx::query("update client_api_keys set enabled=false,revoked_at=clock_timestamp(),encrypted_secret=null,authority_generation=authority_generation+1,revision=revision+1,updated_at=clock_timestamp() where tenant_id=$1 and user_id=$2 and account_group_id=$3 and revoked_at is null")
             .bind(owner.tenant_id.as_uuid()).bind(owner.user_id.as_uuid()).bind(command.group_id.as_str()).execute(&mut *tx).await.map_err(db_error)?;
     }
     audit(

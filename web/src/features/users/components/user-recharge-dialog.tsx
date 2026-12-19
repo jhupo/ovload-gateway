@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { validateWalletCredit } from '@/api/management-wallet'
 import { allows, useIdentitySession } from '@/stores/identity-session'
-import { formatUsd, parseUsd } from '@/lib/usd'
+import { formatBalanceUsd, parseUsd } from '@/lib/usd'
 import { useCreditUserWallet, useUserWallet } from '@/hooks/use-user-wallet'
 import { Button } from '@/components/ui/button'
 import {
@@ -48,7 +48,7 @@ export function UserRechargeDialog({
   const dirty =
     !credit.pendingInput && (amount !== '' || notes !== '' || paidCny !== '')
   const fieldsLocked = credit.isPending || !!credit.pendingInput
-  const balance = formatUsd(wallet.data?.available_usd, i18n.language)
+  const balance = formatBalanceUsd(wallet.data?.available_usd, i18n.language)
   function close() {
     if (credit.isPending) return
     if (dirty) setDiscardOpen(true)

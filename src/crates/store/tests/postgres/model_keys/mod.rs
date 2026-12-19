@@ -2,7 +2,7 @@
 
 pub(crate) mod fixture;
 
-use super::TestDatabase;
+use super::{TestDatabase, credential_cipher};
 use fixture::KeyFixture;
 use ovload_admin::{
     model::{
@@ -20,6 +20,7 @@ use ovload_core::{
     time::DeploymentTimeZone,
 };
 use ovload_store::postgres::PgModelKeyStore;
+use secrecy::{ExposeSecret as _, SecretString};
 
 #[tokio::test]
 async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
@@ -78,7 +79,7 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
         .unwrap();
     }
 
-    let store = PgModelKeyStore::new(database.pool.clone());
+    let store = PgModelKeyStore::new(database.pool.clone(), credential_cipher());
     let query = |page| ModelKeyListQuery {
         owner: fixture.owner,
         page,
@@ -94,6 +95,12 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
     let first = store.list(&fixture.session, query(1)).await.unwrap();
     assert_eq!((first.page, first.total), (1, 2));
     assert_eq!(first.items[0].record.name, "key_gamma");
+    assert!(first.items[0].record.secret.is_none());
+    let legacy = store
+        .get(&fixture.session, fixture.owner, &first.items[0].record.id)
+        .await
+        .unwrap();
+    assert!(legacy.secret.is_none());
     assert_eq!(first.items[0].lifetime_usd, "0");
 
     let last = store.list(&fixture.session, query(99)).await.unwrap();
@@ -158,6 +165,7 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
 
 fn create(fixture: &KeyFixture, id: &str, secret: &str) -> NewModelKey {
     NewModelKey {
+        secret: SecretString::from(secret.to_owned()),
         id: ClientApiKeyId::new(id).unwrap(),
         group_id: fixture.group.clone(),
         name: "Customer key".into(),
@@ -175,13 +183,13 @@ fn create(fixture: &KeyFixture, id: &str, secret: &str) -> NewModelKey {
 }
 
 #[tokio::test]
-async fn issuance_replay_is_owner_scoped_and_persists_only_verifiers() {
+async fn issuance_replay_is_owner_scoped_and_stores_recoverable_ciphertext() {
     let Some(database) = TestDatabase::create("model_key_issue").await else {
         return;
     };
     let fixture = KeyFixture::new(&database.pool).await;
     let other = KeyFixture::new(&database.pool).await;
-    let store = PgModelKeyStore::new(database.pool.clone());
+    let store = PgModelKeyStore::new(database.pool.clone(), credential_cipher());
     let first = store
         .create(
             &fixture.session,
@@ -201,6 +209,7 @@ async fn issuance_replay_is_owner_scoped_and_persists_only_verifiers() {
         .unwrap();
     assert!(replay.replayed);
     assert_eq!(first.record.id, replay.record.id);
+    assert!(replay.record.secret.is_none());
     let mut changed = create(&fixture, "key_changed", "secret");
     changed.fingerprint = [2; 32];
     assert!(matches!(
@@ -219,6 +228,49 @@ async fn issuance_replay_is_owner_scoped_and_persists_only_verifiers() {
         .unwrap();
     assert_eq!(identity.tenant_id, fixture.owner.tenant_id);
     assert_eq!(identity.user_id, fixture.owner.user_id);
+    let fetched = store
+        .get(&fixture.session, fixture.owner, &first.record.id)
+        .await
+        .unwrap();
+    assert!(
+        fetched
+            .secret
+            .is_some_and(|secret| secret.expose_secret() == "fixture secret")
+    );
+    let listed = store
+        .list(
+            &fixture.session,
+            ModelKeyListQuery {
+                owner: fixture.owner,
+                page: 1,
+                size: 10,
+                search: String::new(),
+                statuses: vec![],
+                groups: vec![],
+                billing: None,
+                sort: ModelKeySort::CreatedAt,
+                descending: true,
+                timezone: DeploymentTimeZone::default(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        listed.items[0]
+            .record
+            .secret
+            .as_ref()
+            .is_some_and(|secret| secret.expose_secret() == "fixture secret")
+    );
+    let ciphertext: serde_json::Value = sqlx::query_scalar(
+        "select encrypted_secret from client_api_keys where id=$1",
+    )
+    .bind(first.record.id.as_str())
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert!(ciphertext.is_object());
+    assert!(!ciphertext.to_string().contains("fixture secret"));
     let plaintext_columns:i64=sqlx::query_scalar("select count(*) from information_schema.columns where table_schema=current_schema() and table_name='client_api_keys' and column_name='key'")
         .fetch_one(&database.pool).await.unwrap();
     assert_eq!(plaintext_columns, 0);
@@ -236,7 +288,7 @@ async fn concurrent_rotation_has_one_replacement_and_revocation_keeps_old_row() 
         return;
     };
     let fixture = KeyFixture::new(&database.pool).await;
-    let store = PgModelKeyStore::new(database.pool.clone());
+    let store = PgModelKeyStore::new(database.pool.clone(), credential_cipher());
     let first = store
         .create(
             &fixture.session,
@@ -250,6 +302,7 @@ async fn concurrent_rotation_has_one_replacement_and_revocation_keeps_old_row() 
         .await
         .unwrap();
     let command = |replacement: &str| RotateModelKey {
+        secret: SecretString::from(replacement.to_owned()),
         id: first.record.id.clone(),
         expected_revision: 1,
         replacement_id: ClientApiKeyId::new(replacement).unwrap(),
@@ -267,6 +320,15 @@ async fn concurrent_rotation_has_one_replacement_and_revocation_keeps_old_row() 
     let right = right.unwrap();
     assert_ne!(left.replayed, right.replayed);
     assert_eq!(left.record.id, right.record.id);
+    let replacement = store
+        .get(&fixture.session, fixture.owner, &left.record.id)
+        .await
+        .unwrap();
+    assert!(
+        replacement
+            .secret
+            .is_some_and(|secret| secret.expose_secret() == left.record.id.as_str())
+    );
     assert!(matches!(
         store.revalidate(&old_identity).await,
         Err(ModelKeyAuthorityError::InvalidKey)
@@ -293,6 +355,13 @@ async fn concurrent_rotation_has_one_replacement_and_revocation_keeps_old_row() 
         .await
         .unwrap();
     assert_eq!(rows, 2);
+    let retained_secrets: i64 = sqlx::query_scalar(
+        "select count(*) from client_api_keys where encrypted_secret is not null",
+    )
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(retained_secrets, 0);
     assert!(
         sqlx::query("delete from client_api_keys where id=$1")
             .bind(first.record.id.as_str())
@@ -312,7 +381,7 @@ async fn pinned_identity_cannot_outlive_user_suspension_or_generation_change() {
     fixture
         .insert_key(&database.pool, "key_generation", "generation secret", true)
         .await;
-    let store = PgModelKeyStore::new(database.pool.clone());
+    let store = PgModelKeyStore::new(database.pool.clone(), credential_cipher());
     let identity = store
         .authenticate(model_key_digest("generation secret"))
         .await

@@ -1,6 +1,7 @@
 import { Activity, Gauge, MessageSquareText, Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CustomerOverview } from '@/api/customer-usage'
+import { formatBalanceUsd } from '@/lib/usd'
 import { Skeleton } from '@/components/ui/skeleton'
 import { MetricCard } from '@/components/metric-card'
 import { useUsageFormat } from '@/features/user-usage/format'
@@ -50,7 +51,7 @@ export function OverviewCards({
         label={label('available')}
         icon={<Wallet />}
         iconClassName='bg-emerald-500/10 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400'
-        value={busy && balance === undefined ? pendingValue : format.money(balance)}
+        value={busy && balance === undefined ? pendingValue : formatBalanceUsd(balance, i18n.language)}
         footer={[
           [label('spend'), format.money(today?.settled)],
           [label('totalSpend'), format.money(lifetime?.settled)],

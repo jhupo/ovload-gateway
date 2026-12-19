@@ -2,16 +2,19 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 import { useEffect, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useBlocker } from '@tanstack/react-router'
-import { ArrowDown, ArrowUp, FileText, Plus } from 'lucide-react'
+import { ArrowDown, ArrowUp, ExternalLink, FileText, Plus, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { legalAdminApi, type LegalCatalog, type LegalDocument, type LegalDraftInput } from '@/api/legal-admin'
+import { legalAdminApi, type LegalDocument, type LegalDraftInput } from '@/api/legal-admin'
 import { ApiError } from '@/api/errors'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { GeneralSettings } from '../general-settings'
 import { QueryState } from '@/components/query-state'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { allows, hasIdentitySession, useIdentitySession } from '@/stores/identity-session'
+import { Separator } from '@/components/ui/separator'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { hasIdentitySession } from '@/stores/identity-session'
 import { createEditor, DraftEditor, editorDirty } from './draft-editor'
 
 const blankDraft: LegalDraftInput = {
@@ -22,31 +25,27 @@ const blankDraft: LegalDraftInput = {
   sections: [],
 }
 
-type Props = {
+function documentEditor(doc: LegalDocument) {
+  return createEditor(doc.slug, doc.draft?.revision ?? 0, {
+    version: doc.draft?.version ?? '',
+    titles: doc.draft?.titles ?? blankDraft.titles,
+    sections: doc.draft?.sections ?? blankDraft.sections,
+    category: doc.draft?.category ?? doc.category,
+    position: doc.draft?.position ?? doc.position,
+  })
+}
+
+export function LegalSettingsContent({ owner, publication, onPublication }: {
+  owner: string
   publication?: string
   onPublication: (id?: string) => void
-}
-
-export function LegalSettings(props: Props) {
-  const { t } = useTranslation()
-  const owner = useIdentitySession((state) => state.session?.id)
-  const allowed = useIdentitySession(() => allows('security.settings.manage'))
-  return (
-    <GeneralSettings legal={
-      allowed && owner
-        ? <LegalSettingsContent key={owner} owner={owner} {...props} />
-        : <RequestErrorToast persistent message={t('generalSettings.forbidden')} />
-    } />
-  )
-}
-
-function LegalSettingsContent({ owner, publication, onPublication }: Props & { owner: string }) {
-  const { t } = useTranslation()
+}) {
+  const { t, i18n } = useTranslation()
+  const tr = (key: string) => t(`legalSettings.${key}`)
   const client = useQueryClient()
-  const [view, setView] = useState<'documents' | 'acceptances'>('documents')
-  const catalogKey = ['legal-admin', owner, 'catalog']
-  const catalog = useQuery({
-    queryKey: catalogKey,
+  const [view, setView] = useState('documents')
+  const catalogQuery = useQuery({
+    queryKey: ['legal-admin', owner, 'catalog'],
     queryFn: ({ signal }) => legalAdminApi.catalog(signal),
   })
   const job = useQuery({
@@ -67,72 +66,29 @@ function LegalSettingsContent({ owner, publication, onPublication }: Props & { o
       void client.invalidateQueries({ queryKey: ['registration-policy'] })
     }
   }, [client, owner, publication, status])
-  const choice = catalog.data && (
-    <CatalogEditor
-      catalog={catalog.data}
-      publishing={!!publication && (!status || status === 'pending' || status === 'rendering')}
-      hidden={view !== 'documents'}
-      onRefresh={catalog.refetch}
-      onPublication={onPublication}
-    />
-  )
-  return (
-    <div className='space-y-5'>
-      <div className='flex flex-wrap items-center justify-between gap-3 border-b pb-4'>
-        <div className='flex items-center rounded-lg bg-muted p-1'>
-        {(['documents', 'acceptances'] as const).map((tab) => (
-          <Button key={tab} size='sm' variant={tab === view ? 'default' : 'ghost'}
-            aria-pressed={tab === view} onClick={() => setView(tab)}>
-            {t(`legalSettings.${tab}`)}
-          </Button>
-        ))}
-        </div>
-        <Button asChild variant='outline' size='sm'><Link to='/legal'>{t('legalSettings.openReader')}</Link></Button>
-      </div>
-      {publication && (
-        <section className='flex flex-wrap items-center gap-3 rounded-lg border p-3' aria-live='polite'>
-          <p>{t(`legalSettings.publicationStatus.${status ?? 'pending'}`)}</p>
-          {job.error && <QueryState error={job.error} retry={job.refetch} />}
-          {job.data?.error && (
-            <RequestErrorToast message={t(`legalSettings.publicationErrors.${job.data.error}`, { defaultValue: t('legalSettings.publicationErrors.default') })} />
-          )}
-          {(job.error || status === 'failed' || status === 'published') && (
-            <Button size='sm' variant='outline' onClick={() => onPublication(undefined)}>{t('legalSettings.closeStatus')}</Button>
-          )}
-        </section>
-      )}
-      {view === 'documents' && !catalog.data &&
-        <QueryState error={catalog.error} retry={catalog.refetch} busy={catalog.isFetching} />}
-      {choice}
-      {view === 'acceptances' && <Acceptances owner={owner} />}
-    </div>
-  )
-}
-
-function CatalogEditor({
-  catalog, hidden, onRefresh, onPublication, publishing,
-}: {
-  catalog: LegalCatalog
-  hidden: boolean
-  onRefresh: () => Promise<unknown>
-  onPublication: Props['onPublication']
-  publishing: boolean
-}) {
-  const { t } = useTranslation()
+  const catalog = catalogQuery.data
+  const documents = catalog?.items ?? []
+  const publishing = !!publication && (!status || status === 'pending' || status === 'rendering')
+  const { refetch } = catalogQuery
   const [editor, setEditor] = useState<ReturnType<typeof createEditor> | null>(null)
-  const [nextEditor, setNextEditor] = useState<ReturnType<typeof createEditor> | null>(null)
+  const [nextEditor, setNextEditor] = useState<ReturnType<typeof createEditor> | 'reload' | null>(null)
   const [selected, setSelected] = useState<string[]>([])
   const [requirements, setRequirements] = useState<{ revision: number; slugs: string[] }>()
-  const required = requirements?.revision === catalog.revision ? requirements.slugs : catalog.required_slugs
+  const publishedRequirements = catalog?.required_slugs ?? []
+  const required = requirements && requirements.revision === catalog?.revision
+    ? requirements.slugs
+    : publishedRequirements
   const [confirmation, setConfirmation] = useState<{ revision: number; key: string; body: Parameters<typeof legalAdminApi.publish>[2] }>()
   const changed = editorDirty(editor)
-  const activeEditor = editor && (changed || editor.revision === 0 || catalog.items.some((doc) =>
+  const activeEditor = editor && (changed || editor.revision === 0 || documents.some((doc) =>
     doc.slug === editor.slug && doc.draft?.revision === editor.revision
   )) ? editor : null
-  const requirementsChanged = JSON.stringify(required) !== JSON.stringify(catalog.required_slugs)
+  const requirementsChanged = JSON.stringify(required) !== JSON.stringify(publishedRequirements)
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) =>
-      hasIdentitySession() && current.pathname !== next.pathname && (changed || requirementsChanged),
+      hasIdentitySession() && (changed || requirementsChanged) &&
+      (current.pathname !== next.pathname ||
+        (next.routeId === '/_authenticated/general-settings' && next.search.tab !== 'legal')),
     enableBeforeUnload: changed || requirementsChanged,
     withResolver: true,
   })
@@ -142,7 +98,7 @@ function CatalogEditor({
     onSuccess: async (result, next) => {
       const { revision, ...draft } = result
       setEditor(createEditor(next.slug, revision, draft))
-      await onRefresh()
+      await refetch()
     },
   })
   const discard = useMutation({
@@ -150,7 +106,7 @@ function CatalogEditor({
     mutationFn: (next: NonNullable<typeof editor>) => legalAdminApi.discardDraft(next.slug, next.revision),
     onSuccess: async () => {
       setEditor(null)
-      await onRefresh()
+      await refetch()
     },
   })
   const publish = useMutation({
@@ -165,16 +121,17 @@ function CatalogEditor({
     },
   })
   const busy = save.isPending || discard.isPending || publish.isPending
-  const drafts = catalog.items.flatMap(({ slug, draft }) =>
+  const drafts = documents.flatMap(({ slug, draft }) =>
     selected.includes(slug) && draft ? [{ slug, revision: draft.revision }] : []
   )
-  const eligible = catalog.items.filter((doc) =>
+  const eligible = documents.filter((doc) =>
     doc.current_release_id || (doc.draft && selected.includes(doc.slug))
   )
-  const canPublish = !changed && !busy && !publishing &&
+  const canPublish = !!catalog && !changed && !busy && !publishing &&
     (drafts.length > 0 || requirementsChanged) &&
     required.every((slug) => eligible.some((doc) => doc.slug === slug))
   const error = save.error ?? discard.error
+  const draftConflict = error instanceof ApiError && error.status === 409 ? error : undefined
   const publishConflict = publish.error instanceof ApiError && publish.error.status === 409
   function showEditor(next: ReturnType<typeof createEditor>) {
     if (changed) setNextEditor(next)
@@ -185,24 +142,17 @@ function CatalogEditor({
     }
   }
   function editDocument(doc: LegalDocument) {
-    const revision = doc.draft?.revision ?? 0
-    if (editor?.slug === doc.slug && editor.revision === revision) return
-    showEditor(createEditor(doc.slug, revision, {
-      version: doc.draft?.version ?? '',
-      titles: doc.draft?.titles ?? blankDraft.titles,
-      sections: doc.draft?.sections ?? blankDraft.sections,
-      category: doc.draft?.category ?? doc.category,
-      position: doc.draft?.position ?? doc.position,
-    }))
+    if (activeEditor?.slug === doc.slug) return
+    showEditor(documentEditor(doc))
   }
   function toggleDraft(slug: string, checked: boolean) {
     setSelected((old) => checked ? [...old, slug] : old.filter((item) => item !== slug))
-    if (!checked && !catalog.items.find((doc) => doc.slug === slug)?.current_release_id) {
-      setRequirements({ revision: catalog.revision, slugs: required.filter((item) => item !== slug) })
+    if (!checked && !documents.find((doc) => doc.slug === slug)?.current_release_id) {
+      changeRequired(required.filter((item) => item !== slug))
     }
   }
   function changeRequired(slugs: string[]) {
-    setRequirements({ revision: catalog.revision, slugs })
+    if (catalog) setRequirements({ revision: catalog.revision, slugs })
   }
   function moveRequired(index: number, delta: number) {
     const reordered = [...required]
@@ -210,105 +160,150 @@ function CatalogEditor({
     reordered.splice(index + delta, 0, slug)
     changeRequired(reordered)
   }
+  const newDocument = () => showEditor(createEditor('', 0, blankDraft))
+  async function reloadDraft(discardConfirmed = false) {
+    if (draftConflict && changed && !discardConfirmed) {
+      setNextEditor('reload')
+      return
+    }
+    const result = await refetch()
+    if (!result.isSuccess) return
+    if (draftConflict) {
+      const doc = result.data.items.find(({ slug }) => slug === activeEditor?.slug)
+      setEditor((current) => current === activeEditor ? (doc ? documentEditor(doc) : null) : current)
+    }
+    save.reset()
+    discard.reset()
+  }
   return (
-    <div hidden={hidden} className={hidden ? 'hidden' : 'grid items-start gap-5 xl:grid-cols-[minmax(18rem,1fr)_minmax(0,1.55fr)]'}>
-      <div className='min-w-0 space-y-5'>
-        <section className='space-y-3 rounded-xl border bg-card p-5 shadow-xs'>
-          <div className='flex flex-wrap items-center justify-between gap-2'>
-            <h2 className='text-base font-semibold'>{t('legalSettings.documents')}</h2>
-            <Button size='sm' variant='outline' disabled={busy} onClick={() => showEditor(createEditor('', 0, blankDraft))}>
-              <Plus aria-hidden='true' />{t('legalSettings.newDocument')}
+    <Tabs value={view} onValueChange={setView} className='min-w-0 gap-4'>
+      <div className='flex flex-wrap items-center justify-between gap-3'>
+        <TabsList aria-label={tr('title')}>
+          <TabsTrigger value='documents'>{tr('documents')}</TabsTrigger>
+          <TabsTrigger value='acceptances'>{tr('acceptances')}</TabsTrigger>
+        </TabsList>
+        <div className='flex flex-wrap items-center gap-2'>
+          <Button asChild variant='outline' size='sm'>
+            <Link to='/legal'><ExternalLink aria-hidden='true' />{tr('openReader')}</Link>
+          </Button>
+          {view === 'documents' && (
+            <Button variant='outline' size='sm' disabled={!catalog || busy} onClick={newDocument}>
+              <Plus aria-hidden='true' />{tr('newDocument')}
             </Button>
-          </div>
-          {!catalog.items.length && <p className='text-sm text-muted-foreground'>{t('legalSettings.empty')}</p>}
-          <ul className='divide-y'>
-            {catalog.items.map((doc) => (
-              <li key={doc.slug} className='space-y-2 py-3'>
-                <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <div className='min-w-0'>
-                    <p className='flex items-center gap-2 text-sm font-semibold break-all'>
-                      <FileText className='size-4 shrink-0 text-muted-foreground' />{doc.slug}
-                    </p>
-                    <p className='text-sm text-muted-foreground'>
-                      {doc.current_version
-                        ? t('legalSettings.currentVersion', { version: doc.current_version })
-                        : t('legalSettings.unpublished')}
-                      {doc.draft && ` · ${t('legalSettings.draftVersion', { version: doc.draft.version })}`}
-                    </p>
-                  </div>
-                  <Button size='sm' variant='outline' disabled={busy} onClick={() => editDocument(doc)}>
-                    {t('legalSettings.edit')}
-                  </Button>
-                </div>
-                {doc.draft && (
-                  <label className='flex items-center gap-2 text-sm'>
-                    <Checkbox checked={selected.includes(doc.slug)} disabled={busy || publishing}
-                      onCheckedChange={(checked) => toggleDraft(doc.slug, checked === true)} />
-                    {t('legalSettings.includeDraft')}
-                  </label>
-                )}
-                {doc.current_release_id && (
-                  <Link className='text-sm text-primary underline' to='/legal/$slug' params={{ slug: doc.slug }}>
-                    {t('legalSettings.openReader')}
-                  </Link>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-        <section className='space-y-3 rounded-xl border bg-card p-5 shadow-xs'>
-          <h2 className='text-base font-semibold'>{t('legalSettings.consent')}</h2>
-          <p className='text-sm text-muted-foreground'>{t('legalSettings.consentHint')}</p>
-          <fieldset disabled={busy || publishing} className='space-y-3'>
-            {eligible.map((doc) => (
-              <label key={doc.slug} className='flex items-center gap-2 text-sm'>
-                <Checkbox checked={required.includes(doc.slug)}
-                  onCheckedChange={(checked) => changeRequired(checked === true
-                    ? [...required, doc.slug] : required.filter((slug) => slug !== doc.slug))} />
-                <span className='break-all'>{doc.slug}</span>
-              </label>
-            ))}
-            {required.length > 0 && (
-              <ol className='space-y-1 rounded-lg bg-muted/50 p-2'>
-                {required.map((slug, index) => (
-                  <li key={slug} className='flex min-w-0 items-center gap-1 ps-2 text-sm'>
-                    <span className='min-w-0 flex-1 break-all'>{index + 1}. {slug}</span>
-                    <Button size='icon' variant='ghost' disabled={!index} aria-label={t('legalSettings.moveUp')}
-                      onClick={() => moveRequired(index, -1)}><ArrowUp /></Button>
-                    <Button size='icon' variant='ghost' disabled={index === required.length - 1} aria-label={t('legalSettings.moveDown')}
-                      onClick={() => moveRequired(index, 1)}><ArrowDown /></Button>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </fieldset>
-          <Button className='w-full' disabled={!canPublish} onClick={() => {
+          )}
+          <Button size='sm' disabled={!canPublish} onClick={() => {
+            if (!catalog) return
             publish.reset()
             setConfirmation({ revision: catalog.revision, key: crypto.randomUUID(), body: { drafts, required_slugs: required } })
-          }}>{t('legalSettings.publish')}</Button>
-        </section>
+          }}>
+            <Send aria-hidden='true' />{tr('publish')}
+            {drafts.length > 0 && <Badge variant='secondary'>{drafts.length}</Badge>}
+          </Button>
+        </div>
       </div>
-      <div className='min-w-0 space-y-3'>
-        {error && <QueryState error={error} retry={() => {
-          save.reset()
-          discard.reset()
-          void onRefresh()
-        }} />}
-        {!activeEditor && (
-          <div className='flex flex-col items-center gap-3 rounded-xl border border-dashed bg-muted/20 px-6 py-12 text-center'>
-            <FileText className='size-8 text-muted-foreground' />
-            <h2 className='font-semibold'>{t('legalSettings.title')}</h2>
-            <p className='text-sm text-muted-foreground'>{t('legalSettings.editorHint')}</p>
-            <Button disabled={busy} onClick={() => showEditor(createEditor('', 0, blankDraft))}>
-              <Plus />{t('legalSettings.newDocument')}
-            </Button>
+      <Separator />
+      {publication && (
+        <div className='flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2' aria-live='polite'>
+          <Badge variant='outline'>{tr(`publicationStatus.${status ?? 'pending'}`)}</Badge>
+          {job.error && <QueryState error={job.error} retry={job.refetch} />}
+          {job.data?.error && (
+            <RequestErrorToast message={t(`legalSettings.publicationErrors.${job.data.error}`, { defaultValue: tr('publicationErrors.default') })} />
+          )}
+          {(job.error || status === 'failed' || status === 'published') && (
+            <Button className='ms-auto' size='sm' variant='ghost' onClick={() => onPublication(undefined)}>{tr('closeStatus')}</Button>
+          )}
+        </div>
+      )}
+      <TabsContent value='documents' forceMount className='min-w-0 data-[state=inactive]:hidden'>
+        {!catalog ? (
+          <QueryState error={catalogQuery.error} retry={refetch} busy={catalogQuery.isFetching} />
+        ) : (
+          <div className='grid items-start gap-4 xl:grid-cols-[20rem_minmax(0,1fr)]'>
+            <div className='min-w-0 space-y-4'>
+              <section className='rounded-lg border'>
+                <h2 className='border-b px-3 py-2 text-sm font-semibold'>{tr('documents')}</h2>
+                {documents.length === 0 && <div className='px-3 py-2 text-sm text-muted-foreground'>{tr('empty')}</div>}
+                <ul className='divide-y'>
+                  {documents.map((doc) => {
+                    const active = activeEditor?.slug === doc.slug
+                    const title = doc.draft?.titles[i18n.language.startsWith('zh') ? 'zh' : 'en']
+                    return (
+                      <li key={doc.slug} data-active={active} className='flex items-center gap-1 px-2 data-[active=true]:bg-accent'>
+                        {doc.draft && (
+                          <Checkbox checked={selected.includes(doc.slug)} disabled={busy || publishing}
+                            aria-label={`${tr('includeDraft')}: ${doc.slug}`}
+                            onCheckedChange={(checked) => toggleDraft(doc.slug, checked === true)} />
+                        )}
+                        <button type='button' disabled={busy} aria-pressed={active} onClick={() => editDocument(doc)}
+                          className='min-w-0 flex-1 space-y-1 rounded-md px-2 py-2 text-start hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring'>
+                          <span className='block truncate text-sm font-medium' title={title || doc.slug}>{title || doc.slug}</span>
+                          {title && <span className='block truncate font-mono text-xs text-muted-foreground'>{doc.slug}</span>}
+                          <span className='flex flex-wrap gap-1'>
+                            {doc.current_version && <Badge variant='outline'>{doc.current_version}</Badge>}
+                            {doc.draft && <Badge variant='secondary'>{t('legalSettings.draftVersion', { version: doc.draft.version })}</Badge>}
+                          </span>
+                        </button>
+                        {doc.current_release_id && (
+                          <Button asChild size='icon-sm' variant='ghost'>
+                            <Link to='/legal/$slug' params={{ slug: doc.slug }} title={tr('openReader')}
+                              aria-label={`${tr('openReader')}: ${doc.slug}`}><ExternalLink /></Link>
+                          </Button>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+              <section className='rounded-lg border'>
+                <h2 className='border-b px-3 py-2 text-sm font-semibold'>{tr('consent')}</h2>
+                <ul className='divide-y'>
+                  {[...required, ...eligible.map(({ slug }) => slug).filter((slug) => !required.includes(slug))].map((slug, index) => {
+                    const checked = index < required.length
+                    return (
+                      <li key={slug} className='flex min-h-10 items-center gap-2 px-2 py-1'>
+                        <Checkbox checked={checked} disabled={busy || publishing} aria-label={`${tr('consent')}: ${slug}`}
+                          onCheckedChange={(value) => changeRequired(value === true
+                            ? [...required, slug] : required.filter((item) => item !== slug))} />
+                        <span className='min-w-0 flex-1 wrap-anywhere text-sm'>{slug}</span>
+                        {checked && (
+                          <div className='flex shrink-0'>
+                            <Button size='icon-sm' variant='ghost' disabled={busy || publishing || index === 0}
+                              title={tr('moveUp')} aria-label={`${tr('moveUp')}: ${slug}`}
+                              onClick={() => moveRequired(index, -1)}><ArrowUp /></Button>
+                            <Button size='icon-sm' variant='ghost' disabled={busy || publishing || index === required.length - 1}
+                              title={tr('moveDown')} aria-label={`${tr('moveDown')}: ${slug}`}
+                              onClick={() => moveRequired(index, 1)}><ArrowDown /></Button>
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            </div>
+            <div className='min-w-0 space-y-3'>
+              {draftConflict ? (
+                <RequestErrorToast message={draftConflict.message} retry={reloadDraft}
+                  retryLabel={tr('reloadCatalog')} busy={catalogQuery.isFetching} />
+              ) : error && <QueryState error={error} retry={reloadDraft} busy={catalogQuery.isFetching} />}
+              {activeEditor ? (
+                <DraftEditor key={`${activeEditor.canRename ? 'new' : activeEditor.slug}:${activeEditor.revision}`}
+                  editor={activeEditor} dirty={changed} busy={busy} onChange={setEditor}
+                  onSave={() => { discard.reset(); save.mutate(activeEditor) }}
+                  onDiscard={() => { save.reset(); discard.mutate(activeEditor) }} />
+              ) : (
+                <div className='flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-12'>
+                  <FileText aria-hidden='true' className='size-8 text-muted-foreground' />
+                  <Button disabled={busy} onClick={newDocument}><Plus aria-hidden='true' />{tr('newDocument')}</Button>
+                </div>
+              )}
+            </div>
           </div>
         )}
-        {activeEditor && <DraftEditor key={`${activeEditor.canRename ? 'new' : activeEditor.slug}:${activeEditor.revision}`}
-          editor={activeEditor} dirty={changed} busy={busy} onChange={setEditor}
-          onSave={() => { discard.reset(); save.mutate(activeEditor) }}
-          onDiscard={() => { save.reset(); discard.mutate(activeEditor) }} />}
-      </div>
+      </TabsContent>
+      <TabsContent value='acceptances'>
+        {view === 'acceptances' && <Acceptances owner={owner} />}
+      </TabsContent>
       <ConfirmDialog open={!!confirmation} onOpenChange={(open) => { if (!open && !publish.isPending) setConfirmation(undefined) }}
         title={t('legalSettings.publish')} desc={t('legalSettings.publishConfirm')}
         confirmText={t(publishConflict ? 'legalSettings.reloadCatalog' : 'legalSettings.publish')}
@@ -316,14 +311,14 @@ function CatalogEditor({
         handleConfirm={() => {
           if (publishConflict) {
             setConfirmation(undefined)
-            void onRefresh()
+            void refetch()
           } else if (confirmation) publish.mutate(confirmation)
         }}>
         {confirmation && (
           <div className='space-y-2 text-sm'>
             <ul className='space-y-1'>
               {confirmation.body.drafts.map(({ slug }) => {
-                const doc = catalog.items.find((item) => item.slug === slug)
+                const doc = documents.find((item) => item.slug === slug)
                 return <li key={slug}>{slug} · {doc?.current_version ?? '—'} → {doc?.draft?.version}</li>
               })}
             </ul>
@@ -341,19 +336,23 @@ function CatalogEditor({
       }} title={t('generalSettings.discard')} desc={t('legalSettings.unsaved')}
         confirmText={t('generalSettings.discardAction')} handleConfirm={() => {
           if (blocker.status === 'blocked') blocker.proceed()
-          else if (nextEditor) {
+          else if (nextEditor === 'reload') {
+            setNextEditor(null)
+            void reloadDraft(true)
+          } else if (nextEditor) {
             save.reset()
             discard.reset()
             setEditor(nextEditor)
             setNextEditor(null)
           }
         }} />
-    </div>
+    </Tabs>
   )
 }
 
 function Acceptances({ owner }: { owner: string }) {
   const { t, i18n } = useTranslation()
+  const tr = (key: string) => t(`legalSettings.${key}`)
   const query = useInfiniteQuery({
     queryKey: ['legal-admin', owner, 'acceptances'],
     queryFn: ({ pageParam, signal }) => legalAdminApi.acceptances(pageParam, signal),
@@ -361,28 +360,55 @@ function Acceptances({ owner }: { owner: string }) {
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   })
   if (!query.data) return <QueryState error={query.error} retry={query.refetch} busy={query.isFetching} />
-  const items = query.data.pages.flatMap((page) => page.items)
   const time = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' })
+  const items = query.data.pages.flatMap((page) => page.items).map((record) => ({
+    id: record.id,
+    values: [
+      <time dateTime={record.accepted_at}>{time.format(new Date(record.accepted_at))}</time>,
+      <Badge variant='secondary'>{t(`legalSettings.events.${record.event}`, { defaultValue: record.event })}</Badge>,
+      record.locale ? tr(`languages.${record.locale}`) : '\u2014',
+      <code>{record.user_id}</code>,
+      <code>{record.set_id ?? record.legacy_revision ?? '\u2014'}</code>,
+    ],
+  }))
+  const headings = ['time', 'event', 'locale', 'user', 'setRevision']
   return (
-    <section className='space-y-3 rounded-xl border bg-card p-5 shadow-xs'>
-      <h2 className='text-base font-semibold'>{t('legalSettings.acceptances')}</h2>
-      {items.length === 0 && <p className='text-muted-foreground'>{t('legalSettings.noAcceptances')}</p>}
-      <ul className='divide-y'>
-        {items.map((record) => (
-          <li key={record.id} className='space-y-1 py-3 text-sm break-all'>
-            <p><time dateTime={record.accepted_at}>{time.format(new Date(record.accepted_at))}</time>
-              {' · '}{t(`legalSettings.events.${record.event}`, { defaultValue: record.event })}
-              {record.locale && (record.locale === 'zh' ? ' · 简体中文' : ' · English')}</p>
-            <p>{t('legalSettings.userId', { id: record.user_id })}</p>
-            <p>{record.set_id
-              ? t('legalSettings.setId', { id: record.set_id })
-              : t('legalSettings.legacyRevision', { revision: record.legacy_revision })}</p>
-          </li>
-        ))}
-      </ul>
+    <section className='min-w-0 space-y-3'>
+      {items.length === 0 ? (
+        <div className='rounded-lg border px-3 py-2 text-sm text-muted-foreground'>{tr('noAcceptances')}</div>
+      ) : (
+        <>
+          <div className='hidden rounded-lg border lg:block'>
+            <Table aria-label={tr('acceptances')}>
+              <TableHeader>
+                <TableRow>{headings.map((key) => <TableHead key={key}>{tr(key)}</TableHead>)}</TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map(({ id, values }) => (
+                  <TableRow key={id}>
+                    {headings.map((key, index) => <TableCell key={key} className='wrap-anywhere whitespace-normal'>{values[index]}</TableCell>)}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <div className='divide-y rounded-lg border lg:hidden'>
+            {items.map(({ id, values }) => (
+              <dl key={id} className='space-y-1 p-3 text-sm'>
+                {headings.map((key, index) => (
+                  <div key={key} className='grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)] gap-2'>
+                    <dt className='wrap-anywhere text-muted-foreground'>{tr(key)}</dt>
+                    <dd className='wrap-anywhere'>{values[index]}</dd>
+                  </div>
+                ))}
+              </dl>
+            ))}
+          </div>
+        </>
+      )}
       {query.error && <QueryState error={query.error} retry={query.fetchNextPage} />}
       {query.hasNextPage && <Button variant='outline' disabled={query.isFetchingNextPage}
-        onClick={() => void query.fetchNextPage()}>{t('legalSettings.loadMore')}</Button>}
+        onClick={() => void query.fetchNextPage()}>{tr('loadMore')}</Button>}
     </section>
   )
 }

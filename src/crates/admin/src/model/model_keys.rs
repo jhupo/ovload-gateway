@@ -1,4 +1,5 @@
-//! Tenant-owned model credentials. Persistence receives verifiers, never secrets.
+//! Tenant-owned model credentials with encrypted secret persistence.
+//! Secrets are redacted in debug output and not disclosed on issuance or rotation replay.
 
 use chrono::{DateTime, Utc};
 use ovload_core::{
@@ -24,6 +25,8 @@ pub struct ModelKeyRecord {
     pub group_id: AccountGroupId,
     pub name: String,
     pub prefix: String,
+    /// Recoverable only on customer-owner reads.
+    pub secret: Option<SecretString>,
     pub enabled: bool,
     pub limits: RateLimits,
     pub expires_at: Option<DateTime<Utc>>,
@@ -106,6 +109,7 @@ pub struct CreateModelKey {
 
 #[derive(Debug, Clone)]
 pub struct NewModelKey {
+    pub secret: SecretString,
     pub id: ClientApiKeyId,
     pub group_id: AccountGroupId,
     pub name: String,
@@ -138,6 +142,7 @@ pub struct RevokeModelKey {
 
 #[derive(Debug, Clone)]
 pub struct RotateModelKey {
+    pub secret: SecretString,
     pub id: ClientApiKeyId,
     pub expected_revision: u64,
     pub replacement_id: ClientApiKeyId,
