@@ -287,6 +287,7 @@ export function Campaigns() {
       </div>
       <DataTableFrame
         label={t('campaign.records')}
+        columnSizing='content'
         data={query.data?.items ?? []}
         columns={columns}
         loading={query.isPending}

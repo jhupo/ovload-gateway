@@ -7,7 +7,6 @@ import {
   Plus,
   RotateCcw,
   Ban,
-  Search,
   Trash2,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -24,13 +23,12 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   DataTableColumnHeader,
   DataTableFrame,
-  DataTableSingleFilter,
 } from '@/components/data-table'
+import type { ServerFilters } from '@/components/data-table/server-state'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
@@ -145,10 +143,6 @@ function SubscriptionWorkspace({
   })
   const { execute, busy: saving } = useCommerceCommand()
   const busy = saving || fetching || !ready || !!error
-  const setQuery = (query: string) => setSearch({ ...search, query })
-  const setStatus = (status: SubscriptionSearch['status']) =>
-    setSearch({ ...search, status })
-  const setPlanFilter = (plan: string) => setSearch({ ...search, plan })
   const [subscriberPlan, setSubscriberPlan] = useState<Plan | null>(null)
   const [editor, setEditor] = useState<EditState | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
@@ -476,56 +470,25 @@ function SubscriptionWorkspace({
     ],
     [records, plans]
   )
-  const tableFilters = (
-    <div className='contents'>
-      <div className='relative w-44 sm:w-56'>
-        <Search
-          aria-hidden
-          className='absolute top-2 left-3 size-4 text-muted-foreground'
-        />
-        <Input
-          aria-label={t('subscriptions.search')}
-          placeholder={t(
-            'subscriptions.' + (tab === 'plans' ? 'searchPlans' : 'search')
-          )}
-          className='h-8 pl-9'
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-      <div>
-        <DataTableSingleFilter
-          title={t('subscriptions.status')}
-          value={status}
-          onValueChange={(value) =>
-            setStatus(value as ReturnType<typeof route.useSearch>['status'])
-          }
-          options={[
-            'all',
-            ...(tab === 'plans'
-              ? ['published', 'unpublished']
-              : ['active', 'scheduled', 'expired', 'revoked']),
-          ].map((value) => ({
-            value,
-            label: t('subscriptions.' + value),
-          }))}
-        />
-      </div>
-      {tab === 'subscriptions' && (
-        <div>
-          <DataTableSingleFilter
-            title={t('subscriptions.plan')}
-            value={planFilter}
-            onValueChange={setPlanFilter}
-            options={[
-              { value: 'all', label: t('subscriptions.allPlans') },
-              ...filterPlans.map((p) => ({ value: p.id, label: p.name })),
-            ]}
-          />
-        </div>
-      )}
-    </div>
-  )
+  const filterState: ServerFilters = {
+    search: query,
+    columns: [
+      ...(status === 'all' ? [] : [{ id: 'status', value: [status] }]),
+      ...(plansOnly || planFilter === 'all' ? [] : [{ id: 'plan', value: [planFilter] }]),
+    ],
+  }
+  const onFilterChange = ({ search: query, columns }: ServerFilters) => {
+    const value = (id: string) =>
+      (columns.find((filter) => filter.id === id)?.value as string[] | undefined)?.[0] ?? 'all'
+    setSearch({ query: query.slice(0, 200), status: value('status') as SubscriptionSearch['status'], plan: value('plan') })
+  }
+  const statusFilter = {
+    columnId: 'status',
+    title: t('subscriptions.status'),
+    selectionMode: 'single' as const,
+    options: (plansOnly ? ['published', 'unpublished'] : ['active', 'scheduled', 'expired', 'revoked'])
+      .map((value) => ({ value, label: t('subscriptions.' + value) })),
+  }
   const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
     <>
@@ -573,8 +536,16 @@ function SubscriptionWorkspace({
           {!plansOnly && (
             <div className='relative flex min-h-0 flex-1 flex-col gap-4'>
               <DataTableFrame
-                source={{ kind: 'page', page: tableState }}
-                toolbar={tableFilters}
+                source={{ kind: 'page', page: tableState, filterState, onFilterChange }}
+                columnSizing='content'
+                searchPlaceholder={t('subscriptions.search')}
+                facetedFilters={[
+                  statusFilter,
+                  {
+                    columnId: 'plan', title: t('subscriptions.plan'), selectionMode: 'single',
+                    options: filterPlans.map((plan) => ({ value: plan.id, label: plan.name })),
+                  },
+                ]}
                 data={records}
                 columns={subscriptionColumns}
                 loading={!ready && !error}
@@ -612,8 +583,10 @@ function SubscriptionWorkspace({
           {plansOnly && (
             <div className='relative flex min-h-0 flex-1 flex-col gap-4'>
               <DataTableFrame
-                source={{ kind: 'page', page: tableState }}
-                toolbar={tableFilters}
+                source={{ kind: 'page', page: tableState, filterState, onFilterChange }}
+                columnSizing='content'
+                searchPlaceholder={t('subscriptions.searchPlans')}
+                facetedFilters={[statusFilter]}
                 data={plans}
                 columns={planColumns}
                 loading={!ready && !error}

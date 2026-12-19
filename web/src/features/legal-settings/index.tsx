@@ -1,7 +1,8 @@
 import { RequestErrorToast } from '@/components/request-error-toast'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useBlocker } from '@tanstack/react-router'
+import { getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp, ExternalLink, FileText, Plus, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { legalAdminApi, type LegalDocument, type LegalDraftInput } from '@/api/legal-admin'
@@ -12,7 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Separator } from '@/components/ui/separator'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { DataTableFrame } from '@/components/data-table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { hasIdentitySession } from '@/stores/identity-session'
 import { createEditor, DraftEditor, editorDirty } from './draft-editor'
@@ -359,56 +360,74 @@ function Acceptances({ owner }: { owner: string }) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   })
-  if (!query.data) return <QueryState error={query.error} retry={query.refetch} busy={query.isFetching} />
-  const time = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' })
-  const items = query.data.pages.flatMap((page) => page.items).map((record) => ({
-    id: record.id,
-    values: [
-      <time dateTime={record.accepted_at}>{time.format(new Date(record.accepted_at))}</time>,
-      <Badge variant='secondary'>{t(`legalSettings.events.${record.event}`, { defaultValue: record.event })}</Badge>,
-      record.locale ? tr(`languages.${record.locale}`) : '\u2014',
-      <code>{record.user_id}</code>,
-      <code>{record.set_id ?? record.legacy_revision ?? '\u2014'}</code>,
-    ],
-  }))
+  const language = i18n.language
+  const items = useMemo(() => {
+    const time = new Intl.DateTimeFormat(language, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    })
+    return (query.data?.pages.flatMap((page) => page.items) ?? []).map(
+      (record) => ({
+        id: record.id,
+        values: [
+          <time dateTime={record.accepted_at}>
+            {time.format(new Date(record.accepted_at))}
+          </time>,
+          <Badge variant='secondary'>
+            {t(`legalSettings.events.${record.event}`, { defaultValue: record.event })}
+          </Badge>,
+          record.locale ? t(`legalSettings.languages.${record.locale}`) : '\u2014',
+          <code>{record.user_id}</code>,
+          <code>{record.set_id ?? record.legacy_revision ?? '\u2014'}</code>,
+        ],
+      })
+    )
+  }, [query.data, language, t])
   const headings = ['time', 'event', 'locale', 'user', 'setRevision']
+  const columns: ColumnDef<(typeof items)[number]>[] = headings.map((key, index) => ({
+    id: key,
+    accessorFn: (item) => item.values[index],
+    cell: ({ row }) => row.original.values[index],
+    header: tr(key),
+    meta: { tdClassName: 'wrap-anywhere' },
+  }))
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const table = useReactTable({
+    data: items,
+    columns,
+    getRowId: (item) => item.id,
+    getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    autoResetPageIndex: false,
+    enableSorting: false,
+  })
   return (
-    <section className='min-w-0 space-y-3'>
-      {items.length === 0 ? (
-        <div className='rounded-lg border px-3 py-2 text-sm text-muted-foreground'>{tr('noAcceptances')}</div>
-      ) : (
-        <>
-          <div className='hidden rounded-lg border lg:block'>
-            <Table aria-label={tr('acceptances')}>
-              <TableHeader>
-                <TableRow>{headings.map((key) => <TableHead key={key}>{tr(key)}</TableHead>)}</TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map(({ id, values }) => (
-                  <TableRow key={id}>
-                    {headings.map((key, index) => <TableCell key={key} className='wrap-anywhere whitespace-normal'>{values[index]}</TableCell>)}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-          <div className='divide-y rounded-lg border lg:hidden'>
-            {items.map(({ id, values }) => (
-              <dl key={id} className='space-y-1 p-3 text-sm'>
-                {headings.map((key, index) => (
-                  <div key={key} className='grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)] gap-2'>
-                    <dt className='wrap-anywhere text-muted-foreground'>{tr(key)}</dt>
-                    <dd className='wrap-anywhere'>{values[index]}</dd>
-                  </div>
-                ))}
-              </dl>
-            ))}
-          </div>
-        </>
+    <DataTableFrame
+      table={table}
+      label={tr('acceptances')}
+      columnSizing='content'
+      empty={tr('noAcceptances')}
+      loading={query.isPending}
+      error={query.error && (
+        <QueryState error={query.error} retry={query.data ? query.fetchNextPage : query.refetch} busy={query.isFetching} />
       )}
-      {query.error && <QueryState error={query.error} retry={query.fetchNextPage} />}
-      {query.hasNextPage && <Button variant='outline' disabled={query.isFetchingNextPage}
-        onClick={() => void query.fetchNextPage()}>{tr('loadMore')}</Button>}
-    </section>
+      mobile={({ values }) => (
+        <dl className='space-y-1 text-sm'>
+          {headings.map((key, index) => (
+            <div key={key} className='grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)] gap-2'>
+              <dt className='wrap-anywhere text-muted-foreground'>{tr(key)}</dt>
+              <dd className='wrap-anywhere'>{values[index]}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      pagination={query.hasNextPage ? (
+        <div className='flex justify-end'>
+          <Button variant='outline' disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+            {tr('loadMore')}
+          </Button>
+        </div>
+      ) : null}
+    />
   )
 }

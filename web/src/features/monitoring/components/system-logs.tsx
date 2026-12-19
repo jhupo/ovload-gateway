@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   type ColumnDef,
+  type ColumnFiltersState,
   type PaginationState,
+  functionalUpdate,
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
@@ -12,28 +14,20 @@ import { monitoringApi, type SystemLog } from '@/api/monitoring'
 import { useRecordFormat } from '@/hooks/use-record-format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectTrigger,
-  SelectContent,
-  SelectItem,
-  SelectValue,
-} from '@/components/ui/select'
 import { DataTableFrame } from '@/components/data-table'
 import { QueryState } from '@/components/query-state'
 import { LogControls } from './log-controls'
 import { logMessage } from './log-message'
 
-type LogTimeRange = 'inherit' | '15m' | '1h' | '6h' | '24h' | '7d'
-
-const rangeMs: Record<Exclude<LogTimeRange, 'inherit'>, number> = {
-  '15m': 15 * 60 * 1000,
-  '1h': 60 * 60 * 1000,
-  '6h': 6 * 60 * 60 * 1000,
-  '24h': 24 * 60 * 60 * 1000,
-  '7d': 7 * 24 * 60 * 60 * 1000,
+const timeRanges = {
+  '15m': { ms: 15 * 60 * 1000, label: 'last15Minutes' },
+  '1h': { ms: 60 * 60 * 1000, label: 'lastHour' },
+  '6h': { ms: 6 * 60 * 60 * 1000, label: 'last6Hours' },
+  '24h': { ms: 24 * 60 * 60 * 1000, label: 'lastDay' },
+  '7d': { ms: 7 * 24 * 60 * 60 * 1000, label: 'last7Days' },
 }
+
+type LogTimeRange = keyof typeof timeRanges
 
 function formatLogInlineFields(row: SystemLog): string[] {
   const parts: string[] = []
@@ -68,28 +62,35 @@ export function SystemLogs({
   const format = useRecordFormat()
   const tr = (key: string) => t(`monitoring.systemLogs.${key}`)
   const [search, setSearch] = useState('')
-  const [level, setLevel] = useState('all')
-  const [timeRange, setTimeRange] = useState<LogTimeRange>('inherit')
+  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: 10,
   })
+  const level = (
+    columnFilters.find(({ id }) => id === 'level')?.value as string[] | undefined
+  )?.[0]
+  const timeRange = (
+    columnFilters.find(({ id }) => id === 'timeRange')?.value as
+      | LogTimeRange[]
+      | undefined
+  )?.[0]
 
   const query = useMemo(() => {
     const q = new URLSearchParams()
-    if (timeRange === 'inherit') {
+    if (timeRange) {
+      const now = Date.now()
+      q.set('from', new Date(now - timeRanges[timeRange].ms).toISOString())
+      q.set('to', new Date(now).toISOString())
+    } else {
       q.set('from', params.get('startTime')!)
       q.set('to', params.get('endTime')!)
-    } else {
-      const now = Date.now()
-      q.set('from', new Date(now - rangeMs[timeRange]).toISOString())
-      q.set('to', new Date(now).toISOString())
     }
     for (const name of ['provider', 'groupId']) {
       const value = params.get(name)
       if (value) q.set(name, value)
     }
-    if (level !== 'all') q.set('level', level)
+    if (level) q.set('level', level)
     q.set('page', String(pagination.pageIndex + 1))
     q.set('pageSize', String(pagination.pageSize))
     if (search.trim()) q.set('search', search.trim())
@@ -172,7 +173,11 @@ export function SystemLogs({
         )
       },
     },
+    { id: 'timeRange', enableHiding: false },
   ]
+
+  const resetPage = () =>
+    setPagination((current) => ({ ...current, pageIndex: 0 }))
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
@@ -184,7 +189,18 @@ export function SystemLogs({
     manualFiltering: true,
     enableSorting: false,
     rowCount: logs.data?.total ?? 0,
-    state: { pagination },
+    initialState: { columnVisibility: { timeRange: false } },
+    state: { pagination, columnFilters, globalFilter: search },
+    onGlobalFilterChange: (update) => {
+      setSearch((current) =>
+        functionalUpdate<string>(update, current).slice(0, 200)
+      )
+      resetPage()
+    },
+    onColumnFiltersChange: (update) => {
+      setColumnFilters(update)
+      resetPage()
+    },
     onPaginationChange: (update) =>
       setPagination((current) => {
         const next = typeof update === 'function' ? update(current) : update
@@ -193,9 +209,6 @@ export function SystemLogs({
           : { ...next, pageIndex: 0 }
       }),
   })
-
-  const resetPage = () =>
-    setPagination((current) => ({ ...current, pageIndex: 0 }))
 
   return (
     <section
@@ -210,91 +223,42 @@ export function SystemLogs({
         columnSizing='content'
         loading={logs.isPending}
         error={logs.isError && <QueryState error={logs.error} retry={logs.refetch} busy={logs.isFetching} />}
-        toolbar={
+        searchPlaceholder={tr('searchPlaceholder')}
+        facetedFilters={[
+          {
+            columnId: 'level',
+            title: tr('level'),
+            selectionMode: 'single',
+            options: ['DEBUG', 'INFO', 'WARN', 'ERROR'].map((value) => ({
+              value,
+              label: value,
+            })),
+          },
+          {
+            columnId: 'timeRange',
+            title: tr('table.time'),
+            selectionMode: 'single',
+            options: Object.entries(timeRanges).map(([value, { label }]) => ({
+              value,
+              label: tr(label),
+            })),
+          },
+        ]}
+        toolbarActions={
           <>
-            <Input
-              className='h-9 w-44 text-xs sm:w-56'
-              aria-label={tr('searchPlaceholder')}
-              placeholder={tr('searchPlaceholder')}
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value.slice(0, 200))
-                resetPage()
-              }}
-            />
-            <Select
-              value={level}
-              onValueChange={(value) => {
-                setLevel(value)
-                resetPage()
-              }}
+            <Button
+              variant='outline'
+              size='icon'
+              className='size-9'
+              aria-label={t('adminObservability.refresh')}
+              disabled={logs.isFetching || !enabled}
+              onClick={() => void logs.refetch()}
             >
-              <SelectTrigger
-                aria-label={tr('level')}
-                className='h-9 w-28 text-xs sm:w-32'
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value='all'>{tr('allLevels')}</SelectItem>
-                {['DEBUG', 'INFO', 'WARN', 'ERROR'].map((value) => (
-                  <SelectItem value={value} key={value}>
-                    {value}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              value={timeRange}
-              onValueChange={(value: LogTimeRange) => {
-                setTimeRange(value)
-                resetPage()
-              }}
-            >
-              <SelectTrigger
-                aria-label={tr('table.time')}
-                className='h-9 min-w-36 max-w-full text-xs'
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value='inherit'>{tr('monitoringWindow')}</SelectItem>
-                <SelectItem value='15m'>{tr('last15Minutes')}</SelectItem>
-                <SelectItem value='1h'>{tr('lastHour')}</SelectItem>
-                <SelectItem value='6h'>{tr('last6Hours')}</SelectItem>
-                <SelectItem value='24h'>{tr('lastDay')}</SelectItem>
-                <SelectItem value='7d'>{tr('last7Days')}</SelectItem>
-              </SelectContent>
-            </Select>
-            {(search || level !== 'all' || timeRange !== 'inherit') && (
-              <Button
-                variant='ghost'
-                className='col-span-2 h-9 text-xs sm:col-span-1 sm:w-auto'
-                onClick={() => {
-                  setSearch('')
-                  setLevel('all')
-                  setTimeRange('inherit')
-                  resetPage()
-                }}
-              >
-                {tr('reset')}
-              </Button>
-            )}
-            <div className='ms-auto flex flex-wrap items-center justify-end gap-2'>
-              <Button
-                variant='outline'
-                size='icon'
-                className='size-9'
-                aria-label={t('adminObservability.refresh')}
-                disabled={logs.isFetching || !enabled}
-                onClick={() => void logs.refetch()}
-              >
-                <RefreshCw
-                  className={`size-3.5 ${logs.isFetching ? 'animate-spin' : ''}`}
-                />
-              </Button>
-              <LogControls owner={owner} refresh={() => void logs.refetch()} />
-            </div>
+              <RefreshCw
+                className={`size-3.5 ${logs.isFetching ? 'animate-spin' : ''}`}
+              />
+            </Button>
+            <LogControls owner={owner} refresh={() => void logs.refetch()} />
           </>
         }
         mobile={(row) => {

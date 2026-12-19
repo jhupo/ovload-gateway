@@ -3,6 +3,13 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { upstreamAccounts, type GroupCatalogDiagnostics, type UpstreamAccount } from '@/api/upstream-accounts'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 export function GeminiGroupCatalog({ account, owner }: { account: UpstreamAccount; owner: string }) {
@@ -20,14 +27,21 @@ export function GeminiGroupCatalog({ account, owner }: { account: UpstreamAccoun
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <h3 className='text-sm font-semibold'>{t('upstreamAccounts.groupCatalog')}</h3>
         {group && (
-          <select
-            aria-label={t('upstreamAccounts.groups')}
-            className='max-w-full rounded-md border bg-background px-2 py-1 text-sm'
-            value={group.id}
-            onChange={(event) => setSelected(event.target.value)}
-          >
-            {account.groups.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+          <Select value={group.id} onValueChange={setSelected}>
+            <SelectTrigger
+              aria-label={t('upstreamAccounts.groups')}
+              className='max-w-full'
+            >
+              <SelectValue placeholder={t('upstreamAccounts.groups')} />
+            </SelectTrigger>
+            <SelectContent>
+              {account.groups.map((item) => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         )}
       </div>
       {!group ? <p className='text-sm'>{t('upstreamAccounts.groupCatalogUnbound')}</p>

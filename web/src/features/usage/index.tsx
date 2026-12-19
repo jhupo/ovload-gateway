@@ -37,7 +37,6 @@ import {
 import { useErrorToast } from '@/hooks/use-error-toast'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -46,9 +45,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { DataTableSingleFilter } from '@/components/data-table'
-import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
-import { DataTableViewOptions } from '@/components/data-table/view-options'
+import { DataTableFrame, DataTablePagination } from '@/components/data-table'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
@@ -67,7 +64,7 @@ import {
 import { UsageInsightsGrid } from './usage-insights-grid'
 import { UsageSummaryCards } from './usage-summary-cards'
 import { UserRanking, type RankingRow } from './user-ranking'
-import { UsageRecordsTable, UsageStatus } from './records-table'
+import { MobileUsageRecord, UsageStatus } from './records-table'
 
 const providerOptions = usageProviders
 const refreshCadences = ['10000', '30000', 'off'] as const
@@ -164,8 +161,8 @@ function UsageContent() {
     if (search.trim()) summaryParams.set('userEmail', search.trim())
     if (filterValue('group') !== 'all')
       summaryParams.set('groupId', filterValue('group'))
-    if (filterValue('billingMode') !== 'all')
-      summaryParams.set('billingMode', filterValue('billingMode'))
+    if (filterValue('billing') !== 'all')
+      summaryParams.set('billingMode', filterValue('billing'))
     if (rankingUser) {
       summaryParams.set('userId', rankingUser.user_id)
       summaryParams.set('tenantId', rankingUser.tenant_id)
@@ -178,8 +175,8 @@ function UsageContent() {
   if (search.trim()) params.set('userEmail', search.trim())
   if (filterValue('group') !== 'all')
     params.set('groupId', filterValue('group'))
-  if (filterValue('billingMode') !== 'all')
-    params.set('billingMode', filterValue('billingMode'))
+  if (filterValue('billing') !== 'all')
+    params.set('billingMode', filterValue('billing'))
   if (rankingUser) {
     params.set('userId', rankingUser.user_id)
     params.set('tenantId', rankingUser.tenant_id)
@@ -288,13 +285,6 @@ function UsageContent() {
   })
   const resetPage = () =>
     setPagination((current) => ({ ...current, pageIndex: 0 }))
-  const setFilter = (id: string, value: string) => {
-    setFilters((current) => [
-      ...current.filter((filter) => filter.id !== id),
-      ...(value === 'all' ? [] : [{ id, value: [value] }]),
-    ])
-    resetPage()
-  }
   const openRecord = useCallback((record: UsageRecord, trigger: HTMLButtonElement) => {
     returnFocus.current = trigger
     setSelected(record)
@@ -476,17 +466,11 @@ function UsageContent() {
     onColumnVisibilityChange: setVisibility,
     onGlobalFilterChange: (value: string) => {
       setSearch(value.slice(0, 200))
+      setRankingUser(null)
       resetPage()
     },
     onColumnFiltersChange: (update) => {
-      setFilters((current) =>
-        (typeof update === 'function' ? update(current) : update).map(
-          (filter) => ({
-            ...filter,
-            value: (filter.value as string[]).slice(-1),
-          })
-        )
-      )
+      setFilters(update)
       resetPage()
     },
   })
@@ -669,55 +653,29 @@ function UsageContent() {
                   </TabsContent>
                   <TabsContent value={tab === 'errors' ? 'errors' : 'requests'}>
                     <div className='relative flex min-h-0 flex-col gap-4 [&_td]:px-2.5 [&_td]:py-2.5 [&_th]:px-2.5'>
-                      <DataTableToolbarLayout
-                        actions={<DataTableViewOptions table={table} />}
-                      >
-                        <Input
-                          aria-label={tr('userEmail')}
-                          placeholder={tr('userEmail')}
-                          value={search}
-                          onChange={(event) => {
-                            setSearch(event.target.value.slice(0, 200))
-                            setRankingUser(null)
-                            resetPage()
-                          }}
-                          className='h-8 w-full sm:w-56'
-                        />
-                        <DataTableSingleFilter
-                          title={tr('group')}
-                          value={filterValue('group')}
-                          onValueChange={(v) => setFilter('group', v)}
-                          options={(groups.data ?? []).map((g) => ({
-                            value: g.id,
-                            label: g.name,
-                          }))}
-                        />
-                        <DataTableSingleFilter
-                          title={tr('billingMode')}
-                          value={filterValue('billingMode')}
-                          onValueChange={(v) => setFilter('billingMode', v)}
-                          options={['wallet', 'subscription'].map((v) => ({
-                            value: v,
-                            label: tr(`fundingSources.${v}`),
-                          }))}
-                        />
-                        <DataTableSingleFilter
-                          title={tr('provider')}
-                          value={provider ?? 'all'}
-                          onValueChange={(v) => setFilter('provider', v)}
-                          options={providerOptions}
-                        />
-                      </DataTableToolbarLayout>
-                      {records.isError && (
-                        <QueryState error={records.error} retry={records.refetch} busy={records.isFetching} />
-                      )}
-                      <UsageRecordsTable
+                      <DataTableFrame
                         table={table}
-                        errorsOnly={tab === 'errors'}
-                        pending={records.isPending}
-                        fetching={records.isFetching}
-                        failed={records.isLoadingError}
-                        onSelect={openRecord}
+                        label={tr(tab === 'errors' ? 'errorDetails' : 'requestDetails')}
+                        columnSizing='content'
+                        loading={records.isPending}
+                        error={records.isError && <QueryState error={records.error} retry={records.refetch} busy={records.isFetching} />}
+                        empty={tr('empty')}
+                        searchPlaceholder={tr('userEmail')}
+                        facetedFilters={[
+                          {
+                            columnId: 'group', title: tr('group'), selectionMode: 'single',
+                            options: (groups.data ?? []).map((g) => ({ value: g.id, label: g.name })),
+                          },
+                          {
+                            columnId: 'billing', title: tr('billingMode'), selectionMode: 'single',
+                            options: ['wallet', 'subscription'].map((value) => ({ value, label: tr('fundingSources.' + value) })),
+                          },
+                          {
+                            columnId: 'provider', title: tr('provider'), selectionMode: 'single', options: providerOptions,
+                          },
+                        ]}
+                        mobile={(record) => <MobileUsageRecord record={record} onSelect={openRecord} />}
+                        pagination={records.isPending ? null : <DataTablePagination table={table} />}
                       />
                     </div>
                   </TabsContent>

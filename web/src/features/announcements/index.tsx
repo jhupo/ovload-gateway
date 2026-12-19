@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import {
   type ColumnDef,
+  type ColumnFiltersState,
   type SortingState,
   type VisibilityState,
   getCoreRowModel,
@@ -21,7 +22,6 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useEngagement } from '@/hooks/use-engagement'
-import { QueryState } from '@/components/query-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -38,18 +38,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
-import { DataTableRows } from '@/components/data-table/rows'
-import { TableViewport } from '@/components/data-table/viewport'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
-  DataTableSingleFilter,
+  DataTableFrame,
   DataTableColumnHeader,
   DataTablePagination,
 } from '@/components/data-table'
 import { MetricList } from '@/components/data-table/metric-list'
-import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
-import { DataTableViewOptions } from '@/components/data-table/view-options'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { AnnouncementContent } from './content'
@@ -285,11 +280,19 @@ export function Announcements() {
       ),
     },
   ]
+  const columnFilters: ColumnFiltersState = ['status', 'delivery'].flatMap((id) => {
+    const value = search[id as 'status' | 'delivery']
+    return value && value !== 'all' ? [{ id, value: [value] }] : []
+  })
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data,
     columns,
-    state: { sorting, columnVisibility },
+    state: { sorting, columnVisibility, columnFilters, globalFilter: search.query },
+    manualFiltering: true,
+    onGlobalFilterChange: (query: string) => updateFilters(query, columnFilters),
+    onColumnFiltersChange: (change) =>
+      updateFilters(search.query, typeof change === 'function' ? change(columnFilters) : change),
     onSortingChange: setSorting,
     onColumnVisibilityChange: setColumnVisibility,
     getRowId: (a) => a.id,
@@ -297,22 +300,20 @@ export function Announcements() {
     getSortedRowModel: getSortedRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
   })
-  const filter = (key: 'status' | 'delivery', values: string[]) => (
-    <DataTableSingleFilter
-      title={t(`announcements.${key}`)}
-      value={search[key]}
-      onValueChange={(value) => {
-        void navigate({
-          search: (previous) => ({ ...previous, [key]: value }),
-          replace: true,
-        })
-        table.setPageIndex(0)
-      }}
-      options={values
-        .filter((value) => value !== 'all')
-        .map((value) => ({ value, label: t(`announcements.${value}`) }))}
-    />
-  )
+  function updateFilters(query: string, filters: ColumnFiltersState) {
+    const value = (id: string) =>
+      (filters.find((filter) => filter.id === id)?.value as string[] | undefined)?.[0] ?? 'all'
+    void navigate({
+      search: (previous) => ({
+        ...previous,
+        query: query.slice(0, 200),
+        status: value('status') as typeof search.status,
+        delivery: value('delivery') as typeof search.delivery,
+      }),
+      replace: true,
+    })
+    table.setPageIndex(0)
+  }
   return (
     <>
       <Header fixed className='bg-background' />
@@ -348,94 +349,54 @@ export function Announcements() {
             </Button>
           </div>
         </div>
-        <div className='flex min-h-0 flex-1 flex-col gap-4'>
-          <DataTableToolbarLayout
-            actions={<DataTableViewOptions table={table} />}
-          >
-            <Input
-              className='h-8 w-full sm:w-56'
-              placeholder={t('announcements.search')}
-              aria-label={t('announcements.search')}
-              maxLength={200}
-              value={search.query}
-              onChange={(e) => {
-                void navigate({
-                  search: (previous) => ({
-                    ...previous,
-                    query: e.target.value,
-                  }),
-                  replace: true,
-                })
-                table.setPageIndex(0)
-              }}
-            />
-            {filter('status', [
-              'all',
-              'draft',
-              'published',
-              'scheduled',
-              'archived',
-            ])}
-            {filter('delivery', ['all', 'silent', 'popup'])}
-          </DataTableToolbarLayout>
-          <TableViewport
-            className='flex-none xl:flex-1'
-            data-testid='announcements-list'
-            aria-busy={loading}
-          >
-            <DataTableRows
-              table={table}
-              label={t('announcements.title')}
-              loading={loading}
-              containerClassName='hidden xl:block'
-              className='table-fixed'
-              stickyHeader
-              fixedColumnWidths
-              headClassName='bg-card px-4'
-              cellClassName='px-4 py-4 whitespace-normal'
-              empty={!loading && <p className='grid h-40 place-items-center text-muted-foreground'>{t('common.no_data')}</p>}
-            />
-            <div className='divide-y xl:hidden'>
-              {loading && <QueryState />}
-              {table.getRowModel().rows.map(({ original: item }) => (
-                <article key={item.id} className='space-y-3 p-4'>
-                  <div className='flex items-start justify-between gap-2'>
-                    <h2 className='min-w-0 text-sm font-semibold break-words'>
-                      {item.title}
-                    </h2>
-                    {menu(item)}
-                  </div>
-                  <div className='flex flex-wrap items-center gap-2 text-xs'>
-                    <span className='text-muted-foreground'>
-                      #{item.id.slice(0, 8)}
-                    </span>
-                    {table.getColumn('status')?.getIsVisible() && status(item)}
-                    {table.getColumn('delivery')?.getIsVisible() && (
-                      <Badge
-                        variant='secondary'
-                        className='font-normal transition-none'
-                      >
-                        {t(`announcements.${item.delivery}`)}
-                      </Badge>
-                    )}
-                  </div>
-                  {table.getColumn('groupIds')?.getIsVisible() && (
-                    <div className='text-xs text-muted-foreground'>
-                      {audience(item)}
-                    </div>
-                  )}
-                  {table.getColumn('createdAt')?.getIsVisible() && times(item)}
-                </article>
-              ))}
-              {!loading && !data.length && (
-                <div className='grid h-40 place-items-center text-sm text-muted-foreground'>
-                  {t('common.no_data')}
+        <DataTableFrame
+          table={table}
+          label={t('announcements.title')}
+          columnSizing='content'
+          viewportTestId='announcements-list'
+          searchPlaceholder={t('announcements.search')}
+          loading={loading}
+          empty={t('common.no_data')}
+          onResetFilters={() => updateFilters('', [])}
+          facetedFilters={[
+            { columnId: 'status', values: ['draft', 'published', 'scheduled', 'archived'] },
+            { columnId: 'delivery', values: ['silent', 'popup'] },
+          ].map(({ columnId, values }) => ({
+            columnId, title: t('announcements.' + columnId), selectionMode: 'single',
+            options: values.map((value) => ({ value, label: t('announcements.' + value) })),
+          }))}
+          mobile={(item) => (
+            <article className='space-y-3'>
+              <div className='flex items-start justify-between gap-2'>
+                <h2 className='min-w-0 text-sm font-semibold break-words'>
+                  {item.title}
+                </h2>
+                {menu(item)}
+              </div>
+              <div className='flex flex-wrap items-center gap-2 text-xs'>
+                <span className='text-muted-foreground'>
+                  #{item.id.slice(0, 8)}
+                </span>
+                {table.getColumn('status')?.getIsVisible() && status(item)}
+                {table.getColumn('delivery')?.getIsVisible() && (
+                  <Badge
+                    variant='secondary'
+                    className='font-normal transition-none'
+                  >
+                    {t(`announcements.${item.delivery}`)}
+                  </Badge>
+                )}
+              </div>
+              {table.getColumn('groupIds')?.getIsVisible() && (
+                <div className='text-xs text-muted-foreground'>
+                  {audience(item)}
                 </div>
               )}
-            </div>
-          </TableViewport>
-          <DataTablePagination table={table} />
-        </div>
+              {table.getColumn('createdAt')?.getIsVisible() && times(item)}
+            </article>
+          )}
+          pagination={<DataTablePagination table={table} />}
+        />
       </Main>
       {editor && (
         <AnnouncementEditor

@@ -1,17 +1,18 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import {
-  flexRender,
+  functionalUpdate,
   getCoreRowModel,
   useReactTable,
+  type SortingState,
   type VisibilityState,
 } from '@tanstack/react-table'
 import {
   Download,
   Ellipsis,
-  RotateCcw,
   RefreshCw,
+  RotateCcw,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -28,14 +29,11 @@ import { downloadBlob } from '@/lib/download'
 import { useIdentitySession } from '@/stores/identity-session'
 import { calendarDate, calendarDayStart } from '@/lib/calendar'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
-import { cn } from '@/lib/utils'
-import { useIsMobile } from '@/hooks/use-mobile'
+import { DataTableFrame } from '@/components/data-table'
 import { Skeleton } from '@/components/ui/skeleton'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { MobileRequest } from './request-summary'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { QueryState } from '@/components/query-state'
 import {
   Select,
@@ -45,21 +43,11 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { CursorPagination } from '@/components/data-table/pagination'
-import { TableSkeletonRows } from '@/components/data-table/rows'
-import { DataTableViewOptions } from '@/components/data-table/view-options'
 import { Main } from '@/components/layout/main'
 import { useUsageColumns } from './columns'
 import { UsageSummaryCards } from './summary-cards'
@@ -69,6 +57,7 @@ import { useUsageFormat } from './format'
 
 type Range = 'today' | '24h' | '7d' | '30d'
 const ranges: Range[] = ['today', '24h', '7d', '30d']
+const defaultSort = 'time_desc'
 const outcomes: UsageOutcome[] = [
   'running',
   'succeeded',
@@ -76,6 +65,8 @@ const outcomes: UsageOutcome[] = [
   'cancelled',
   'incomplete',
 ]
+const filterColumnId = (key: string) => (key === 'group_id' ? 'group_name' : key)
+
 function windowFor(range: Range, now: number, timeZone: string) {
   const end = new Date(now)
   const start = new Date(
@@ -130,7 +121,6 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
   const hourly = range === 'today' || range === '24h'
   const [cursors, setCursors] = useState<string[]>([])
   const [limit, setLimit] = useState(50)
-  const mobile = useIsMobile(1024)
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(
     () => {
       const defaults = {
@@ -200,17 +190,6 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
   const openRequest = (id?: string) =>
     void navigate({ search: (prev) => ({ ...prev, request: id }) })
   const columns = useUsageColumns(openRequest)
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({
-    data: list.data?.items ?? [],
-    columns,
-    getRowId: (row) => row.request_id,
-    defaultColumn: { enableSorting: false },
-    state: { columnVisibility },
-    onColumnVisibilityChange: setColumnVisibility,
-    getCoreRowModel: getCoreRowModel(),
-    manualPagination: true,
-  })
   const exportCsv = useMutation({
     mutationFn: (command: { filter: CustomerUsageFilter; owner: string }) =>
       exportCustomerUsage(command.filter),
@@ -227,6 +206,7 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
     setFilter(next)
     setCursors([])
   }
+  const resetFilters = () => updateFilter(windowFor(range, Date.now(), timeZone))
   const refresh = () => {
     const next = { ...filter, ...windowFor(range, Date.now(), timeZone) }
     updateFilter(next)
@@ -265,17 +245,89 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
       ]),
     ],
   ] as const
-  const activeFilters = fields.filter(([key]) => !!filter[key]).length
-  const filterFields = (itemsToShow: readonly (typeof fields)[number][], width?: string) => itemsToShow.map(([key, label, items]) => (
-    <div key={key} className={cn('grid min-w-0 gap-1.5', width)}>
-      <label htmlFor={`usage-filter-${key}`} className='text-sm font-medium'>{tr(label)}</label>
-      <select id={`usage-filter-${key}`} value={filter[key] ?? ''} className='h-11 min-w-0 w-full rounded-md border bg-background px-2 text-base lg:h-9 lg:text-sm'
-        onChange={(event) => updateFilter({ ...filter, [key]: event.target.value || undefined })}>
-        <option value=''>{tr('all')}</option>
-        {items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>
-    </div>
-  ))
+  const facets = fields.map(([key, label, items]) => ({
+    key,
+    columnId: filterColumnId(key),
+    title: tr(label),
+    selectionMode: 'single' as const,
+    options: items.map(({ id, name }) => ({ value: id, label: name })),
+  }))
+  const {
+    api_key_id,
+    public_model_id,
+    group_id,
+    transport,
+    compact,
+    outcome,
+    funding,
+    billing_unit,
+  } = filter
+  const columnFilters = useMemo(
+    () =>
+      Object.entries({
+        api_key_id,
+        public_model_id,
+        group_id,
+        transport,
+        compact,
+        outcome,
+        funding,
+        billing_unit,
+      }).flatMap(([key, value]) =>
+        value ? [{ id: filterColumnId(key), value: [value] }] : []
+      ),
+    [
+      api_key_id,
+      public_model_id,
+      group_id,
+      transport,
+      compact,
+      outcome,
+      funding,
+      billing_unit,
+    ]
+  )
+  const sort = filter.sort ?? defaultSort
+  const sorting = useMemo<SortingState>(
+    () => [
+      {
+        id: sort.startsWith('time') ? 'started_at' : 'public_model_id',
+        desc: sort.endsWith('_desc'),
+      },
+    ],
+    [sort]
+  )
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const table = useReactTable({
+    data: list.data?.items ?? [],
+    columns,
+    getRowId: (row) => row.request_id,
+    defaultColumn: { enableSorting: false },
+    state: { columnVisibility: { ...columnVisibility, compact: false }, columnFilters, sorting },
+    onColumnVisibilityChange: setColumnVisibility,
+    onColumnFiltersChange: (change) => {
+      const next = functionalUpdate(change, columnFilters)
+      updateFilter({
+        from: filter.from,
+        to: filter.to,
+        sort: filter.sort,
+        ...Object.fromEntries(facets.map(({ key, columnId }) => [
+          key,
+          (next.find(({ id }) => id === columnId)?.value as string[] | undefined)?.[0],
+        ])),
+      })
+    },
+    onSortingChange: (change) => {
+      const next = functionalUpdate(change, sorting)[0]
+      const field = next?.id === 'public_model_id' ? 'model' : 'time'
+      updateFilter({ ...filter, sort: next ? field + (next.desc ? '_desc' : '_asc') : undefined })
+    },
+    getCoreRowModel: getCoreRowModel(),
+    manualFiltering: true,
+    manualPagination: true,
+    manualSorting: true,
+    enableMultiSort: false,
+  })
   return (
     <Main id='content' className='@container/usage min-w-0 gap-3 pt-3 [&>[data-slot=page-heading]]:pb-3'>
       <div
@@ -283,28 +335,6 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
         className='flex flex-wrap items-center justify-between gap-3'
       >
         <h1 className='text-2xl font-semibold'>{t('userWorkspace.usage')}</h1>
-        <Select
-          value={range}
-          onValueChange={(value) => {
-            const next = value as Range
-            setRange(next)
-            updateFilter({
-              ...filter,
-              ...windowFor(next, Date.now(), timeZone),
-            })
-          }}
-        >
-          <SelectTrigger size='sm' aria-label={tr('range')} className='h-11 w-auto lg:h-8 lg:w-36'>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {ranges.map((value) => (
-              <SelectItem key={value} value={value}>
-                {t(`dashboard.ranges.${value}`)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
       </div>
       <UsageSummaryCards summary={summary.data} loading={summary.isPending} />
       {error && <QueryState error={error} retry={refresh} busy={busy} />}
@@ -316,33 +346,43 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
       ) : trend.data ? (
         <UsageTrend items={trend.data} filter={filter} hourly={hourly} />
       ) : null}
-      <div className='min-w-0 space-y-3'>
-        <section aria-label={tr('filters')} className='flex flex-wrap items-end gap-2'>
-          <UsageLookup id={request} owner={sessionId} openRequest={openRequest} />
-          {!mobile && filterFields(fields.slice(0, 2), 'w-40')}
-          <Sheet>
-            <SheetTrigger asChild>
-              <Button variant='outline' className='min-h-11 lg:min-h-9'>
-                {tr('filters')}
-                {activeFilters > 0 && <Badge variant='secondary'>{activeFilters}</Badge>}
-              </Button>
-            </SheetTrigger>
-            <SheetContent className='w-[min(100%,24rem)] overflow-y-auto'>
-              <SheetHeader>
-                <SheetTitle>{tr('filters')}</SheetTitle>
-                <SheetDescription>{tr('filterDescription')}</SheetDescription>
-              </SheetHeader>
-              <div className='grid gap-4 px-4 pb-6'>
-                {filterFields(mobile ? fields : fields.slice(2))}
-                <Button variant='outline' className='min-h-11' onClick={() => updateFilter(windowFor(range, Date.now(), timeZone))}>
-                  {tr('reset')}
-                </Button>
-              </div>
-            </SheetContent>
-          </Sheet>
-          <div className='ms-auto flex items-center gap-2'>
+      <DataTableFrame
+        table={table}
+        label={t('userWorkspace.usage')}
+        columnSizing='content'
+        viewportTestId='usage-viewport'
+        viewportClassName='lg:max-h-[640px]'
+        facetedFilters={facets}
+        onResetFilters={resetFilters}
+        loading={list.isPending}
+        error={list.isError}
+        empty={tr('empty')}
+        toolbarActions={
+          <>
+            <UsageLookup id={request} owner={sessionId} openRequest={openRequest} />
+            <Select
+              value={range}
+              onValueChange={(value) => {
+                const next = value as Range
+                setRange(next)
+                updateFilter({
+                  ...filter,
+                  ...windowFor(next, Date.now(), timeZone),
+                })
+              }}
+            >
+              <SelectTrigger size='sm' aria-label={tr('range')} className='h-11 w-auto lg:h-8 lg:w-36'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ranges.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {t(`dashboard.ranges.${value}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Action label={tr('refresh')} disabled={busy} onClick={refresh}><RefreshCw /></Action>
-            {!mobile && <DataTableViewOptions table={table} showOnMobile />}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant='outline' size='icon-sm' className='max-lg:size-11' aria-label={t('common.actions')}>
@@ -350,150 +390,35 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align='end'>
-                <DropdownMenuItem onSelect={() => updateFilter(windowFor(range, Date.now(), timeZone))}>
-                  <RotateCcw />{tr('reset')}
-                </DropdownMenuItem>
+                {sort !== defaultSort && columnFilters.length === 0 && (
+                  <DropdownMenuItem onSelect={resetFilters}>
+                    <RotateCcw />
+                    {tr('reset')}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem disabled={!sessionId || exportCsv.isPending}
                   onSelect={() => sessionId && exportCsv.mutate({ filter, owner: sessionId })}>
                   <Download />{tr(exportCsv.isPending ? 'exporting' : 'export')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          </div>
-        </section>
-
-        {mobile ? (
-          <ul className='divide-y rounded-lg border bg-card' aria-busy={list.isFetching}>
-            {list.data?.items.map((row) => (
-              <li key={row.request_id} className='p-3'>
-                <MobileRequest record={row} date={format.date(row.started_at)} onOpen={() => openRequest(row.request_id)} />
-              </li>
-            ))}
-            {list.isPending ? (
-              <li><QueryState /></li>
-            ) : !list.isError && !list.data?.items.length && (
-              <li role='status' className='p-4 text-sm text-muted-foreground'>
-                {tr('empty')}
-              </li>
-            )}
-          </ul>
-        ) : (
-          <div
-            className='@container max-h-[640px] overflow-auto rounded-lg border'
-            aria-busy={list.isFetching}
-            data-testid='usage-viewport'
-          >
-            <Table aria-label={t('userWorkspace.usage')} className='w-full'>
-              <TableHeader className='sticky top-0 z-10 bg-background'>
-                {table.getHeaderGroups().map((group) => (
-                  <TableRow key={group.id}>
-                    {group.headers.map((header) => (
-                      <TableHead
-                        key={header.id}
-                        aria-sort={
-                          header.column.id ===
-                          ((filter.sort ?? 'time_desc').startsWith('time')
-                            ? 'started_at'
-                            : 'public_model_id')
-                            ? (filter.sort ?? 'time_desc').endsWith('_asc')
-                              ? 'ascending'
-                              : 'descending'
-                            : undefined
-                        }
-                      >
-                        {['public_model_id', 'started_at'].includes(
-                          header.column.id
-                        )
-                          ? (() => {
-                              const key =
-                                header.column.id === 'started_at'
-                                  ? 'time'
-                                  : 'model'
-                              const sort = filter.sort ?? 'time_desc'
-                              const current = sort.startsWith(key + '_')
-                              return (
-                                <button
-                                  type='button'
-                                  className='inline-flex items-center gap-1'
-                                  onClick={() =>
-                                    updateFilter({
-                                      ...filter,
-                                      sort:
-                                        key +
-                                        (current && sort.endsWith('_asc')
-                                          ? '_desc'
-                                          : '_asc'),
-                                    })
-                                  }
-                                >
-                                  {flexRender(
-                                    header.column.columnDef.header,
-                                    header.getContext()
-                                  )}
-                                  <span aria-hidden='true'>
-                                    {current
-                                      ? sort.endsWith('_asc')
-                                        ? '↑'
-                                        : '↓'
-                                      : '↕'}
-                                  </span>
-                                </button>
-                              )
-                            })()
-                          : flexRender(
-                              header.column.columnDef.header,
-                              header.getContext()
-                            )}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableHeader>
-              <TableBody>
-                {table.getRowModel().rows.length ? (
-                  table.getRowModel().rows.map((row) => (
-                    <TableRow key={row.id}>
-                      {row.getVisibleCells().map((cell) => (
-                        <TableCell
-                          key={cell.id}
-                          className='py-3 whitespace-nowrap'
-                        >
-                          {flexRender(
-                            cell.column.columnDef.cell,
-                            cell.getContext()
-                          )}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ))
-                ) : list.isPending ? (
-                  <TableSkeletonRows table={table} cellClassName='py-3' />
-                ) : !list.isError && (
-                  <TableRow>
-                    <TableCell colSpan={table.getVisibleLeafColumns().length}>
-                      <div
-                        role='status'
-                        className='sticky left-0 flex h-32 w-[calc(100cqw-2rem)] items-center justify-center text-sm text-muted-foreground'
-                      >
-                        {tr('empty')}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
+          </>
+        }
+        mobile={(row) => (
+          <MobileRequest record={row} date={format.date(row.started_at)} onOpen={() => openRequest(row.request_id)} />
         )}
-        <CursorPagination
-          cursors={cursors}
-          nextCursor={list.data?.next_cursor}
-          onCursorsChange={setCursors}
-          pageSize={limit}
-          pageSizeOptions={[10, 25, 50, 100]}
-          onPageSizeChange={setLimit}
-          disabled={list.isPending}
-        />
-      </div>
+        pagination={
+          <CursorPagination
+            cursors={cursors}
+            nextCursor={list.data?.next_cursor}
+            onCursorsChange={setCursors}
+            pageSize={limit}
+            pageSizeOptions={[10, 25, 50, 100]}
+            onPageSizeChange={setLimit}
+            disabled={list.isPending}
+          />
+        }
+      />
     </Main>
   )
 }

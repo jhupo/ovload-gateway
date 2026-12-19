@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { type ColumnDef } from '@tanstack/react-table'
-import { Eye, Download, X } from 'lucide-react'
+import { Eye, Download } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { calendarDayStart, addCalendarDays } from '@/lib/calendar'
 import { exportCommercePages } from '@/api/commerce'
@@ -11,12 +11,8 @@ import { useErrorToast } from '@/hooks/use-error-toast'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { Button } from '@/components/ui/button'
 import { RecordDetailsDialog } from '@/components/record-details-dialog'
-import { Input } from '@/components/ui/input'
-import {
-  DataTableColumnHeader,
-  DataTableFrame,
-  DataTableSingleFilter,
-} from '@/components/data-table'
+import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
+import type { ServerFilters } from '@/components/data-table/server-state'
 import { QueryState } from '@/components/query-state'
 import { amount } from './data'
 import { orderStatusSchema, type Order } from '@/api/contracts/commerce'
@@ -29,12 +25,17 @@ export function OrderRecords() {
   const { exporting, run: runExport } = useExportAction()
   const { t, i18n } = useTranslation()
   const tr = (k: string) => t('orders.' + k)
-  const [query, setQuery] = useState(''),
-    [status, setStatus] = useState('all'),
-    [method, setMethod] = useState('all'),
-    [type, setType] = useState('all'),
-    [from, setFrom] = useState(''),
-    [to, setTo] = useState('')
+  const [filters, setFilters] = useState<ServerFilters>({ search: '', columns: [] })
+  const filterValues = (id: string) =>
+    (filters.columns.find((filter) => filter.id === id)?.value as string[] | undefined) ?? []
+  const [from = '', to = ''] = filterValues('time')
+  const setDateRange = (from: string, to: string) => setFilters((current) => ({
+    ...current,
+    columns: [
+      ...current.columns.filter((filter) => filter.id !== 'time'),
+      ...(from || to ? [{ id: 'time', value: [from, to] }] : []),
+    ],
+  }))
   const [details, setDetails] = useState<{ record: Order; open: boolean } | null>(null)
   const selected = details?.record
   const trigger = useRef<HTMLElement | null>(null)
@@ -49,10 +50,10 @@ export function OrderRecords() {
     request,
     fetching,
   } = useCommercePage('orders', {
-    search: query,
-    status,
-    method,
-    type,
+    search: filters.search,
+    status: filterValues('status')[0] ?? 'all',
+    method: filterValues('method')[0] ?? 'all',
+    type: filterValues('purchase')[0] ?? 'all',
     from: from ? new Date(calendarDayStart(from, timeZone)).toISOString() : '',
     to: to
       ? new Date(
@@ -177,78 +178,6 @@ export function OrderRecords() {
       ),
     },
   ]
-  const tableFilters = (
-    <div className='contents'>
-      <Input
-        className='h-8 w-44 sm:w-56'
-        aria-label={tr('search')}
-        placeholder={tr('search')}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-      {[
-        {
-          value: status,
-          set: setStatus,
-          label: 'status',
-          options: ['all', ...orderStatusSchema.options],
-        },
-        {
-          value: method,
-          set: setMethod,
-          label: 'method',
-          options: ['all', 'alipay', 'wechat', 'wallet'],
-        },
-        {
-          value: type,
-          set: setType,
-          label: 'purchase',
-          options: ['all', 'balance', 'plan'],
-        },
-      ].map((f) => (
-        <div key={f.label}>
-          <DataTableSingleFilter
-            title={tr(f.label)}
-            value={f.value}
-            onValueChange={f.set}
-            options={f.options.map((value) => ({
-              value,
-              label: value === 'all'
-                ? tr('all' + f.label)
-                : f.label === 'status'
-                  ? t(orderStatusLabel(orderStatusSchema.parse(value)))
-                  : tr(value),
-            }))}
-          />
-        </div>
-      ))}
-      <DateFilter value={from} onChange={setFrom} label={tr('from')} />
-      <DateFilter value={to} onChange={setTo} label={tr('to')} />
-      {(query ||
-        from ||
-        to ||
-        status !== 'all' ||
-        method !== 'all' ||
-        type !== 'all') && (
-        <Button
-          variant='ghost'
-          size='icon'
-          className='size-8'
-          aria-label={tr('clear')}
-          onClick={() => {
-            setQuery('')
-            setFrom('')
-            setTo('')
-            setStatus('all')
-            setMethod('all')
-            setType('all')
-          }}
-        >
-          <X />
-        </Button>
-      )}
-    </div>
-  )
   useErrorToast(invalid ? tr('invalidRange') : undefined, 'order-range')
   const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
@@ -290,8 +219,29 @@ export function OrderRecords() {
       <div ref={list} tabIndex={-1} className='relative flex min-h-0 flex-1 flex-col gap-4 outline-none'>
         {ready && warning}
         <DataTableFrame
-          source={{ kind: 'page', page: tableState }}
-          toolbar={tableFilters}
+          source={{ kind: 'page', page: tableState, filterState: filters, onFilterChange: setFilters }}
+          columnSizing='content'
+          searchPlaceholder={tr('search')}
+          facetedFilters={[
+            {
+              columnId: 'status', title: tr('status'), selectionMode: 'single',
+              options: orderStatusSchema.options.map((value) => ({ value, label: t(orderStatusLabel(value)) })),
+            },
+            {
+              columnId: 'method', title: tr('method'), selectionMode: 'single',
+              options: ['alipay', 'wechat', 'wallet'].map((value) => ({ value, label: tr(value) })),
+            },
+            {
+              columnId: 'purchase', title: tr('purchase'), selectionMode: 'single',
+              options: ['balance', 'plan'].map((value) => ({ value, label: tr(value) })),
+            },
+          ]}
+          toolbarActions={
+            <>
+              <DateFilter value={from} onChange={(value) => setDateRange(value, to)} label={tr('from')} />
+              <DateFilter value={to} onChange={(value) => setDateRange(from, value)} label={tr('to')} />
+            </>
+          }
           data={invalid ? [] : rows}
           columns={columns}
           loading={!ready && !error}

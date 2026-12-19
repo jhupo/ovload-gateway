@@ -32,18 +32,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
-import { DataTableRows } from '@/components/data-table/rows'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
-  DataTableSingleFilter,
+  DataTableFrame,
   DataTableColumnHeader,
   DataTablePagination,
 } from '@/components/data-table'
 import { DataTableBulkActions } from '@/components/data-table/bulk-actions'
 import { MetricList } from '@/components/data-table/metric-list'
-import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
-import { DataTableViewOptions } from '@/components/data-table/view-options'
+import type { ServerFilters } from '@/components/data-table/server-state'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
@@ -68,9 +65,9 @@ function CodeStatusBadge({ code }: { code: RedemptionCode }) {
 export function RedemptionCodes() {
   const { t, i18n } = useTranslation()
   const tr = (key: string) => t(`redemption.${key}`)
-  const [query, setQuery] = useState(''),
-    [type, setType] = useState('all'),
-    [status, setStatus] = useState('all')
+  const [filters, setFilters] = useState<ServerFilters>({ search: '', columns: [] })
+  const filterValue = (id: string) =>
+    (filters.columns.find((filter) => filter.id === id)?.value as string[] | undefined)?.[0] ?? 'all'
   const [columnVisibility, setVisibility] = useState<VisibilityState>({})
   const [selection, setSelection] = useState({})
   const [generator, setGenerator] = useState(false),
@@ -93,7 +90,7 @@ export function RedemptionCodes() {
     refresh,
     tableState,
     request,
-  } = useCommercePage('codes', { search: query, type, status })
+  } = useCommercePage('codes', { search: filters.search, type: filterValue('type'), status: filterValue('status') })
   const { execute, busy: saving } = useCommerceCommand()
   const busy = saving || fetching || !!error
   const { exporting, run: runExport } = useExportAction()
@@ -310,7 +307,21 @@ export function RedemptionCodes() {
   const table = useReactTable({
     data,
     columns,
-    state: { sorting, columnVisibility, rowSelection: selection, pagination },
+    state: {
+      sorting, columnVisibility, rowSelection: selection, pagination,
+      globalFilter: filters.search, columnFilters: filters.columns,
+    },
+    manualFiltering: true,
+    onGlobalFilterChange: (search: string) => {
+      setFilters((current) => ({ ...current, search: search.slice(0, 100) }))
+      setSelection({})
+    },
+    onColumnFiltersChange: (change) => {
+      setFilters((current) => ({
+        ...current, columns: typeof change === 'function' ? change(current.columns) : change,
+      }))
+      setSelection({})
+    },
     manualPagination: true,
     manualSorting: true,
     rowCount: total,
@@ -324,23 +335,6 @@ export function RedemptionCodes() {
     getPaginationRowModel: getPaginationRowModel(),
   })
   const selected = table.getSelectedRowModel().rows.map((r) => r.original)
-  const filter = (
-    value: string,
-    change: (v: string) => void,
-    key: string,
-    options: string[]
-  ) => (
-    <DataTableSingleFilter
-      title={tr(key)}
-      value={value}
-      options={options.map((value) => ({ value, label: tr(value) }))}
-      onValueChange={(value) => {
-        change(value)
-        table.setPageIndex(0)
-        setSelection({})
-      }}
-    />
-  )
   const exportCodes = async (signal: AbortSignal) => {
     const rows = selected.length ? selected : await exportCommercePages(request, (page) => page.codes, signal)
     const now = Date.now()
@@ -384,150 +378,111 @@ export function RedemptionCodes() {
             {tr('generate')}
           </Button>
         </div>
-        <DataTableToolbarLayout
-          actions={
-            <>
-              <Button
-                variant='outline'
-                size='sm'
-                disabled={!exporting && (!ready || data.length === 0)}
-                onClick={() => void runExport(exportCodes)}
-              >
-                <Download className='size-4' />
-                {exporting ? t('common.cancel') : tr('export')}
-              </Button>
-              <DataTableViewOptions table={table} />
-            </>
-          }
-        >
-          <Input
-            className='h-8 w-full sm:w-56'
-            aria-label={tr('search')}
-            placeholder={tr('search')}
-            value={query}
-            maxLength={100}
-            onChange={(e) => {
-              setQuery(e.target.value)
-              table.setPageIndex(0)
-              setSelection({})
-            }}
-          />
-          {filter(type, setType, 'type', [
-            'balance',
-            'concurrency',
-            'subscription',
-            'invitation',
-          ])}
-          {filter(status, setStatus, 'status', [
-            'unused',
-            'partial',
-            'exhausted',
-            'expired',
-            'disabled',
-          ])}
-        </DataTableToolbarLayout>
         {ready && warning}
-        <div className='relative min-h-0 flex-1'>
-          <div className='h-full overflow-auto rounded-md border bg-card'>
-            <div className='hidden xl:block [&>[data-slot=table-container]]:overflow-visible'>
-              <DataTableRows
-                table={table}
-                label={tr('title')}
-                className='table-fixed'
-                stickyHeader
-                fixedColumnWidths
-                headClassName='px-3'
-                cellClassName='px-3 py-4 whitespace-normal'
+        <DataTableFrame
+          table={table}
+          label={tr('title')}
+          columnSizing='content'
+          searchPlaceholder={tr('search')}
+          facetedFilters={[
+            { columnId: 'type', values: ['balance', 'concurrency', 'subscription', 'invitation'] },
+            { columnId: 'status', values: ['unused', 'partial', 'exhausted', 'expired', 'disabled'] },
+          ].map(({ columnId, values }) => ({
+            columnId, title: tr(columnId), selectionMode: 'single',
+            options: values.map((value) => ({ value, label: tr(value) })),
+          }))}
+          toolbarActions={
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={!exporting && (!ready || data.length === 0)}
+              onClick={() => void runExport(exportCodes)}
+            >
+              <Download className='size-4' />
+              {exporting ? t('common.cancel') : tr('export')}
+            </Button>
+          }
+          loading={!ready && !error}
+          error={!ready && warning}
+          mobile={(r, row) => (
+          <article className='space-y-3'>
+            <div className='flex items-center gap-3'>
+              <Checkbox
+                aria-label={`${tr('select')} ${r.code}`}
+                checked={row.getIsSelected()}
+                onCheckedChange={(v) => row.toggleSelected(v === true)}
               />
+              <div className='min-w-0 flex-1'>{identity(r)}</div>
+              {menu(r)}
             </div>
-            <div className='divide-y xl:hidden'>
-              {table.getRowModel().rows.map((row) => {
-                const r = row.original
-                return (
-                  <article key={r.id} className='space-y-3 p-4'>
-                    <div className='flex items-center gap-3'>
-                      <Checkbox
-                        aria-label={`${tr('select')} ${r.code}`}
-                        checked={row.getIsSelected()}
-                        onCheckedChange={(v) => row.toggleSelected(v === true)}
-                      />
-                      <div className='min-w-0 flex-1'>{identity(r)}</div>
-                      {menu(r)}
-                    </div>
-                    <div className='flex flex-wrap items-center gap-2 text-xs'>
-                      {table.getColumn('type')?.getIsVisible() && (
-                        <span className='text-muted-foreground'>
-                          {tr(r.type)}
-                        </span>
-                      )}
-                      {table.getColumn('value')?.getIsVisible() && (
-                        <strong>{benefit(r)}</strong>
-                      )}
-                      {table.getColumn('status')?.getIsVisible() && (
-                        <CodeStatusBadge code={r} />
-                      )}
-                    </div>
-                    {table.getColumn('usage')?.getIsVisible() && (
-                      <div className='flex justify-between text-xs'>
-                        <span>
-                          {tr('usage')} {r.used ?? r.history.length}/
-                          {r.maxUses || '∞'}
-                        </span>
-                        <span className='text-muted-foreground'>
-                          {t('redemption.userLimit', { count: r.perUser })}
-                        </span>
-                      </div>
-                    )}
-                    {table.getColumn('createdAt')?.getIsVisible() && times(r)}
-                  </article>
-                )
-              })}
+            <div className='flex flex-wrap items-center gap-2 text-xs'>
+              {table.getColumn('type')?.getIsVisible() && (
+                <span className='text-muted-foreground'>
+                  {tr(r.type)}
+                </span>
+              )}
+              {table.getColumn('value')?.getIsVisible() && (
+                <strong>{benefit(r)}</strong>
+              )}
+              {table.getColumn('status')?.getIsVisible() && (
+                <CodeStatusBadge code={r} />
+              )}
             </div>
-            {!ready ? (warning || <QueryState />) : !data.length && (
-              <div className='grid h-40 place-items-center text-sm text-muted-foreground'>
-                {t('data_table.no_results')}
+            {table.getColumn('usage')?.getIsVisible() && (
+              <div className='flex justify-between text-xs'>
+                <span>
+                  {tr('usage')} {r.used ?? r.history.length}/
+                  {r.maxUses || '∞'}
+                </span>
+                <span className='text-muted-foreground'>
+                  {t('redemption.userLimit', { count: r.perUser })}
+                </span>
               </div>
             )}
-          </div>
-        </div>
-        <DataTablePagination
-          table={table}
-          className='shrink-0'
-          actions={
-            selected.length ? (
-              <DataTableBulkActions
-                table={table}
-                entityName={tr('title')}
-                className='relative bottom-auto left-auto mx-auto translate-x-0'
-              >
-                <Button
-                  size='sm'
-                  variant='outline'
-                  disabled={busy}
-                  onClick={() =>
-                    setConfirmation({
-                      ids: selected.map((r) => r.id),
-                      action: 'disable',
-                    })
-                  }
-                >
-                  {tr('disable')}
-                </Button>
-                <Button
-                  size='sm'
-                  variant='outline'
-                  disabled={busy}
-                  onClick={() =>
-                    setConfirmation({
-                      ids: selected.map((r) => r.id),
-                      action: 'delete',
-                    })
-                  }
-                >
-                  {tr('delete')}
-                </Button>
-              </DataTableBulkActions>
-            ) : undefined
+            {table.getColumn('createdAt')?.getIsVisible() && times(r)}
+          </article>
+          )}
+          pagination={
+            <DataTablePagination
+              table={table}
+              className='shrink-0'
+              actions={
+                selected.length ? (
+                  <DataTableBulkActions
+                    table={table}
+                    entityName={tr('title')}
+                    className='relative bottom-auto left-auto mx-auto translate-x-0'
+                  >
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      disabled={busy}
+                      onClick={() =>
+                        setConfirmation({
+                          ids: selected.map((r) => r.id),
+                          action: 'disable',
+                        })
+                      }
+                    >
+                      {tr('disable')}
+                    </Button>
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      disabled={busy}
+                      onClick={() =>
+                        setConfirmation({
+                          ids: selected.map((r) => r.id),
+                          action: 'delete',
+                        })
+                      }
+                    >
+                      {tr('delete')}
+                    </Button>
+                  </DataTableBulkActions>
+                ) : undefined
+              }
+            />
           }
         />
       </Main>

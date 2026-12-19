@@ -1,6 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 import type { CustomerUsageRecord } from '@/api/customer-usage'
+import { DataTableColumnHeader } from '@/components/data-table'
 import { Badge } from '@/components/ui/badge'
 import { useUsageFormat } from './format'
 import { CustomerChargeCell, CustomerLatencyCell, CustomerTokenCell } from './metric-cells'
@@ -56,8 +57,9 @@ export function useUsageColumns(
     {
       accessorKey: 'public_model_id',
       enableHiding: false,
+      enableSorting: true,
       meta: { label: tr('model') },
-      header: tr('model'),
+      header: ({ column }) => <DataTableColumnHeader column={column} title={tr('model')} />,
       cell: ({ getValue }) => (
         <span className='font-medium whitespace-nowrap'>
           {getValue<string | null>() ?? '\u2014'}
@@ -68,6 +70,7 @@ export function useUsageColumns(
     field('endpoint'),
     field('ip'),
     field('group_name'),
+    { id: 'compact', enableHiding: false },
     field('transport'),
     field('billing_unit'),
     {
@@ -127,7 +130,8 @@ export function useUsageColumns(
     {
       accessorKey: 'started_at',
       enableHiding: false,
-      header: tr('time'),
+      enableSorting: true,
+      header: ({ column }) => <DataTableColumnHeader column={column} title={tr('time')} />,
       cell: ({ row: { original: record } }) => (
         <button
           type='button'

@@ -10,7 +10,7 @@ import { DataTableViewOptions } from './view-options'
 
 type DataTableToolbarProps<TData> = {
   table: Table<TData>
-  searchPlaceholder?: string
+  searchPlaceholder?: string | false
   searchKey?: string
   actions?: ReactNode
   onResetFilters?: () => void
@@ -39,7 +39,7 @@ export function DataTableToolbar<TData>({
     table.getState().columnFilters.length > 0 || table.getState().globalFilter
   const { t } = useTranslation()
 
-  const placeholder = searchPlaceholder ?? t('data_table.filter')
+  const placeholder = searchPlaceholder || t('data_table.filter')
 
   return (
     <DataTableToolbarLayout
@@ -50,7 +50,7 @@ export function DataTableToolbar<TData>({
         </>
       }
     >
-      {searchKey ? (
+      {searchPlaceholder === false ? null : searchKey ? (
         <Input
           aria-label={placeholder}
           placeholder={placeholder}

@@ -206,6 +206,7 @@ export function UserOrders({ onPay }: { onPay: (id: string) => void }) {
       <div ref={list} tabIndex={-1} className='flex min-h-0 flex-1 flex-col gap-2 outline-none'>
         {ready && warning}
         <DataTableFrame
+          columnSizing='content'
           viewportClassName='flex-1'
           className='min-h-0 flex-1'
           source={{ kind: 'page', page: tableState, onFilterChange: setTableFilters, filterState: tableFilters }}

@@ -74,6 +74,7 @@ function ReferralHistory<K extends ReferralHistoryKind>({
         />
       )}
       <DataTableFrame<HistoryRecord<K>>
+        columnSizing='content'
         data={query.data?.items ?? []}
         columns={columns}
         source={{

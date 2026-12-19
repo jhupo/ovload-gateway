@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactElement,
   type ReactNode,
   type Ref,
 } from 'react'
@@ -44,6 +45,7 @@ type FrameLayoutProps<T> = {
   rowTestId?: string
   facetedFilters?: FacetedFilters<T>
   toolbar?: ReactNode
+  toolbarActions?: ReactNode
   pagination?: ReactNode
   mobile?: (record: T, row: Row<T>) => ReactNode
   renderRows?: () => ReactNode
@@ -52,6 +54,7 @@ type FrameLayoutProps<T> = {
   error?: ReactNode
   empty?: ReactNode
   viewportClassName?: string
+  viewportTestId?: string
   className?: string
   testId?: string
   onResetFilters?: () => void
@@ -86,8 +89,14 @@ type LocalTableProps<T> = FrameLayoutProps<T> & {
   source?: TableDataSource<T>
 }
 
-export function DataTableFrame<T extends { id: string | number }>(
-  props: ConfiguredTableProps<T> | LocalTableProps<T>
+type IdentifiedRow = { id: string | number }
+
+export function DataTableFrame<T>(props: ConfiguredTableProps<T>): ReactElement
+export function DataTableFrame<T extends IdentifiedRow>(
+  props: LocalTableProps<T>
+): ReactElement
+export function DataTableFrame<T, TLocal extends IdentifiedRow>(
+  props: ConfiguredTableProps<T> | LocalTableProps<TLocal>
 ) {
   return 'table' in props ? (
     <TableFrameLayout {...props} />
@@ -96,7 +105,7 @@ export function DataTableFrame<T extends { id: string | number }>(
   )
 }
 
-function LocalTableFrame<T extends { id: string | number }>({
+function LocalTableFrame<T extends IdentifiedRow>({
   data,
   columns,
   initialSorting = [],
@@ -180,6 +189,7 @@ function TableFrameLayout<T>({
   rowTestId,
   facetedFilters,
   toolbar,
+  toolbarActions,
   pagination,
   mobile,
   renderRows,
@@ -188,6 +198,7 @@ function TableFrameLayout<T>({
   error,
   empty,
   viewportClassName,
+  viewportTestId,
   className,
   testId,
   onResetFilters,
@@ -206,11 +217,12 @@ function TableFrameLayout<T>({
   }, [pageIndex, pageSize, sorting, columnFilters, globalFilter])
   const rows = table.getRowModel().rows
   const defaultToolbar =
-    searchPlaceholder || facetedFilters ? (
+    searchPlaceholder || searchKey || facetedFilters || toolbarActions ? (
       <DataTableToolbar
         table={table}
-        searchPlaceholder={searchPlaceholder}
+        searchPlaceholder={searchPlaceholder ?? (searchKey ? undefined : false)}
         searchKey={searchKey}
+        actions={toolbarActions}
         filters={facetedFilters}
         onResetFilters={onResetFilters}
       />
@@ -265,6 +277,7 @@ function TableFrameLayout<T>({
       {resolvedToolbar}
       <TableViewport
         ref={scrollRef}
+        data-testid={viewportTestId}
         className={cn('flex-none lg:flex-1', showEmpty && 'flex flex-col', viewportClassName)}
         aria-busy={loading}
       >

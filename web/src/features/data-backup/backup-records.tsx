@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   type ColumnDef,
+  type ColumnFiltersState,
   type PaginationState,
   getCoreRowModel,
   useReactTable,
@@ -23,13 +24,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { DataTablePagination } from '@/components/data-table'
-import { DataTableFacetedFilter } from '@/components/data-table/faceted-filter'
-import { DataTableRows } from '@/components/data-table/rows'
-import { DataTableToolbarLayout } from '@/components/data-table/toolbar-layout'
-import { DataTableViewOptions } from '@/components/data-table/view-options'
-import { TableViewport } from '@/components/data-table/viewport'
-import { RequestErrorToast } from '@/components/request-error-toast'
+import { DataTableFrame, DataTablePagination } from '@/components/data-table'
+import { RecordFields, RecordSummary } from '@/components/record-summary'
 
 const statuses: BackupStatus[] = [
   'queued',
@@ -63,8 +59,11 @@ export function BackupRecords({
     pageSize: 10,
   })
   const [visibility, setVisibility] = useState({})
-  const [status, setStatus] = useState('')
-  const [trigger, setTrigger] = useState('')
+  const [filters, setFilters] = useState<ColumnFiltersState>([])
+  const filterValue = (id: string) =>
+    (filters.find((filter) => filter.id === id)?.value as string[] | undefined)?.[0]
+  const status = filterValue('status')
+  const trigger = filterValue('triggerKind')
   const [expires, setExpires] = useState('0')
   const [confirmation, setConfirmation] = useState<Command | null>(null)
   const [restoreConfirmation, setRestoreConfirmation] = useState('')
@@ -130,8 +129,7 @@ export function BackupRecords({
       if (useIdentitySession.getState().session?.id !== command.owner) return
       setConfirmation(null)
       if (command.action === 'create') {
-        setStatus('')
-        setTrigger('')
+        setFilters([])
         setPagination((previous) => ({ ...previous, pageIndex: 0 }))
       }
       if (command.action === 'delete' && query.data?.items.length === 1)
@@ -157,6 +155,70 @@ export function BackupRecords({
           timeZone: settings.scheduleTimezone || 'UTC',
         }).format(new Date(value))
       : '\u2014'
+  const size = (item: BackupRecord) => item.sizeBytes === null
+    ? '\u2014'
+    : new Intl.NumberFormat(i18n.language).format(item.sizeBytes)
+  const statusBadge = (item: BackupRecord) => (
+    <div className='space-y-1'>
+      <Badge variant='secondary'>{tr(item.status)}</Badge>
+      {item.errorCode && <div className='text-xs text-destructive'>{item.errorCode}</div>}
+    </div>
+  )
+  const rowActions = (item: BackupRecord) => (
+    <div className='flex justify-end gap-0.5'>
+      <Button
+        variant='ghost'
+        size='icon-sm'
+        aria-label={t('dataBackup.download')}
+        title={t('dataBackup.download')}
+        disabled={
+          disabled ||
+          mutation.isPending ||
+          item.status !== 'completed' ||
+          (!!item.expiresAt && Date.parse(item.expiresAt) <= Date.now())
+        }
+        onClick={() =>
+          mutation.mutate({ action: 'download', record: item, owner })
+        }
+      >
+        <Download />
+      </Button>
+      <Button
+        variant='ghost'
+        size='icon-sm'
+        disabled={
+          disabled ||
+          mutation.isPending ||
+          item.status !== 'completed' ||
+          (!!item.expiresAt && new Date(item.expiresAt) <= new Date())
+        }
+        aria-label={t('dataBackup.restore')}
+        title={t('dataBackup.restore')}
+        onClick={() => {
+          setRestoreConfirmation('')
+          setConfirmation({ action: 'restore', record: item, owner })
+        }}
+      >
+        <RotateCcw />
+      </Button>
+      <Button
+        variant='ghost'
+        size='icon-sm'
+        aria-label={t('dataBackup.delete')}
+        title={t('dataBackup.delete')}
+        disabled={
+          disabled ||
+          mutation.isPending ||
+          !['completed', 'failed'].includes(item.status)
+        }
+        onClick={() =>
+          setConfirmation({ action: 'delete', record: item, owner })
+        }
+      >
+        <Trash2 />
+      </Button>
+    </div>
+  )
   const columns: ColumnDef<BackupRecord>[] = [
     {
       accessorKey: 'id',
@@ -182,24 +244,12 @@ export function BackupRecords({
     {
       accessorKey: 'status',
       header: t('dataBackup.status'),
-      cell: ({ row }) => (
-        <div className='space-y-1'>
-          <Badge variant='secondary'>{tr(row.original.status)}</Badge>
-          {row.original.errorCode && (
-            <div className='text-xs text-destructive'>
-              {row.original.errorCode}
-            </div>
-          )}
-        </div>
-      ),
+      cell: ({ row }) => statusBadge(row.original),
     },
     {
       accessorKey: 'sizeBytes',
       header: tr('sizeBytes'),
-      cell: ({ row }) =>
-        row.original.sizeBytes === null
-          ? '\u2014'
-          : new Intl.NumberFormat(i18n.language).format(row.original.sizeBytes),
+      cell: ({ row }) => size(row.original),
     },
     {
       accessorKey: 'triggerKind',
@@ -222,61 +272,7 @@ export function BackupRecords({
       meta: { rowActions: true },
       header: () => <span className='sr-only'>{tr('actions')}</span>,
       enableHiding: false,
-      cell: ({ row: { original: item } }) => (
-        <div className='flex justify-end gap-0.5'>
-          <Button
-            variant='ghost'
-            size='icon-sm'
-            aria-label={t('dataBackup.download')}
-            title={t('dataBackup.download')}
-            disabled={
-              disabled ||
-              mutation.isPending ||
-              item.status !== 'completed' ||
-              (!!item.expiresAt && Date.parse(item.expiresAt) <= Date.now())
-            }
-            onClick={() =>
-              mutation.mutate({ action: 'download', record: item, owner })
-            }
-          >
-            <Download />
-          </Button>
-          <Button
-            variant='ghost'
-            size='icon-sm'
-            disabled={
-              disabled ||
-              mutation.isPending ||
-              item.status !== 'completed' ||
-              (!!item.expiresAt && new Date(item.expiresAt) <= new Date())
-            }
-            aria-label={t('dataBackup.restore')}
-            title={t('dataBackup.restore')}
-            onClick={() => {
-              setRestoreConfirmation('')
-              setConfirmation({ action: 'restore', record: item, owner })
-            }}
-          >
-            <RotateCcw />
-          </Button>
-          <Button
-            variant='ghost'
-            size='icon-sm'
-            aria-label={t('dataBackup.delete')}
-            title={t('dataBackup.delete')}
-            disabled={
-              disabled ||
-              mutation.isPending ||
-              !['completed', 'failed'].includes(item.status)
-            }
-            onClick={() =>
-              setConfirmation({ action: 'delete', record: item, owner })
-            }
-          >
-            <Trash2 />
-          </Button>
-        </div>
-      ),
+      cell: ({ row }) => rowActions(row.original),
     },
   ]
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -288,7 +284,12 @@ export function BackupRecords({
     getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
     pageCount: query.data?.page.totalPages ?? 0,
-    state: { pagination, columnVisibility: visibility },
+    state: { pagination, columnVisibility: visibility, columnFilters: filters },
+    manualFiltering: true,
+    onColumnFiltersChange: (update) => {
+      setFilters(update)
+      setPagination((value) => ({ ...value, pageIndex: 0 }))
+    },
     onPaginationChange: setPagination,
     onColumnVisibilityChange: setVisibility,
   })
@@ -325,53 +326,38 @@ export function BackupRecords({
         </div>
       }
     >
-      <DataTableToolbarLayout actions={<DataTableViewOptions table={table} />}>
-        <div className='flex flex-wrap gap-2'>
-          <DataTableFacetedFilter
-            title={t('dataBackup.status')}
-            selectionMode='single'
-            selected={status ? [status] : []}
-            options={statuses.map((value) => ({ value, label: tr(value) }))}
-            onSelectedChange={(values) => {
-              setStatus(values[0] ?? '')
-              setPagination((value) => ({ ...value, pageIndex: 0 }))
-            }}
-          />
-          <DataTableFacetedFilter
-            title={t('dataBackup.trigger')}
-            selectionMode='single'
-            selected={trigger ? [trigger] : []}
-            options={['manual', 'scheduled'].map((value) => ({
-              value,
-              label: tr(value),
-            }))}
-            onSelectedChange={(values) => {
-              setTrigger(values[0] ?? '')
-              setPagination((value) => ({ ...value, pageIndex: 0 }))
-            }}
-          />
-        </div>
-      </DataTableToolbarLayout>
-      {query.isError && <RequestErrorToast message={query.error.message} />}
-      <TableViewport>
-        <DataTableRows
-          table={table}
-          label={t('dataBackup.recordsTitle')}
-          className='min-w-[1000px]'
-          empty={
-            <p className='grid h-28 place-items-center text-muted-foreground'>
-              {tr(
-                query.isPending
-                  ? 'loading'
-                  : query.isError
-                    ? 'unavailable'
-                    : 'empty'
-              )}
-            </p>
-          }
-        />
-      </TableViewport>
-      <DataTablePagination table={table} />
+      <DataTableFrame
+        table={table}
+        label={t('dataBackup.recordsTitle')}
+        columnSizing='content'
+        loading={query.isPending}
+        error={query.error?.message}
+        empty={tr('empty')}
+        facetedFilters={[
+          {
+            columnId: 'status', title: t('dataBackup.status'), selectionMode: 'single',
+            options: statuses.map((value) => ({ value, label: tr(value) })),
+          },
+          {
+            columnId: 'triggerKind', title: t('dataBackup.trigger'), selectionMode: 'single',
+            options: ['manual', 'scheduled'].map((value) => ({ value, label: tr(value) })),
+          },
+        ]}
+        mobile={(item) => (
+          <>
+            <RecordSummary title={item.objectKey || item.id} description={item.id} status={statusBadge(item)} />
+            <RecordFields fields={[
+              [tr('sizeBytes'), size(item)],
+              [t('dataBackup.trigger'), tr(item.triggerKind)],
+              [tr('attempts'), item.attemptCount],
+              [t('dataBackup.expiresAt'), date(item.expiresAt)],
+              [t('dataBackup.startedAt'), date(item.startedAt)],
+            ]} />
+            <div className='mt-2'>{rowActions(item)}</div>
+          </>
+        )}
+        pagination={<DataTablePagination table={table} />}
+      />
       <ConfirmDialog
         open={!!confirmation}
         onOpenChange={(open) => {

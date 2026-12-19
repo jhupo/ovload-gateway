@@ -142,6 +142,7 @@ export function SubscriptionTable({
   ], [format, onDetails, t, tr])
   return (
     <DataTableFrame
+      columnSizing='content'
       viewportClassName='flex-1'
       className='min-h-0 flex-1'
       data={records}

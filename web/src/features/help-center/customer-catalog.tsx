@@ -8,6 +8,13 @@ import { useIdentitySession } from '@/stores/identity-session'
 import { QueryState } from '@/components/query-state'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 
 export function CustomerCatalog() {
   const { t } = useTranslation()
@@ -24,12 +31,23 @@ export function CustomerCatalog() {
     <Card>
       <CardHeader><CardTitle>{t('customerAccess.models')}</CardTitle></CardHeader>
       <CardContent className='space-y-3'>
-        {group && <label className='flex flex-wrap items-center gap-3'>
-          {t('customerAccess.group')}
-          <select className='min-h-11 min-w-0 max-w-full rounded-md border bg-background px-3' value={group.id} onChange={event => setSelected(event.target.value)}>
-            {grants.data?.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-          </select>
-        </label>}
+        {group && (
+          <Select value={group.id} onValueChange={setSelected}>
+            <SelectTrigger
+              aria-label={t('customerAccess.group')}
+              className='min-h-11 min-w-0 max-w-full'
+            >
+              <SelectValue placeholder={t('customerAccess.group')} />
+            </SelectTrigger>
+            <SelectContent>
+              {grants.data?.map((entry) => (
+                <SelectItem key={entry.id} value={entry.id}>
+                  {entry.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         {failed ? <QueryState error={failed.error} retry={failed.refetch} busy={failed.isFetching} />
           : grants.isPending || (group && catalog.isPending) ? <QueryState />
           : !group ? <p>{t('customerAccess.noGroups')}</p>
