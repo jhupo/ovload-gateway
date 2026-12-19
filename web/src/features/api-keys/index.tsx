@@ -74,6 +74,7 @@ function ApiKeysContent() {
   const client = useQueryClient()
   const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 })
   const [sorting, setSorting] = useState<SortingState>([])
+  const [copyTarget, setCopyTarget] = useState<ModelKey | null>(null)
   const [issued, setIssued] = useState<Record<string, string>>({})
   const [knownTotal, setKnownTotal] = useState(0)
   const [editor, setEditor] = useState<{ record?: ModelKey } | null>(null)
@@ -182,11 +183,11 @@ function ApiKeysContent() {
   const secretLink = secret && mutation.data && 'key' in mutation.data && mutation.data.key.enabled
     ? ccsLink(mutation.data.key.name, secret)
     : null
-  async function copySecret(value: string) {
+  async function copySecret(value: string, message = tr('copied')) {
     if (!value || useIdentitySession.getState().session?.id !== owner) return
     try {
       await navigator.clipboard.writeText(value)
-      toast.success(tr('copied'))
+      toast.success(message)
     } catch {
       toast.error(tr('copyFailed'))
     }
@@ -282,13 +283,20 @@ function ApiKeysContent() {
       <ApiKeyTable
         copyKey={(record) => {
           const value = issued[record.id]
-          if (!value) return null
+          const label = tr(value ? 'copyFullKey' : 'copyOptions')
           return (
-            <Button type='button' variant='ghost' size='icon' className='size-7'
-                title={tr('copyFullKey')} aria-label={tr('copyFullKey')}
-                onClick={() => void copySecret(value)}>
-                <Copy aria-hidden='true' />
-              </Button>
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon'
+              className='size-8 shrink-0'
+              title={label}
+              aria-label={label + ': ' + record.name}
+              aria-haspopup={value ? undefined : 'dialog'}
+              onClick={() => value ? void copySecret(value) : setCopyTarget(record)}
+            >
+              <Copy aria-hidden='true' />
+            </Button>
           )
         }}
         tableState={{
@@ -327,6 +335,25 @@ function ApiKeysContent() {
           busy={groups.isFetching}
         />
       )}
+      <Dialog open={!!copyTarget} onOpenChange={(open) => { if (!open) setCopyTarget(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{tr('copyOptions')}</DialogTitle>
+            <DialogDescription>{tr('copyUnavailable')}</DialogDescription>
+          </DialogHeader>
+          <p className='break-all text-sm'>{copyTarget?.name} · <code>{copyTarget?.prefix}••••••</code></p>
+          <Button
+            variant='outline'
+            onClick={() => {
+              if (copyTarget) void copySecret(copyTarget.prefix, tr('prefixCopied'))
+              setCopyTarget(null)
+            }}
+          >
+            <Copy aria-hidden='true' />
+            {tr('copyPrefix')}
+          </Button>
+        </DialogContent>
+      </Dialog>
       {editor && (
         <KeyEditor
           record={editor.record}
