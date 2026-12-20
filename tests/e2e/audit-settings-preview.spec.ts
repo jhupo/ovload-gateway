@@ -101,8 +101,12 @@ test('validates the output policy on Apply and saves only editable audit setting
   const apply = dialog.getByRole('button', { name: 'Apply to draft', exact: true })
 
   await page.getByRole('button', { name: 'Handling policies', exact: true }).click()
+  for (const name of ['Basic audit settings', 'Automated actions', 'Blocking message settings']) {
+    await expect(dialog.getByRole('heading', { name, exact: true })).toBeVisible()
+  }
   await expect(dialog.getByRole('combobox', { name: 'Blocking HTTP status', exact: true })).toHaveCount(0)
   await dialog.getByRole('tab', { name: 'Output audit', exact: true }).click()
+  await expect(dialog.getByRole('heading', { name: 'Blocking and output delivery', exact: true })).toBeVisible()
   await expect(dialog.getByRole('combobox', { name: 'Blocking HTTP status', exact: true })).toHaveCount(0)
   await expect(dialog.getByLabel('Output buffer character limit', { exact: true })).toHaveCount(0)
   await dialog.getByLabel('Blocking message', { exact: true }).fill('Blocked by audit')
@@ -120,12 +124,14 @@ test('validates the output policy on Apply and saves only editable audit setting
   await expect(dialog).toBeHidden()
 
   await page.getByRole('button', { name: 'Detection settings', exact: true }).click()
+  await expect(dialog.getByRole('heading', { name: 'Keyword rules', exact: true })).toBeVisible()
   await expect(dialog.getByLabel('Retry count', { exact: true })).toHaveCount(0)
   await expect(dialog.getByLabel('Sample rate (%)', { exact: true })).toHaveCount(0)
   await dialog.getByLabel('Blocked keywords (one per line)', { exact: true }).fill('fixture')
   await apply.click()
 
   await page.getByRole('button', { name: 'Record retention', exact: true }).click()
+  await expect(dialog.getByRole('heading', { name: 'Data retention settings', exact: true })).toBeVisible()
   await expect(dialog.getByLabel('Non-matching records (days, max 3)', { exact: true })).toHaveCount(0)
   await dialog.getByLabel('Risk records (days)', { exact: true }).fill('45')
   await apply.click()

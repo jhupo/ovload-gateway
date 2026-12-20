@@ -105,7 +105,7 @@ export function ReferralSettings({
             onSave()
           }}
         >
-          <div className='grid gap-4 @xl/referral:grid-cols-2 @3xl/referral:grid-cols-4'>
+          <div className='grid gap-4 @xl/referral:grid-cols-2 @2xl/referral:grid-cols-4'>
             {(
               [
                 {

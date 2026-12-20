@@ -41,7 +41,10 @@ export function UserMobileRow({ row }: { row: Row<User> }) {
             </div>
           )}
         </div>
-        <div className='mt-2 flex min-w-0 items-center gap-3 ps-12'>
+        <div className='mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ps-12'>
+          <span className='shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
+            #{user.displayId}
+          </span>
           {visible.has('status') && <UserStatusLabel status={user.status} />}
           <div className='ms-auto flex items-center gap-1'>
             <CollapsibleTrigger asChild>
@@ -63,10 +66,6 @@ export function UserMobileRow({ row }: { row: Row<User> }) {
         </div>
         <CollapsibleContent className='ps-12 pt-3'>
           <div className='space-y-2 border-t border-dashed pt-3'>
-            <dl className='grid grid-cols-[auto_1fr] gap-x-2 gap-y-1.5 text-[11px]'>
-              <dt className='text-muted-foreground'>ID</dt>
-              <dd className='whitespace-nowrap tabular-nums'>#{user.displayId}</dd>
-            </dl>
             {visible.has('createdAt') && <UserTimes user={user} />}
           </div>
         </CollapsibleContent>

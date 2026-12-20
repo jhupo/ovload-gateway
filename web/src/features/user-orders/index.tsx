@@ -60,6 +60,7 @@ export function UserOrders({ onPay }: { onPay: (id: string) => void }) {
     createdAt: o.created,
     paidAt: o.settled,
     subscriptionId: o.subscriptionId ?? null,
+    subscriptionDisplayId: o.subscriptionDisplayId ?? null,
     currency: o.currency ?? 'CNY',
   }))
   const [details, setDetails] = useState<{ order: PersonalOrder; open: boolean } | null>(null)
@@ -195,7 +196,12 @@ export function UserOrders({ onPay }: { onPay: (id: string) => void }) {
             ]
           : []),
         ...(selected.subscriptionId
-          ? [[tr('subscriptionId'), selected.subscriptionId]]
+          ? [[
+              tr('subscriptionId'),
+              selected.subscriptionDisplayId === null
+                ? selected.subscriptionId
+                : `#${selected.subscriptionDisplayId}`,
+            ]]
           : []),
         [createdLabel, date(selected.createdAt)],
         [t('personalOrders.paidAt'), selected.paidAt ? date(selected.paidAt) : '—'],

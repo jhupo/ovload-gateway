@@ -38,8 +38,9 @@ async function mockSubscriptions(page: Page) {
     queries.push(params)
     const search = params.get('search') ?? ''
     const status = params.get('status')
-    const matches = records.filter(({ id, plan, revoked }) =>
-      (status === 'current' ? !revoked : revoked) && (id.includes(search) || plan.name.includes(search))
+    const matches = records.filter(({ displayId, plan, revoked }) =>
+      (!status || status === 'all' || status.split(',').includes(revoked ? 'revoked' : 'active')) &&
+      (String(displayId) === search.replace(/^#/, '') || plan.name.includes(search))
     )
     const result: CommercePage<'records'> = { records: matches, total: matches.length }
     return route.fulfill({ json: result })
@@ -47,30 +48,26 @@ async function mockSubscriptions(page: Page) {
   return queries
 }
 
-test('subscriptions display owned quotas and request history with server filters', async ({ page }) => {
+test('subscriptions display owned quotas and request filtered records from the server', async ({ page }) => {
   const queries = await mockSubscriptions(page)
   await page.goto('/user/subscriptions')
   await expect(page.getByRole('dialog', { name: 'My subscriptions', exact: true })).toBeVisible()
-  await expect(page.getByTestId('owned-subscription')).toHaveCount(2)
-  const pro = page.getByTestId('owned-subscription').filter({ hasText: 'subscription-pro' })
-  await expect(pro).toContainText('Unlimited')
-  await expect(pro.getByRole('progressbar', { name: 'Pro · Daily quota', exact: true })).toHaveAttribute('aria-valuenow', '15')
-  const trigger = pro.getByRole('button', { name: 'Subscription details · subscription-pro', exact: true })
+  const table = page.getByRole('table', { name: 'My subscriptions', exact: true })
+  await expect(table.locator('tbody tr')).toHaveCount(3)
+  const trigger = table.getByRole('button', { name: 'Subscription details · #1', exact: true })
   await trigger.click()
   const dialog = page.getByRole('dialog', { name: 'Subscription details', exact: true })
   await expect(dialog).toContainText('#1')
   await expect(dialog).toContainText('$59.00')
+  await expect(dialog).toContainText('Unlimited')
   await page.keyboard.press('Escape')
   await expect(trigger).toBeFocused()
-  await page.getByRole('tab', { name: 'Subscription history', exact: true }).click()
-  const table = page.getByRole('table', { name: 'Subscription history', exact: true })
   await expect(table).toContainText('Former plan')
   await expect(table).toContainText('#3')
   await expect(table).toContainText('Terminated')
   await page.getByRole('textbox', { name: 'Search plan or subscription ID…' }).fill('missing-plan')
   await expect(page.getByText('No results found.', { exact: true }).filter({ visible: true })).toBeVisible()
-  expect(queries[0]?.get('status')).toBe('current')
-  expect(queries.at(-1)?.get('status')).toBe('history')
+  expect(queries[0]?.get('status')).toBe('all')
   expect(queries.at(-1)?.get('search')).toBe('missing-plan')
 })
 
@@ -79,12 +76,14 @@ test('mobile keeps subscription cards and historical details within the billing 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/user/subscriptions')
   await expect(page.getByRole('dialog', { name: 'My subscriptions', exact: true })).toBeVisible()
-  await expect(page.getByTestId('owned-subscription')).toHaveCount(2)
-  expect(await page.getByTestId('owned-subscription').evaluateAll((cards) =>
+  const cards = page.getByRole('list', { name: 'My subscriptions', exact: true }).getByRole('listitem')
+  await expect(cards).toHaveCount(3)
+  expect(await cards.evaluateAll((cards) =>
     cards.every((card) => card.scrollWidth <= card.clientWidth)
   )).toBe(true)
-  await page.getByRole('tab', { name: 'Subscription history', exact: true }).click()
-  const details = page.getByRole('button', { name: 'Subscription details · subscription-ended', exact: true })
+  const former = cards.filter({ hasText: 'Former plan' })
+  await expect(former.getByText('#3', { exact: true })).toBeVisible()
+  const details = former.getByRole('button', { name: 'Subscription details · #3', exact: true })
   await details.click()
   const dialog = page.getByRole('dialog', { name: 'Subscription details', exact: true })
   await expect(dialog).toContainText('Terminated')

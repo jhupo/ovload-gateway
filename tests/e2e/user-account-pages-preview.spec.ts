@@ -10,8 +10,9 @@ type Redeemed = CommercePage<'redemptions'>['redemptions'][number]
 const created = '2026-12-01T00:00:00Z'
 const order: Order = {
   id: 'fixture-order', displayId: 1, number: 'ORD202612010000000001', user: 'Fixture customer',
-  email: 'customer@example.invalid', type: 'balance', plan: '',
-  credited: 700, paid: 5000, fee: 0, currency: 'CNY', method: 'wechat',
+  email: 'customer@example.invalid', type: 'plan', plan: 'Fixture Pro',
+  subscriptionId: 'fixture-subscription', subscriptionDisplayId: 42,
+  credited: 0, paid: 5000, fee: 0, currency: 'CNY', method: 'wechat',
   status: 'paid', created, settled: created,
 }
 const redemption: Redeemed = {
@@ -27,7 +28,7 @@ async function mockOrders(page: Page) {
     const status = params.get('status')
     const orders: Order[] = [
       order,
-      { ...order, id: 'pending-order', displayId: 2, number: 'ORD202612010000000002', status: 'pending', settled: null },
+      { ...order, id: 'pending-order', displayId: 2, number: 'ORD202612010000000002', subscriptionId: undefined, subscriptionDisplayId: undefined, status: 'pending', settled: null },
     ]
     const matches = orders.filter((record) => status === 'all' || record.status === status)
     return route.fulfill({ json: { orders: matches, total: matches.length } })
@@ -89,6 +90,8 @@ test('orders render server status filters and user-visible payment details', asy
   await trigger.click()
   const details = page.getByRole('dialog', { name: 'Order details', exact: true })
   await expect(details).toContainText(order.number)
+  await expect(details.getByText('#42', { exact: true })).toBeVisible()
+  await expect(details).not.toContainText('fixture-subscription')
   await expect(details).toContainText('WeChat Pay')
   await expect(details).toContainText('Paid')
   await expect(details).not.toContainText('America/Los_Angeles')

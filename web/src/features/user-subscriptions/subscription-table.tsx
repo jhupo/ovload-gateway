@@ -129,7 +129,7 @@ export function SubscriptionTable({
               variant='ghost'
               className='size-8'
               data-subscription-detail={row.original.id}
-              aria-label={`${tr('details')} · ${row.original.id}`}
+              aria-label={`${tr('details')} · #${row.original.displayId}`}
               onClick={(event) => onDetails(row.original, event.currentTarget)}
             >
               <Eye className='size-4' />
@@ -152,7 +152,12 @@ export function SubscriptionTable({
       mobile={(record) => (
         <RecordSummary
           title={record.plan}
-          description={<time dateTime={record.expiresAt}>{format.date(record.expiresAt)}</time>}
+          description={
+            <div className='flex flex-wrap items-center gap-x-2'>
+              <span className='whitespace-nowrap'>#{record.displayId}</span>
+              <time dateTime={record.expiresAt}>{format.date(record.expiresAt)}</time>
+            </div>
+          }
           status={<SubscriptionStatusBadge status={personalSubscriptionStatus(record)} />}
           action={
             <Button
@@ -161,7 +166,7 @@ export function SubscriptionTable({
               variant='ghost'
               className='size-11'
               data-subscription-detail={record.id}
-              aria-label={`${tr('details')} · ${record.id}`}
+              aria-label={`${tr('details')} · #${record.displayId}`}
               onClick={(event) => onDetails(record, event.currentTarget)}
             >
               <Eye aria-hidden='true' />

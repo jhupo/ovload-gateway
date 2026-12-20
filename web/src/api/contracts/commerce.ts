@@ -16,6 +16,7 @@ const order = z.object({
   fee: z.number().optional(),
   currency: z.enum(['USD', 'CNY']).optional(),
   subscriptionId: z.string().optional(),
+  subscriptionDisplayId: z.number().int().positive().nullish(),
   method: z.enum(['alipay', 'wechat', 'wallet']),
   status: orderStatusSchema,
   created: z.iso.datetime({ offset: true }),

@@ -14,4 +14,5 @@ export type PersonalOrder = {
   createdAt: string
   paidAt: string | null
   subscriptionId: string | null
+  subscriptionDisplayId: number | null
 }

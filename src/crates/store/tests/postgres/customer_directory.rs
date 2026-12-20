@@ -176,6 +176,10 @@ async fn commerce_order_status_filters_match_returned_customer_orders() {
         .unwrap();
     assert_eq!(subscriptions["records"][0]["id"], subscription_id.to_string());
     assert!(subscriptions["records"][0]["displayId"].as_i64().unwrap() > 0);
+    assert_eq!(
+        rows["orders"][0]["subscriptionDisplayId"],
+        subscriptions["records"][0]["displayId"]
+    );
     db.close().await;
 }
 

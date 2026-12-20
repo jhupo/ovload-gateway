@@ -1,6 +1,6 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
-import { Settings2 } from 'lucide-react'
+import { Calendar, Search, Shield } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -12,9 +12,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ConfigurationSection } from '@/components/configuration-section'
+import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import {
   keywordRulesSchema,
   retentionRulesSchema,
@@ -24,7 +23,7 @@ import {
   type AuditDraft,
   type AuditErrors,
 } from './audit-draft'
-import { Field, Choice, Toggle } from './audit-fields'
+import { Field, Choice } from './audit-fields'
 
 const auditOptionSchemas = {
   policy: z.object({
@@ -38,6 +37,45 @@ const auditOptionSchemas = {
 }
 
 type AuditOptionsKind = keyof typeof auditOptionSchemas
+
+const optionIcons = { policy: Shield, detection: Search, retention: Calendar }
+const tabClassName =
+  'data-[state=active]:bg-primary data-[state=active]:text-primary-foreground dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground'
+
+function OptionsCard({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className='space-y-4 rounded-lg border border-border/70 bg-muted/20 p-4'>
+      <h3 className='text-sm font-medium'>{title}</h3>
+      {children}
+    </section>
+  )
+}
+
+function InlineToggle({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const id = useId()
+  return (
+    <div className='flex min-w-0 items-center justify-between gap-3'>
+      <label htmlFor={id} className='text-sm font-medium'>
+        {label}
+      </label>
+      <SwitchLabeled
+        id={id}
+        size='sm'
+        containedMotion
+        checked={checked}
+        onCheckedChange={onChange}
+      />
+    </div>
+  )
+}
 
 export function AuditOptionsDialog({
   kind,
@@ -53,6 +91,7 @@ export function AuditOptionsDialog({
   const { t } = useTranslation()
   const tr = (key: string) => t('auditSettings.' + key)
   const schema = auditOptionSchemas[kind]
+  const Icon = optionIcons[kind]
   const title = tr(kind)
   const errorId = useId()
   const [open, setOpen] = useState(false)
@@ -141,63 +180,72 @@ export function AuditOptionsDialog({
     const current = draft[section]
     return (
       <div className='space-y-4'>
-        <Choice
-          path={section + '.mode'}
-          label={tr('mode')}
-          value={current.mode}
-          options={['observe', 'block'].map((key) => ({
-            value: key,
-            label: tr(key),
-          }))}
-          onChange={(mode) =>
-            patchStage(section, { mode: mode as AuditDraft['prompt']['mode'] })
-          }
-        />
-        <Choice
-          path={section + '.failureAction'}
-          label={tr('failureAction')}
-          value={current.failureAction}
-          options={['block', 'allow'].map((key) => ({
-            value: key,
-            label: tr('failureActions.' + key),
-          }))}
-          onChange={(failureAction) =>
-            patchStage(section, {
-              failureAction:
-                failureAction as AuditDraft['prompt']['failureAction'],
-            })
-          }
-        />
-        {(['emailOnHit', 'autoBan'] as const).map((key) => (
-          <Toggle
-            key={key}
-            label={tr(key)}
-            checked={current[key]}
-            onChange={(next) => patchStage(section, { [key]: next })}
-          />
-        ))}
-        <div className='grid gap-4 @lg/audit:grid-cols-2'>
-          <Field
-            path={section + '.banThreshold'}
-            label={tr('banThreshold')}
-            value={current.banThreshold}
-            min={1}
-            max={10000}
-            errors={errors}
-            onChange={(banThreshold) => patchStage(section, { banThreshold })}
-          />
-          <Field
-            path={section + '.violationHours'}
-            label={tr('violationHours')}
-            value={current.violationHours}
-            min={1}
-            max={87600}
-            errors={errors}
-            onChange={(violationHours) =>
-              patchStage(section, { violationHours })
-            }
-          />
-          <div className='@lg/audit:col-span-2'>
+        <OptionsCard title={tr('basicConfig')}>
+          <div className='grid gap-4 sm:grid-cols-2'>
+            <Choice
+              path={section + '.mode'}
+              label={tr('mode')}
+              value={current.mode}
+              options={['observe', 'block'].map((key) => ({
+                value: key,
+                label: tr(key),
+              }))}
+              errors={errors}
+              onChange={(mode) =>
+                patchStage(section, { mode: mode as AuditDraft['prompt']['mode'] })
+              }
+            />
+            <Choice
+              path={section + '.failureAction'}
+              label={tr('failureAction')}
+              value={current.failureAction}
+              options={['block', 'allow'].map((key) => ({
+                value: key,
+                label: tr('failureActions.' + key),
+              }))}
+              errors={errors}
+              onChange={(failureAction) =>
+                patchStage(section, {
+                  failureAction: failureAction as AuditDraft['prompt']['failureAction'],
+                })
+              }
+            />
+          </div>
+        </OptionsCard>
+        <OptionsCard title={tr('automationActions')}>
+          <div className='grid gap-4 sm:grid-cols-2'>
+            {(['emailOnHit', 'autoBan'] as const).map((key) => (
+              <InlineToggle
+                key={key}
+                label={tr(key)}
+                checked={current[key]}
+                onChange={(next) => patchStage(section, { [key]: next })}
+              />
+            ))}
+          </div>
+          <div className='grid gap-4 sm:grid-cols-2'>
+            <Field
+              path={section + '.banThreshold'}
+              label={tr('banThreshold')}
+              value={current.banThreshold}
+              min={1}
+              max={10000}
+              errors={errors}
+              onChange={(banThreshold) => patchStage(section, { banThreshold })}
+            />
+            <Field
+              path={section + '.violationHours'}
+              label={tr('violationHours')}
+              value={current.violationHours}
+              min={1}
+              max={87600}
+              errors={errors}
+              onChange={(violationHours) => patchStage(section, { violationHours })}
+            />
+          </div>
+        </OptionsCard>
+        <OptionsCard title={tr(section === 'prompt' ? 'blockPromptConfig' : 'blockDeliveryConfig')}>
+          <div className={section === 'content' ? 'grid gap-4 sm:grid-cols-2' : undefined}>
             <Field
               path={section + '.blockMessage'}
               label={tr('blockMessage')}
@@ -206,8 +254,25 @@ export function AuditOptionsDialog({
               placeholder={tr('defaultBlockMessage')}
               onChange={(blockMessage) => patchStage(section, { blockMessage })}
             />
+            {section === 'content' && (
+              <Choice
+                path='content.delivery'
+                label={tr('deliveryMode')}
+                value={draft.content.delivery}
+                options={['buffered', 'observe'].map((key) => ({
+                  value: key,
+                  label: tr('deliveryModes.' + key),
+                }))}
+                errors={errors}
+                onChange={(delivery) =>
+                  patchStage('content', {
+                    delivery: delivery as AuditDraft['content']['delivery'],
+                  })
+                }
+              />
+            )}
           </div>
-        </div>
+        </OptionsCard>
       </div>
     )
   }
@@ -224,7 +289,7 @@ export function AuditOptionsDialog({
         aria-invalid={!!pageError}
         aria-describedby={pageError ? errorId : undefined}
       >
-        <Settings2 aria-hidden='true' className='size-4' />
+        <Icon aria-hidden='true' className='size-4' />
         {title}
       </Button>
       {pageError && (
@@ -241,13 +306,16 @@ export function AuditOptionsDialog({
           }}
         >
           <DialogHeader className='shrink-0 border-b px-6 py-4'>
-            <DialogTitle>{title}</DialogTitle>
+            <DialogTitle className='flex items-center gap-2'>
+              <Icon aria-hidden='true' className='size-4' />
+              {title}
+            </DialogTitle>
             <DialogDescription className='sr-only'>{title}</DialogDescription>
           </DialogHeader>
           <form
             ref={ref}
             noValidate
-            className='@container/audit flex min-h-0 flex-1 flex-col overflow-hidden'
+            className='flex min-h-0 flex-1 flex-col overflow-hidden'
             onSubmit={(event) => {
               event.preventDefault()
               event.stopPropagation()
@@ -267,42 +335,28 @@ export function AuditOptionsDialog({
                 }}
                 className='gap-4'
               >
-                <TabsList className='w-full' aria-label={title}>
-                  <TabsTrigger value='prompt'>{tr('input')}</TabsTrigger>
-                  <TabsTrigger value='content'>{tr('output')}</TabsTrigger>
+                <TabsList className='grid w-full grid-cols-2' aria-label={title}>
+                  <TabsTrigger value='prompt' className={tabClassName}>
+                    {tr('input')}
+                  </TabsTrigger>
+                  <TabsTrigger value='content' className={tabClassName}>
+                    {tr('output')}
+                  </TabsTrigger>
                 </TabsList>
                 <TabsContent value='prompt'>
                   {responseFields('prompt')}
                 </TabsContent>
-                <TabsContent value='content' className='space-y-4'>
+                <TabsContent value='content'>
                   {responseFields('content')}
-                  <Separator />
-                  <ConfigurationSection title={tr('delivery')}>
-                    <Choice
-                      path='content.delivery'
-                      label={tr('deliveryMode')}
-                      value={draft.content.delivery}
-                      options={['buffered', 'observe'].map((key) => ({
-                        value: key,
-                        label: tr('deliveryModes.' + key),
-                      }))}
-                      errors={errors}
-                      onChange={(delivery) =>
-                        patchStage('content', {
-                          delivery:
-                            delivery as AuditDraft['content']['delivery'],
-                        })
-                      }
-                    />
-                  </ConfigurationSection>
                 </TabsContent>
               </Tabs>
             ) : kind === 'detection' ? (
-              <ConfigurationSection title={tr('keywords')}>
+              <OptionsCard title={tr('keywordRulesSection')}>
                 <Choice
                   path='shared.keywordMode'
                   label={tr('keywordMode')}
                   value={draft.shared.keywordMode}
+                  errors={errors}
                   options={['keyword_only', 'keyword_and_api', 'api_only'].map(
                     (key) => ({ value: key, label: tr('keywordModes.' + key) })
                   )}
@@ -321,10 +375,10 @@ export function AuditOptionsDialog({
                   errors={errors}
                   onChange={(keywords) => patchShared({ keywords })}
                 />
-              </ConfigurationSection>
+              </OptionsCard>
             ) : (
-              <>
-                <Toggle
+              <OptionsCard title={tr('retentionConfigSection')}>
+                <InlineToggle
                   label={tr('recordNonHits')}
                   checked={draft.shared.recordNonHits}
                   onChange={(recordNonHits) => patchShared({ recordNonHits })}
@@ -340,7 +394,7 @@ export function AuditOptionsDialog({
                     patchShared({ hitRetentionDays })
                   }
                 />
-              </>
+              </OptionsCard>
             )}
             </div>
             <DialogFooter className='shrink-0 border-t px-6 py-4'>
