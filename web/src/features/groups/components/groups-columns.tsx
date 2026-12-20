@@ -194,7 +194,7 @@ function groupColumns(t: TFunction, language: string): ColumnDef<AccountGroup>[]
       cell: GroupActions,
       enableHiding: false,
       enableSorting: false,
-      meta: { label: t('groups.actions'), className: 'w-12 min-w-12', rowActions: true },
+      meta: { label: t('groups.actions'), rowActions: true },
     },
   ]
 }

@@ -105,7 +105,7 @@ export function ReferralSettings({
             onSave()
           }}
         >
-          <div className='grid gap-4 @xl/referral:grid-cols-2 @3xl/referral:grid-cols-3'>
+          <div className='grid gap-4 @xl/referral:grid-cols-2 @3xl/referral:grid-cols-4'>
             {(
               [
                 {
@@ -225,7 +225,7 @@ export function ReferralSettings({
           />
         </div>
         <div className='overflow-hidden rounded-lg border'>
-          <Table className='table-fixed'>
+          <Table>
             <TableHeader>
               <TableRow className='bg-muted/40'>
                 <TableHead className='ps-4 @lg/referral:w-[46%]'>
@@ -237,7 +237,7 @@ export function ReferralSettings({
                 <TableHead className='hidden @lg/referral:table-cell'>
                   {t('referralSettings.dedicatedRate')}
                 </TableHead>
-                <TableHead rowActions className='w-24'>
+                <TableHead rowActions className='w-px'>
                   <span className='sr-only'>
                     {t('referralSettings.actions')}
                   </span>
@@ -289,13 +289,12 @@ export function ReferralSettings({
                       {rate}
                     </TableCell>
                     <TableCell rowActions>
-                      <div className='flex justify-end gap-0.5'>
+                      <div className='inline-flex shrink-0 items-center gap-0.5 align-middle'>
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button
-                              size='icon'
+                              size='icon-sm'
                               variant='ghost'
-                              className='size-8'
                               aria-label={t('referralSettings.editUser', {
                                 name: user?.username ?? item.userId,
                               })}
@@ -312,9 +311,9 @@ export function ReferralSettings({
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button
-                              size='icon'
+                              size='icon-sm'
                               variant='ghost'
-                              className='size-8 text-destructive'
+                              className='text-destructive'
                               aria-label={t('referralSettings.removeUser', {
                                 name: user?.username ?? item.userId,
                               })}

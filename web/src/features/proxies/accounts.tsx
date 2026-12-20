@@ -157,10 +157,12 @@ export function ProxyAccounts({
                   'provider',
                   'subscription',
                   'groups',
-                  'actions',
                 ].map((key) => (
                   <TableHead key={key}>{t('proxyDesign.' + key)}</TableHead>
                 ))}
+                <TableHead rowActions className='w-px'>
+                  <span className='sr-only'>{t('proxyDesign.actions')}</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -178,19 +180,21 @@ export function ProxyAccounts({
                   <TableCell>
                     <Groups account={account} />
                   </TableCell>
-                  <TableCell>
-                    <Button
-                      variant='ghost'
-                      size='icon'
-                      disabled={!canManage || mutation.isPending}
-                      aria-label={t('proxyDesign.detachAccount', {
-                        name: account.name,
-                      })}
-                      title={t('liveInfrastructure.detach')}
-                      onClick={() => setRemoving(account)}
-                    >
-                      <Link2Off />
-                    </Button>
+                  <TableCell rowActions>
+                    <div className='inline-flex shrink-0 items-center gap-0.5 align-middle'>
+                      <Button
+                        variant='ghost'
+                        size='icon-sm'
+                        disabled={!canManage || mutation.isPending}
+                        aria-label={t('proxyDesign.detachAccount', {
+                          name: account.name,
+                        })}
+                        title={t('liveInfrastructure.detach')}
+                        onClick={() => setRemoving(account)}
+                      >
+                        <Link2Off />
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}

@@ -54,7 +54,7 @@ function IconAction({
       <TooltipTrigger asChild>
         <Button
           type='button'
-          size='icon'
+          size='icon-sm'
           variant='ghost'
           aria-label={label}
           disabled={disabled}
@@ -259,7 +259,7 @@ export function EndpointPool({
               </li>
             ))}
           </ul>
-          <Table containerClassName='hidden md:block' aria-label={tr('pool')} className='min-w-[760px]'>
+          <Table containerClassName='hidden md:block' aria-label={tr('pool')}>
             <TableHeader>
               <TableRow className='bg-muted/30'>
                 <TableHead className='ps-4'>{tr('nodeName')}</TableHead>
@@ -342,7 +342,7 @@ export function EndpointPool({
                     </div>
                   </TableCell>
                   <TableCell rowActions>
-                    <div className='flex justify-end gap-0.5'>
+                    <div className='inline-flex shrink-0 items-center gap-0.5 align-middle'>
                       <IconAction
                         label={tr('moveUp') + ' ' + item.name}
                         disabled={index === 0}
@@ -361,7 +361,7 @@ export function EndpointPool({
                         <TooltipTrigger asChild>
                           <Button
                             type='button'
-                            size='icon'
+                            size='icon-sm'
                             variant='ghost'
                             aria-label={tr('editNode') + ' ' + item.name}
                             onClick={(event) => open(item, event.currentTarget)}
@@ -375,7 +375,7 @@ export function EndpointPool({
                         <TooltipTrigger asChild>
                           <Button
                             type='button'
-                            size='icon'
+                            size='icon-sm'
                             variant='ghost'
                             aria-label={tr('deleteNode') + ' ' + item.name}
                             onClick={(event) => {

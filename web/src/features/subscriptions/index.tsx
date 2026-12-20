@@ -290,7 +290,8 @@ function SubscriptionWorkspace({
     {
       id: 'actions',
       meta: { rowActions: true },
-      size: 65,
+      enableHiding: false,
+      enableSorting: false,
       header: () => (
         <span className='sr-only'>{t('subscriptions.actions')}</span>
       ),
@@ -311,10 +312,10 @@ function SubscriptionWorkspace({
     },
   ]
   const planActions = (p: Plan) => (
-    <div className='flex justify-end gap-0.5'>
+    <div className='inline-flex shrink-0 items-center gap-0.5 align-middle'>
       <Button
         variant='ghost'
-        size='icon'
+        size='icon-sm'
         aria-label={t('subscriptions.editNamed', { name: p.name })}
         disabled={busy}
         onClick={() => open({ kind: 'plan', plan: p, creating: false })}
@@ -323,7 +324,7 @@ function SubscriptionWorkspace({
       </Button>
       <Button
         variant='ghost'
-        size='icon'
+        size='icon-sm'
         aria-label={t('subscriptions.deleteNamed', { name: p.name })}
         disabled={busy}
         onClick={() => confirm({ kind: 'delete', row: p })}
@@ -455,7 +456,8 @@ function SubscriptionWorkspace({
     {
       id: 'actions',
       meta: { rowActions: true },
-      size: 95,
+      enableHiding: false,
+      enableSorting: false,
       header: () => (
         <span className='sr-only'>{t('subscriptions.actions')}</span>
       ),

@@ -91,8 +91,8 @@ export function UserActions({ user }: { user: User }) {
           <Button
             ref={trigger}
             variant='ghost'
-            size='icon'
-            className='size-8 text-muted-foreground shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
+            size='icon-sm'
+            className='text-muted-foreground shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
             aria-label={t('users.actions_for', { name: user.username })}
           >
             <Ellipsis className='size-4' aria-hidden='true' />

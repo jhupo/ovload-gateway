@@ -107,7 +107,6 @@ export function useUsersColumns(
       enableSorting: false,
       meta: {
         label: t('users.actions'),
-        className: 'w-12 min-w-12',
         rowActions: true,
       },
     },

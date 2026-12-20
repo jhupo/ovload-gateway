@@ -202,12 +202,11 @@ export function SettingsSelectionTable({
         enableSorting: false,
         enableHiding: false,
         cell: ({ row }) => (
-          <div className='text-end'>
+          <div className='inline-flex shrink-0 items-center gap-0.5 align-middle'>
             <Button
               type='button'
-              size='icon'
+              size='icon-sm'
               variant='ghost'
-              className='size-11 md:size-8'
               aria-label={t('settingsSelection.remove', {
                 name: row.original.name,
               })}
@@ -386,11 +385,6 @@ export function SettingsSelectionTable({
               label={title}
               stickyHeader
               containerClassName='hidden md:block'
-              className={
-                filterDetail
-                  ? 'min-w-[720px] table-fixed'
-                  : 'min-w-[520px] table-fixed'
-              }
               empty={
                 <p className='grid h-24 place-items-center text-muted-foreground'>
                   {selected.length ? t('common.no_data') : tr('empty')}

@@ -139,7 +139,7 @@ export function AuditRules({
           aria-invalid={!!error}
           aria-describedby={error ? id : undefined}
         >
-          <Table aria-label={tr('judgmentRules')} className='min-w-[650px]'>
+          <Table aria-label={tr('judgmentRules')}>
             <TableHeader>
               <TableRow>
                 <TableHead>{tr('ruleFields.name')}</TableHead>
@@ -189,10 +189,10 @@ export function AuditRules({
                     />
                   </TableCell>
                   <TableCell rowActions>
-                    <div className='flex justify-end gap-0.5'>
+                    <div className='inline-flex shrink-0 items-center gap-0.5 align-middle'>
                       <Button
                         type='button'
-                        size='icon'
+                        size='icon-sm'
                         variant='ghost'
                         aria-label={t('auditSettings.editNamedRule', {
                           name: rule.name,
@@ -205,7 +205,7 @@ export function AuditRules({
                       </Button>
                       <Button
                         type='button'
-                        size='icon'
+                        size='icon-sm'
                         variant='ghost'
                         aria-label={t('auditSettings.deleteNamedRule', {
                           name: rule.name,

@@ -186,10 +186,7 @@ export function accountColumns({
     },
     {
       id: 'actions',
-      meta: {
-        rowActions: true,
-        className: 'min-w-12',
-      },
+      meta: { rowActions: true },
       enableHiding: false,
       enableSorting: false,
       header: () => <span className='sr-only'>{tr('actions')}</span>,
@@ -198,9 +195,9 @@ export function accountColumns({
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button
-                size='icon'
+                size='icon-sm'
                 variant='ghost'
-                className='size-8 text-muted-foreground shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
+                className='text-muted-foreground shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
                 aria-label={tr('moreActions')}
                 title={tr('moreActions')}
                 data-account-actions={a.id}

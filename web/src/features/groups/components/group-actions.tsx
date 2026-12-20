@@ -43,8 +43,8 @@ export function GroupActions({ row }: CellContext<AccountGroup, unknown>) {
           <Button
             data-group-actions={group.id}
             variant='ghost'
-            size='icon'
-            className='size-11 text-muted-foreground lg:size-8 shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
+            size='icon-sm'
+            className='text-muted-foreground shadow-none hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
             aria-label={`${t('groups.actions')} ${group.name}`}
           >
             <Ellipsis className='size-4' aria-hidden='true' />
