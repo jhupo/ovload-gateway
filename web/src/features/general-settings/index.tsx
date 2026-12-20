@@ -21,8 +21,7 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { useAuthPolicy } from '../auth/use-auth-policy'
 import { LegalSettingsContent } from '../legal-settings'
-import { createLoginSettings } from './login'
-import { RegistrationSettings, QuickLoginSettings } from './login-settings'
+import { RegistrationSettings } from './login-settings'
 import { useAuthSettings } from './use-auth-settings'
 import { useSiteSettings } from './use-site-settings'
 import { UserDefaultsSettings } from './user-defaults'
@@ -108,17 +107,10 @@ function GeneralSettingsPage({
   const dirty = siteSettings.dirty || authSettings.dirty
   const policy = authSettings.draft
   const login = {
-    ...createLoginSettings(),
     openRegistration: policy?.registration_enabled ?? false,
     emailVerification: policy?.verification_required ?? false,
     passwordRecoveryEnabled: policy?.recovery_enabled ?? false,
     emailWhitelist: authSettings.emailWhitelist,
-    providers: Object.fromEntries(
-      ['github', 'google', 'linuxdo'].map((key) => [
-        key,
-        { enabled: policy?.enabled_providers.includes(key) ?? false },
-      ])
-    ) as ReturnType<typeof createLoginSettings>['providers'],
   }
   const patchPolicy = (next: Partial<NonNullable<typeof policy>>) => {
     if (policy) authSettings.setDraft({ ...policy, ...next })
@@ -375,24 +367,6 @@ function GeneralSettingsPage({
                             })
                           }}
                         />
-                        <fieldset>
-                          <QuickLoginSettings
-                            value={login}
-                            available={
-                              publicPolicy.data?.mail_available
-                                ? publicPolicy.data.oauth_available
-                                : []
-                            }
-                            onChange={(value) =>
-                              patchPolicy({
-                                enabled_providers: Object.entries(value.providers)
-                                  .filter(([, v]) => v.enabled)
-                                  .map(([key]) => key)
-                                  .sort(),
-                              })
-                            }
-                          />
-                        </fieldset>
                         <UserDefaultsSettings
                           value={{
                             defaultBalance: policy.gift_usd ?? '',

@@ -7,11 +7,9 @@ import { integrations } from '@/api/integrations'
 import { useIdentitySession } from '@/stores/identity-session'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
 import { ConfigurationSection } from '@/components/configuration-section'
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
-import { BackupField } from './fields'
+import { BackupField, deriveS3Defaults } from './fields'
 
 export function StorageSettings({
   settings,
@@ -33,7 +31,6 @@ export function StorageSettings({
   const { t } = useTranslation()
   const tr = (key: string) => t(`liveInfrastructure.${key}`)
   const [pending, setPending] = useState(false)
-  const [testing, setTesting] = useState(false)
   const values = draft ?? {
     endpoint: settings.endpoint ?? '',
     region: settings.region ?? '',
@@ -83,6 +80,7 @@ export function StorageSettings({
     try {
       const result = await backups.storage({
         ...values,
+        ...deriveS3Defaults(values.endpoint, settings),
         secretAccessKey: values.secretAccessKey || undefined,
       })
       if (useIdentitySession.getState().session?.id !== owner) return
@@ -134,7 +132,6 @@ export function StorageSettings({
     try {
       const result = await backups.test()
       if (useIdentitySession.getState().session?.id !== owner) return
-      setTesting(false)
       if (result.ok) {
         const settings = await backups.settings()
         if (useIdentitySession.getState().session?.id !== owner) return
@@ -152,124 +149,101 @@ export function StorageSettings({
     }
   }
   return (
-    <>
-      <ConfigurationSection
-        title={t('dataBackup.storageTitle')}
-        action={
-          <div className='flex items-center gap-3'>
-            <Badge variant='outline' aria-label={t('dataBackup.storageStatus')}>
-              {tr(settings.verified ? 'verified' : 'unverified')}
-            </Badge>
-            <SwitchLabeled
-              size='sm'
-              containedMotion
-              checked={settings.storageEnabled}
-              disabled={
-                disabled ||
-                pending ||
-                !!draft ||
-                (!settings.storageEnabled && !settings.verified)
-              }
-              onCheckedChange={(enabled) => void toggle(enabled)}
-              aria-label={t('dataBackup.enableStorage')}
-            />
-          </div>
-        }
-      >
-        <form onSubmit={save} className='space-y-4'>
-          <fieldset
-            disabled={disabled || pending}
-            className='grid min-w-0 gap-4 @lg/backup:grid-cols-2'
-          >
-            {(['endpoint', 'region', 'bucket', 'prefix'] as const).map(
-              (key) => (
-                <BackupField
-                  key={key}
-                  id={`backup-${key}`}
-                  label={t(
-                    `dataBackup.${key === 'prefix' ? 'keyPrefix' : key}`
-                  )}
-                  value={values[key]}
-                  required
-                  maxLength={key === 'endpoint' ? 2048 : 255}
-                  onChange={(event) => change(key, event.target.value)}
-                />
-              )
-            )}
-            <BackupField
-              id='backup-access-key'
-              label={t('dataBackup.accessKey')}
-              type='password'
-              required
-              maxLength={255}
-              value={values.accessKeyId}
-              placeholder={
-                settings.hasAccessKey ? tr('savedCredentialReenter') : ''
-              }
-              onChange={(event) => change('accessKeyId', event.target.value)}
-            />
-            <BackupField
-              id='backup-secret-key'
-              label={t('dataBackup.secretKey')}
-              type='password'
-              required={!settings.hasSecret}
-              maxLength={512}
-              value={values.secretAccessKey ?? ''}
-              placeholder={settings.hasSecret ? tr('savedCredentialKeep') : ''}
-              onChange={(event) =>
-                change('secretAccessKey', event.target.value)
-              }
-            />
-            <div className='flex items-center justify-between gap-4'>
-              <Label htmlFor='backup-path-style'>{tr('forcePathStyle')}</Label>
-              <SwitchLabeled
-                id='backup-path-style'
-                size='sm'
-                containedMotion
-                checked={values.forcePathStyle}
-                onCheckedChange={(value) => change('forcePathStyle', value)}
+    <ConfigurationSection
+      title={t('dataBackup.storageTitle')}
+      action={
+        <div className='flex items-center gap-3'>
+          <Badge variant='outline' aria-label={t('dataBackup.storageStatus')}>
+            {tr(settings.verified ? 'verified' : 'unverified')}
+          </Badge>
+          <SwitchLabeled
+            size='sm'
+            containedMotion
+            checked={settings.storageEnabled}
+            disabled={
+              disabled ||
+              pending ||
+              !!draft ||
+              (!settings.storageEnabled && !settings.verified)
+            }
+            onCheckedChange={(enabled) => void toggle(enabled)}
+            aria-label={t('dataBackup.enableStorage')}
+          />
+        </div>
+      }
+    >
+      <form onSubmit={save} className='space-y-4'>
+        <fieldset
+          disabled={disabled || pending}
+          className='grid min-w-0 gap-4 @lg/backup:grid-cols-2'
+        >
+          {(['endpoint', 'bucket', 'prefix'] as const).map(
+            (key) => (
+              <BackupField
+                key={key}
+                id={`backup-${key}`}
+                label={t(
+                  `dataBackup.${key === 'prefix' ? 'keyPrefix' : key}`
+                )}
+                value={values[key]}
+                required
+                maxLength={key === 'endpoint' ? 2048 : 255}
+                onChange={(event) => change(key, event.target.value)}
               />
-            </div>
-          </fieldset>
-          <div className='flex justify-end gap-2 border-t pt-4'>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              disabled={
-                disabled ||
-                pending ||
-                !!draft ||
-                !settings.hasSecret ||
-                !settings.endpoint
-              }
-              onClick={() => setTesting(true)}
-            >
-              <Server />
-              {t('dataBackup.testConnection')}
-            </Button>
-            <Button
-              type='submit'
-              size='sm'
-              disabled={disabled || pending || !draft}
-            >
-              <Save />
-              {t('dataBackup.save')}
-            </Button>
-          </div>
-        </form>
-      </ConfigurationSection>
-      <ConfirmDialog
-        open={testing}
-        onOpenChange={(open) => {
-          if (!pending) setTesting(open)
-        }}
-        title={tr('storageTestConfirm')}
-        desc={<span className='sr-only'>{tr('storageTestConfirm')}</span>}
-        confirmText={tr('runTest')}
-        isLoading={pending}
-        handleConfirm={() => void test()}
-      />
-    </>
+            )
+          )}
+          <BackupField
+            id='backup-access-key'
+            label={t('dataBackup.accessKey')}
+            type='password'
+            required
+            maxLength={255}
+            value={values.accessKeyId}
+            placeholder={
+              settings.hasAccessKey ? tr('savedCredentialReenter') : ''
+            }
+            onChange={(event) => change('accessKeyId', event.target.value)}
+          />
+          <BackupField
+            id='backup-secret-key'
+            label={t('dataBackup.secretKey')}
+            type='password'
+            required={!settings.hasSecret}
+            maxLength={512}
+            value={values.secretAccessKey ?? ''}
+            placeholder={settings.hasSecret ? tr('savedCredentialKeep') : ''}
+            onChange={(event) =>
+              change('secretAccessKey', event.target.value)
+            }
+          />
+        </fieldset>
+        <div className='flex justify-end gap-2 border-t pt-4'>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            disabled={
+              disabled ||
+              pending ||
+              !!draft ||
+              !settings.hasSecret ||
+              !settings.endpoint
+            }
+            onClick={() => void test()}
+          >
+            <Server />
+            {t('dataBackup.testConnection')}
+          </Button>
+          <Button
+            type='submit'
+            size='sm'
+            disabled={disabled || pending || !draft}
+          >
+            <Save />
+            {t('dataBackup.save')}
+          </Button>
+        </div>
+      </form>
+    </ConfigurationSection>
   )
 }

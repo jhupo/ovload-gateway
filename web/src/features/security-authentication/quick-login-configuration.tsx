@@ -1,5 +1,13 @@
+import { Copy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { loginProviders, type QuickLoginConfig } from '@/lib/login-providers'
+import { toast } from 'sonner'
+import {
+  loginProviders,
+  oauthCallbackUrl,
+  type LoginProvider,
+  type QuickLoginConfig,
+} from '@/lib/login-providers'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
@@ -14,6 +22,10 @@ export function QuickLoginConfiguration({
   secrets = {},
   hasSecrets = {},
   onSecretChange,
+  enabledProviders,
+  availableProviders,
+  providersDisabled,
+  onProviderChange,
 }: {
   value: QuickLoginConfig
   onChange: (value: QuickLoginConfig) => void
@@ -21,66 +33,32 @@ export function QuickLoginConfiguration({
   secrets?: Record<string, string>
   hasSecrets?: Record<string, boolean>
   onSecretChange?: (name: string, value: string) => void
+  enabledProviders: string[]
+  availableProviders: string[]
+  providersDisabled: boolean
+  onProviderChange: (provider: LoginProvider, enabled: boolean) => void
 }) {
   const { t } = useTranslation()
   const names = { github: 'GitHub', google: 'Google', linuxdo: 'LinuxDo' }
   return (
     <ConfigurationSection title={t('generalSettings.quickLogin')}>
-      <div className='grid items-end gap-4 @lg/security:grid-cols-2'>
-        <SettingsControlCard
-          title={t('generalSettings.identityBinding')}
-          compact
-        >
-          <SwitchLabeled
-            size='sm'
-            containedMotion
-            aria-label={t('generalSettings.identityBinding')}
-            checked={value.identityBindingEnabled}
-            onCheckedChange={(identityBindingEnabled) =>
-              onChange({ ...value, identityBindingEnabled })
-            }
-          />
-        </SettingsControlCard>
-        <div className='min-w-0 space-y-2'>
-          <Label htmlFor='pending-identity-hours'>
-            {t('generalSettings.pendingIdentityLifetime')}
-          </Label>
-          <div className='flex items-center gap-2'>
-            <Input
-              id='pending-identity-hours'
-              name='pendingIdentityHours'
-              type='number'
-              inputMode='numeric'
-              min={1}
-              max={168}
-              step={1}
-              value={value.pendingIdentityHours}
-              aria-invalid={!!errors.pendingIdentityHours}
-              aria-describedby={
-                errors.pendingIdentityHours
-                  ? 'pending-identity-error'
-                  : undefined
-              }
-              className='scroll-mt-24 scroll-mb-24'
-              onChange={(event) =>
-                onChange({ ...value, pendingIdentityHours: event.target.value })
-              }
-            />
-            <span className='shrink-0 text-xs text-muted-foreground'>
-              {t('generalSettings.hours')}
-            </span>
-          </div>
-          {errors.pendingIdentityHours && (
-            <p id='pending-identity-error' className='sr-only'>
-              {errors.pendingIdentityHours}
-            </p>
-          )}
-        </div>
-      </div>
+      <SettingsControlCard title={t('generalSettings.identityBinding')} compact>
+        <SwitchLabeled
+          size='sm'
+          containedMotion
+          aria-label={t('generalSettings.identityBinding')}
+          checked={value.identityBindingEnabled}
+          onCheckedChange={(identityBindingEnabled) =>
+            onChange({ ...value, identityBindingEnabled })
+          }
+        />
+      </SettingsControlCard>
       <Separator />
       <div className='grid gap-3'>
         {loginProviders.map((key) => {
           const provider = value.providers[key]
+          const callbackUrl = oauthCallbackUrl(key, provider.callbackUrl)
+          const enabled = enabledProviders.includes(key)
           const patch = (next: Partial<typeof provider>) =>
             onChange({
               ...value,
@@ -93,6 +71,18 @@ export function QuickLoginConfiguration({
             <ConfigurationSection
               key={key}
               title={names[key]}
+              action={
+                <SwitchLabeled
+                  size='sm'
+                  containedMotion
+                  aria-label={names[key] + ' ' + t('generalSettings.quickLogin')}
+                  checked={enabled}
+                  disabled={
+                    providersDisabled || (!enabled && !availableProviders.includes(key))
+                  }
+                  onCheckedChange={(checked) => onProviderChange(key, checked)}
+                />
+              }
               contentClassName='@container/provider'
             >
               <div className='grid gap-4 @lg/provider:grid-cols-2'>
@@ -135,34 +125,30 @@ export function QuickLoginConfiguration({
                   />
                 </div>
               </div>
-              <div className='space-y-2'>
-                <Label htmlFor={key + '-callback'}>
-                  {t('generalSettings.callbackUrl')}
-                </Label>
+              <div className='flex items-center gap-2'>
                 <Input
                   id={key + '-callback'}
-                  name={key + '-callback'}
-                  type='url'
-                  value={provider.callbackUrl}
-                  autoComplete='off'
-                  spellCheck={false}
-                  maxLength={2048}
-                  placeholder='https://example.com/callback'
-                  aria-invalid={!!errors[key + 'Callback']}
-                  aria-describedby={
-                    errors[key + 'Callback']
-                      ? key + '-callback-error'
-                      : undefined
-                  }
-                  onChange={(event) =>
-                    patch({ callbackUrl: event.target.value })
-                  }
+                  aria-label={`${names[key]} ${t('generalSettings.callbackUrl')}`}
+                  value={callbackUrl}
+                  readOnly
                 />
-                {errors[key + 'Callback'] && (
-                  <p id={key + '-callback-error'} className='sr-only'>
-                    {errors[key + 'Callback']}
-                  </p>
-                )}
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='icon'
+                  aria-label={`${t('common.copy')} ${names[key]} ${t('generalSettings.callbackUrl')}`}
+                  title={t('common.copy')}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(callbackUrl)
+                      toast.success(t('helpCenter.copied'))
+                    } catch {
+                      toast.error(t('helpCenter.copyFailed'))
+                    }
+                  }}
+                >
+                  <Copy aria-hidden='true' />
+                </Button>
               </div>
             </ConfigurationSection>
           )

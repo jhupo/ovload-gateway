@@ -65,13 +65,18 @@ export function mailDraftErrors(draft: MailDraft) {
   return errors
 }
 
-export function normalizeMailDraft(draft: MailDraft): MailDraft {
+export function normalizeMailDraft(
+  draft: MailDraft,
+  saved?: Pick<MailDraft, 'smtpPort' | 'smtpUseTls'>
+): MailDraft {
+  const port = Number(draft.smtpPort)
   // Do not spread external state into the persisted draft: secrets are excluded.
   return {
     smtpHost: draft.smtpHost.trim().toLowerCase(),
-    smtpPort: String(Number(draft.smtpPort)),
+    smtpPort: String(port),
     smtpUsername: draft.smtpUsername.trim(),
-    smtpUseTls: draft.smtpUseTls,
+    smtpUseTls:
+      saved && port === Number(saved.smtpPort) ? saved.smtpUseTls : port !== 25,
     senderEmail: draft.senderEmail.trim(),
     senderName: draft.senderName.trim(),
     templates: readEmailTemplates(draft.templates),

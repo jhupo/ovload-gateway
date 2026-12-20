@@ -17,10 +17,13 @@ import { QueryState } from '@/components/query-state'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import {
+  applyAlipayMode,
+  effectiveAlipayMode,
   fieldTab,
   normalizePaymentDraft,
   paymentErrors,
   createPaymentDraft,
+  readPaymentDraft,
   type NumericField,
   type PaymentDraft,
   type PaymentErrors,
@@ -34,7 +37,7 @@ export function PaymentSettings() {
   const settings = useIntegrationSettings<PaymentDraft>(
     'payment',
     createPaymentDraft(),
-    (values) => ({ ...createPaymentDraft(), ...values })
+    readPaymentDraft
   )
   const { saved, draft, setDraft } = settings
   const [secrets, setSecrets] = useState<Record<string, string | null>>({})
@@ -226,55 +229,12 @@ export function PaymentSettings() {
                   <ConfigurationSection title={tr('amountLimits')}>
                     {numbers('minAmount', 'maxAmount', 'dailyLimit')}
                   </ConfigurationSection>
-                  <ConfigurationSection title={tr('orderSettings')}>
-                    {numbers('orderTimeout', 'maxPending')}
-                  </ConfigurationSection>
                   <ConfigurationSection title={tr('conversion')}>
                     {numbers(
                       'rechargeMultiplier',
                       'subscriptionRate',
                       'feeRate'
                     )}
-                  </ConfigurationSection>
-                  <ConfigurationSection
-                    title={tr('cancellation')}
-                    action={
-                      <SwitchLabeled
-                        size='sm'
-                        containedMotion
-                        checked={draft.cancelLimitEnabled}
-                        onCheckedChange={(value) =>
-                          update('cancelLimitEnabled', value)
-                        }
-                        aria-label={tr('cancelLimitEnabled')}
-                      />
-                    }
-                  >
-                    {numbers('cancelMax', 'cancelWindow')}
-                    <div className='grid min-w-0 grid-cols-1 gap-4 @xl/payment:grid-cols-2'>
-                      <PaymentSelect
-                        name='cancelUnit'
-                        value={draft.cancelUnit}
-                        options={['minute', 'hour', 'day']}
-                        onChange={(value) =>
-                          update(
-                            'cancelUnit',
-                            value as PaymentDraft['cancelUnit']
-                          )
-                        }
-                      />
-                      <PaymentSelect
-                        name='cancelMode'
-                        value={draft.cancelMode}
-                        options={['rolling', 'fixed']}
-                        onChange={(value) =>
-                          update(
-                            'cancelMode',
-                            value as PaymentDraft['cancelMode']
-                          )
-                        }
-                      />
-                    </div>
                   </ConfigurationSection>
                 </>
               )}
@@ -292,25 +252,26 @@ export function PaymentSettings() {
                       />
                     }
                   >
-                    <div className='grid grid-cols-1 gap-4 @xl/payment:grid-cols-2'>
-                      <PaymentToggle
-                        name='forceQr'
-                        value={draft.forceQr}
-                        onChange={(value) => update('forceQr', value)}
-                      />
-                      <PaymentToggle
-                        name='mobileDeepLink'
-                        disabled={draft.forceQr}
-                        value={draft.mobileDeepLink && !draft.forceQr}
-                        onChange={(value) => update('mobileDeepLink', value)}
-                      />
-                    </div>
+                    <PaymentSelect
+                      name='alipayMode'
+                      value={effectiveAlipayMode(draft)}
+                      options={['qrcode', 'redirect']}
+                      onChange={(value) => {
+                        setDraft((current) =>
+                          applyAlipayMode(
+                            current,
+                            value as PaymentDraft['alipayMode']
+                          )
+                        )
+                        setSaveError(null)
+                      }}
+                    />
                   </ConfigurationSection>
                   <ConfigurationSection
                     title={tr('alipaySettings')}
                     action={<Badge variant='outline'>RSA2</Badge>}
                   >
-                    <div className='grid min-w-0 grid-cols-1 gap-4 @2xl/payment:grid-cols-3'>
+                    <div className='grid min-w-0 grid-cols-1 gap-4 @xl/payment:grid-cols-2'>
                       <PaymentField
                         name='alipayAppId'
                         value={draft.alipayAppId}
@@ -324,17 +285,6 @@ export function PaymentSettings() {
                         maxLength={32}
                         error={errors.alipaySellerId}
                         onChange={(value) => update('alipaySellerId', value)}
-                      />
-                      <PaymentSelect
-                        name='alipayMode'
-                        value={draft.alipayMode}
-                        options={['qrcode', 'redirect']}
-                        onChange={(value) =>
-                          update(
-                            'alipayMode',
-                            value as PaymentDraft['alipayMode']
-                          )
-                        }
                       />
                     </div>
                     <div className='grid min-w-0 grid-cols-1 gap-4 @xl/payment:grid-cols-2'>

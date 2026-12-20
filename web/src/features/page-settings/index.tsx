@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Gift, HeartPulse, Save } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -36,7 +36,6 @@ function PageSettingsContent() {
   const { t } = useTranslation()
   const [tab, setTab] = useState('channelMonitoring')
   const [resetOpen, setResetOpen] = useState(false)
-  const monitoringRef = useRef<HTMLFormElement>(null)
   const settings = usePageSettings<PageSettingsDraft>({
     channelStatusEnabled: true,
     lotteryEnabled: true,
@@ -47,19 +46,12 @@ function PageSettingsContent() {
     channelStatusEnabled: enabled,
     lotteryEnabled,
   } = settings.draft
-  const [validation, setValidation] = useState<Record<string, string>>({})
   const dirty = settings.dirty
   function saveDraft() {
     const issues = channelMonitoringErrors(monitoring)
-    setValidation(issues)
     if (Object.keys(issues).length) {
       setTab('channelMonitoring')
       toast.error(t('channelMonitoringSettings.' + Object.values(issues)[0]))
-      requestAnimationFrame(() =>
-        monitoringRef.current
-          ?.querySelector<HTMLElement>('[aria-invalid="true"]')
-          ?.focus()
-      )
       return
     }
     void settings.save().catch(() => undefined)
@@ -144,13 +136,9 @@ function PageSettingsContent() {
                   </SettingsControlCard>
                   <ChannelMonitoringSettings
                     value={monitoring}
-                    errors={validation}
-                    formRef={monitoringRef}
-                    onSave={saveDraft}
-                    onChange={(monitoring) => {
+                    onChange={(monitoring) =>
                       settings.setDraft({ ...settings.draft, monitoring })
-                      setValidation({})
-                    }}
+                    }
                   />
                 </>
               ) : (
@@ -187,10 +175,7 @@ function PageSettingsContent() {
         dirty={dirty}
         resetOpen={resetOpen}
         onResetOpenChange={setResetOpen}
-        onDiscard={() => {
-          settings.reset()
-          setValidation({})
-        }}
+        onDiscard={settings.reset}
       />
     </>
   )

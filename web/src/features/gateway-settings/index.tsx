@@ -35,7 +35,6 @@ import {
   type GatewayDraft,
   type GatewayErrors,
   type GatewayFieldName,
-  type NumericField,
 } from './draft'
 import { GatewayField } from './fields'
 import { PricingSettings } from './pricing-settings'
@@ -58,9 +57,6 @@ type GatewayTab = (typeof gatewayTabs)[number]['id']
 function isGatewayTab(value: string): value is GatewayTab {
   return gatewayTabs.some(({ id }) => id === value)
 }
-
-const fieldGrid =
-  'grid min-w-0 grid-cols-1 gap-4 @xl/gateway:grid-cols-2 @3xl/gateway:grid-cols-3'
 
 export function GatewaySettings() {
   const sessionId = useIdentitySession((state) => state.session?.id)
@@ -313,24 +309,6 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
     }
   }
   const controlsDisabled = !canManage || !draft || busy || review.kind !== 'ready'
-  const numbers = (...keys: NumericField[]) => (
-    <div className={fieldGrid}>
-      {keys.map((name) => (
-        <GatewayField
-          key={name}
-          name={name}
-          value={draft?.[name] ?? ''}
-          namespace='realGatewaySettings'
-          min={numericFields[name].min}
-          max={numericFields[name].max}
-          type='number'
-          disabled={controlsDisabled}
-          error={errors[name]}
-          onChange={(value) => update(name, value)}
-        />
-      ))}
-    </div>
-  )
   const actions = (
     <>
       <Button
@@ -473,25 +451,28 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                 >
                   <SchedulingSettings
                     draft={draft}
-                    errors={errors}
                     update={update}
                     disabled={controlsDisabled}
                   />
                   <AccountProtectionSettings
                     draft={draft}
-                    errors={errors}
                     update={update}
                     disabled={controlsDisabled}
                   />
-                  <ConfigurationSection title={real('refresh')}>
-                    {numbers('refreshMarginSeconds', 'refreshConcurrency')}
-                  </ConfigurationSection>
                   <ConfigurationSection title={real('retention')}>
-                    {numbers(
-                      'usageRetentionDays',
-                      'opsEventRetentionDays',
-                      'auditRetentionDays'
-                    )}
+                    <div className='grid min-w-0 @xl/gateway:grid-cols-2 @3xl/gateway:grid-cols-3'>
+                      <GatewayField
+                        name='usageRetentionDays'
+                        value={draft?.usageRetentionDays ?? ''}
+                        namespace='realGatewaySettings'
+                        min={numericFields.usageRetentionDays.min}
+                        max={numericFields.usageRetentionDays.max}
+                        type='number'
+                        disabled={controlsDisabled}
+                        error={errors.usageRetentionDays}
+                        onChange={(value) => update('usageRetentionDays', value)}
+                      />
+                    </div>
                   </ConfigurationSection>
                 </form>
               </>

@@ -15,18 +15,30 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfigurationSection } from '@/components/configuration-section'
-import { keywordRulesSchema, retentionRulesSchema, executionRulesSchema, responseRulesSchema, deliveryRulesSchema, auditErrorKey, type AuditDraft, type AuditErrors } from './audit-draft'
+import {
+  keywordRulesSchema,
+  retentionRulesSchema,
+  responseRulesSchema,
+  deliveryRulesSchema,
+  auditErrorKey,
+  normalizeAuditDraft,
+  type AuditDraft,
+  type AuditErrors,
+} from './audit-draft'
 import { Field, Choice, Toggle } from './audit-fields'
 
+const responseOptionsSchema = responseRulesSchema.omit({ blockStatus: true })
 const auditOptionSchemas = {
   policy: z.object({
-    prompt: responseRulesSchema,
-    content: responseRulesSchema.extend(deliveryRulesSchema.shape),
+    prompt: responseOptionsSchema,
+    content: responseOptionsSchema.extend(
+      deliveryRulesSchema.pick({ delivery: true }).shape
+    ),
   }),
-  detection: z.object({
-    shared: executionRulesSchema.extend(keywordRulesSchema.shape),
+  detection: z.object({ shared: keywordRulesSchema }),
+  retention: z.object({
+    shared: retentionRulesSchema.omit({ nonHitRetentionDays: true }),
   }),
-  retention: z.object({ shared: retentionRulesSchema }),
 }
 
 type AuditOptionsKind = keyof typeof auditOptionSchemas
@@ -114,7 +126,7 @@ export function AuditOptionsDialog({
       return
     }
     const fields = result.data
-    onChange({
+    const next = {
       ...value,
       ...('shared' in fields
         ? { shared: { ...value.shared, ...fields.shared } }
@@ -125,7 +137,8 @@ export function AuditOptionsDialog({
             content: { ...value.content, ...fields.content },
           }
         : {}),
-    })
+    }
+    onChange(normalizeAuditDraft(next, value))
     setOpen(false)
   }
   function responseFields(section: 'prompt' | 'content') {
@@ -168,21 +181,6 @@ export function AuditOptionsDialog({
           />
         ))}
         <div className='grid gap-4 @lg/audit:grid-cols-2'>
-          <Choice
-            path={section + '.blockStatus'}
-            label={tr('blockStatus')}
-            value={current.blockStatus}
-            options={['400', '403', '422'].map((status) => ({
-              value: status,
-              label: status,
-            }))}
-            onChange={(blockStatus) =>
-              patchStage(section, {
-                blockStatus:
-                  blockStatus as AuditDraft['content']['blockStatus'],
-              })
-            }
-          />
           <Field
             path={section + '.banThreshold'}
             label={tr('banThreshold')}
@@ -298,80 +296,34 @@ export function AuditOptionsDialog({
                         })
                       }
                     />
-                    <Field
-                      path='content.maxOutputChars'
-                      label={tr('maxOutputChars')}
-                      value={draft.content.maxOutputChars}
-                      min={128}
-                      max={1000000}
-                      errors={errors}
-                      onChange={(maxOutputChars) =>
-                        patchStage('content', { maxOutputChars })
-                      }
-                    />
                   </ConfigurationSection>
                 </TabsContent>
               </Tabs>
             ) : kind === 'detection' ? (
-              <>
-                <ConfigurationSection title={tr('execution')}>
-                  <>
-                    <div className='grid gap-4 @lg/audit:grid-cols-2'>
-                      <Field
-                        path={'shared.retries'}
-                        label={tr('retries')}
-                        value={draft.shared.retries}
-                        min={0}
-                        max={10}
-                        errors={errors}
-                        onChange={(retries) => patchShared({ retries })}
-                      />
-                      <Field
-                        path={'shared.sampleRate'}
-                        label={tr('sampleRate')}
-                        value={draft.shared.sampleRate}
-                        min={0}
-                        max={100}
-                        step='0.01'
-                        errors={errors}
-                        onChange={(sampleRate) => patchShared({ sampleRate })}
-                      />
-                    </div>
-                  </>
-                </ConfigurationSection>
-                <Separator />
-                <ConfigurationSection title={tr('keywords')}>
-                  <>
-                    <Choice
-                      path={'shared.keywordMode'}
-                      label={tr('keywordMode')}
-                      value={draft.shared.keywordMode}
-                      options={[
-                        'keyword_only',
-                        'keyword_and_api',
-                        'api_only',
-                      ].map((key) => ({
-                        value: key,
-                        label: tr('keywordModes.' + key),
-                      }))}
-                      onChange={(keywordMode) =>
-                        patchShared({
-                          keywordMode:
-                            keywordMode as AuditDraft['shared']['keywordMode'],
-                        })
-                      }
-                    />
-                    <Field
-                      path={'shared.keywords'}
-                      label={tr('keywordList')}
-                      value={draft.shared.keywords}
-                      multiline
-                      errors={errors}
-                      onChange={(keywords) => patchShared({ keywords })}
-                    />
-                  </>
-                </ConfigurationSection>
-              </>
+              <ConfigurationSection title={tr('keywords')}>
+                <Choice
+                  path='shared.keywordMode'
+                  label={tr('keywordMode')}
+                  value={draft.shared.keywordMode}
+                  options={['keyword_only', 'keyword_and_api', 'api_only'].map(
+                    (key) => ({ value: key, label: tr('keywordModes.' + key) })
+                  )}
+                  onChange={(keywordMode) =>
+                    patchShared({
+                      keywordMode:
+                        keywordMode as AuditDraft['shared']['keywordMode'],
+                    })
+                  }
+                />
+                <Field
+                  path='shared.keywords'
+                  label={tr('keywordList')}
+                  value={draft.shared.keywords}
+                  multiline
+                  errors={errors}
+                  onChange={(keywords) => patchShared({ keywords })}
+                />
+              </ConfigurationSection>
             ) : (
               <>
                 <Toggle
@@ -388,17 +340,6 @@ export function AuditOptionsDialog({
                   errors={errors}
                   onChange={(hitRetentionDays) =>
                     patchShared({ hitRetentionDays })
-                  }
-                />
-                <Field
-                  path={'shared.nonHitRetentionDays'}
-                  label={tr('nonHitRetentionDays')}
-                  value={draft.shared.nonHitRetentionDays}
-                  min={1}
-                  max={3}
-                  errors={errors}
-                  onChange={(nonHitRetentionDays) =>
-                    patchShared({ nonHitRetentionDays })
                   }
                 />
               </>

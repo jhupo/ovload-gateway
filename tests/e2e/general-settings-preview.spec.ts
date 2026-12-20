@@ -44,7 +44,7 @@ test('registration defaults validate across tabs and save the current auth contr
   await expect(concurrency).toHaveValue('8')
 })
 
-test('normalizes email domains and saves recovery and enabled quick login providers', async ({ page }) => {
+test('normalizes email domains and saves password recovery', async ({ page }) => {
   const { auth } = await mockWebsiteSettings(page)
   await page.goto('/general-settings')
   await registrationTab(page).click()
@@ -55,18 +55,16 @@ test('normalizes email domains and saves recovery and enabled quick login provid
   expect(auth.writes).toHaveLength(0)
   await whitelist.fill(' @GMAIL.COM, outlook.com，gmail.com\nmail.example.com ')
   await page.getByRole('switch', { name: 'Allow password recovery', exact: true }).check()
-  await page.getByRole('switch', { name: 'GitHub Quick login', exact: true }).check()
   await save(page).click()
   await expect(save(page)).toBeDisabled()
   expect(auth.current()).toMatchObject({
     allowed_domains: ['gmail.com', 'mail.example.com', 'outlook.com'],
-    enabled_providers: ['github'],
     recovery_enabled: true,
   })
   await page.reload()
   await registrationTab(page).click()
   await expect(whitelist).toHaveValue('gmail.com\nmail.example.com\noutlook.com')
-  await expect(page.getByRole('switch', { name: 'GitHub Quick login', exact: true })).toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Allow password recovery', exact: true })).toBeChecked()
 })
 
 test('links to the dedicated legal settings route from website settings', async ({ page }) => {

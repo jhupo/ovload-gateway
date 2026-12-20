@@ -12,6 +12,8 @@ test('validates audit nodes and saves ordered public configuration with separate
     await page.getByRole('button', { name: 'Add node', exact: true }).click()
     const editor = page.getByRole('dialog')
     const apply = editor.getByRole('button', { name: 'Apply to draft', exact: true })
+    await expect(editor.getByLabel('Timeout (ms)', { exact: true })).toHaveCount(0)
+    await expect(editor.getByLabel('State character limit', { exact: true })).toHaveCount(0)
     await editor.getByLabel('Node name', { exact: true }).fill(name)
     const url = editor.getByLabel('Base URL', { exact: true })
     await url.fill('ftp://audit.example.com')
@@ -31,7 +33,10 @@ test('validates audit nodes and saves ordered public configuration with separate
   settings.fail(false)
   await save.click()
   await expect(save).toBeDisabled()
-  expect(settings.current().values.audit.shared.endpoints.map((node) => node.name)).toEqual(['Guard B', 'Guard A'])
+  expect(settings.current().values.audit.shared.endpoints).toEqual([
+    expect.objectContaining({ name: 'Guard B', timeoutMs: '3000', stateCharLimit: '16000' }),
+    expect.objectContaining({ name: 'Guard A', timeoutMs: '3000', stateCharLimit: '16000' }),
+  ])
   expect(JSON.stringify(settings.current())).not.toContain(secret)
   expect(settings.writes[1]).toMatchObject({ credentials_revision: 1, audit_secrets: expect.any(Object) })
   expect(JSON.stringify(settings.writes[1])).toContain(secret)
@@ -75,4 +80,52 @@ test('persists a group selection and validates judgment thresholds before saving
     expect.objectContaining({ name: 'Input rule', flagThreshold: '70', hitThreshold: '90' }),
   ])
   expect(audit.content.rules).toEqual([])
+})
+
+test('applies audit options without replacing hidden tuning values', async ({ page }) => {
+  const settings = await mockFeatureSettings(page)
+  const initial = settings.current().values.audit
+  await page.goto('/feature-settings')
+  await page.getByRole('tab', { name: 'Security audit', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const apply = dialog.getByRole('button', { name: 'Apply to draft', exact: true })
+
+  await page.getByRole('button', { name: 'Handling policies', exact: true }).click()
+  await expect(dialog.getByRole('combobox', { name: 'Blocking HTTP status', exact: true })).toHaveCount(0)
+  await dialog.getByRole('tab', { name: 'Output audit', exact: true }).click()
+  await expect(dialog.getByRole('combobox', { name: 'Blocking HTTP status', exact: true })).toHaveCount(0)
+  await expect(dialog.getByLabel('Output buffer character limit', { exact: true })).toHaveCount(0)
+  await dialog.getByLabel('Blocking message', { exact: true }).fill('Blocked by audit')
+  await apply.click()
+
+  await page.getByRole('button', { name: 'Detection settings', exact: true }).click()
+  await expect(dialog.getByLabel('Retry count', { exact: true })).toHaveCount(0)
+  await expect(dialog.getByLabel('Sample rate (%)', { exact: true })).toHaveCount(0)
+  await dialog.getByLabel('Blocked keywords (one per line)', { exact: true }).fill('fixture')
+  await apply.click()
+
+  await page.getByRole('button', { name: 'Record retention', exact: true }).click()
+  await expect(dialog.getByLabel('Non-matching records (days, max 3)', { exact: true })).toHaveCount(0)
+  await dialog.getByLabel('Risk records (days)', { exact: true }).fill('45')
+  await apply.click()
+
+  const save = page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
+  await save.click()
+  await expect.poll(() => settings.current().revision).toBe(2)
+  await expect(save).toBeDisabled()
+  expect(settings.current().values.audit).toMatchObject({
+    prompt: { blockStatus: initial.prompt.blockStatus },
+    content: {
+      blockStatus: initial.content.blockStatus,
+      maxOutputChars: initial.content.maxOutputChars,
+      blockMessage: 'Blocked by audit',
+    },
+    shared: {
+      retries: initial.shared.retries,
+      sampleRate: initial.shared.sampleRate,
+      nonHitRetentionDays: initial.shared.nonHitRetentionDays,
+      keywords: 'fixture',
+      hitRetentionDays: '45',
+    },
+  })
 })

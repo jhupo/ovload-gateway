@@ -6,7 +6,14 @@ test('validates usage retention, saves the loaded revision, and restores setting
   await page.goto('/gateway-settings')
   const retention = page.getByRole('spinbutton', { name: 'Request records · days', exact: true })
   const save = page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
+  const {
+    refreshMarginSeconds, refreshConcurrency, maxAccountRotations, openaiAffinityConcurrencyWaitSeconds,
+    smartScheduling, opsEventRetentionDays, auditRetentionDays, accountAutoFreezeThreshold,
+    accountAutoFreezeWindowSeconds, accountAutoFreezeDurationSeconds, accountAutoFreezeProbeEnabled,
+    accountAutoFreezeAdaptiveConcurrency, accountAutoFreezeProbeModel,
+  } = settings.current()
   await expect(retention).toHaveValue('7')
+  await expect(page.locator('#gateway-settings-form').getByRole('spinbutton')).toHaveCount(1)
   await expect(save).toBeDisabled()
   await retention.fill('366')
   await save.click()
@@ -14,8 +21,15 @@ test('validates usage retention, saves the loaded revision, and restores setting
   expect(settings.writes).toEqual([])
   await retention.fill('30')
   await save.click()
+  await expect.poll(() => settings.current().configRevision).toBe(18)
   await expect(save).toBeDisabled()
-  expect(settings.writes[0]).toMatchObject({ configRevision: 17, usageRetentionDays: 30 })
+  expect(settings.writes[0]).toMatchObject({
+    configRevision: 17, usageRetentionDays: 30,
+    refreshMarginSeconds, refreshConcurrency, maxAccountRotations, openaiAffinityConcurrencyWaitSeconds,
+    smartScheduling, opsEventRetentionDays, auditRetentionDays, accountAutoFreezeThreshold,
+    accountAutoFreezeWindowSeconds, accountAutoFreezeDurationSeconds, accountAutoFreezeProbeEnabled,
+    accountAutoFreezeAdaptiveConcurrency, accountAutoFreezeProbeModel,
+  })
   expect(settings.writes[0]).not.toHaveProperty('providerRequestProfiles')
   await page.reload()
   await expect(retention).toHaveValue('30')

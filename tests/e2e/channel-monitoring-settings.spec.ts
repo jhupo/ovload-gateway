@@ -71,39 +71,46 @@ async function prepareMonitoring(page: Page) {
   }
 }
 
-test('saves thresholds through the settings API and restores them after reload', async ({ page }) => {
+test('saves channel visibility without changing hidden thresholds', async ({ page }) => {
   const settings = await prepareMonitoring(page)
   const save = page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
-  const samples = page.getByRole('spinbutton', { name: 'Minimum samples', exact: true })
-  await expect(samples).toHaveValue('50')
+  const status = page.getByRole('switch', { name: 'Channel status page', exact: true })
+  const thresholds = settings.read().values.monitoring.thresholds
+  await expect(status).toBeChecked()
+  await expect(page.locator('input[name^="thresholds."]')).toHaveCount(0)
   await expect(save).toBeDisabled()
-  await samples.fill('0')
+  await status.uncheck()
   await save.click()
-  await expect(samples).toHaveAttribute('aria-invalid', 'true')
-  await expect(samples).toBeFocused()
-  expect(settings.writes()).toBe(0)
-  await samples.fill('75')
-  await save.click()
+  await expect.poll(() => settings.read().revision).toBe(2)
   await expect(save).toBeDisabled()
-  expect(settings.read().values.monitoring.thresholds.samples).toBe('75')
-  expect(settings.read().revision).toBe(2)
+  expect(settings.read().values).toMatchObject({
+    channelStatusEnabled: false,
+    monitoring: { thresholds },
+  })
   await page.reload()
-  await expect(samples).toHaveValue('75')
+  await expect(status).toBeVisible()
+  await expect(status).not.toBeChecked()
 })
 
 test('keeps the draft when the write fails and retries with its original revision', async ({ page }) => {
   const settings = await prepareMonitoring(page)
   const save = page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
-  const samples = page.getByRole('spinbutton', { name: 'Minimum samples', exact: true })
-  await samples.fill('81')
+  const groups = page.getByTestId('channel-monitoring-groups')
+  await groups.getByRole('button', { name: 'Add monitoring group', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('combobox').click()
+  await page.getByRole('option', { name: 'OpenAI Standard', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Add to draft', exact: true }).click()
   settings.fail()
   await save.click()
   const retry = page.getByRole('button', { name: 'Retry', exact: true }).filter({ visible: true }).first()
   await expect(retry).toBeVisible()
-  await expect(samples).toHaveValue('81')
+  await expect(groups.getByRole('table').getByText('OpenAI Standard', { exact: true })).toBeVisible()
   expect(settings.read().revision).toBe(1)
   settings.recover()
   await retry.click()
+  await expect.poll(() => settings.read().revision).toBe(2)
   await expect(save).toBeDisabled()
-  expect(settings.read().values.monitoring.thresholds.samples).toBe('81')
+  expect(settings.writes()).toBe(2)
+  expect(settings.read().values.monitoring.groupIds).toEqual([groupId])
 })

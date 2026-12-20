@@ -1,24 +1,8 @@
-import type { LoginProvider } from '@/lib/login-providers'
-
 export type LoginSettings = {
   openRegistration: boolean
   emailVerification: boolean
   passwordRecoveryEnabled: boolean
   emailWhitelist: string
-  providers: Record<LoginProvider, { enabled: boolean }>
-}
-export function createLoginSettings(): LoginSettings {
-  return {
-    openRegistration: false,
-    emailVerification: false,
-    passwordRecoveryEnabled: false,
-    emailWhitelist: '',
-    providers: {
-      github: { enabled: false },
-      google: { enabled: false },
-      linuxdo: { enabled: false },
-    },
-  }
 }
 export function parseEmailWhitelist(value: string): string[] | null {
   const entries = value

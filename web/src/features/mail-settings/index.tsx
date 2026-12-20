@@ -13,9 +13,7 @@ import { FieldLayout, fieldControlProps } from '@/components/field-layout'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { MobileSettingsActions } from '@/components/settings-actions'
-import { SettingsControlCard } from '@/components/settings-control-card'
 import { SettingsDiscardDialog } from '@/components/settings-discard-dialog'
-import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { canSendMail } from './campaign-api'
 import { Campaigns } from './campaigns'
@@ -141,7 +139,10 @@ export function MailSettings() {
       )
       return
     }
-    const normalized = normalizeMailDraft(draft)
+    const normalized = normalizeMailDraft(
+      draft,
+      settings.ready ? saved : undefined
+    )
     try {
       await settings.save(normalized, { smtpPassword })
       setSmtpPassword('')
@@ -325,17 +326,6 @@ export function MailSettings() {
                           }
                         />
                       </div>
-                      <SettingsControlCard title={tr('smtpUseTls')} compact>
-                        <SwitchLabeled
-                          size='sm'
-                          containedMotion
-                          aria-label={tr('smtpUseTls')}
-                          checked={draft.smtpUseTls}
-                          onCheckedChange={(value) =>
-                            update('smtpUseTls', value)
-                          }
-                        />
-                      </SettingsControlCard>
                     </ConfigurationSection>
                     <ConfigurationSection title={tr('sender')}>
                       <div className='grid min-w-0 gap-4 @lg/settings:grid-cols-2'>

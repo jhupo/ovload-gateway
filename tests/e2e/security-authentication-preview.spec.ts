@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '../../web/node_modules/@playwright/test'
-import { mockRevisioned, mockSettings, settingsRecord } from './settings-api-fixture'
+import { mockRevisioned, mockWebsiteSettings, settingsRecord } from './settings-api-fixture'
 
 async function prepare(page: Page) {
-  await mockSettings(page)
+  const { auth } = await mockWebsiteSettings(page)
   const settings = await mockRevisioned(page, '/security-settings', {
     revision: 1,
     values: {
@@ -32,8 +32,34 @@ async function prepare(page: Page) {
     return route.fulfill({ json: { exists: generated, expiresAt: null } })
   })
   await page.goto('/security-authentication')
-  return { settings, key }
+  return { settings, auth, key }
 }
+
+test('saves enabled providers and derived callback URLs under Quick login', async ({ page }) => {
+  const { auth, settings } = await prepare(page)
+  const tab = page.getByRole('tab', { name: 'Quick login', exact: true })
+  const save = page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
+  await tab.click()
+  const enable = page.getByRole('switch', { name: 'GitHub Quick login', exact: true })
+  const provider = page.locator('#github-client-id')
+  const callback = page.locator('#github-callback')
+  await expect(callback).toHaveAttribute('readonly', '')
+  await expect(callback).toHaveValue(/^https:\/\/[^/]+\/api\/v1\/auth\/oauth\/github\/callback$/)
+  await provider.fill('fixture-client')
+  await enable.check()
+  await save.click()
+  await expect.poll(() => auth.current().enabled_providers).toEqual(['github'])
+  await expect(save).toBeDisabled()
+  expect(settings.writes[0]).toMatchObject({
+    values: {
+      pendingIdentityHours: 24,
+      providers: { github: { clientId: 'fixture-client', callbackUrl: await callback.inputValue() } },
+    },
+  })
+  await page.reload()
+  await tab.click()
+  await expect(enable).toBeChecked()
+})
 
 test('validates limits and retries security edits against the original revision', async ({ page }) => {
   const { settings } = await prepare(page)
@@ -68,4 +94,30 @@ test('shows a newly generated administrator key once', async ({ page }) => {
   await page.reload()
   await expect(page.getByRole('button', { name: 'Regenerate', exact: true })).toBeVisible()
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain(key)
+})
+
+test('toggles both abuse protections without changing their numeric limits', async ({ page }) => {
+  const { settings } = await prepare(page)
+  await page.getByRole('tab', { name: 'Login protection', exact: true }).click()
+  const protection = page.getByRole('switch', { name: 'Abuse protection', exact: true })
+  const save = page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
+  await expect(protection).toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Enable access blocks', exact: true })).toHaveCount(0)
+  await expect(page.locator('#auth-rate-limit, #invalid-auth-threshold, #invalid-auth-block-minutes')).toHaveCount(0)
+  await protection.uncheck()
+  await save.click()
+  await expect.poll(() => settings.current().revision).toBe(2)
+  await expect(save).toBeDisabled()
+  expect(settings.writes[0]).toMatchObject({ values: {
+    invalidAuthProtection: false, accessBlock: false,
+    authRateLimit: 60, invalidAuthThreshold: 5, invalidAuthBlockMinutes: 15,
+  } })
+  await protection.check()
+  await save.click()
+  await expect.poll(() => settings.current().revision).toBe(3)
+  await expect(save).toBeDisabled()
+  expect(settings.writes[1]).toMatchObject({ values: {
+    invalidAuthProtection: true, accessBlock: true,
+    authRateLimit: 60, invalidAuthThreshold: 5, invalidAuthBlockMinutes: 15,
+  } })
 })

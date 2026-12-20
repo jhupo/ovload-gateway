@@ -440,15 +440,7 @@ export function EndpointPool({
               }}
             >
               <div className='min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 py-4'>
-              {(
-                [
-                  'name',
-                  'baseUrl',
-                  'model',
-                  'timeoutMs',
-                  'stateCharLimit',
-                ] as const
-              ).map((key) => (
+              {(['name', 'baseUrl', 'model'] as const).map((key) => (
                 <Field
                   key={key}
                   path={key}
@@ -456,20 +448,6 @@ export function EndpointPool({
                   value={editor[key] ?? ''}
                   placeholder={key === 'model' ? 'jev-X.Y.Z' : undefined}
                   errors={editorErrors}
-                  min={
-                    key === 'timeoutMs'
-                      ? 100
-                      : key === 'stateCharLimit'
-                        ? 128
-                        : undefined
-                  }
-                  max={
-                    key === 'timeoutMs'
-                      ? 30000
-                      : key === 'stateCharLimit'
-                        ? 100000
-                        : undefined
-                  }
                   onChange={(value) => {
                     setEditor({ ...editor, [key]: value })
                     setEditorErrors({})

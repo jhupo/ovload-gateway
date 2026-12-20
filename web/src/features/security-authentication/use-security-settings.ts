@@ -4,7 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { apiRequest } from '@/api/client'
 import { allows, useIdentitySession } from '@/stores/identity-session'
-import type { QuickLoginConfig } from '@/lib/login-providers'
+import {
+  loginProviders,
+  oauthCallbackUrl,
+  type QuickLoginConfig,
+} from '@/lib/login-providers'
 
 type SecurityValues = {
   accessTokenMinutes: number
@@ -63,7 +67,8 @@ export function useSecuritySettings() {
     if (values) setDraft({ ...values, ...next })
   }
   async function save() {
-    if (!values || !query.data || pending || !canManage) return
+    if (!values || !query.data || pending || !canManage) return false
+    const pendingIdentityHours = values.pendingIdentityHours || 1
     const limits = {
       accessTokenMinutes: [0, 43200],
       refreshTokenDays: [1, 365],
@@ -73,11 +78,12 @@ export function useSecuritySettings() {
       pendingIdentityHours: [1, 168],
     } as const
     for (const name of Object.keys(limits) as (keyof typeof limits)[]) {
-      const value = values[name],
-        range = limits[name]
+      const value =
+        name === 'pendingIdentityHours' ? pendingIdentityHours : values[name]
+      const range = limits[name]
       if (!Number.isInteger(value) || value < range[0] || value > range[1]) {
         toast.error(`请输入 ${range[0]} 至 ${range[1]} 之间的整数`)
-        return
+        return false
       }
     }
     setPending(true)
@@ -88,16 +94,37 @@ export function useSecuritySettings() {
         {
           method: 'PATCH',
           revision: query.data.revision,
-          body: { values, secrets },
+          body: {
+            values: {
+              ...values,
+              pendingIdentityHours,
+              providers: Object.fromEntries(
+                loginProviders.map((key) => [
+                  key,
+                  {
+                    ...values.providers[key],
+                    callbackUrl: oauthCallbackUrl(
+                      key,
+                      values.providers[key].callbackUrl
+                    ),
+                  },
+                ])
+              ),
+            },
+            secrets,
+          },
         }
       )
-      if (useIdentitySession.getState().session?.id !== owner) return
+      if (useIdentitySession.getState().session?.id !== owner) return false
       client.setQueryData(['security-settings', owner], result.data)
       setDraft(null)
       setSecrets({})
       toast.success('安全认证设置已保存')
+      void client.invalidateQueries({ queryKey: ['registration-policy'] })
+      return true
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '保存失败')
+      return false
     } finally {
       setPending(false)
     }

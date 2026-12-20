@@ -4,10 +4,16 @@ import { mockIntegration, mockSettings } from './settings-api-fixture'
 
 test('validates hidden amount fields and saves the current payment settings document', async ({ page }) => {
   await mockSettings(page)
-  const settings = await mockIntegration(page, 'payment', createPaymentDraft())
+  const orderLimits = {
+    orderTimeout: '45', maxPending: '6', cancelLimitEnabled: true,
+    cancelMax: '4', cancelWindow: '3', cancelUnit: 'hour', cancelMode: 'fixed',
+  } as const
+  const settings = await mockIntegration(page, 'payment', { ...createPaymentDraft(), ...orderLimits })
   await page.goto('/payment-settings')
   const save = page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
   await expect(page.getByRole('tab', { name: 'WeChat Pay', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Order expiry (minutes)', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('switch', { name: 'Enable cancellation limit', exact: true })).toHaveCount(0)
   await page.getByLabel('Minimum amount', { exact: true }).fill('100')
   await page.getByLabel('Maximum amount (0 = unlimited)', { exact: true }).fill('99')
   await page.getByRole('tab', { name: 'Recharge offers', exact: true }).click()
@@ -32,7 +38,9 @@ test('validates hidden amount fields and saves the current payment settings docu
   await retry.click()
   await expect(failure).toHaveCount(0)
   await expect(save).toBeDisabled()
-  expect(settings.current().values).toMatchObject({ minAmount: '100', maxAmount: '0' })
+  expect(settings.writes[2]).toMatchObject({
+    values: { ...orderLimits, minAmount: '100', maxAmount: '0' },
+  })
   await page.reload()
   await expect(maximum).toHaveValue('0')
 })
@@ -92,7 +100,8 @@ for (const width of [1440, 390]) {
       }
       if (width < 600) expect(new Set(boxes.map(box => box.top)).size).toBe(size)
     }
-    await checkRow('input[name="alipayAppId"], input[name="alipaySellerId"], [role="combobox"][aria-label="Payment mode"]', 3)
+    await checkRow('input[name="alipayAppId"], input[name="alipaySellerId"]', 2)
+    await expect(page.getByRole('combobox', { name: 'Payment mode' })).toBeVisible()
     await checkRow('#payment-privateKey, #payment-publicKey', 2)
     await page.screenshot({ path: info.outputPath('alipay.png') })
     await page.getByRole('tab', { name: 'WeChat Pay', exact: true }).click()

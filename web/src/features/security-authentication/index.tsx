@@ -33,6 +33,8 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 import { SettingsControlCard } from '@/components/settings-control-card'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
+import { useAuthPolicy } from '../auth/use-auth-policy'
+import { useAuthSettings } from '../general-settings/use-auth-settings'
 import { QuickLoginConfiguration } from './quick-login-configuration'
 import { useSecuritySettings } from './use-security-settings'
 
@@ -89,11 +91,15 @@ function SecurityWorkspace() {
   const tr = (key: string) => t(`securityAuthentication.${key}`)
   const [tab, setTab] = useState<Tab>('basic')
   const settings = useSecuritySettings()
+  const authSettings = useAuthSettings(settings.canManage)
+  const publicPolicy = useAuthPolicy()
+  const dirty = settings.dirty || authSettings.dirty
+  const pending = settings.pending || authSettings.pending
   const [rotate, setRotate] = useState(false)
   const [revoke, setRevoke] = useState(false)
   const blocker = useBlocker({
-    shouldBlockFn: () => settings.dirty || settings.pending,
-    enableBeforeUnload: settings.dirty,
+    shouldBlockFn: () => dirty || pending,
+    enableBeforeUnload: dirty,
     withResolver: true,
   })
   const values = settings.values
@@ -111,23 +117,37 @@ function SecurityWorkspace() {
     )
   const quickLogin = {
     identityBindingEnabled: values.identityBindingEnabled,
-    pendingIdentityHours: String(values.pendingIdentityHours),
     providers: values.providers,
   }
-  const setQuickLogin = (v: typeof quickLogin) =>
-    settings.patch({
-      ...v,
-      pendingIdentityHours: Number(v.pendingIdentityHours),
-    })
+  const policy = authSettings.draft
+  async function save() {
+    if (settings.dirty && !(await settings.save())) return
+    if (authSettings.dirty) await authSettings.save()
+  }
   const tabContent: Record<Tab, ReactNode> = {
     quickLogin: (
       <QuickLoginConfiguration
         value={quickLogin}
-        onChange={setQuickLogin}
+        onChange={settings.patch}
         errors={{}}
         secrets={settings.secrets}
         hasSecrets={settings.query.data?.hasSecrets}
         onSecretChange={settings.setSecret}
+        enabledProviders={policy?.enabled_providers ?? []}
+        availableProviders={
+          publicPolicy.data?.mail_available ? publicPolicy.data.oauth_available : []
+        }
+        providersDisabled={
+          !policy || authSettings.loading || authSettings.loadFailed || !!authSettings.issue
+        }
+        onProviderChange={(provider, enabled) => {
+          if (!policy) return
+          const providers = policy.enabled_providers.filter(
+            (key) => key !== provider
+          )
+          if (enabled) providers.push(provider)
+          authSettings.setDraft({ ...policy, enabled_providers: providers.sort() })
+        }}
       />
     ),
     basic: (
@@ -292,66 +312,20 @@ function SecurityWorkspace() {
             </div>
           </div>
         </ConfigurationSection>
-        <ConfigurationSection title={tr('abuseProtection')}>
-          <div className='grid gap-4 @lg/security:grid-cols-3'>
-            <NumberField
-              id='auth-rate-limit'
-              value={values.authRateLimit}
-              onChange={(value) => settings.patch({ authRateLimit: value })}
-              label={tr('authRateLimit')}
-              min={1}
-              max={10000}
-              suffix={tr('perMinute')}
-            />
-            <NumberField
-              id='invalid-auth-threshold'
-              value={values.invalidAuthThreshold}
-              onChange={(value) =>
-                settings.patch({ invalidAuthThreshold: value })
-              }
-              label={tr('invalidAuthThreshold')}
-              min={1}
-              max={1000}
-              suffix={tr('attempts')}
-            />
-            <NumberField
-              id='invalid-auth-block-minutes'
-              value={values.invalidAuthBlockMinutes}
-              onChange={(value) =>
-                settings.patch({ invalidAuthBlockMinutes: value })
-              }
-              label={tr('invalidAuthBlock')}
-              min={1}
-              max={1440}
-              suffix={tr('minutes')}
-            />
-          </div>
-          <Separator />
-          <div className='grid gap-3 @lg/security:grid-cols-2'>
-            <SettingsControlCard title={tr('invalidAuthProtection')} compact>
-              <SwitchLabeled
-                size='sm'
-                containedMotion
-                aria-label={tr('invalidAuthProtection')}
-                checked={values.invalidAuthProtection}
-                onCheckedChange={(value) =>
-                  settings.patch({ invalidAuthProtection: value })
-                }
-              />
-            </SettingsControlCard>
-            <SettingsControlCard title={tr('accessBlock')} compact>
-              <SwitchLabeled
-                size='sm'
-                containedMotion
-                aria-label={tr('accessBlock')}
-                checked={values.accessBlock}
-                onCheckedChange={(value) =>
-                  settings.patch({ accessBlock: value })
-                }
-              />
-            </SettingsControlCard>
-          </div>
-        </ConfigurationSection>
+        <SettingsControlCard title={tr('abuseProtection')} compact>
+          <SwitchLabeled
+            size='sm'
+            containedMotion
+            aria-label={tr('abuseProtection')}
+            checked={values.invalidAuthProtection || values.accessBlock}
+            onCheckedChange={(value) =>
+              settings.patch({
+                invalidAuthProtection: value,
+                accessBlock: value,
+              })
+            }
+          />
+        </SettingsControlCard>
       </div>
     ),
   }
@@ -359,16 +333,22 @@ function SecurityWorkspace() {
     <>
       <Button
         variant='outline'
-        disabled={settings.pending || !settings.dirty}
-        onClick={settings.reset}
+        disabled={pending || (!dirty && !authSettings.issue)}
+        onClick={() => {
+          settings.reset()
+          authSettings.reset()
+        }}
       >
         {tr('reset')}
       </Button>
       <Button
         disabled={
-          settings.pending || !settings.dirty || !settings.canManage
+          pending ||
+          !dirty ||
+          !settings.canManage ||
+          (authSettings.dirty && (!!authSettings.issue || authSettings.loadFailed))
         }
-        onClick={() => void settings.save()}
+        onClick={() => void save()}
       >
         <Save aria-hidden='true' className='size-4' />
         {tr('save')}
@@ -489,8 +469,19 @@ function SecurityWorkspace() {
               <h2 className='text-base font-semibold'>{tr(tab)}</h2>
             </div>
             <Separator />
+            {tab === 'quickLogin' && (authSettings.issue || authSettings.loadFailed) && (
+              <RequestErrorToast
+                message={
+                  authSettings.issue
+                    ? t(`generalSettings.${authSettings.issue}`)
+                    : t('featureAvailability.unavailable')
+                }
+                retry={authSettings.load}
+                busy={authSettings.loading}
+              />
+            )}
             <fieldset
-              disabled={settings.pending || !settings.canManage}
+              disabled={pending || !settings.canManage}
               className='min-w-0'
             >
               {tabContent[tab]}

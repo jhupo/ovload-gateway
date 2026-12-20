@@ -220,11 +220,6 @@ function BackupWorkspace() {
                   </>
                 ) : (
                   <>
-                    {(!query.data.storageEnabled || !query.data.verified) && (
-                      <p className='text-sm text-muted-foreground'>
-                        {t('dataBackup.cloudUnavailable')}
-                      </p>
-                    )}
                     <ScheduleSettings
                       settings={query.data}
                       owner={owner}

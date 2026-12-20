@@ -225,6 +225,22 @@ export const auditSchema = z
       })
   })
 export type AuditDraft = z.infer<typeof auditSchema>
+
+export function normalizeAuditDraft(
+  draft: AuditDraft,
+  previous?: AuditDraft
+): AuditDraft {
+  const blocking = (['prompt', 'content'] as const).some((stage) => {
+    const { enabled, mode } = draft[stage]
+    return (
+      mode === 'block' &&
+      (enabled || (previous !== undefined && previous[stage].mode !== 'block'))
+    )
+  })
+  if (!blocking || draft.shared.sampleRate === '100') return draft
+  return { ...draft, shared: { ...draft.shared, sampleRate: '100' } }
+}
+
 const defaultResponse = {
   mode: 'observe' as const,
   emailOnHit: false,

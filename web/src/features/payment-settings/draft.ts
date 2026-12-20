@@ -87,6 +87,31 @@ export function createPaymentDraft(): PaymentDraft {
     tiers: [],
   }
 }
+
+export function readPaymentDraft(values: Partial<PaymentDraft>): PaymentDraft {
+  return { ...createPaymentDraft(), ...values }
+}
+
+export function effectiveAlipayMode(
+  draft: PaymentDraft
+): PaymentDraft['alipayMode'] {
+  const redirectsOnMobile =
+    !draft.forceQr && (draft.alipayMode === 'redirect' || draft.mobileDeepLink)
+  return redirectsOnMobile ? 'redirect' : 'qrcode'
+}
+
+export function applyAlipayMode(
+  draft: PaymentDraft,
+  alipayMode: PaymentDraft['alipayMode']
+): PaymentDraft {
+  return {
+    ...draft,
+    alipayMode,
+    forceQr: alipayMode === 'qrcode',
+    mobileDeepLink: alipayMode === 'redirect',
+  }
+}
+
 // Parse decimal strings into integer minor units; do not perform floating-point money arithmetic.
 function scaledDecimal(value: string, precision = 2): number | null {
   const clean = value.trim()

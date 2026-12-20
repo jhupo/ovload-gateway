@@ -56,11 +56,9 @@ export function ScheduleSettings({
       return
     if (
       values.cronExpression.trim().split(/\s+/).length !== 5 ||
-      values.retentionDays > 36_500 ||
-      [values.retentionDays, values.retentionCount].some(
-        (value) =>
-          !Number.isSafeInteger(value) || value < 0 || value > 4294967295
-      )
+      !Number.isSafeInteger(values.retentionCount) ||
+      values.retentionCount < 0 ||
+      values.retentionCount > 4294967295
     ) {
       toast.error(tr('invalid'), { id: 'backup-schedule' })
       return
@@ -68,7 +66,10 @@ export function ScheduleSettings({
     setPending(true)
     onBusyChange(true)
     try {
-      const result = await backups.schedule(values)
+      const result = await backups.schedule({
+        ...values,
+        retentionDays: settings.retentionDays ?? 0,
+      })
       if (useIdentitySession.getState().session?.id !== owner) return
       onDraftChange(null)
       onSaved(result)
@@ -106,7 +107,7 @@ export function ScheduleSettings({
     >
       <form onSubmit={save} className='space-y-4'>
         <fieldset disabled={disabled || pending} className='space-y-4'>
-          <div className='grid min-w-0 gap-4 @lg/backup:grid-cols-3'>
+          <div className='grid min-w-0 gap-4 @lg/backup:grid-cols-2'>
             <BackupField
               id='backup-cron'
               label={t('dataBackup.cronExpression')}
@@ -115,22 +116,17 @@ export function ScheduleSettings({
               maxLength={256}
               onChange={(event) => change('cronExpression', event.target.value)}
             />
-            {(['retentionDays', 'retentionCount'] as const).map((key) => (
-              <BackupField
-                key={key}
-                id={`backup-${key}`}
-                label={t(
-                  `dataBackup.${key === 'retentionDays' ? 'expirationDays' : 'maxRetained'}`
-                )}
-                type='number'
-                required
-                min={0}
-                max={key === 'retentionDays' ? 36_500 : 4294967295}
-                step={1}
-                value={values[key]}
-                onChange={(event) => change(key, Number(event.target.value))}
-              />
-            ))}
+            <BackupField
+              id='backup-retentionCount'
+              label={t('dataBackup.maxRetained')}
+              type='number'
+              required
+              min={0}
+              max={4294967295}
+              step={1}
+              value={values.retentionCount}
+              onChange={(event) => change('retentionCount', Number(event.target.value))}
+            />
           </div>
         </fieldset>
         <div className='flex justify-end border-t pt-4'>

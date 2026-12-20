@@ -1,5 +1,4 @@
 import { useTranslation } from 'react-i18next'
-import { loginProviders } from '@/lib/login-providers'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
@@ -107,44 +106,6 @@ export function RegistrationSettings({
             {errors.emailWhitelist}
           </p>
         )}
-      </div>
-    </ConfigurationSection>
-  )
-}
-export function QuickLoginSettings({
-  value,
-  onChange,
-  available,
-}: {
-  value: LoginSettings
-  onChange: (value: LoginSettings) => void
-  available: string[]
-}) {
-  const { t } = useTranslation()
-  const names = { github: 'GitHub', google: 'Google', linuxdo: 'LinuxDo' }
-  return (
-    <ConfigurationSection title={t('generalSettings.quickLogin')}>
-      <div className='grid gap-3 @xl/settings:grid-cols-2 @3xl/settings:grid-cols-3'>
-        {loginProviders.map((key) => (
-          <SettingsControlCard key={key} title={names[key]} compact>
-            <CapabilitySwitch
-              available={available.includes(key)}
-              reason={t('generalSettings.oauthRequired', {
-                provider: names[key],
-              })}
-              size='sm'
-              containedMotion
-              aria-label={names[key] + ' ' + t('generalSettings.quickLogin')}
-              checked={value.providers[key].enabled}
-              onCheckedChange={(enabled) =>
-                onChange({
-                  ...value,
-                  providers: { ...value.providers, [key]: { enabled } },
-                })
-              }
-            />
-          </SettingsControlCard>
-        ))}
       </div>
     </ConfigurationSection>
   )
