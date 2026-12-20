@@ -106,7 +106,6 @@ export function MailSettings() {
   const [errors, setErrors] = useState<
     Partial<Record<keyof MailDraft, string>>
   >({})
-  const [resetOpen, setResetOpen] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
   const dirty =
     JSON.stringify(saved) !== JSON.stringify(draft) || smtpPassword !== ''
@@ -151,12 +150,6 @@ export function MailSettings() {
       toast.error(error instanceof Error ? error.message : tr('saveError'))
     }
   }
-  function reset() {
-    settings.reset()
-    setSmtpPassword('')
-    setErrors({})
-    setTemplateIssue(undefined)
-  }
   async function test(recipient?: string) {
     setTesting(true)
     try {
@@ -171,23 +164,14 @@ export function MailSettings() {
 
   const campaigns = tab === 'campaigns' && canSendMail()
   const actions = (
-    <>
-      <Button
-        variant='outline'
-        disabled={!dirty}
-        onClick={() => setResetOpen(true)}
-      >
-        {tr('reset')}
-      </Button>
-      <Button
-        type='submit'
-        form='mail-settings-form'
-        disabled={!dirty || settings.blocked || testing}
-      >
-        <Save aria-hidden='true' className='size-4' />
-        {tr('save')}
-      </Button>
-    </>
+    <Button
+      type='submit'
+      form='mail-settings-form'
+      disabled={!dirty || settings.blocked || testing}
+    >
+      <Save aria-hidden='true' className='size-4' />
+      {tr('save')}
+    </Button>
   )
   return (
     <>
@@ -398,9 +382,6 @@ export function MailSettings() {
       {!campaigns && <MobileSettingsActions>{actions}</MobileSettingsActions>}
       <SettingsDiscardDialog
         dirty={dirty}
-        resetOpen={resetOpen}
-        onResetOpenChange={setResetOpen}
-        onDiscard={reset}
         title={t('mailSettings.discard')}
         cancelText={t('mailSettings.cancel')}
         confirmText={t('mailSettings.discardAction')}

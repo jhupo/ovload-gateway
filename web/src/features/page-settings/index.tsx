@@ -35,7 +35,6 @@ export function PageSettings() {
 function PageSettingsContent() {
   const { t } = useTranslation()
   const [tab, setTab] = useState('channelMonitoring')
-  const [resetOpen, setResetOpen] = useState(false)
   const settings = usePageSettings<PageSettingsDraft>({
     channelStatusEnabled: true,
     lotteryEnabled: true,
@@ -58,19 +57,10 @@ function PageSettingsContent() {
   }
 
   const actions = (
-    <>
-      <Button
-        variant='outline'
-        disabled={!dirty}
-        onClick={() => setResetOpen(true)}
-      >
-        {t('generalSettings.reset')}
-      </Button>
-      <Button disabled={!dirty || settings.blocked} onClick={saveDraft}>
-        <Save aria-hidden='true' className='size-4' />
-        {t('generalSettings.save')}
-      </Button>
-    </>
+    <Button disabled={!dirty || settings.blocked} onClick={saveDraft}>
+      <Save aria-hidden='true' className='size-4' />
+      {t('generalSettings.save')}
+    </Button>
   )
   return (
     <>
@@ -173,9 +163,6 @@ function PageSettingsContent() {
         cancelText={t('generalSettings.cancel')}
         confirmText={t('generalSettings.discardAction')}
         dirty={dirty}
-        resetOpen={resetOpen}
-        onResetOpenChange={setResetOpen}
-        onDiscard={settings.reset}
       />
     </>
   )

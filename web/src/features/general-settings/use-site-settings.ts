@@ -282,12 +282,8 @@ export function useSiteSettings(canManage: boolean) {
       if (!active()) return
       if (error instanceof ApiError && error.status === 409) {
         setIssue('conflict')
-        toast.error(t('generalSettings.conflict'), { id: 'site-settings-save' })
       } else if (!(error instanceof ApiError) || error.status >= 500) {
         setIssue('saveUnconfirmed')
-        toast.error(t('generalSettings.saveUnconfirmed'), {
-          id: 'site-settings-save',
-        })
       } else toast.error(error.message, { id: 'site-settings-save' })
     } finally {
       if (!controller.signal.aborted) setPending(false)

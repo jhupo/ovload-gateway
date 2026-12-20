@@ -3,7 +3,17 @@ import { defaultSite, mockWebsiteSettings } from './settings-api-fixture'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X1QAAAAASUVORK5CYII=', 'base64')
 const save = (page: Page) => page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
-const discard = (page: Page) => page.getByRole('button', { name: 'Discard changes', exact: true }).filter({ visible: true })
+async function leaveAndReturnToGeneral(page: Page) {
+  await page.route('**/api/admin/v1/legal/documents', (route) =>
+    route.fulfill({ json: { revision: 1, required_slugs: [], items: [] } })
+  )
+  const legal = page.getByRole('tab', { name: 'Legal documents', exact: true })
+  await legal.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await expect(legal).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('tab', { name: 'General', exact: true }).click()
+  await expect(page.getByLabel('Site name', { exact: true })).toHaveValue(defaultSite.name)
+}
 
 declare global {
   interface Window {
@@ -38,8 +48,7 @@ test('checks image type, supports discard and uploads only the confirmed PNG', a
   await input.setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png })
   await expect(image).toBeVisible()
   await expect(save(page)).toBeEnabled()
-  await discard(page).click()
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await leaveAndReturnToGeneral(page)
   await expect(image).toHaveCount(0)
   expect(uploads).toHaveLength(0)
 
@@ -112,8 +121,7 @@ test('discard cancels a pending read and a late result cannot replace a newer lo
 
   await select(0)
   await expect(save(page)).toBeDisabled()
-  await discard(page).click()
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await leaveAndReturnToGeneral(page)
   await release(0)
   await expect(image).toHaveCount(0)
   await expect(save(page)).toBeDisabled()

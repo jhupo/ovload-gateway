@@ -7,7 +7,6 @@ import {
   Download,
   HardDrive,
   LoaderCircle,
-  RefreshCw,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -123,26 +122,6 @@ function BackupWorkspace() {
           <h1 className='me-auto text-lg font-semibold min-[360px]:text-xl sm:text-2xl'>
             {t('dataBackup.title')}
           </h1>
-          <Button
-            variant='outline'
-            size='icon'
-            className='size-8'
-            aria-label={tr('refresh')}
-            disabled={!permitted || busy || query.isFetching}
-            onClick={() => {
-              void query.refetch()
-              void client.invalidateQueries({
-                queryKey: ['image-storage', owner],
-              })
-              void client.invalidateQueries({
-                queryKey: ['backup-records', owner],
-              })
-            }}
-          >
-            <RefreshCw
-              className={query.isFetching ? 'size-4 animate-spin' : 'size-4'}
-            />
-          </Button>
           {permitted && (
             <Button
               size='sm'

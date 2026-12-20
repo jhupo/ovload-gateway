@@ -14,6 +14,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
+import { MobileSettingsActions } from '@/components/settings-actions'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import {
@@ -47,7 +48,6 @@ export function PaymentSettings() {
     ? paymentErrors(draft, secrets, settings.hasSecrets)
     : {}
   const [saveError, setSaveError] = useState<unknown>(null)
-  const [discard, setDiscard] = useState(false)
   const [offerEditorDirty, setOfferEditorDirty] = useState(false)
   const editor = useRef<HTMLDivElement>(null)
   const dirty =
@@ -132,24 +132,14 @@ export function PaymentSettings() {
     </div>
   ))
   const actions = (
-    <>
-      <Button
-        type='button'
-        variant='outline'
-        disabled={!dirty}
-        onClick={() => setDiscard(true)}
-      >
-        {tr('reset')}
-      </Button>
-      <Button
-        type='button'
-        disabled={!dirty || settings.blocked}
-        onClick={() => void save()}
-      >
-        <Save className='size-4' />
-        {settings.pending ? t('common.loading') : tr('save')}
-      </Button>
-    </>
+    <Button
+      type='button'
+      disabled={!dirty || settings.blocked}
+      onClick={() => void save()}
+    >
+      <Save className='size-4' />
+      {settings.pending ? t('common.loading') : tr('save')}
+    </Button>
   )
   const numbers = (...names: NumericField[]) => (
     <div
@@ -320,28 +310,16 @@ export function PaymentSettings() {
           </div>
         </TabsVertical>}
       </Main>
-      <div className='fixed inset-x-0 bottom-0 z-30 flex flex-wrap justify-end gap-2 border-t bg-background/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden'>
-        {actions}
-      </div>
+      <MobileSettingsActions>{actions}</MobileSettingsActions>
       <ConfirmDialog
-        open={discard || blocker.status === 'blocked'}
+        open={blocker.status === 'blocked'}
         onOpenChange={(open) => {
-          if (!open) {
-            setDiscard(false)
-            if (blocker.status === 'blocked') blocker.reset()
-          }
+          if (!open) blocker.reset?.()
         }}
         title={tr('discardTitle')}
         desc={tr('discardDescription')}
         confirmText={tr('discard')}
-        handleConfirm={() => {
-          settings.reset()
-          setSecrets({})
-          setValidated(false)
-          setSaveError(null)
-          setDiscard(false)
-          if (blocker.status === 'blocked') blocker.proceed()
-        }}
+        handleConfirm={() => blocker.proceed?.()}
       />
     </>
   )

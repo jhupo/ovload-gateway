@@ -30,7 +30,6 @@ export function FeatureSettings() {
 function FeatureSettingsContent() {
   const { t } = useTranslation()
   const [tab, setTab] = useState('security')
-  const [resetOpen, setResetOpen] = useState(false)
   const referralRef = useRef<HTMLFormElement>(null)
   const auditRef = useRef<HTMLFormElement>(null)
   const settings = useFeatureSettings({
@@ -90,15 +89,10 @@ function FeatureSettingsContent() {
     }
   }
   const actions = (
-    <>
-      <Button variant='outline' disabled={!dirty || saving} onClick={() => setResetOpen(true)}>
-        {t('generalSettings.reset')}
-      </Button>
-      <Button disabled={!dirty || settings.blocked} onClick={() => void saveDraft()}>
-        <Save aria-hidden='true' className='size-4' />
-        {t(saving ? 'generalSettings.saving' : 'generalSettings.save')}
-      </Button>
-    </>
+    <Button disabled={!dirty || settings.blocked} onClick={() => void saveDraft()}>
+      <Save aria-hidden='true' className='size-4' />
+      {t(saving ? 'generalSettings.saving' : 'generalSettings.save')}
+    </Button>
   )
   return (
     <>
@@ -186,14 +180,6 @@ function FeatureSettingsContent() {
         cancelText={t('generalSettings.cancel')}
         confirmText={t('generalSettings.discardAction')}
         dirty={dirty || saving}
-        resetOpen={resetOpen}
-        onResetOpenChange={setResetOpen}
-        onDiscard={() => {
-          settings.reset()
-          setSecretDraft({})
-          setReferralValidation({})
-          setAuditValidation({})
-        }}
       />
     </>
   )

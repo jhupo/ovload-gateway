@@ -330,30 +330,18 @@ function SecurityWorkspace() {
     ),
   }
   const actions = (
-    <>
-      <Button
-        variant='outline'
-        disabled={pending || (!dirty && !authSettings.issue)}
-        onClick={() => {
-          settings.reset()
-          authSettings.reset()
-        }}
-      >
-        {tr('reset')}
-      </Button>
-      <Button
-        disabled={
-          pending ||
-          !dirty ||
-          !settings.canManage ||
-          (authSettings.dirty && (!!authSettings.issue || authSettings.loadFailed))
-        }
-        onClick={() => void save()}
-      >
-        <Save aria-hidden='true' className='size-4' />
-        {tr('save')}
-      </Button>
-    </>
+    <Button
+      disabled={
+        pending ||
+        !dirty ||
+        !settings.canManage ||
+        (authSettings.dirty && (!!authSettings.issue || authSettings.loadFailed))
+      }
+      onClick={() => void save()}
+    >
+      <Save aria-hidden='true' className='size-4' />
+      {tr('save')}
+    </Button>
   )
   return (
     <>

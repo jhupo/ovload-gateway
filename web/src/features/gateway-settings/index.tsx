@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
-import {
-  Coins,
-  RefreshCw,
-  Save,
-  RotateCcw,
-  Settings2,
-  Terminal,
-} from 'lucide-react'
+import { Coins, Save, Settings2, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -96,9 +89,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
   const [review, setReview] = useState<SaveReview>({ kind: 'ready' })
   const [pricingDirty, setPricingDirty] = useState(false)
   const [pricingPending, setPricingPending] = useState(false)
-  const [discard, setDiscard] = useState<
-    GatewayTab | 'reload' | 'reset' | null
-  >(null)
+  const [discard, setDiscard] = useState<GatewayTab | null>(null)
   const [errors, setErrors] = useState<GatewayErrors>({})
   const formRef = useRef<HTMLFormElement>(null)
   const loadController = useRef<AbortController | null>(null)
@@ -310,47 +301,14 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
   }
   const controlsDisabled = !canManage || !draft || busy || review.kind !== 'ready'
   const actions = (
-    <>
-      <Button
-        type='button'
-        variant='outline'
-        disabled={busy || !canManage}
-        aria-label={real('reload')}
-        title={real('reload')}
-        onClick={() => {
-          if (gatewayDirty || review.kind !== 'ready') setDiscard('reload')
-          else void reload()
-        }}
-      >
-        <RefreshCw className='size-4' />
-        <span className='hidden md:inline'>{real('reload')}</span>
-      </Button>
-      <Button
-        type='button'
-        variant='outline'
-        disabled={!gatewayDirty || busy || review.kind !== 'ready'}
-        aria-label={tr('reset')}
-        title={tr('reset')}
-        onClick={() => setDiscard('reset')}
-      >
-        <RotateCcw className='size-4' />
-        <span className='hidden md:inline'>{tr('reset')}</span>
-      </Button>
-      <Button
-        type='submit'
-        form='gateway-settings-form'
-        aria-label={pending ? real('saving') : tr('save')}
-        title={pending ? real('saving') : tr('save')}
-        disabled={
-          !gatewayDirty || controlsDisabled || loadFailed
-        }
-      >
-        <Save className='size-4' />
-        <span className='hidden md:inline'>
-          {pending ? real('saving') : tr('save')}
-        </span>
-      </Button>
-    </>
+    <Button
+      type='submit'
+      form='gateway-settings-form'
+      disabled={!gatewayDirty || controlsDisabled || loadFailed}
+    >
+      <Save aria-hidden='true' className='size-4' />
+      {pending ? real('saving') : tr('save')}
+    </Button>
   )
   return (
     <>
@@ -481,7 +439,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
         </TabsVertical>
       </Main>
       {tab === 'basic' && (
-        <MobileSettingsActions className='z-20 grid grid-cols-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] [&>button]:min-w-0'>
+        <MobileSettingsActions className='z-20'>
           {actions}
         </MobileSettingsActions>
       )}
@@ -500,11 +458,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
         handleConfirm={() => {
           if (busy) return
           if (blocker.status === 'blocked') blocker.proceed()
-          else if (discard === 'reload') void reload()
-          else if (discard === 'reset') {
-            setDraft(saved)
-            setErrors({})
-          } else if (discard) setTab(discard)
+          else if (discard) setTab(discard)
           setDiscard(null)
         }}
       />

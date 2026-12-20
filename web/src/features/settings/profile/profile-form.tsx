@@ -44,7 +44,6 @@ function ProfileFormContent() {
   const [pending, setPending] = useState(false)
   const [passwordDirty, setPasswordDirty] = useState(false)
   const [passwordMismatch, setPasswordMismatch] = useState(false)
-  const [discardOpen, setDiscardOpen] = useState(false)
   const skipBlock = useRef(false)
   const formRef = useRef<HTMLFormElement>(null)
   const customer =
@@ -169,21 +168,7 @@ function ProfileFormContent() {
   )
   return (
     <>
-      {actionTarget &&
-        createPortal(
-          <>
-            <Button
-              type='button'
-              variant='outline'
-              disabled={!canSave}
-              onClick={() => setDiscardOpen(true)}
-            >
-              {t('generalSettings.reset')}
-            </Button>
-            {saveButton}
-          </>,
-          actionTarget
-        )}
+      {actionTarget && createPortal(saveButton, actionTarget)}
       <div className='grid max-w-5xl items-stretch gap-5 @3xl/profile:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)]'>
         <ProfileSummary />
         <form
@@ -301,23 +286,14 @@ function ProfileFormContent() {
         </form>
       </div>
       <ConfirmDialog
-        open={discardOpen || blocker.status === 'blocked'}
+        open={blocker.status === 'blocked'}
         onOpenChange={(open) => {
-          if (!open) {
-            setDiscardOpen(false)
-            blocker.reset?.()
-          }
+          if (!open) blocker.reset?.()
         }}
         title={t('generalSettings.discard')}
         desc={<span className='sr-only'>{t('generalSettings.discard')}</span>}
         confirmText={t('generalSettings.discardAction')}
-        handleConfirm={() => {
-          if (blocker.status === 'blocked') blocker.proceed()
-          else {
-            resetDrafts()
-            setDiscardOpen(false)
-          }
-        }}
+        handleConfirm={() => blocker.proceed?.()}
       />
     </>
   )

@@ -2,7 +2,7 @@ import { seedIdentitySession } from '@/test-utils/identity-session'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
-import { page, userEvent } from 'vitest/browser'
+import { userEvent } from 'vitest/browser'
 import type { CustomerProfile, IdentitySession } from '@/api/types'
 import i18n from '@/i18n'
 import { useIdentitySession } from '@/stores/identity-session'
@@ -223,13 +223,13 @@ describe('profile editing', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it('discards the name, passwords, and mismatch state on confirmed Reset', async () => {
+  it('exposes only Save in the customer header and preserves drafts after a mismatch', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     const view = await screen(true)
     const actions = view.getByTestId('profile-actions')
     const save = actions.getByRole('button', { name: 'Save', exact: true })
-    const reset = actions.getByRole('button', { name: 'Discard changes', exact: true })
+    await expect.element(actions.getByRole('button')).toHaveTextContent('Save')
     const name = view.getByLabelText('Display name')
     const currentPassword = view.getByLabelText('Current password')
     const newPassword = view.getByLabelText('New password')
@@ -245,18 +245,15 @@ describe('profile editing', () => {
     })
     expect(fetch).not.toHaveBeenCalled()
 
-    await userEvent.click(reset)
-    await userEvent.click(page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }))
-    await expect.element(name).toHaveValue(profile.display_name)
-    for (const field of [currentPassword, newPassword, confirmation]) {
-      await expect.element(field).toHaveValue('')
-    }
+    await expect.element(name).toHaveValue('Unsaved nickname')
+    await expect.element(currentPassword).toHaveValue('synthetic-current')
+    await expect.element(newPassword).toHaveValue('synthetic-new-password')
+    await userEvent.fill(confirmation, 'synthetic-new-password')
     await expect.element(confirmation).not.toHaveAttribute('aria-invalid')
-    await expect.element(save).toBeDisabled()
-    await expect.element(reset).toBeDisabled()
+    await expect.element(save).toBeEnabled()
   })
 
-  it('offers management Save and Reset only while password fields have changes', async () => {
+  it('exposes only Save in the management header and enables it for password changes', async () => {
     seedIdentitySession({ ...session, audience: 'management', tenant_id: null, user_id: null, principal_id: 'synthetic-operator' })
     useIdentitySession.getState().setProfile({
       id: 'synthetic-operator',
@@ -275,20 +272,17 @@ describe('profile editing', () => {
     const view = await screen(true)
     const actions = view.getByTestId('profile-actions')
     const save = actions.getByRole('button', { name: 'Save', exact: true })
-    const reset = actions.getByRole('button', { name: 'Discard changes', exact: true })
+    await expect.element(actions.getByRole('button')).toHaveTextContent('Save')
     await expect.element(view.getByLabelText('Display name')).not.toBeInTheDocument()
     await expect.element(save).toBeDisabled()
-    await expect.element(reset).toBeDisabled()
     const currentPassword = view.getByLabelText('Current password')
     const newPassword = view.getByLabelText('New password')
     const confirmation = view.getByLabelText('Confirm password')
     for (const field of [currentPassword, newPassword, confirmation]) {
       await userEvent.fill(field, 'unsaved')
       await expect.element(save).toBeEnabled()
-      await expect.element(reset).toBeEnabled()
       await userEvent.fill(field, '')
       await expect.element(save).toBeDisabled()
-      await expect.element(reset).toBeDisabled()
     }
 
     await userEvent.fill(currentPassword, 'synthetic-current')
@@ -302,7 +296,6 @@ describe('profile editing', () => {
     ])
     expect(useIdentitySession.getState().session?.audience).toBe('management')
     await expect.element(save).toBeEnabled()
-    await expect.element(reset).toBeEnabled()
   })
 
   it('discards the previous owner drafts when the authenticated principal changes', async () => {

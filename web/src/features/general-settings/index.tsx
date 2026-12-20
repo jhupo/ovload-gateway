@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useRef } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import { Globe, ImagePlus, Save, Trash2, LogIn, FileText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -115,7 +115,6 @@ function GeneralSettingsPage({
   const patchPolicy = (next: Partial<NonNullable<typeof policy>>) => {
     if (policy) authSettings.setDraft({ ...policy, ...next })
   }
-  const [discard, setDiscard] = useState<'reset' | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const busy = settings.loading || settings.pending
   const blocked = !canManage || !settings.ready || busy || settings.loadFailed
@@ -128,25 +127,16 @@ function GeneralSettingsPage({
     withResolver: true,
   })
   const actions = !legal && (
-    <>
-      <Button
-        variant='outline'
-        disabled={(!dirty && !settings.readingLogo) || busy}
-        onClick={() => setDiscard('reset')}
-      >
-        {tr('reset')}
-      </Button>
-      <Button
-        type='submit'
-        form={tab === 'basic' ? 'general-settings-form' : 'auth-settings-form'}
-        disabled={
-          !settings.dirty || blocked || !!settings.issue || settings.readingLogo
-        }
-      >
-        <Save aria-hidden='true' className='size-4' />
-        {tr(settings.pending ? 'saving' : 'save')}
-      </Button>
-    </>
+    <Button
+      type='submit'
+      form={tab === 'basic' ? 'general-settings-form' : 'auth-settings-form'}
+      disabled={
+        !settings.dirty || blocked || !!settings.issue || settings.readingLogo
+      }
+    >
+      <Save aria-hidden='true' className='size-4' />
+      {tr(settings.pending ? 'saving' : 'save')}
+    </Button>
   )
   return (
     <>
@@ -201,8 +191,12 @@ function GeneralSettingsPage({
                   <h2 className='text-base font-semibold'>{tr('basic')}</h2>
                   <Separator />
                   {!canManage && <RequestErrorToast persistent message={tr('forbidden')} />}
-                  {siteSettings.loadFailed && (
-                    <RequestErrorToast message={t('featureAvailability.unavailable')} retry={siteSettings.load} busy={siteSettings.loading} />
+                  {(siteSettings.issue || siteSettings.loadFailed) && (
+                    <RequestErrorToast
+                      message={siteSettings.issue ? tr(siteSettings.issue) : t('featureAvailability.unavailable')}
+                      retry={siteSettings.load}
+                      busy={siteSettings.loading}
+                    />
                   )}
                   {canManage && settings.loading && (
                     <Skeleton
@@ -400,13 +394,10 @@ function GeneralSettingsPage({
       </Main>
       {!legal && <MobileSettingsActions>{actions}</MobileSettingsActions>}
       <ConfirmDialog
-        open={!!discard || blocker.status === 'blocked'}
+        open={blocker.status === 'blocked'}
         isLoading={settings.pending}
         onOpenChange={(open) => {
-          if (!open) {
-            setDiscard(null)
-            blocker.reset?.()
-          }
+          if (!open) blocker.reset?.()
         }}
         title={tr('discard')}
         desc={<span className='sr-only'>{tr('discard')}</span>}
@@ -415,8 +406,7 @@ function GeneralSettingsPage({
         handleConfirm={() => {
           siteSettings.reset()
           authSettings.reset()
-          setDiscard(null)
-          if (blocker.status === 'blocked') blocker.proceed()
+          blocker.proceed?.()
         }}
       />
     </>

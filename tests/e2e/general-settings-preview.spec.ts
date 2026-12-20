@@ -39,8 +39,15 @@ test('registration defaults validate across tabs and save the current auth contr
   await expect(concurrency).toHaveValue('8')
   await expect(registration).not.toBeChecked()
   await concurrency.fill('9')
-  await page.getByRole('button', { name: 'Discard changes', exact: true }).filter({ visible: true }).click()
+  await expect(page.locator('[data-slot="page-heading"]').getByRole('button')).toHaveText(['Save'])
+  await page.route('**/api/admin/v1/legal/documents', (route) =>
+    route.fulfill({ json: { revision: 1, required_slugs: [], items: [] } })
+  )
+  const legal = page.getByRole('tab', { name: 'Legal documents', exact: true })
+  await legal.click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await expect(legal).toHaveAttribute('aria-selected', 'true')
+  await registrationTab(page).click()
   await expect(concurrency).toHaveValue('8')
 })
 
