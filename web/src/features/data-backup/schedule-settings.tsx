@@ -1,5 +1,4 @@
-import { useState, type FormEvent } from 'react'
-import { Save } from 'lucide-react'
+import { useState, type FormEvent, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -8,12 +7,12 @@ import {
   type BackupSchedule,
 } from '@/api/backups'
 import { useIdentitySession } from '@/stores/identity-session'
-import { Button } from '@/components/ui/button'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import { BackupField } from './fields'
 
 export function ScheduleSettings({
+  formRef,
   settings,
   owner,
   disabled,
@@ -22,6 +21,7 @@ export function ScheduleSettings({
   onSaved,
   onBusyChange,
 }: {
+  formRef: Ref<HTMLFormElement>
   settings: BackupSettings
   owner: string
   disabled: boolean
@@ -48,6 +48,7 @@ export function ScheduleSettings({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (
+      !draft ||
       pending ||
       disabled ||
       useIdentitySession.getState().session?.id !== owner ||
@@ -105,7 +106,7 @@ export function ScheduleSettings({
         />
       }
     >
-      <form onSubmit={save} className='space-y-4'>
+      <form ref={formRef} onSubmit={save}>
         <fieldset disabled={disabled || pending} className='space-y-4'>
           <div className='grid min-w-0 gap-4 @lg/backup:grid-cols-2'>
             <BackupField
@@ -129,16 +130,6 @@ export function ScheduleSettings({
             />
           </div>
         </fieldset>
-        <div className='flex justify-end border-t pt-4'>
-          <Button
-            type='submit'
-            size='sm'
-            disabled={disabled || pending || !draft}
-          >
-            <Save />
-            {t('dataBackup.save')}
-          </Button>
-        </div>
       </form>
     </ConfigurationSection>
   )

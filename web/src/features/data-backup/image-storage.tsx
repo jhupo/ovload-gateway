@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type Ref } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Save, Server } from 'lucide-react'
+import { Server } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { backups, type ImageStorage } from '@/api/backups'
@@ -13,12 +13,14 @@ import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import { BackupField, deriveS3Defaults } from './fields'
 
 export function ImageStorageSettings({
+  formRef,
   owner,
   disabled,
   draft,
   onDraftChange,
   onBusyChange,
 }: {
+  formRef: Ref<HTMLFormElement>
   owner: string
   disabled: boolean
   draft: ImageStorage | null
@@ -53,7 +55,7 @@ export function ImageStorageSettings({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (
-      !values ||
+      !draft ||
       pending ||
       disabled ||
       !owns() ||
@@ -63,15 +65,15 @@ export function ImageStorageSettings({
     busy(true)
     try {
       const result = await backups.imageStorage({
-        enabled: values.enabled,
-        endpoint: values.endpoint,
-        ...deriveS3Defaults(values.endpoint, settings),
-        bucket: values.bucket,
-        prefix: values.prefix,
-        publicDomain: values.publicDomain,
+        enabled: draft.enabled,
+        endpoint: draft.endpoint,
+        ...deriveS3Defaults(draft.endpoint, settings),
+        bucket: draft.bucket,
+        prefix: draft.prefix,
+        publicDomain: draft.publicDomain,
         presignedExpiryHours: settings?.presignedExpiryHours || 24,
-        accessKeyId: values.accessKeyId || undefined,
-        secretAccessKey: values.secretAccessKey || undefined,
+        accessKeyId: draft.accessKeyId || undefined,
+        secretAccessKey: draft.secretAccessKey || undefined,
       })
       if (!owns()) return
       client.setQueryData(['image-storage', owner], result)
@@ -130,7 +132,7 @@ export function ImageStorageSettings({
         />
       )}
       {settings && values && (
-        <form onSubmit={save} className='space-y-4'>
+        <form ref={formRef} onSubmit={save} className='space-y-4'>
           <fieldset
             disabled={disabled || pending}
             className='grid min-w-0 gap-4 @lg/backup:grid-cols-2'
@@ -194,14 +196,6 @@ export function ImageStorageSettings({
             >
               <Server />
               {t('dataBackup.testConnection')}
-            </Button>
-            <Button
-              type='submit'
-              size='sm'
-              disabled={disabled || pending || !draft}
-            >
-              <Save />
-              {t('dataBackup.save')}
             </Button>
           </div>
         </form>

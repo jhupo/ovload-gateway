@@ -7,6 +7,7 @@ import {
   Download,
   HardDrive,
   LoaderCircle,
+  Save,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -29,6 +30,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
+import { MobileSettingsActions } from '@/components/settings-actions'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { BackupRecords } from './backup-records'
 import { ImageStorageSettings } from './image-storage'
@@ -47,11 +49,18 @@ function BackupWorkspace() {
   const permitted = allows('security.settings.manage')
   const client = useQueryClient()
   const [tab, setTab] = useState('storage')
-  const [pending, setPending] = useState(false)
+  const [pendingCount, setPendingCount] = useState(0)
   const [exporting, setExporting] = useState(false)
   const download = useRef<AbortController | null>(null)
-  const busy = pending || exporting
+  const storageForm = useRef<HTMLFormElement>(null)
+  const imageForm = useRef<HTMLFormElement>(null)
+  const scheduleForm = useRef<HTMLFormElement>(null)
+  const busy = pendingCount > 0 || exporting
   useEffect(() => () => download.current?.abort(), [permitted])
+
+  function onBusyChange(pending: boolean) {
+    setPendingCount((count) => count + (pending ? 1 : -1))
+  }
 
   async function exportBackup() {
     if (!owner || !permitted || busy || download.current) return
@@ -103,6 +112,26 @@ function BackupWorkspace() {
     if (useIdentitySession.getState().session?.id === owner)
       client.setQueryData(['backup-settings', owner], settings)
   }
+  const canSave =
+    permitted &&
+    !!query.data &&
+    !busy &&
+    (tab === 'storage' ? storageDirty : scheduleDirty)
+  function save() {
+    if (!canSave) return
+    if (tab === 'storage') {
+      if (storageDraft) storageForm.current?.requestSubmit()
+      if (imageDraft) imageForm.current?.requestSubmit()
+    } else if (scheduleDraft) {
+      scheduleForm.current?.requestSubmit()
+    }
+  }
+  const saveButton = (
+    <Button type='button' size='sm' disabled={!canSave} onClick={save}>
+      <Save aria-hidden='true' />
+      {t('dataBackup.save')}
+    </Button>
+  )
   const date = (value: string | null) =>
     value
       ? new Intl.DateTimeFormat(i18n.language, {
@@ -114,7 +143,7 @@ function BackupWorkspace() {
   return (
     <>
       <Header fixed className='bg-background' />
-      <Main id='content' fixed>
+      <Main id='content' fixed className={permitted ? 'pb-24 md:pb-6' : undefined}>
         <div
           data-slot='page-heading'
           className='flex min-w-0 shrink-0 flex-wrap items-center gap-2 sm:gap-3'
@@ -125,6 +154,7 @@ function BackupWorkspace() {
           {permitted && (
             <Button
               size='sm'
+              variant='outline'
               className='max-[360px]:size-9 max-[360px]:p-0'
               disabled={busy}
               aria-label={t(
@@ -145,6 +175,7 @@ function BackupWorkspace() {
               </span>
             </Button>
           )}
+          {permitted && <div className='hidden md:block'>{saveButton}</div>}
         </div>
         {!permitted ? (
           <RequestErrorToast persistent message={tr('permissionRequired')} />
@@ -181,32 +212,35 @@ function BackupWorkspace() {
                 {tab === 'storage' ? (
                   <>
                     <StorageSettings
+                      formRef={storageForm}
                       settings={query.data}
                       owner={owner}
                       disabled={busy}
                       draft={storageDraft}
                       onDraftChange={setStorageDraft}
                       onSaved={onSaved}
-                      onBusyChange={setPending}
+                      onBusyChange={onBusyChange}
                     />
                     <ImageStorageSettings
+                      formRef={imageForm}
                       owner={owner}
                       disabled={busy}
                       draft={imageDraft}
                       onDraftChange={setImageDraft}
-                      onBusyChange={setPending}
+                      onBusyChange={onBusyChange}
                     />
                   </>
                 ) : (
                   <>
                     <ScheduleSettings
+                      formRef={scheduleForm}
                       settings={query.data}
                       owner={owner}
                       disabled={busy}
                       draft={scheduleDraft}
                       onDraftChange={setScheduleDraft}
                       onSaved={onSaved}
-                      onBusyChange={setPending}
+                      onBusyChange={onBusyChange}
                     />
                     <dl className='flex flex-wrap gap-6 text-sm'>
                       <div>
@@ -226,7 +260,7 @@ function BackupWorkspace() {
                       owner={owner}
                       settings={query.data}
                       disabled={busy || storageDirty || scheduleDirty}
-                      onBusyChange={setPending}
+                      onBusyChange={onBusyChange}
                     />
                   </>
                 )}
@@ -246,6 +280,7 @@ function BackupWorkspace() {
           handleConfirm={() => blocker.proceed?.()}
         />
       </Main>
+      {permitted && <MobileSettingsActions>{saveButton}</MobileSettingsActions>}
     </>
   )
 }

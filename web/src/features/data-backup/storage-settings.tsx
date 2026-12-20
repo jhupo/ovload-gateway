@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react'
-import { Save, Server } from 'lucide-react'
+import { useState, type FormEvent, type Ref } from 'react'
+import { Server } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { backups, type BackupSettings, type BackupStorage } from '@/api/backups'
@@ -12,6 +12,7 @@ import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import { BackupField, deriveS3Defaults } from './fields'
 
 export function StorageSettings({
+  formRef,
   settings,
   owner,
   disabled,
@@ -20,6 +21,7 @@ export function StorageSettings({
   onSaved,
   onBusyChange,
 }: {
+  formRef: Ref<HTMLFormElement>
   settings: BackupSettings
   owner: string
   disabled: boolean
@@ -53,6 +55,7 @@ export function StorageSettings({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (
+      !draft ||
       pending ||
       disabled ||
       useIdentitySession.getState().session?.id !== owner ||
@@ -133,9 +136,16 @@ export function StorageSettings({
       const result = await backups.test()
       if (useIdentitySession.getState().session?.id !== owner) return
       if (result.ok) {
-        const settings = await backups.settings()
+        const refreshed = await backups.settings()
         if (useIdentitySession.getState().session?.id !== owner) return
-        onSaved(settings)
+        onSaved(refreshed)
+        if (!refreshed.storageEnabled) {
+          await integrations.backupToggle(refreshed.storageRevision, true)
+          if (useIdentitySession.getState().session?.id !== owner) return
+          const enabled = await backups.settings()
+          if (useIdentitySession.getState().session?.id !== owner) return
+          onSaved(enabled)
+        }
         toast.success(tr('testPassed'))
       } else toast.error(tr('testFailed'), { id: 'backup-storage-test' })
     } catch (error) {
@@ -172,7 +182,7 @@ export function StorageSettings({
         </div>
       }
     >
-      <form onSubmit={save} className='space-y-4'>
+      <form ref={formRef} onSubmit={save} className='space-y-4'>
         <fieldset
           disabled={disabled || pending}
           className='grid min-w-0 gap-4 @lg/backup:grid-cols-2'
@@ -233,14 +243,6 @@ export function StorageSettings({
           >
             <Server />
             {t('dataBackup.testConnection')}
-          </Button>
-          <Button
-            type='submit'
-            size='sm'
-            disabled={disabled || pending || !draft}
-          >
-            <Save />
-            {t('dataBackup.save')}
           </Button>
         </div>
       </form>
