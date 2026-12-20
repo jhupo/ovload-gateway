@@ -19,16 +19,11 @@ export function SettingsProfile() {
       {customer && (
         <div
           id='mail-preference'
-          className='mt-5 flex max-w-5xl items-center justify-between gap-4 rounded-xl border bg-card p-5'
+          className='mt-5 flex max-w-5xl items-center justify-between gap-4 rounded-xl border bg-card px-5 py-3.5'
         >
-          <div>
-            <label className='font-medium' htmlFor='mail-subscription'>
-              {t('campaign.preference')}
-            </label>
-            <p className='mt-1 text-sm text-muted-foreground'>
-              {t('campaign.preferenceHelp')}
-            </p>
-          </div>
+          <label className='font-medium' htmlFor='mail-subscription'>
+            {t('campaign.preference')}
+          </label>
           <SwitchLabeled
             id='mail-subscription'
             disabled={!preference.data || preference.busy}

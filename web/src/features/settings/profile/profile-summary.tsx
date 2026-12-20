@@ -111,7 +111,7 @@ export function ProfileSummary() {
     <section
       aria-label={t('personalProfile.account')}
       data-testid='profile-summary'
-      className='relative flex min-w-0 flex-col gap-5 overflow-hidden rounded-xl border bg-card p-5 shadow-xs @3xl/profile:col-span-1 @3xl/profile:row-span-2 @3xl/profile:self-start'
+      className='relative flex h-full min-w-0 flex-col gap-5 overflow-hidden rounded-xl border bg-card p-5 shadow-xs @3xl/profile:col-span-1'
     >
       <div className='absolute inset-x-0 top-0 h-20 bg-gradient-to-br from-primary/15 via-muted to-muted/40' aria-hidden='true' />
       <div className='relative flex min-w-0 flex-col items-start gap-3 pt-5'>
