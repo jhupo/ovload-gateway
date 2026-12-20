@@ -13,6 +13,7 @@ import {
   Ellipsis,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -30,6 +31,8 @@ import { useIdentitySession } from '@/stores/identity-session'
 import { calendarDate, calendarDayStart } from '@/lib/calendar'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { DataTableFrame } from '@/components/data-table'
+import { Badge } from '@/components/ui/badge'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { MobileRequest } from './request-summary'
@@ -216,7 +219,7 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
   const options = choices.data
   const labels = (values: string[]) =>
     values.map((id) => ({ id, name: tr('values.' + id) }))
-  const fields = [
+  const primaryFields = [
     ['api_key_id', 'key', options?.keys ?? []],
     [
       'public_model_id',
@@ -224,13 +227,15 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
       (options?.models ?? []).map((id) => ({ id, name: id })),
     ],
     ['group_id', 'group_name', options?.groups ?? []],
-    ['transport', 'transport', labels(['http_json', 'http_sse', 'websocket'])],
-    ['compact', 'requestCategory', labels(['true', 'false'])],
     [
       'outcome',
       'outcome',
       outcomes.map((id) => ({ id, name: tr('outcomes.' + id) })),
     ],
+  ] as const
+  const secondaryFields = [
+    ['transport', 'transport', labels(['http_json', 'http_sse', 'websocket'])],
+    ['compact', 'requestCategory', labels(['true', 'false'])],
     ['funding', 'funding', labels(['wallet', 'subscription'])],
     [
       'billing_unit',
@@ -245,13 +250,16 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
       ]),
     ],
   ] as const
-  const facets = fields.map(([key, label, items]) => ({
+  const facets = [...primaryFields, ...secondaryFields].map(([key, label, items]) => ({
     key,
     columnId: filterColumnId(key),
     title: tr(label),
     selectionMode: 'single' as const,
     options: items.map(({ id, name }) => ({ value: id, label: name })),
   }))
+  const primaryFacets = facets.slice(0, primaryFields.length)
+  const secondaryFacets = facets.slice(primaryFields.length)
+  const secondaryCount = secondaryFacets.filter(({ key }) => filter[key]).length
   const {
     api_key_id,
     public_model_id,
@@ -335,6 +343,61 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
         className='flex flex-wrap items-center justify-between gap-3'
       >
         <h1 className='text-2xl font-semibold'>{t('userWorkspace.usage')}</h1>
+        <div className='ms-auto flex flex-wrap items-center gap-2'>
+          <Select
+            value={range}
+            onValueChange={(value) => {
+              const next = value as Range
+              setRange(next)
+              updateFilter({ ...filter, ...windowFor(next, Date.now(), timeZone) })
+            }}
+          >
+            <SelectTrigger
+              size='sm'
+              aria-label={tr('range')}
+              className='h-11 w-auto lg:h-8 lg:w-36'
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ranges.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {t(`dashboard.ranges.${value}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Action label={tr('refresh')} disabled={busy} onClick={refresh}>
+            <RefreshCw />
+          </Action>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant='outline'
+                size='icon-sm'
+                className='max-lg:size-11'
+                aria-label={t('common.actions')}
+              >
+                <Ellipsis />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end'>
+              {sort !== defaultSort && columnFilters.length === 0 && (
+                <DropdownMenuItem onSelect={resetFilters}>
+                  <RotateCcw />
+                  {tr('reset')}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                disabled={!sessionId || exportCsv.isPending}
+                onSelect={() => sessionId && exportCsv.mutate({ filter, owner: sessionId })}
+              >
+                <Download />
+                {tr(exportCsv.isPending ? 'exporting' : 'export')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
       <UsageSummaryCards summary={summary.data} loading={summary.isPending} />
       {error && <QueryState error={error} retry={refresh} busy={busy} />}
@@ -352,57 +415,53 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
         columnSizing='content'
         viewportTestId='usage-viewport'
         viewportClassName='lg:max-h-[640px]'
-        facetedFilters={facets}
+        facetedFilters={primaryFacets}
         onResetFilters={resetFilters}
         loading={list.isPending}
         error={list.isError}
         empty={tr('empty')}
-        toolbarActions={
-          <>
-            <UsageLookup id={request} owner={sessionId} openRequest={openRequest} />
-            <Select
-              value={range}
-              onValueChange={(value) => {
-                const next = value as Range
-                setRange(next)
-                updateFilter({
-                  ...filter,
-                  ...windowFor(next, Date.now(), timeZone),
-                })
-              }}
-            >
-              <SelectTrigger size='sm' aria-label={tr('range')} className='h-11 w-auto lg:h-8 lg:w-36'>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {ranges.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {t(`dashboard.ranges.${value}`)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Action label={tr('refresh')} disabled={busy} onClick={refresh}><RefreshCw /></Action>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant='outline' size='icon-sm' className='max-lg:size-11' aria-label={t('common.actions')}>
-                  <Ellipsis />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align='end'>
-                {sort !== defaultSort && columnFilters.length === 0 && (
-                  <DropdownMenuItem onSelect={resetFilters}>
-                    <RotateCcw />
-                    {tr('reset')}
-                  </DropdownMenuItem>
+        toolbarLeading={
+          <UsageLookup id={request} owner={sessionId} openRequest={openRequest} />
+        }
+        toolbarFilterActions={
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button type='button' variant='outline' size='sm' className='border-dashed'>
+                <SlidersHorizontal aria-hidden='true' />
+                {t('monitoring.systemLogs.advancedFilters')}
+                {secondaryCount > 0 && (
+                  <Badge variant='secondary' className='rounded-sm px-1 font-normal'>
+                    {secondaryCount}
+                  </Badge>
                 )}
-                <DropdownMenuItem disabled={!sessionId || exportCsv.isPending}
-                  onSelect={() => sessionId && exportCsv.mutate({ filter, owner: sessionId })}>
-                  <Download />{tr(exportCsv.isPending ? 'exporting' : 'export')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align='start' className='grid gap-2 p-3'>
+              {secondaryFacets.map(({ key, columnId, title, options }) => (
+                <Select
+                  key={key}
+                  value={filter[key] ?? ''}
+                  onValueChange={(value) =>
+                    table.getColumn(columnId)?.setFilterValue(
+                      value === 'all' ? undefined : [value]
+                    )
+                  }
+                >
+                  <SelectTrigger aria-label={title} size='sm' className='w-full'>
+                    <SelectValue placeholder={title} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {filter[key] && (
+                      <SelectItem value='all'>{t('data_table.clear_filters')}</SelectItem>
+                    )}
+                    {options.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ))}
+            </PopoverContent>
+          </Popover>
         }
         mobile={(row) => (
           <MobileRequest record={row} date={format.date(row.started_at)} onOpen={() => openRequest(row.request_id)} />

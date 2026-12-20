@@ -12,6 +12,8 @@ type DataTableToolbarProps<TData> = {
   table: Table<TData>
   searchPlaceholder?: string | false
   searchKey?: string
+  leading?: ReactNode
+  filterActions?: ReactNode
   actions?: ReactNode
   onResetFilters?: () => void
   filters?: {
@@ -31,6 +33,8 @@ export function DataTableToolbar<TData>({
   table,
   searchPlaceholder,
   searchKey,
+  leading,
+  filterActions,
   actions,
   onResetFilters,
   filters = [],
@@ -50,6 +54,7 @@ export function DataTableToolbar<TData>({
         </>
       }
     >
+      {leading}
       {searchPlaceholder === false ? null : searchKey ? (
         <Input
           aria-label={placeholder}
@@ -87,6 +92,7 @@ export function DataTableToolbar<TData>({
           </fieldset>
         )
       })}
+      {filterActions}
       {isFiltered && (
         <Button
           type='button'

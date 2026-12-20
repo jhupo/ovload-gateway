@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getCustomerUsage } from '@/api/customer-usage'
 import { QueryState } from '@/components/query-state'
@@ -40,22 +41,30 @@ export function UsageLookup({
   return (
     <>
       <form
-        className='flex min-w-0 grow basis-full gap-2 md:basis-64 md:max-w-sm'
+        className='flex w-full min-w-0 gap-2 sm:w-48'
         onSubmit={(e) => {
           e.preventDefault()
           if (input.trim()) openRequest(input.trim())
         }}
       >
         <Input
-          className='min-w-0 max-md:h-11'
+          className='h-8 min-w-0 max-sm:h-11'
           value={input}
           maxLength={160}
           onChange={(e) => setInput(e.target.value)}
           aria-label={tr('requestId')}
           placeholder={tr('requestId')}
         />
-        <Button variant='outline' className='max-md:h-11' disabled={!input.trim()}>
-          {tr('request')}
+        <Button
+          type='submit'
+          variant='outline'
+          size='icon-sm'
+          className='max-sm:size-11'
+          aria-label={tr('request')}
+          title={tr('request')}
+          disabled={!input.trim()}
+        >
+          <Search aria-hidden='true' />
         </Button>
       </form>
       <Dialog

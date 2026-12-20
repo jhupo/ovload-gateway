@@ -45,6 +45,8 @@ type FrameLayoutProps<T> = {
   rowTestId?: string
   facetedFilters?: FacetedFilters<T>
   toolbar?: ReactNode
+  toolbarLeading?: ReactNode
+  toolbarFilterActions?: ReactNode
   toolbarActions?: ReactNode
   pagination?: ReactNode
   mobile?: (record: T, row: Row<T>) => ReactNode
@@ -189,6 +191,8 @@ function TableFrameLayout<T>({
   rowTestId,
   facetedFilters,
   toolbar,
+  toolbarLeading,
+  toolbarFilterActions,
   toolbarActions,
   pagination,
   mobile,
@@ -217,11 +221,18 @@ function TableFrameLayout<T>({
   }, [pageIndex, pageSize, sorting, columnFilters, globalFilter])
   const rows = table.getRowModel().rows
   const defaultToolbar =
-    searchPlaceholder || searchKey || facetedFilters || toolbarActions ? (
+    searchPlaceholder ||
+    searchKey ||
+    facetedFilters ||
+    toolbarLeading ||
+    toolbarFilterActions ||
+    toolbarActions ? (
       <DataTableToolbar
         table={table}
         searchPlaceholder={searchPlaceholder ?? (searchKey ? undefined : false)}
         searchKey={searchKey}
+        leading={toolbarLeading}
+        filterActions={toolbarFilterActions}
         actions={toolbarActions}
         filters={facetedFilters}
         onResetFilters={onResetFilters}
