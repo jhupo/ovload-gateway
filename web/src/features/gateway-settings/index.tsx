@@ -245,7 +245,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
       setTab('basic')
       const range =
         field in numericFields
-          ? numericFields[field as NumericField]
+          ? numericFields[field as keyof typeof numericFields]
           : undefined
       toast.error(
         range || issues[field] === 'modelError'
