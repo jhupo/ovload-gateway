@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest'
 import {
   applyAlipayMode,
-  createPaymentDraft,
   effectiveAlipayMode,
   normalizePaymentDraft,
   paymentErrors,
