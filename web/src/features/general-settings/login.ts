@@ -4,6 +4,22 @@ export type LoginSettings = {
   passwordRecoveryEnabled: boolean
   emailWhitelist: string
 }
+
+export function emailWhitelistTags(value: string): string[] {
+  const tags = value.split(/[\n,\uFF0C]/).map((tag) => tag.trim()).filter(Boolean)
+  return [...new Set(tags)]
+}
+
+export function appendEmailWhitelist(value: string, text: string): string {
+  const domains = text
+    .split(/[,\uFF0C\s]+/)
+    .map((domain) => domain.replace(/^@/, '').toLowerCase())
+    .filter(Boolean)
+  return domains.length
+    ? [...new Set([...emailWhitelistTags(value), ...domains])].join('\n')
+    : value
+}
+
 export function parseEmailWhitelist(value: string): string[] | null {
   const entries = value
     .split(/[\n,，]/)

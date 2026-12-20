@@ -104,4 +104,5 @@ pub struct SecurityDocument {
 pub struct AdminKeyStatus {
     pub exists: bool,
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub key_hint: Option<String>,
 }

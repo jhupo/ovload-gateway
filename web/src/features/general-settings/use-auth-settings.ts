@@ -65,10 +65,10 @@ export function useAuthSettings(canManage: boolean) {
       request.current = null
     }
   }, [canManage]) // eslint-disable-line react-hooks/exhaustive-deps
-  async function save() {
+  async function save(whitelist = emailWhitelist) {
     if (
       !draft ||
-      !dirty ||
+      (!dirty && whitelist === emailWhitelist) ||
       !canManage ||
       request.current ||
       issue ||
@@ -76,7 +76,7 @@ export function useAuthSettings(canManage: boolean) {
     )
       return
     setValidated(true)
-    const invalid = authSettingsErrors(draft, emailWhitelist)
+    const invalid = authSettingsErrors(draft, whitelist)
     if (Object.keys(invalid).length) {
       toast.error(t('generalSettings.' + Object.values(invalid)[0]), {
         id: 'auth-settings-validation',
@@ -88,7 +88,7 @@ export function useAuthSettings(canManage: boolean) {
       )
       return
     }
-    const domains = parseEmailWhitelist(emailWhitelist)!
+    const domains = parseEmailWhitelist(whitelist)!
     const controller = new AbortController()
     request.current = controller
     setPending(true)

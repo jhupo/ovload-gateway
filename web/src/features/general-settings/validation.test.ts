@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AuthSettings } from '@/api/auth-settings'
+import { appendEmailWhitelist } from './login'
 import { authSettingsErrors, siteErrors } from './validation'
 
 const valid = { name: 'Ovload', subtitle: '', support: '', endpoint: '' }
@@ -50,6 +51,18 @@ const auth: AuthSettings = {
 }
 
 describe('registration settings validation', () => {
+  it('normalizes pasted tags and still validates invalid entries', () => {
+    const domains = appendEmailWhitelist(
+      'example.com',
+      ' @EXAMPLE.COM, @GMAIL.COM\uFF0Coutlook.com\nmail.example.com test.example.com '
+    )
+    expect(domains).toBe('example.com\ngmail.com\noutlook.com\nmail.example.com\ntest.example.com')
+    expect(authSettingsErrors(auth, domains)).toEqual({})
+    expect(authSettingsErrors(auth, appendEmailWhitelist(domains, 'user@example.com'))).toEqual({
+      emailWhitelist: 'emailWhitelistError',
+    })
+  })
+
   it('accepts exact USD amounts and defaults', () => {
     expect(authSettingsErrors(auth, 'example.com')).toEqual({})
   })

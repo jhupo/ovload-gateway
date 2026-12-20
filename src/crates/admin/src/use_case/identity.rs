@@ -257,7 +257,12 @@ impl IdentityService {
             expires_at: Utc::now() + Duration::days(365),
         };
         let (grant, c) = issue_session(session, None)?;
-        self.store.rotate_admin_key(s, c).await?;
+        let token = grant.access_token.expose_secret();
+        let prefix: String = token.chars().take(6).collect();
+        let suffix: String = token.chars().skip(token.chars().count() - 4).collect();
+        self.store
+            .rotate_admin_key(s, c, format!("{prefix}...{suffix}"))
+            .await?;
         Ok(grant)
     }
     pub async fn admin_key_status(

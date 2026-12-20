@@ -3870,7 +3870,7 @@
     "openRegistration": "Open registration",
     "emailVerification": "Email verification",
     "emailWhitelist": "Email whitelist",
-    "emailWhitelistPlaceholder": "gmail.com, outlook.com\nLeave blank for no restriction",
+    "emailWhitelistPlaceholder": "gmail.com, outlook.com",
     "emailWhitelistError": "Enter up to 100 valid email domains, separated by newlines or commas; omit URLs, email addresses and wildcards",
     "identityBinding": "Allow identity binding",
     "pendingIdentityLifetime": "Pending identity lifetime",

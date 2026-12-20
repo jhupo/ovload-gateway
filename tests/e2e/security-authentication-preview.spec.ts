@@ -23,16 +23,17 @@ async function prepare(page: Page) {
   })
   let generated = false
   const key = 'fixture-management-key'
+  const keyHint = 'fixtur...-key'
   await page.route('**/api/admin/v1/security-settings/admin-key', (route) => {
     if (route.request().method() === 'POST') {
       expect(route.request().headers()['x-csrf-token']).toBe('fixture-csrf')
       generated = true
       return route.fulfill({ json: { key } })
     }
-    return route.fulfill({ json: { exists: generated, expiresAt: null } })
+    return route.fulfill({ json: { exists: generated, expiresAt: null, keyHint: generated ? keyHint : null } })
   })
   await page.goto('/security-authentication')
-  return { settings, auth, key }
+  return { settings, auth, key, keyHint }
 }
 
 test('saves enabled providers and derived callback URLs under Quick login', async ({ page }) => {
@@ -83,8 +84,8 @@ test('validates limits and retries security edits against the original revision'
   await expect(idle).toHaveValue('60')
 })
 
-test('shows a newly generated administrator key once', async ({ page }) => {
-  const { key } = await prepare(page)
+test('shows the full administrator key once and the masked hint after reloading', async ({ page }) => {
+  const { key, keyHint } = await prepare(page)
   await page.getByRole('button', { name: 'Generate key', exact: true }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Generate key', exact: true }).click()
   const secret = page.getByRole('dialog', { name: 'Administrator key generated' })
@@ -93,12 +94,13 @@ test('shows a newly generated administrator key once', async ({ page }) => {
   await expect(secret).toBeHidden()
   await page.reload()
   await expect(page.getByRole('button', { name: 'Regenerate', exact: true })).toBeVisible()
+  await expect(page.getByText(keyHint, { exact: true })).toBeVisible()
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain(key)
 })
 
 test('toggles both abuse protections without changing their numeric limits', async ({ page }) => {
   const { settings } = await prepare(page)
-  await page.getByRole('tab', { name: 'Login protection', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Login protection', exact: true })).toHaveCount(0)
   const protection = page.getByRole('switch', { name: 'Abuse protection', exact: true })
   const save = page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
   await expect(protection).toBeChecked()

@@ -7,7 +7,6 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
-  ShieldEllipsis,
   Trash2,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -38,7 +37,7 @@ import { useAuthSettings } from '../general-settings/use-auth-settings'
 import { QuickLoginConfiguration } from './quick-login-configuration'
 import { useSecuritySettings } from './use-security-settings'
 
-type Tab = 'basic' | 'protection' | 'quickLogin'
+type Tab = 'basic' | 'quickLogin'
 
 function NumberField({
   id,
@@ -170,7 +169,12 @@ function SecurityWorkspace() {
           compact
           className='py-1'
         >
-          <div className='flex flex-wrap gap-2'>
+          <div className='flex flex-wrap items-center gap-2'>
+            {settings.adminKey.data?.exists && settings.adminKey.data.keyHint && (
+              <code className='rounded-md bg-muted px-2.5 py-1 font-mono text-xs text-muted-foreground'>
+                {settings.adminKey.data.keyHint}
+              </code>
+            )}
             {settings.adminKey.data?.exists && (
               <Button
                 type='button'
@@ -240,10 +244,6 @@ function SecurityWorkspace() {
             />
           </SettingsControlCard>
         </ConfigurationSection>
-      </div>
-    ),
-    protection: (
-      <div className='space-y-5'>
         <ConfigurationSection title={tr('captchaProtection')}>
           <SettingsControlCard
             title={
@@ -436,7 +436,6 @@ function SecurityWorkspace() {
           label={tr('title')}
           items={[
             { id: 'basic', label: tr('basic'), icon: ShieldCheck },
-            { id: 'protection', label: tr('protection'), icon: ShieldEllipsis },
             { id: 'quickLogin', label: tr('quickLogin'), icon: LogIn },
           ]}
         >
@@ -444,12 +443,6 @@ function SecurityWorkspace() {
             <div className='flex items-center gap-2'>
               {tab === 'basic' && (
                 <KeyRound aria-hidden='true' className='size-4 text-primary' />
-              )}
-              {tab === 'protection' && (
-                <ShieldEllipsis
-                  aria-hidden='true'
-                  className='size-4 text-primary'
-                />
               )}
               {tab === 'quickLogin' && (
                 <LogIn aria-hidden='true' className='size-4 text-primary' />

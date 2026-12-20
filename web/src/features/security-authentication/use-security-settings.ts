@@ -52,7 +52,11 @@ export function useSecuritySettings() {
     queryKey: ['administrator-key', owner],
     queryFn: async () =>
       (
-        await apiRequest<{ exists: boolean; expiresAt: string | null }>(
+        await apiRequest<{
+          exists: boolean
+          expiresAt: string | null
+          keyHint: string | null
+        }>(
           'management',
           '/security-settings/admin-key'
         )

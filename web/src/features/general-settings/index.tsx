@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import { Globe, ImagePlus, Save, Trash2, LogIn, FileText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -21,6 +21,7 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { useAuthPolicy } from '../auth/use-auth-policy'
 import { LegalSettingsContent } from '../legal-settings'
+import { appendEmailWhitelist } from './login'
 import { RegistrationSettings } from './login-settings'
 import { useAuthSettings } from './use-auth-settings'
 import { useSiteSettings } from './use-site-settings'
@@ -100,11 +101,13 @@ function GeneralSettingsPage({
   const legal = tab === 'legal'
   const siteSettings = useSiteSettings(canManage)
   const authSettings = useAuthSettings(canManage)
+  const [whitelistInput, setWhitelistInput] = useState('')
+  const whitelistInputDirty = !!whitelistInput.trim()
   const { formRef: authFormRef } = authSettings
   const publicPolicy = useAuthPolicy()
   const settings = tab === 'basic' ? siteSettings : authSettings
   const { draft, errors, formRef, update } = siteSettings
-  const dirty = siteSettings.dirty || authSettings.dirty
+  const dirty = siteSettings.dirty || authSettings.dirty || whitelistInputDirty
   const policy = authSettings.draft
   const login = {
     openRegistration: policy?.registration_enabled ?? false,
@@ -131,7 +134,8 @@ function GeneralSettingsPage({
       type='submit'
       form={tab === 'basic' ? 'general-settings-form' : 'auth-settings-form'}
       disabled={
-        !settings.dirty || blocked || !!settings.issue || settings.readingLogo
+        !(settings.dirty || (tab === 'login' && whitelistInputDirty)) ||
+        blocked || !!settings.issue || settings.readingLogo
       }
     >
       <Save aria-hidden='true' className='size-4' />
@@ -321,7 +325,13 @@ function GeneralSettingsPage({
                 className='@container/settings min-w-0 space-y-6'
                 onSubmit={(event) => {
                   event.preventDefault()
-                  void authSettings.save()
+                  const whitelist = appendEmailWhitelist(
+                    authSettings.emailWhitelist,
+                    whitelistInput
+                  )
+                  authSettings.setEmailWhitelist(whitelist)
+                  setWhitelistInput('')
+                  void authSettings.save(whitelist)
                 }}
               >
                 <h2 className='text-base font-semibold'>
@@ -348,6 +358,8 @@ function GeneralSettingsPage({
                   <fieldset disabled={blocked} className='min-w-0 space-y-6'>
                         <RegistrationSettings
                           value={login}
+                          whitelistInput={whitelistInput}
+                          onWhitelistInputChange={setWhitelistInput}
                           errors={authSettings.errors}
                           mailAvailable={
                             publicPolicy.data?.mail_available === true
@@ -406,6 +418,7 @@ function GeneralSettingsPage({
         handleConfirm={() => {
           siteSettings.reset()
           authSettings.reset()
+          setWhitelistInput('')
           blocker.proceed?.()
         }}
       />

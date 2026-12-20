@@ -60,8 +60,20 @@ test('normalizes email domains and saves password recovery', async ({ page }) =>
   await save(page).click()
   await expect(whitelist).toHaveAttribute('aria-invalid', 'true')
   expect(auth.writes).toHaveLength(0)
-  await whitelist.fill(' @GMAIL.COM, outlook.com，gmail.com\nmail.example.com ')
+  await whitelist.press('Backspace')
+  await expect(whitelist).not.toHaveAttribute('aria-invalid', 'true')
+  await whitelist.fill(' @GMAIL.COM ')
+  await whitelist.press('Enter')
+  await whitelist.dispatchEvent('paste', {
+    clipboardData: await page.evaluateHandle(() => {
+      const data = new DataTransfer()
+      data.setData('text/plain', 'outlook.com，gmail.com\nremove.example.com')
+      return data
+    }),
+  })
+  await page.getByRole('button', { name: 'Remove remove.example.com', exact: true }).click()
   await page.getByRole('switch', { name: 'Allow password recovery', exact: true }).check()
+  await whitelist.fill('mail.example.com')
   await save(page).click()
   await expect(save(page)).toBeDisabled()
   expect(auth.current()).toMatchObject({
@@ -70,7 +82,10 @@ test('normalizes email domains and saves password recovery', async ({ page }) =>
   })
   await page.reload()
   await registrationTab(page).click()
-  await expect(whitelist).toHaveValue('gmail.com\nmail.example.com\noutlook.com')
+  await expect(whitelist).toHaveValue('')
+  for (const domain of ['gmail.com', 'mail.example.com', 'outlook.com']) {
+    await expect(page.getByRole('button', { name: `Remove ${domain}`, exact: true })).toBeVisible()
+  }
   await expect(page.getByRole('switch', { name: 'Allow password recovery', exact: true })).toBeChecked()
 })
 

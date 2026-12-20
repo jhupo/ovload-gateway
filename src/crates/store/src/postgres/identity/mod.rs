@@ -65,8 +65,9 @@ impl IdentityStore for PgIdentityStore {
         &self,
         s: &IdentitySession,
         c: NewIdentitySession,
+        key_hint: String,
     ) -> IdentityResult<()> {
-        security::rotate_key(self, s, c).await
+        security::rotate_key(self, s, c, key_hint).await
     }
     async fn admin_key_status(
         &self,

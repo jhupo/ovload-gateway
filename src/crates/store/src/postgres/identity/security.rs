@@ -120,13 +120,15 @@ pub(crate) async fn rotate_key(
     store: &PgIdentityStore,
     s: &IdentitySession,
     c: NewIdentitySession,
+    key_hint: String,
 ) -> IdentityResult<()> {
     let mut tx = store.begin().await?;
     authorize(&mut tx, s).await?;
     sqlx::query("update identity_sessions set revoked_at=clock_timestamp() where principal_id=$1 and is_admin_key and revoked_at is null").bind(owner_columns(s.owner).2).execute(&mut *tx).await.map_err(db_error)?;
     super::sessions::insert(&mut tx, &c).await?;
-    sqlx::query("update identity_sessions set is_admin_key=true where id=$1")
+    sqlx::query("update identity_sessions set is_admin_key=true, admin_key_hint=$2 where id=$1")
         .bind(c.session.id.as_uuid())
+        .bind(key_hint)
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
@@ -140,8 +142,8 @@ pub(crate) async fn key_status(
 ) -> IdentityResult<ovload_admin::model::identity_security::AdminKeyStatus> {
     let mut tx = pool.begin().await.map_err(db_error)?;
     authorize(&mut tx, session).await?;
-    let expires_at: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "select expires_at from identity_sessions where principal_id=$1 and is_admin_key
+    let row: Option<(DateTime<Utc>, Option<String>)> = sqlx::query_as(
+        "select expires_at, admin_key_hint from identity_sessions where principal_id=$1 and is_admin_key
          and revoked_at is null and expires_at>clock_timestamp()",
     )
     .bind(owner_columns(session.owner).2)
@@ -149,9 +151,14 @@ pub(crate) async fn key_status(
     .await
     .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
+    let exists = row.is_some();
+    let (expires_at, key_hint) = row.map_or((None, None), |(expires_at, key_hint)| {
+        (Some(expires_at), key_hint)
+    });
     Ok(ovload_admin::model::identity_security::AdminKeyStatus {
-        exists: expires_at.is_some(),
+        exists,
         expires_at,
+        key_hint,
     })
 }
 

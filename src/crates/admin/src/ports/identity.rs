@@ -36,6 +36,7 @@ pub trait IdentityStore: Send + Sync {
         &self,
         _s: &IdentitySession,
         _c: NewIdentitySession,
+        _key_hint: String,
     ) -> IdentityResult<()> {
         Err(crate::model::identity_access::IdentityError::Unavailable)
     }

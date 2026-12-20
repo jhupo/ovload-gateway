@@ -3863,7 +3863,7 @@
     "openRegistration": "开放注册",
     "emailVerification": "邮箱验证",
     "emailWhitelist": "邮箱白名单",
-    "emailWhitelistPlaceholder": "gmail.com, outlook.com\n留空不限制，多个域名以换行或逗号分隔",
+    "emailWhitelistPlaceholder": "gmail.com, outlook.com",
     "emailWhitelistError": "请输入最多 100 个有效邮箱域名，以换行或逗号分隔，不支持网址、完整邮箱或通配符",
     "identityBinding": "允许绑定身份",
     "pendingIdentityLifetime": "待完成身份有效期",
