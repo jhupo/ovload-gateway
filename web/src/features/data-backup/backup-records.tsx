@@ -7,7 +7,7 @@ import {
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { Download, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
+import { Download, LoaderCircle, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -44,11 +44,15 @@ export function BackupRecords({
   owner,
   settings,
   disabled,
+  exporting,
+  onExport,
   onBusyChange,
 }: {
   owner: string
   settings: BackupSettings
   disabled: boolean
+  exporting: boolean
+  onExport: () => void
   onBusyChange: (pending: boolean) => void
 }) {
   const { t, i18n } = useTranslation()
@@ -297,7 +301,7 @@ export function BackupRecords({
     <ConfigurationSection
       title={t('dataBackup.recordsTitle')}
       action={
-        <div className='flex gap-2'>
+        <div className='flex flex-wrap items-center gap-2'>
           <Button
             size='sm'
             variant='outline'
@@ -306,6 +310,16 @@ export function BackupRecords({
             onClick={() => void query.refetch()}
           >
             <RefreshCw />
+          </Button>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            disabled={disabled || exporting || mutation.isPending}
+            onClick={onExport}
+          >
+            {exporting ? <LoaderCircle className='animate-spin' /> : <Download />}
+            {t(exporting ? 'dataBackup.exporting' : 'dataBackup.export')}
           </Button>
           <Button
             size='sm'

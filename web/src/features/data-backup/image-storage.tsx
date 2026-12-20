@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { backups, type ImageStorage } from '@/api/backups'
 import { useIdentitySession } from '@/stores/identity-session'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { QueryState } from '@/components/query-state'
@@ -108,10 +107,7 @@ export function ImageStorageSettings({
       action={
         settings &&
         values && (
-          <div className='flex items-center gap-3'>
-            <Badge variant='outline'>
-              {tr(settings.verified ? 'verified' : 'unverified')}
-            </Badge>
+          <div className='flex items-center gap-2'>
             <SwitchLabeled
               size='sm'
               containedMotion
@@ -120,6 +116,16 @@ export function ImageStorageSettings({
               aria-label={t('dataBackup.enableAsyncStorage')}
               onCheckedChange={(value) => change('enabled', value)}
             />
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              disabled={disabled || pending || !!draft || !settings.hasSecret}
+              onClick={() => void test()}
+            >
+              <Server />
+              {t('dataBackup.testConnection')}
+            </Button>
           </div>
         )
       }
@@ -132,7 +138,7 @@ export function ImageStorageSettings({
         />
       )}
       {settings && values && (
-        <form ref={formRef} onSubmit={save} className='space-y-4'>
+        <form ref={formRef} onSubmit={save}>
           <fieldset
             disabled={disabled || pending}
             className='grid min-w-0 gap-4 @lg/backup:grid-cols-2'
@@ -186,18 +192,6 @@ export function ImageStorageSettings({
               onChange={(event) => change('publicDomain', event.target.value)}
             />
           </fieldset>
-          <div className='flex justify-end gap-2 border-t pt-4'>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              disabled={disabled || pending || !!draft || !settings.hasSecret}
-              onClick={() => void test()}
-            >
-              <Server />
-              {t('dataBackup.testConnection')}
-            </Button>
-          </div>
         </form>
       )}
     </ConfigurationSection>

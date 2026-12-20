@@ -316,9 +316,9 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
-          className='flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-3'
+          className='flex min-h-9 min-w-0 shrink-0 flex-wrap items-center justify-between gap-3'
         >
-          <div className='flex min-w-0 flex-wrap items-center gap-3'>
+          <div className='flex min-h-9 min-w-0 flex-wrap items-center gap-3'>
             <h1 className='text-2xl font-semibold'>{tr('title')}</h1>
           </div>
           {tab === 'basic' && (

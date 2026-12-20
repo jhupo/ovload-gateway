@@ -2,13 +2,7 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
-import {
-  CalendarClock,
-  Download,
-  HardDrive,
-  LoaderCircle,
-  Save,
-} from 'lucide-react'
+import { CalendarClock, HardDrive, Save } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -151,30 +145,6 @@ function BackupWorkspace() {
           <h1 className='me-auto text-lg font-semibold min-[360px]:text-xl sm:text-2xl'>
             {t('dataBackup.title')}
           </h1>
-          {permitted && (
-            <Button
-              size='sm'
-              variant='outline'
-              className='max-[360px]:size-9 max-[360px]:p-0'
-              disabled={busy}
-              aria-label={t(
-                exporting ? 'dataBackup.exporting' : 'dataBackup.export'
-              )}
-              onClick={() => void exportBackup()}
-            >
-              {exporting ? (
-                <LoaderCircle className='animate-spin' />
-              ) : (
-                <Download />
-              )}
-              <span className='max-[400px]:hidden'>
-                {t(exporting ? 'dataBackup.exporting' : 'dataBackup.export')}
-              </span>
-              <span className='max-[360px]:hidden min-[400px]:hidden'>
-                {t(exporting ? 'dataBackup.exporting' : 'dataBackup.download')}
-              </span>
-            </Button>
-          )}
           {permitted && <div className='hidden md:block'>{saveButton}</div>}
         </div>
         {!permitted ? (
@@ -260,6 +230,8 @@ function BackupWorkspace() {
                       owner={owner}
                       settings={query.data}
                       disabled={busy || storageDirty || scheduleDirty}
+                      exporting={exporting}
+                      onExport={() => void exportBackup()}
                       onBusyChange={onBusyChange}
                     />
                   </>
