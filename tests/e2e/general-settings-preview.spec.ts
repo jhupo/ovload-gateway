@@ -67,11 +67,51 @@ test('normalizes email domains and saves password recovery', async ({ page }) =>
   await expect(page.getByRole('switch', { name: 'Allow password recovery', exact: true })).toBeChecked()
 })
 
-test('links to the dedicated legal settings route from website settings', async ({ page }) => {
+test('edits and prepares to publish a legal draft without exposing its version', async ({ page }) => {
   await mockWebsiteSettings(page)
+  const publishedVersion = 'published-v1'
+  let draft = {
+    revision: 1, version: publishedVersion, category: 'terms', position: 0,
+    titles: { zh: 'Terms (ZH)', en: 'Fixture terms' },
+    sections: [{
+      id: 'intro', level: 2, titles: { zh: 'Intro (ZH)', en: 'Intro' },
+      markdown: { zh: 'Body (ZH)', en: 'Body' },
+    }],
+  }
+  await page.route('**/api/admin/v1/legal/documents', (route) => route.fulfill({ json: {
+    revision: 1, required_slugs: ['terms'], items: [{
+      slug: 'terms', category: draft.category, position: draft.position, draft,
+      current_release_id: '5a38b44c-a313-4a23-9ca5-fc82b6cb4a9e', current_version: publishedVersion,
+    }],
+  } }))
+  await page.route('**/api/admin/v1/legal/documents/terms/draft', (route) => {
+    const request = route.request()
+    expect(request.method()).toBe('PUT')
+    expect(request.headers()['if-match']).toBe('"1"')
+    const body: Omit<typeof draft, 'revision'> = request.postDataJSON()
+    expect(body.version).toMatch(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/)
+    expect(body.version).not.toBe(publishedVersion)
+    draft = { ...body, revision: 2 }
+    return route.fulfill({ json: draft })
+  })
+
   await page.goto('/general-settings')
   await registrationTab(page).click()
   await page.getByRole('tab', { name: 'Legal documents', exact: true }).click()
-  await expect(page).toHaveURL(/\/legal-settings$/)
+  await expect(page).toHaveURL(/\/general-settings\?tab=legal$/)
   await expect(page.getByRole('tab', { name: 'Legal documents' })).toHaveAttribute('aria-selected', 'true')
+  const document = page.getByRole('button', { name: /Fixture terms/ })
+  await expect(document.getByText('Published', { exact: true })).toBeVisible()
+  await expect(document.getByText('Draft', { exact: true })).toBeVisible()
+  await expect(page.getByText(publishedVersion, { exact: false })).toHaveCount(0)
+  await document.click()
+  const editor = page.getByRole('form', { name: 'Edit bilingual draft' })
+  await expect(editor.getByLabel('Version', { exact: true })).toHaveCount(0)
+  await editor.getByLabel('Document title', { exact: true }).fill('Updated terms')
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => draft.revision).toBe(2)
+  await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await page.getByRole('checkbox', { name: 'Publish this draft: terms' }).click()
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect(page.getByRole('alertdialog').getByRole('listitem')).toHaveText(['terms'])
 })

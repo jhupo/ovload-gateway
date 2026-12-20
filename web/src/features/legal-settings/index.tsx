@@ -95,7 +95,10 @@ export function LegalSettingsContent({ owner, publication, onPublication }: {
   })
   const save = useMutation({
     onError: undefined,
-    mutationFn: (next: NonNullable<typeof editor>) => legalAdminApi.saveDraft(next.slug, next.revision, next.draft),
+    mutationFn: (next: NonNullable<typeof editor>) => {
+      const version = `v${crypto.randomUUID()}`
+      return legalAdminApi.saveDraft(next.slug, next.revision, { ...next.draft, version })
+    },
     onSuccess: async (result, next) => {
       const { revision, ...draft } = result
       setEditor(createEditor(next.slug, revision, draft))
@@ -240,8 +243,8 @@ export function LegalSettingsContent({ owner, publication, onPublication }: {
                           <span className='block truncate text-sm font-medium' title={title || doc.slug}>{title || doc.slug}</span>
                           {title && <span className='block truncate font-mono text-xs text-muted-foreground'>{doc.slug}</span>}
                           <span className='flex flex-wrap gap-1'>
-                            {doc.current_version && <Badge variant='outline'>{doc.current_version}</Badge>}
-                            {doc.draft && <Badge variant='secondary'>{t('legalSettings.draftVersion', { version: doc.draft.version })}</Badge>}
+                            <Badge variant='outline'>{tr(doc.current_release_id ? 'published' : 'unpublished')}</Badge>
+                            {doc.draft && <Badge variant='secondary'>{tr('draft')}</Badge>}
                           </span>
                         </button>
                         {doc.current_release_id && (
@@ -318,10 +321,7 @@ export function LegalSettingsContent({ owner, publication, onPublication }: {
         {confirmation && (
           <div className='space-y-2 text-sm'>
             <ul className='space-y-1'>
-              {confirmation.body.drafts.map(({ slug }) => {
-                const doc = documents.find((item) => item.slug === slug)
-                return <li key={slug}>{slug} · {doc?.current_version ?? '—'} → {doc?.draft?.version}</li>
-              })}
+              {confirmation.body.drafts.map(({ slug }) => <li key={slug}>{slug}</li>)}
             </ul>
             <p>{confirmation.body.required_slugs.length
               ? t('legalSettings.requiredList', { documents: confirmation.body.required_slugs.join(', ') })

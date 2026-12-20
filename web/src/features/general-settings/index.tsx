@@ -264,7 +264,7 @@ function GeneralSettingsPage({
                               name='logo'
                               className='hidden'
                               type='file'
-                              accept='image/png,image/jpeg'
+                              accept='image/png,image/jpeg,image/svg+xml,.svg'
                               onChange={(event) => {
                                 void siteSettings.selectLogo(
                                   event.target.files?.[0]

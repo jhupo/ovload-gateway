@@ -72,7 +72,6 @@ export function DraftEditor({
   const validSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(editor.slug)
   const complete = validSlug && Number.isSafeInteger(draft.position) &&
     draft.position >= 0 && draft.position <= 1000 &&
-    /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/.test(draft.version) &&
     !!draft.titles.zh.trim() && !!draft.titles.en.trim() &&
     draft.sections[0]?.level === 2 && draft.sections.every((section) =>
       section.titles.zh.trim() && section.titles.en.trim() &&
@@ -120,12 +119,10 @@ export function DraftEditor({
           </article>
         ) : (
           <>
-            <div className='grid gap-3 sm:grid-cols-2'>
+            <div className='grid gap-3 sm:grid-cols-3'>
               <Input required maxLength={80} readOnly={!editor.canRename} value={editor.slug}
                 placeholder={tr('slug')} aria-label={tr('slug')}
                 onChange={(event) => onChange({ ...editor, slug: event.target.value })} />
-              <Input required maxLength={40} value={draft.version} placeholder={tr('version')} aria-label={tr('version')}
-                onChange={(event) => patch({ version: event.target.value })} />
               <Select disabled={busy} value={draft.category} onValueChange={(value) => patch({ category: legalCategory.parse(value) })}>
                 <SelectTrigger className='w-full min-w-0' aria-label={tr('category')}>
                   <SelectValue placeholder={tr('category')} />

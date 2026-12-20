@@ -30,8 +30,8 @@ test('checks image type, supports discard and uploads only the confirmed PNG', a
   await expect(page.getByLabel('Site name', { exact: true })).toHaveValue(defaultSite.name)
   const input = page.locator('input[type=file]')
   const image = page.locator('#site-logo img')
-  await input.setInputFiles({ name: 'wrong.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') })
-  await expect(page.getByText('Choose a valid PNG or JPEG image, up to 300 KiB').first()).toBeVisible()
+  await input.setInputFiles({ name: 'wrong.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg><rect></svg>') })
+  await expect(page.getByText('Choose a valid PNG / JPG / SVG image, up to 300 KiB').first()).toBeVisible()
   await expect(image).toHaveCount(0)
   await expect(save(page)).toBeDisabled()
 
@@ -48,6 +48,44 @@ test('checks image type, supports discard and uploads only the confirmed PNG', a
   await save(page).click()
   await expect(image).toHaveAttribute('src', '/api/v1/site-settings/logo?revision=2')
   expect(uploads).toEqual([png])
+})
+
+test('rasterizes an SVG logo and updates the tab metadata after saving', async ({ page }) => {
+  const { site } = await mockWebsiteSettings(page)
+  const logo = '/api/v1/site-settings/logo?revision=3'
+  await page.route('**/api/v1/site-settings/logo?*', (route) => route.fulfill({ contentType: 'image/png', body: png }))
+  await page.route('**/api/admin/v1/site-settings/logo', (route) => {
+    const request = route.request()
+    expect(request.method()).toBe('PUT')
+    expect(request.headers()['if-match']).toBe('"2"')
+    expect(request.headers()['content-type']).toBe('image/png')
+    const body = request.postDataBuffer()!
+    expect(body.subarray(0, 8)).toEqual(png.subarray(0, 8))
+    expect(body.readUInt32BE(16)).toBe(256)
+    expect(body.readUInt32BE(20)).toBe(256)
+    return route.fulfill({ json: {
+      ...site.current(), revision: 3, logo_width: 256, logo_height: 256, logo_url: logo,
+    } })
+  })
+
+  await page.goto('/general-settings')
+  await expect(page).toHaveTitle(defaultSite.name)
+  const icon = page.locator('head link[rel="icon"]')
+  await expect(icon).toHaveCount(1)
+  await expect(icon).toHaveAttribute('href', '/images/favicon.svg')
+  await page.getByLabel('Site name', { exact: true }).fill('Updated Gateway')
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'logo.svg',
+    mimeType: '',
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="red"/></svg>'),
+  })
+  await expect(page.locator('#site-logo img')).toBeVisible()
+  await save(page).click()
+  await expect(page).toHaveTitle('Updated Gateway')
+  await expect(icon).toHaveCount(1)
+  await expect(icon).toHaveAttribute('href', logo)
+  await expect(icon).not.toHaveAttribute('media', /.+/)
+  await expect(icon).not.toHaveAttribute('type', /.+/)
 })
 
 test('discard cancels a pending read and a late result cannot replace a newer logo', async ({ page }) => {

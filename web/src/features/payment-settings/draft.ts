@@ -195,15 +195,14 @@ export function paymentErrors(
       }
     }
   }
-  const live = !draft.simulation
   for (const name of ['alipayAppId', 'alipaySellerId'] as const) {
     const value = draft[name].trim()
-    if (!/^[0-9]{0,32}$/.test(value) || (live && draft.enabled && !value)) {
+    if (!/^[0-9]{0,32}$/.test(value) || (draft.enabled && !value)) {
       errors[name] = 'invalidAlipayId'
     }
   }
-  if (live && draft.enabled) requireKeys(['privateKey', 'publicKey'])
-  if (live && draft.wechatEnabled) {
+  if (draft.enabled) requireKeys(['privateKey', 'publicKey'])
+  if (draft.wechatEnabled) {
     const patterns = {
       wechatAppId: /^wx[a-zA-Z0-9]{16}$/,
       wechatMchId: /^\d{10}$/,
@@ -261,6 +260,7 @@ export function normalizePaymentDraft(draft: PaymentDraft): PaymentDraft {
     parsed[name] = canonical(parsed[name])
   return {
     ...parsed,
+    simulation: false,
     alipayAppId: parsed.alipayAppId.trim(),
     alipaySellerId: parsed.alipaySellerId.trim(),
     userOffers: parsed.userOffers.map(normalizeUserOffer),

@@ -19,6 +19,54 @@ const empty: SiteSettingsInput = {
   endpoint: '',
 }
 
+const MAX_LOGO_BYTES = 300 * 1024
+
+async function rasterizeSvg(file: File): Promise<File> {
+  const text = await file.text()
+  const xml = new DOMParser().parseFromString(text, 'image/svg+xml')
+  const root = xml.documentElement
+  if (
+    xml.querySelector('parsererror') ||
+    root.localName !== 'svg' ||
+    root.namespaceURI !== 'http://www.w3.org/2000/svg'
+  )
+    throw new Error('Invalid SVG logo')
+
+  const url = URL.createObjectURL(
+    new Blob([text], { type: 'image/svg+xml;charset=utf-8' })
+  )
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    const { naturalWidth, naturalHeight } = image
+    const size = 256
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const context = canvas.getContext('2d')
+    if (!context || !naturalWidth || !naturalHeight)
+      throw new Error('Cannot render SVG logo')
+    const scale = size / Math.max(naturalWidth, naturalHeight)
+    const width = naturalWidth * scale
+    const height = naturalHeight * scale
+    context.drawImage(
+      image,
+      (size - width) / 2,
+      (size - height) / 2,
+      width,
+      height
+    )
+    const png = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/png')
+    )
+    if (!png || png.size > MAX_LOGO_BYTES)
+      throw new Error('Invalid rasterized logo')
+    return new File([png], 'logo.png', { type: 'image/png' })
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 export function useSiteSettings(canManage: boolean) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -129,26 +177,31 @@ export function useSiteSettings(canManage: boolean) {
     selecting.current = true
     setReadingLogo(true)
     try {
-      if (
-        !['image/png', 'image/jpeg'].includes(file.type) ||
-        !file.size ||
-        file.size > 300 * 1024
-      )
+      if (!file.size || file.size > MAX_LOGO_BYTES)
         throw new Error('Invalid logo')
-      const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
-      const valid =
-        file.type === 'image/png'
-          ? [137, 80, 78, 71, 13, 10, 26, 10].every(
-              (byte, index) => bytes[index] === byte
-            )
-          : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
-      if (!valid) throw new Error('Invalid logo')
+      const svg =
+        file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)
+      let upload = file
+      if (svg) {
+        upload = await rasterizeSvg(file)
+      } else {
+        if (!['image/png', 'image/jpeg'].includes(file.type))
+          throw new Error('Invalid logo')
+        const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
+        const valid =
+          file.type === 'image/png'
+            ? [137, 80, 78, 71, 13, 10, 26, 10].every(
+                (byte, index) => bytes[index] === byte
+              )
+            : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+        if (!valid) throw new Error('Invalid logo')
+      }
       if (current !== selection.current) return
       if (previewUrl.current) URL.revokeObjectURL(previewUrl.current)
-      const url = URL.createObjectURL(file)
+      const url = URL.createObjectURL(upload)
       previewUrl.current = url
       setPreview(url)
-      setLogoChange(file)
+      setLogoChange(upload)
       setErrors((previous) => ({ ...previous, logo: undefined }))
     } catch {
       if (current !== selection.current) return

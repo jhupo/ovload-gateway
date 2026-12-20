@@ -965,7 +965,6 @@
     "snapshot": "Sample snapshot"
   },
   "paymentSettings": {
-    "simulation": "Simulate payments",
     "title": "Payment settings",
     "basic": "Basic settings",
     "alipay": "Alipay",
@@ -3792,7 +3791,6 @@
     "acceptances": "Consent records",
     "editor": "Edit bilingual draft",
     "slug": "Document path",
-    "version": "Version",
     "category": "Category",
     "position": "Navigation order",
     "preview": "Preview",
@@ -3809,13 +3807,15 @@
     "moveDown": "Move down",
     "includeDraft": "Publish this draft",
     "discardDraft": "Discard draft",
-    "discardDescription": "This deletes the saved draft. Published versions remain available.",
+    "discardDescription": "This deletes the saved draft. Published terms remain available.",
     "newDocument": "New document",
     "empty": "There are no legal documents yet.",
-    "draftVersion": "Draft {{version}}",
+    "draft": "Draft",
+    "published": "Published",
+    "unpublished": "Unpublished",
     "consent": "Required consent order",
     "publish": "Publish",
-    "publishConfirm": "After publication, the new required versions will apply to future sign-ins, registrations, and social sign-ins.",
+    "publishConfirm": "After publication, the updated terms will apply to future sign-ins, registrations, and social sign-ins.",
     "requiredList": "Consent required for {{documents}}",
     "noRequirements": "This publication will use the consent-disabled setting.",
     "closeStatus": "Close status",
@@ -3823,7 +3823,7 @@
     "publicationErrors": {
       "default": "The publication could not be prepared. Review the drafts and publish again.",
       "invalid_markdown": "Check both languages for headings inside the body, images, HTML or unsupported links.",
-      "publication_conflict": "The catalog or a draft changed. Reload the documents and review the versions before publishing again."
+      "publication_conflict": "The catalog or a draft changed. Reload and review the documents before publishing again."
     },
     "unsaved": "Leaving will discard unsaved changes.",
     "noAcceptances": "There are no consent records yet.",
@@ -3909,7 +3909,7 @@
     "invalid": "Check the highlighted fields",
     "required": "Enter a site name",
     "urlError": "Enter an HTTP or HTTPS URL without credentials, query, fragment or whitespace",
-    "logoError": "Choose a valid PNG or JPEG image, up to 300 KiB",
+    "logoError": "Choose a valid PNG / JPG / SVG image, up to 300 KiB",
     "discard": "Discard unsaved changes?",
     "discardAction": "Discard changes",
     "cancel": "Keep editing",

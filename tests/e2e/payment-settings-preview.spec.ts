@@ -8,10 +8,11 @@ test('validates hidden amount fields and saves the current payment settings docu
     orderTimeout: '45', maxPending: '6', cancelLimitEnabled: true,
     cancelMax: '4', cancelWindow: '3', cancelUnit: 'hour', cancelMode: 'fixed',
   } as const
-  const settings = await mockIntegration(page, 'payment', { ...createPaymentDraft(), ...orderLimits })
+  const settings = await mockIntegration(page, 'payment', { ...createPaymentDraft(), ...orderLimits, simulation: true })
   await page.goto('/payment-settings')
   const save = page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
   await expect(page.getByRole('tab', { name: 'WeChat Pay', exact: true })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Simulate payments', exact: true })).toHaveCount(0)
   await expect(page.getByLabel('Order expiry (minutes)', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('switch', { name: 'Enable cancellation limit', exact: true })).toHaveCount(0)
   await page.getByLabel('Minimum amount', { exact: true }).fill('100')
@@ -39,7 +40,7 @@ test('validates hidden amount fields and saves the current payment settings docu
   await expect(failure).toHaveCount(0)
   await expect(save).toBeDisabled()
   expect(settings.writes[2]).toMatchObject({
-    values: { ...orderLimits, minAmount: '100', maxAmount: '0' },
+    values: { ...orderLimits, minAmount: '100', maxAmount: '0', simulation: false },
   })
   await page.reload()
   await expect(maximum).toHaveValue('0')

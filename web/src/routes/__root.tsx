@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { type QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, Outlet } from '@tanstack/react-router'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
@@ -10,6 +11,29 @@ import { GeneralError } from '@/features/errors/general-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
 import { ForbiddenError } from '@/features/errors/forbidden'
 import { ApiError } from '@/api/errors'
+import { useSiteIdentity } from '@/hooks/use-site-identity'
+
+function SiteIdentityMeta() {
+  const { data: identity } = useSiteIdentity()
+  const title = identity?.name.trim() || 'Ovload Gateway'
+  const favicon = identity?.logo_url?.trim() || '/images/favicon.svg'
+
+  useEffect(() => {
+    document.title = title
+  }, [title])
+
+  useEffect(() => {
+    const icon = document.createElement('link')
+    icon.rel = 'icon'
+    icon.href = favicon
+    document.head
+      .querySelectorAll('link[rel="icon"]')
+      .forEach((link) => link.remove())
+    document.head.append(icon)
+  }, [favicon])
+
+  return null
+}
 
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient
@@ -18,6 +42,7 @@ export const Route = createRootRouteWithContext<{
     const restore = pendingDatabaseRestore()
     return (
       <>
+        <SiteIdentityMeta />
         {restore ? <DatabaseRestoreProgress job={restore} /> : (
           <>
             <NavigationProgress />

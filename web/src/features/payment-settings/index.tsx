@@ -200,21 +200,15 @@ export function PaymentSettings() {
             { id: 'offers', label: tr('offers'), icon: Gift },
           ]}
         >
-          <div ref={editor} className='@container/payment w-full max-w-3xl min-w-0 space-y-6'>
+          <div ref={editor} className='@container/payment w-full min-w-0 space-y-6'>
             <div className='flex flex-wrap items-center gap-3'>
               <h2 className='text-base font-semibold'>{tr(tab)}</h2>
-              {draft.simulation && <Badge variant='secondary'>{tr('simulation')}</Badge>}
             </div>
             <Separator />
             <fieldset disabled={settings.blocked} className='min-w-0 space-y-6'>
               {tab === 'basic' && (
                 <>
                   <ConfigurationSection title={tr('paymentService')}>
-                    <PaymentToggle
-                      name='simulation'
-                      value={draft.simulation}
-                      onChange={(value) => update('simulation', value)}
-                    />
                     <PaymentToggle
                       name='balanceEnabled'
                       value={draft.balanceEnabled}

@@ -30,12 +30,22 @@ test.each(['qrcode', 'redirect'] as const)(
   }
 )
 
-test('requires an existing seller ID only for live Alipay', () => {
-  const draft = { ...createPaymentDraft(), enabled: true, alipayAppId: '1234' }
-  expect(paymentErrors(draft, {}, {}).alipaySellerId).toBe('invalidAlipayId')
-  expect(
-    paymentErrors({ ...draft, simulation: true }, {}, {}).alipaySellerId
-  ).toBeUndefined()
+test('disables legacy simulation on save and validates enabled providers', () => {
+  const legacy = readPaymentDraft({ simulation: true })
+  expect(normalizePaymentDraft(legacy).simulation).toBe(false)
+  expect(paymentErrors({ ...legacy, enabled: true }, {}, {})).toMatchObject({
+    alipayAppId: 'invalidAlipayId',
+    alipaySellerId: 'invalidAlipayId',
+    privateKey: 'missingSecret',
+    publicKey: 'missingSecret',
+  })
+  expect(paymentErrors({ ...legacy, wechatEnabled: true }, {}, {})).toMatchObject({
+    wechatAppId: 'invalidWechatField',
+    wechatMchId: 'invalidWechatField',
+    wechatPrivateKey: 'missingSecret',
+    wechatPublicKey: 'missingSecret',
+    wechatApiV3Key: 'missingSecret',
+  })
 })
 
 test.each([
