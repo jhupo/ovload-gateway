@@ -13,7 +13,7 @@ import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { QueryState } from '@/components/query-state'
 import { MobileSettingsActions } from '@/components/settings-actions'
 import { SettingsDiscardDialog } from '@/components/settings-discard-dialog'
-import { auditErrors, defaultAuditDraft, normalizeAuditDraft } from './audit-draft'
+import { auditErrors, defaultAuditDraft } from './audit-draft'
 import { AuditSettings } from './audit-settings'
 import {
   defaultReferralDraft,
@@ -57,8 +57,7 @@ function FeatureSettingsContent() {
     settings.dirty || Object.values(secretDraft).some((v) => v !== '')
   const saving = settings.saving
   async function saveDraft() {
-    const normalizedAudit = normalizeAuditDraft(audit)
-    const auditIssues = auditErrors(normalizedAudit)
+    const auditIssues = auditErrors(audit)
     const referralIssues = referralErrors(referral)
     setAuditValidation(auditIssues)
     setReferralValidation(referralIssues)
@@ -80,7 +79,7 @@ function FeatureSettingsContent() {
     }
     try {
       await settings.save(
-        { audit: normalizedAudit, referral: normalizeReferral(referral) },
+        { audit, referral: normalizeReferral(referral) },
         Object.fromEntries(Object.entries(secretDraft).filter(([, value]) => value !== ''))
       )
       setSecretDraft({})

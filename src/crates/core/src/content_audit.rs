@@ -9,8 +9,12 @@ use crate::{
     event::{GatewayEvent, ProviderEvent, ProviderResponseHeader},
 };
 use futures::future::BoxFuture;
+use http::StatusCode;
 use serde_json::Value;
 use std::sync::Arc;
+
+pub const AUDIT_BLOCK_STATUS: StatusCode = StatusCode::FORBIDDEN;
+const MAX_OUTPUT_CHARS: usize = 100_000;
 
 #[derive(Clone)]
 pub struct AuditContext {
@@ -302,12 +306,6 @@ impl AuditedSession {
             buffered: None,
         }
     }
-    fn limit(&self) -> usize {
-        self.plan.config["content"]["maxOutputChars"]
-            .as_str()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(100000)
-    }
     async fn inspect(&mut self, overflow: bool) -> Result<(), EngineError> {
         if self.checked {
             return Ok(());
@@ -319,18 +317,14 @@ impl AuditedSession {
             .await
         {
             let _ = self.inner.discard_pending_delivery();
-            let status = self.plan.config["content"]["blockStatus"]
-                .as_str()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(403);
-            let _ = self.inner.record_client_status(status).await;
+            let _ = self.inner.record_client_status(AUDIT_BLOCK_STATUS.as_u16()).await;
             self.inner.cancel();
             return Err(EngineError::ContentAudit(error));
         }
         Ok(())
     }
     async fn buffer(&mut self) -> Result<Vec<ProviderEvent>, EngineError> {
-        let max = self.limit();
+        let max = MAX_OUTPUT_CHARS;
         let events = match self
             .inner
             .collect_uncommitted_bounded(max.saturating_mul(32).saturating_add(1048576))
@@ -374,11 +368,11 @@ impl ExecutionSession for AuditedSession {
             if let Some(event) = event {
                 let requirement = event.commit_requirement();
                 let events = event.into_provider_events();
-                let max = self.limit();
+                let max = MAX_OUTPUT_CHARS;
                 append_events(&events, &mut self.text, &mut self.text_chars, max);
                 Ok(Some(CoordinatedEvent::try_batch(events, requirement)?))
             } else {
-                self.inspect(self.text_chars > self.limit()).await?;
+                self.inspect(self.text_chars > MAX_OUTPUT_CHARS).await?;
                 Ok(None)
             }
         })
@@ -411,7 +405,7 @@ impl ExecutionSession for AuditedSession {
     fn detach_finalize(mut self: Box<Self>) -> BoxFuture<'static, ()> {
         Box::pin(async move {
             if !self.checked && !self.text.is_empty() {
-                let overflow = self.text_chars > self.limit();
+                let overflow = self.text_chars > MAX_OUTPUT_CHARS;
                 let _ = self.inspect(overflow).await;
             }
             self.inner.detach_finalize().await;
@@ -539,7 +533,7 @@ mod tests {
                 model: "test".into(),
                 key_name: "test".into(),
             },
-            config: json!({"content":{"delivery":delivery,"maxOutputChars":"128","blockStatus":"403"}}),
+            config: json!({"content":{"delivery":delivery}}),
         };
         let inner = Session {
             events: vec![ProviderEvent::canonical(GatewayEvent::TextDelta(
@@ -609,7 +603,7 @@ mod tests {
                 Err(EngineError::ContentAudit(_))
             ));
             assert_eq!(committed.load(Ordering::SeqCst), 0);
-            let (mut s, audit, _, _) = session(&"a".repeat(200), "buffered");
+            let (mut s, audit, _, _) = session(&"a".repeat(MAX_OUTPUT_CHARS + 1), "buffered");
             assert!(s.collect_uncommitted().await.is_err());
             assert!(audit.seen.lock().unwrap()[0].1);
         });

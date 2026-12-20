@@ -4,9 +4,7 @@ export type AuditNode = {
   name: string
   baseUrl: string
   model: string
-  timeoutMs: string
   enabled: boolean
-  stateCharLimit: string
   proxyId: string
 }
 
@@ -26,18 +24,14 @@ export type AuditDraft = {
   shared: {
     endpoints: AuditNode[]
     groupIds: string[]
-    retries: string
-    sampleRate: string
     recordNonHits: boolean
     hitRetentionDays: string
-    nonHitRetentionDays: string
     keywordMode: 'keyword_only' | 'keyword_and_api' | 'api_only'
     keywords: string
   }
   prompt: AuditStage
   content: AuditStage & {
     delivery: 'buffered' | 'observe'
-    maxOutputChars: string
   }
 }
 
@@ -48,7 +42,6 @@ export type AuditStage = {
   emailOnHit: boolean
   autoBan: boolean
   failureAction: 'block' | 'allow'
-  blockStatus: '400' | '403' | '422'
   blockMessage: string
   banThreshold: string
   violationHours: string

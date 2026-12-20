@@ -34,15 +34,25 @@ test('validates audit nodes and saves ordered public configuration with separate
   await save.click()
   await expect(save).toBeDisabled()
   expect(settings.current().values.audit.shared.endpoints).toEqual([
-    expect.objectContaining({ name: 'Guard B', timeoutMs: '3000', stateCharLimit: '16000' }),
-    expect.objectContaining({ name: 'Guard A', timeoutMs: '3000', stateCharLimit: '16000' }),
+    expect.objectContaining({ name: 'Guard B' }),
+    expect.objectContaining({ name: 'Guard A' }),
   ])
+  for (const node of settings.current().values.audit.shared.endpoints) {
+    expect(node).not.toHaveProperty('timeoutMs')
+    expect(node).not.toHaveProperty('stateCharLimit')
+  }
   expect(JSON.stringify(settings.current())).not.toContain(secret)
   expect(settings.writes[1]).toMatchObject({ credentials_revision: 1, audit_secrets: expect.any(Object) })
   expect(JSON.stringify(settings.writes[1])).toContain(secret)
   await page.reload()
   await tab.click()
   await expect(page.getByRole('switch', { name: 'Enable node Guard B', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Edit node Guard A', exact: true }).click()
+  const editor = page.getByRole('dialog')
+  const key = editor.getByLabel('API Key', { exact: true })
+  await expect(key).toHaveAttribute('placeholder', /\S/)
+  await editor.getByRole('button', { name: 'Clear saved key', exact: true }).click()
+  await expect(key).toHaveAttribute('placeholder', '')
 })
 
 test('persists a group selection and validates judgment thresholds before saving', async ({ page }) => {
@@ -82,7 +92,7 @@ test('persists a group selection and validates judgment thresholds before saving
   expect(audit.content.rules).toEqual([])
 })
 
-test('applies audit options without replacing hidden tuning values', async ({ page }) => {
+test('validates the output policy on Apply and saves only editable audit settings', async ({ page }) => {
   const settings = await mockFeatureSettings(page)
   const initial = settings.current().values.audit
   await page.goto('/feature-settings')
@@ -96,7 +106,18 @@ test('applies audit options without replacing hidden tuning values', async ({ pa
   await expect(dialog.getByRole('combobox', { name: 'Blocking HTTP status', exact: true })).toHaveCount(0)
   await expect(dialog.getByLabel('Output buffer character limit', { exact: true })).toHaveCount(0)
   await dialog.getByLabel('Blocking message', { exact: true }).fill('Blocked by audit')
+  const delivery = dialog.getByRole('combobox', { name: 'Streaming output policy' })
+  const mode = dialog.getByRole('combobox', { name: 'Audit mode' })
+  await delivery.click()
+  await page.getByRole('option', { name: 'Release then record (observe only)', exact: true }).click()
+  await mode.click()
+  await page.getByRole('option', { name: 'Block', exact: true }).click()
   await apply.click()
+  await expect(delivery).toHaveAttribute('aria-invalid', 'true')
+  await mode.click()
+  await page.getByRole('option', { name: 'Observe only', exact: true }).click()
+  await apply.click()
+  await expect(dialog).toBeHidden()
 
   await page.getByRole('button', { name: 'Detection settings', exact: true }).click()
   await expect(dialog.getByLabel('Retry count', { exact: true })).toHaveCount(0)
@@ -113,17 +134,15 @@ test('applies audit options without replacing hidden tuning values', async ({ pa
   await save.click()
   await expect.poll(() => settings.current().revision).toBe(2)
   await expect(save).toBeDisabled()
-  expect(settings.current().values.audit).toMatchObject({
-    prompt: { blockStatus: initial.prompt.blockStatus },
+  expect(settings.current().values.audit).toEqual({
+    ...initial,
     content: {
-      blockStatus: initial.content.blockStatus,
-      maxOutputChars: initial.content.maxOutputChars,
+      ...initial.content,
+      delivery: 'observe',
       blockMessage: 'Blocked by audit',
     },
     shared: {
-      retries: initial.shared.retries,
-      sampleRate: initial.shared.sampleRate,
-      nonHitRetentionDays: initial.shared.nonHitRetentionDays,
+      ...initial.shared,
       keywords: 'fixture',
       hitRetentionDays: '45',
     },

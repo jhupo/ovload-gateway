@@ -53,9 +53,7 @@ export const endpointSchema = z.object({
     .min(1, 'required')
     .max(160)
     .regex(/^jev-(?:latest|preview|\d+\.\d+\.\d+)$/, 'modelError'),
-  timeoutMs: integer(100, 30000),
   enabled: z.boolean(),
-  stateCharLimit: integer(128, 100000),
   proxyId: z.string().max(80),
 })
 export type AuditNode = z.infer<typeof endpointSchema>
@@ -66,20 +64,14 @@ const keywordRules = {
 const retentionRules = {
   recordNonHits: z.boolean(),
   hitRetentionDays: integer(1, 3650),
-  nonHitRetentionDays: integer(1, 3),
 }
 export const keywordRulesSchema = z.object(keywordRules)
 export const retentionRulesSchema = z.object(retentionRules)
-export const executionRulesSchema = z.object({
-  retries: integer(0, 10),
-  sampleRate: percentage,
-})
 export const responseRulesSchema = z.object({
   mode: z.enum(['observe', 'block']),
   emailOnHit: z.boolean(),
   autoBan: z.boolean(),
   failureAction: z.enum(['block', 'allow']),
-  blockStatus: z.enum(['400', '403', '422']),
   blockMessage: z.string().max(1000),
   banThreshold: integer(1, 10000),
   violationHours: integer(1, 87600),
@@ -129,17 +121,31 @@ export function newAuditRule(): AuditRule {
     hitThreshold: '',
   }
 }
-export const deliveryRulesSchema = z.object({
+const deliveryRulesSchema = z.object({
   delivery: z.enum(['buffered', 'observe']),
-  maxOutputChars: integer(128, 1000000),
 })
+
+export const contentPolicySchema = responseRulesSchema
+  .extend(deliveryRulesSchema.shape)
+  .superRefine((value, ctx) => {
+    if (
+      value.delivery === 'observe' &&
+      (value.mode !== 'observe' || value.failureAction !== 'allow')
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['delivery'],
+        message: 'streamPolicyError',
+      })
+    }
+  })
+
 export const auditSchema = z
   .object({
     version: z.literal(2),
     shared: z.object({
       endpoints: z.array(endpointSchema).max(20),
       groupIds,
-      ...executionRulesSchema.shape,
       ...retentionRules,
       ...keywordRules,
     }),
@@ -148,11 +154,9 @@ export const auditSchema = z
       ...ruleListSchema.shape,
       ...responseRulesSchema.shape,
     }),
-    content: z.object({
+    content: contentPolicySchema.safeExtend({
       enabled: z.boolean(),
       ...ruleListSchema.shape,
-      ...deliveryRulesSchema.shape,
-      ...responseRulesSchema.shape,
     }),
   })
   .superRefine((value, ctx) => {
@@ -194,26 +198,7 @@ export const auditSchema = z
           path: [stage, 'rules'],
           message: 'rulesRequired',
         })
-      if (
-        value[stage].mode === 'block' &&
-        Number(value.shared.sampleRate) !== 100
-      )
-        ctx.addIssue({
-          code: 'custom',
-          path: ['shared', 'sampleRate'],
-          message: 'blockingSampleError',
-        })
     }
-    if (
-      value.content.delivery === 'observe' &&
-      (value.content.mode !== 'observe' ||
-        value.content.failureAction !== 'allow')
-    )
-      ctx.addIssue({
-        code: 'custom',
-        path: ['content', 'delivery'],
-        message: 'streamPolicyError',
-      })
     if (
       new Set(value.shared.endpoints.map((node) => node.id)).size !==
       value.shared.endpoints.length
@@ -226,27 +211,11 @@ export const auditSchema = z
   })
 export type AuditDraft = z.infer<typeof auditSchema>
 
-export function normalizeAuditDraft(
-  draft: AuditDraft,
-  previous?: AuditDraft
-): AuditDraft {
-  const blocking = (['prompt', 'content'] as const).some((stage) => {
-    const { enabled, mode } = draft[stage]
-    return (
-      mode === 'block' &&
-      (enabled || (previous !== undefined && previous[stage].mode !== 'block'))
-    )
-  })
-  if (!blocking || draft.shared.sampleRate === '100') return draft
-  return { ...draft, shared: { ...draft.shared, sampleRate: '100' } }
-}
-
 const defaultResponse = {
   mode: 'observe' as const,
   emailOnHit: false,
   autoBan: false,
-  failureAction: 'block' as const,
-  blockStatus: '403' as const,
+  failureAction: 'allow' as const,
   blockMessage: '',
   banThreshold: '10',
   violationHours: '720',
@@ -256,11 +225,8 @@ export const defaultAuditDraft: AuditDraft = {
   shared: {
     endpoints: [],
     groupIds: [],
-    retries: '',
-    sampleRate: '',
     recordNonHits: false,
-    hitRetentionDays: '',
-    nonHitRetentionDays: '',
+    hitRetentionDays: '30',
     keywordMode: 'keyword_and_api',
     keywords: '',
   },
@@ -273,7 +239,6 @@ export const defaultAuditDraft: AuditDraft = {
     enabled: false,
     rules: [],
     delivery: 'buffered',
-    maxOutputChars: '',
     ...defaultResponse,
   },
 }
@@ -289,7 +254,6 @@ export function auditErrorKey(message: string) {
     'thresholdOrderError',
     'duplicateRule',
     'streamPolicyError',
-    'blockingSampleError',
     'keywordsRequired',
     'modelError',
     'endpointRequired',

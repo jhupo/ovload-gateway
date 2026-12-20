@@ -109,11 +109,7 @@ export async function mockFeatureSettings(page: Page) {
     has_audit_secrets: {},
     updated_at: updatedAt,
     values: {
-      audit: {
-        ...defaultAuditDraft,
-        shared: { ...defaultAuditDraft.shared, retries: '2', sampleRate: '100', hitRetentionDays: '30', nonHitRetentionDays: '1' },
-        content: { ...defaultAuditDraft.content, maxOutputChars: '12000' },
-      },
+      audit: defaultAuditDraft,
       referral: { enabled: false, rate: '10', freezeHours: '0', eligibilityDays: '30', cap: '0', overrides: [] },
     },
   }

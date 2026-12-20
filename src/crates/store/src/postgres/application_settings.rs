@@ -4,6 +4,7 @@ mod payments;
 mod wechat;
 use super::{
     ProviderCredentialCipher,
+    content_audit::{audit_client, resolve_audit_key},
     identity::{access, db_error},
     workspace_settings,
 };
@@ -407,40 +408,9 @@ impl ApplicationSettingsStore for PgApplicationSettings {
         let node:Option<Value>=sqlx::query_scalar("select n from workspace_settings w,jsonb_array_elements(w.values->'audit'->'shared'->'endpoints') n where w.kind='features' and n->>'id'=$1").bind(id).fetch_optional(&mut *tx).await.map_err(db_error)?;
         let node = node.ok_or(IdentityError::NotFound)?;
         tx.commit().await.map_err(db_error)?;
-        let mut builder = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_millis(
-                node["timeoutMs"]
-                    .as_str()
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(5000),
-            ));
-        if let Some(proxy) = node["proxyId"]
-            .as_str()
-            .filter(|v| !v.is_empty() && *v != "direct")
-        {
-            let url: String =
-                sqlx::query_scalar("select proxy_url from outbound_proxies where id=$1")
-                    .bind(proxy)
-                    .fetch_one(&self.pool)
-                    .await
-                    .map_err(db_error)?;
-            builder = builder.proxy(reqwest::Proxy::all(&url).map_err(|_| IdentityError::Invalid)?);
-        }
-        let base = node["baseUrl"]
-            .as_str()
-            .ok_or(IdentityError::Invalid)?
-            .trim_end_matches('/');
-        let url = if base.ends_with("/systemone") {
-            base.to_owned()
-        } else if base.ends_with("/v1") {
-            format!("{base}/systemone")
-        } else {
-            format!("{base}/v1/systemone")
-        };
-        let mut request=builder.build().map_err(|_|IdentityError::Unavailable)?.post(url).json(&json!({"model":node["model"],"state":"Connection verification","questions":{"connection":{"type":"noul","instructions":"Return true","criteria":{"true":"connection established","false":"connection failed"}}}}));
-        if let Some(key) = Self::audit_key(&self.pool, &self.cipher, id).await? {
+        let (client, url) = audit_client(&self.pool, &node).await?;
+        let mut request=client.post(url).json(&json!({"model":node["model"],"state":"Connection verification","questions":{"connection":{"type":"noul","instructions":"Return true","criteria":{"true":"connection established","false":"connection failed"}}}}));
+        if let Some(key) = resolve_audit_key(&self.pool, Some(&self.cipher), id).await? {
             request = request.bearer_auth(key)
         }
         let started = std::time::Instant::now();

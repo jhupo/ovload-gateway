@@ -189,8 +189,6 @@ export function EndpointPool({
                   name: '',
                   baseUrl: 'https://api.typesafe.ai',
                   model: 'jev-latest',
-                  timeoutMs: '3000',
-                  stateCharLimit: '16000',
                   proxyId: 'direct',
                   enabled: true,
                 },
@@ -476,7 +474,7 @@ export function EndpointPool({
                   value={apiKey ?? ''}
                   onChange={(e) => setApiKey(e.target.value)}
                   placeholder={
-                    credentials.has[editor.id]
+                    apiKey !== null && credentials.has[editor.id]
                       ? t('integrationSettings.secretSaved')
                       : ''
                   }

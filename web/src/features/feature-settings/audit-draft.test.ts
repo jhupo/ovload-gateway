@@ -1,33 +1,26 @@
 import { expect, test } from 'vitest'
-import { defaultAuditDraft, normalizeAuditDraft, type AuditDraft } from './audit-draft'
+import { auditErrors, contentPolicySchema, defaultAuditDraft, endpointSchema } from './audit-draft'
 
-const partialSampling = {
-  ...defaultAuditDraft,
-  shared: { ...defaultAuditDraft.shared, sampleRate: '25' },
-}
-
-test.each(['prompt', 'content'] as const)(
-  'normalizes sampling when switching %s to blocking mode',
-  (stage) => {
-    const edited: AuditDraft = {
-      ...partialSampling,
-      [stage]: { ...partialSampling[stage], mode: 'block' },
-    }
-    expect(normalizeAuditDraft(edited, partialSampling).shared.sampleRate).toBe(
-      '100'
-    )
-    expect(normalizeAuditDraft(edited).shared.sampleRate).toBe('25')
-  }
-)
-
-test('normalizes sampling before saving an enabled blocking stage', () => {
-  const edited: AuditDraft = {
-    ...partialSampling,
-    content: { ...partialSampling.content, mode: 'block', enabled: true },
-  }
-  expect(normalizeAuditDraft(edited).shared.sampleRate).toBe('100')
+test('default audit settings validate and allow requests on failure', () => {
+  expect(auditErrors(defaultAuditDraft)).toEqual({})
+  expect(defaultAuditDraft.prompt.failureAction).toBe('allow')
+  expect(defaultAuditDraft.content.failureAction).toBe('allow')
 })
 
-test('keeps partial sampling in observe mode', () => {
-  expect(normalizeAuditDraft(partialSampling)).toBe(partialSampling)
+test('release-before-audit rejects blocking or fail-closed policies', () => {
+  const policy = { ...defaultAuditDraft.content, delivery: 'observe' }
+  expect(contentPolicySchema.safeParse(policy).success).toBe(true)
+  expect(contentPolicySchema.safeParse({ ...policy, mode: 'block' }).success).toBe(false)
+  expect(auditErrors({
+    ...defaultAuditDraft,
+    content: { ...defaultAuditDraft.content, delivery: 'observe', failureAction: 'block' },
+  })).toEqual({ 'content.delivery': 'streamPolicyError' })
+})
+
+test.each([
+  ['jev-latest', true], ['jev-preview', true], ['jev-1.2.3', true],
+  ['jev-00.01.02', true], ['jev-1.2', false], ['jev-1.2.3.4', false],
+  ['jev-1.2.3-rc.1', false], ['jev-1.2.3+build', false],
+] as const)('validates model version %s', (model, valid) => {
+  expect(endpointSchema.shape.model.safeParse(model).success).toBe(valid)
 })

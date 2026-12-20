@@ -3,6 +3,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::net::IpAddr;
+use url::{Host, Url};
 
 use super::identity_access::{IdentityError, IdentityResult};
 
@@ -24,12 +26,11 @@ impl WorkspaceSettingsKind {
     pub fn defaults(self) -> Value {
         match self {
             Self::Features => {
-                let response = json!({"enabled":false,"rules":[],"mode":"observe","emailOnHit":false,"autoBan":false,"failureAction":"block","blockStatus":"403","blockMessage":"","banThreshold":"10","violationHours":"720"});
+                let response = json!({"enabled":false,"rules":[],"mode":"observe","emailOnHit":false,"autoBan":false,"failureAction":"allow","blockMessage":"","banThreshold":"10","violationHours":"720"});
                 let mut content = response.clone();
                 content["delivery"] = json!("buffered");
-                content["maxOutputChars"] = json!("100000");
                 json!({
-                    "audit":{"version":2,"shared":{"endpoints":[],"groupIds":[],"retries":"2","sampleRate":"100","recordNonHits":false,"hitRetentionDays":"30","nonHitRetentionDays":"1","keywordMode":"keyword_and_api","keywords":""},"prompt":response,"content":content},
+                    "audit":{"version":2,"shared":{"endpoints":[],"groupIds":[],"recordNonHits":false,"hitRetentionDays":"30","keywordMode":"keyword_and_api","keywords":""},"prompt":response,"content":content},
                     "referral":{"enabled":false,"rate":"0","freezeHours":"0","eligibilityDays":"0","cap":"0","overrides":[]}
                 })
             }
@@ -53,6 +54,61 @@ impl WorkspaceSettingsKind {
             Self::Pages => validate_pages(value),
         }
     }
+}
+
+pub fn is_public_audit_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            !ip.is_private()
+                && !ip.is_loopback()
+                && !ip.is_link_local()
+                && !ip.is_documentation()
+                && (1..224).contains(&a)
+                && !(a == 100 && (64..128).contains(&b))
+                && !(a == 192 && b == 0 && c == 0)
+                && !(a == 198 && (18..=19).contains(&b))
+        }
+        IpAddr::V6(ip) => {
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return is_public_audit_ip(mapped.into());
+            }
+            let [a, b, ..] = ip.segments();
+            a & 0xe000 == 0x2000
+                && a != 0x2002
+                && a != 0x3fff
+                && !(a == 0x2001 && (b < 0x0200 || b == 0x0db8))
+        }
+    }
+}
+
+pub fn validate_public_audit_url(raw: &str) -> Result<Url, IdentityError> {
+    let url = Url::parse(raw).map_err(|_| IdentityError::Invalid)?;
+    require(matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty() && url.password().is_none())?;
+    require(match url.host() {
+        Some(Host::Domain(host)) => {
+            let host = host.trim_end_matches('.');
+            !host.is_empty() && !["localhost", "local", "internal"].iter().any(|suffix| {
+                host == *suffix || host.strip_suffix(*suffix).is_some_and(|prefix| prefix.ends_with('.'))
+            })
+        }
+        Some(Host::Ipv4(ip)) => is_public_audit_ip(ip.into()),
+        Some(Host::Ipv6(ip)) => is_public_audit_ip(ip.into()),
+        None => false,
+    })?;
+    Ok(url)
+}
+
+fn valid_audit_model(model: &str) -> bool {
+    let Some(version) = model.strip_prefix("jev-") else { return false };
+    if matches!(version, "latest" | "preview") {
+        return true;
+    }
+    let mut parts = version.split('.');
+    (0..3).all(|_| parts.next().is_some_and(|part| {
+        !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
+    })) && parts.next().is_none()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -605,20 +661,14 @@ fn validate_features(value: &Value) -> IdentityResult<()> {
         &[
             "endpoints",
             "groupIds",
-            "retries",
-            "sampleRate",
             "recordNonHits",
             "hitRetentionDays",
-            "nonHitRetentionDays",
             "keywordMode",
             "keywords",
         ],
     )?;
     group_ids(&shared["groupIds"], 20)?;
-    number(&shared["retries"], 0.0, 10.0, false)?;
-    let sample = number(&shared["sampleRate"], 0.0, 100.0, true)?;
     number(&shared["hitRetentionDays"], 1.0, 3650.0, false)?;
-    number(&shared["nonHitRetentionDays"], 1.0, 3.0, false)?;
     boolean(&shared["recordNonHits"])?;
     choice(
         &shared["keywordMode"],
@@ -630,32 +680,12 @@ fn validate_features(value: &Value) -> IdentityResult<()> {
     for node in endpoints {
         object(
             node,
-            &[
-                "id",
-                "name",
-                "baseUrl",
-                "model",
-                "timeoutMs",
-                "enabled",
-                "stateCharLimit",
-                "proxyId",
-            ],
+            &["id", "name", "baseUrl", "model", "enabled", "proxyId"],
         )?;
         require(nodes.insert(text(&node["id"], 1, 64)?))?;
         text(&node["name"], 1, 80)?;
-        let url = url::Url::parse(text(&node["baseUrl"], 1, 2048)?)
-            .map_err(|_| IdentityError::Invalid)?;
-        require(
-            matches!(url.scheme(), "http" | "https")
-                && url.host_str().is_some()
-                && url.username().is_empty()
-                && url.password().is_none(),
-        )?;
-        let model = text(&node["model"], 1, 160)?;
-        let suffix = model.strip_prefix("jev-").ok_or(IdentityError::Invalid)?;
-        require(matches!(suffix, "latest" | "preview") || semver::Version::parse(suffix).is_ok())?;
-        number(&node["timeoutMs"], 100.0, 30000.0, false)?;
-        number(&node["stateCharLimit"], 128.0, 100000.0, false)?;
+        validate_public_audit_url(text(&node["baseUrl"], 1, 2048)?)?;
+        require(valid_audit_model(text(&node["model"], 1, 160)?.trim()))?;
         text(&node["proxyId"], 0, 80)?;
         boolean(&node["enabled"])?;
     }
@@ -668,13 +698,12 @@ fn validate_features(value: &Value) -> IdentityResult<()> {
             "emailOnHit",
             "autoBan",
             "failureAction",
-            "blockStatus",
             "blockMessage",
             "banThreshold",
             "violationHours",
         ];
         if stage == "content" {
-            keys.extend(["delivery", "maxOutputChars"]);
+            keys.push("delivery");
         }
         object(config, &keys)?;
         for key in ["enabled", "emailOnHit", "autoBan"] {
@@ -682,7 +711,6 @@ fn validate_features(value: &Value) -> IdentityResult<()> {
         }
         choice(&config["mode"], &["observe", "block"])?;
         choice(&config["failureAction"], &["allow", "block"])?;
-        choice(&config["blockStatus"], &["400", "403", "422"])?;
         text(&config["blockMessage"], 0, 1000)?;
         number(&config["banThreshold"], 1.0, 10000.0, false)?;
         number(&config["violationHours"], 1.0, 87600.0, false)?;
@@ -724,13 +752,9 @@ fn validate_features(value: &Value) -> IdentityResult<()> {
                         && rules.iter().any(|r| r["enabled"] == true),
                 )?;
             }
-            if config["mode"] == "block" {
-                require(sample == 100.0)?;
-            }
         }
         if stage == "content" {
             choice(&config["delivery"], &["buffered", "observe"])?;
-            number(&config["maxOutputChars"], 128.0, 1000000.0, false)?;
             if config["delivery"] == "observe" {
                 require(config["mode"] == "observe" && config["failureAction"] == "allow")?;
             }
@@ -742,6 +766,47 @@ fn validate_features(value: &Value) -> IdentityResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audit_url_requires_public_destination() {
+        for url in [
+            "https://audit.example.com/v1",
+            "https://8.8.8.8",
+            "https://[2606:4700::1111]",
+        ] {
+            assert!(validate_public_audit_url(url).is_ok(), "{url}");
+        }
+        for url in [
+            "ftp://audit.example.com",
+            "https://user@audit.example.com",
+            "http://localhost.",
+            "http://test.localhost",
+            "http://test.local",
+            "http://test.internal",
+            "http://127.0.0.1",
+            "http://10.0.0.1",
+            "http://169.254.0.1",
+            "http://0.0.0.0",
+            "http://255.255.255.255",
+            "http://224.0.0.1",
+            "http://[::1]",
+            "http://[fc00::1]",
+            "http://[fe80::1]",
+            "http://[::ffff:127.0.0.1]",
+        ] {
+            assert!(validate_public_audit_url(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn audit_models_require_exact_numeric_versions_or_named_aliases() {
+        for model in ["jev-latest", "jev-preview", "jev-1.2.3", "jev-00.01.02"] {
+            assert!(valid_audit_model(model), "{model}");
+        }
+        for model in ["jev-1.2", "jev-1.2.3.4", "jev-1.2.3-rc.1", "jev-1.2.3+build"] {
+            assert!(!valid_audit_model(model), "{model}");
+        }
+    }
 
     #[test]
     fn defaults_and_bounds() {

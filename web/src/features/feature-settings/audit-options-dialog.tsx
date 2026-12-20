@@ -19,25 +19,21 @@ import {
   keywordRulesSchema,
   retentionRulesSchema,
   responseRulesSchema,
-  deliveryRulesSchema,
+  contentPolicySchema,
   auditErrorKey,
-  normalizeAuditDraft,
   type AuditDraft,
   type AuditErrors,
 } from './audit-draft'
 import { Field, Choice, Toggle } from './audit-fields'
 
-const responseOptionsSchema = responseRulesSchema.omit({ blockStatus: true })
 const auditOptionSchemas = {
   policy: z.object({
-    prompt: responseOptionsSchema,
-    content: responseOptionsSchema.extend(
-      deliveryRulesSchema.pick({ delivery: true }).shape
-    ),
+    prompt: responseRulesSchema,
+    content: contentPolicySchema,
   }),
   detection: z.object({ shared: keywordRulesSchema }),
   retention: z.object({
-    shared: retentionRulesSchema.omit({ nonHitRetentionDays: true }),
+    shared: retentionRulesSchema,
   }),
 }
 
@@ -138,7 +134,7 @@ export function AuditOptionsDialog({
           }
         : {}),
     }
-    onChange(normalizeAuditDraft(next, value))
+    onChange(next)
     setOpen(false)
   }
   function responseFields(section: 'prompt' | 'content') {
@@ -201,14 +197,16 @@ export function AuditOptionsDialog({
               patchStage(section, { violationHours })
             }
           />
-          <Field
-            path={section + '.blockMessage'}
-            label={tr('blockMessage')}
-            value={current.blockMessage}
-            errors={errors}
-            placeholder={tr('defaultBlockMessage')}
-            onChange={(blockMessage) => patchStage(section, { blockMessage })}
-          />
+          <div className='@lg/audit:col-span-2'>
+            <Field
+              path={section + '.blockMessage'}
+              label={tr('blockMessage')}
+              value={current.blockMessage}
+              errors={errors}
+              placeholder={tr('defaultBlockMessage')}
+              onChange={(blockMessage) => patchStage(section, { blockMessage })}
+            />
+          </div>
         </div>
       </div>
     )
