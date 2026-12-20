@@ -49,6 +49,7 @@ export function UserOrders({ onPay }: { onPay: (id: string) => void }) {
 
   const personalOrders: PersonalOrder[] = orders.map((o) => ({
     id: o.id,
+    number: o.number,
     type: o.type,
     plan: o.plan || null,
     amountCents: o.paid - (o.fee ?? 0),
@@ -74,11 +75,11 @@ export function UserOrders({ onPay }: { onPay: (id: string) => void }) {
   }
   const columns = useMemo<ColumnDef<PersonalOrder>[]>(() => [
     {
-      accessorKey: 'id',
+      accessorKey: 'number',
       enableHiding: false,
       header: tr('number'),
       cell: ({ row }) => (
-        <span className='font-mono text-xs wrap-anywhere'>{row.original.id}</span>
+        <span className='font-mono text-xs whitespace-nowrap'>{row.original.number}</span>
       ),
     },
     {
@@ -159,7 +160,7 @@ export function UserOrders({ onPay }: { onPay: (id: string) => void }) {
               size='icon'
               variant='ghost'
               className='size-8'
-              aria-label={`${tr('details')} · ${row.original.id}`}
+              aria-label={`${tr('details')} · ${row.original.number}`}
               onClick={(event) => showDetails(row.original, event.currentTarget)}
             >
               <Eye className='size-4' />
@@ -172,7 +173,7 @@ export function UserOrders({ onPay }: { onPay: (id: string) => void }) {
   ], [createdLabel, date, showDetails, t, tr])
   const fields = selected
     ? [
-        [tr('number'), selected.id],
+        [tr('number'), <span className='font-mono text-xs whitespace-nowrap'>{selected.number}</span>] as const,
         [tr('purchase'), selected.plan ?? tr('balance')],
         [tr('method'), t(`orders.${selected.method}`)],
         [tr('subtotal'), cny(selected.amountCents, selected.currency)],
@@ -226,7 +227,7 @@ export function UserOrders({ onPay }: { onPay: (id: string) => void }) {
                   size='icon'
                   variant='ghost'
                   className='size-11'
-                  aria-label={`${tr('details')} · ${order.id}`}
+                  aria-label={`${tr('details')} · ${order.number}`}
                   onClick={(event) => showDetails(order, event.currentTarget)}
                 >
                   <Eye aria-hidden='true' />
@@ -283,7 +284,7 @@ export function UserOrders({ onPay }: { onPay: (id: string) => void }) {
           <OrderStatusBadge status={selected.status} />
           <dl className='space-y-4 text-sm'>
             {fields.map(([label, value]) => (
-              <div key={label} className='flex items-baseline justify-between gap-4'>
+              <div key={label} className='flex flex-wrap items-baseline justify-between gap-x-4'>
                 <dt className='shrink-0 text-muted-foreground'>{label}</dt>
                 <dd className='min-w-0 text-end break-all tabular-nums'>{value}</dd>
               </div>

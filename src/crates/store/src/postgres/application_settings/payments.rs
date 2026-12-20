@@ -21,7 +21,7 @@ fn customer(s: &IdentitySession) -> IdentityResult<(Uuid, Uuid)> {
     }
 }
 async fn order(tx: &mut Transaction<'_, Postgres>, user: Uuid, id: Uuid) -> IdentityResult<Value> {
-    sqlx::query_scalar("select jsonb_build_object('id',id,'planName',plan_snapshot->>'name','method',coalesce(provider_config->>'method','alipay'),'amountCny',amount_cny::text,'feeCny',fee_cny::text,'totalCny',(amount_cny+fee_cny)::text,'creditUsd',credit_usd::text,'status',payment_order_effective_status(status,expires_at),'checkout',checkout,'createdAt',created_at,'expiresAt',expires_at,'paidAt',paid_at) from payment_orders where id=$1 and user_id=$2")
+    sqlx::query_scalar("select jsonb_build_object('id',id,'displayId',display_id,'number',order_number,'planName',plan_snapshot->>'name','method',coalesce(provider_config->>'method','alipay'),'amountCny',amount_cny::text,'feeCny',fee_cny::text,'totalCny',(amount_cny+fee_cny)::text,'creditUsd',credit_usd::text,'status',payment_order_effective_status(status,expires_at),'checkout',checkout,'createdAt',created_at,'expiresAt',expires_at,'paidAt',paid_at) from payment_orders where id=$1 and user_id=$2")
     .bind(id).bind(user).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or(IdentityError::NotFound)
 }
 pub(super) async fn command(
@@ -60,7 +60,7 @@ pub(super) async fn command(
             );
         }
         "orders" => {
-            let rows:Value=sqlx::query_scalar("select coalesce(jsonb_agg(v order by created_at desc),'[]') from (select jsonb_build_object('id',id,'planName',plan_snapshot->>'name','method',coalesce(provider_config->>'method','alipay'),'amountCny',amount_cny::text,'feeCny',fee_cny::text,'totalCny',(amount_cny+fee_cny)::text,'creditUsd',credit_usd::text,'status',payment_order_effective_status(status,expires_at),'createdAt',created_at,'expiresAt',expires_at,'paidAt',paid_at) v,created_at from payment_orders where user_id=$1 order by created_at desc limit 200) s").bind(user).fetch_one(&mut *tx).await.map_err(db_error)?;
+            let rows:Value=sqlx::query_scalar("select coalesce(jsonb_agg(v order by created_at desc),'[]') from (select jsonb_build_object('id',id,'displayId',display_id,'number',order_number,'planName',plan_snapshot->>'name','method',coalesce(provider_config->>'method','alipay'),'amountCny',amount_cny::text,'feeCny',fee_cny::text,'totalCny',(amount_cny+fee_cny)::text,'creditUsd',credit_usd::text,'status',payment_order_effective_status(status,expires_at),'createdAt',created_at,'expiresAt',expires_at,'paidAt',paid_at) v,created_at from payment_orders where user_id=$1 order by created_at desc limit 200) s").bind(user).fetch_one(&mut *tx).await.map_err(db_error)?;
             tx.commit().await.map_err(db_error)?;
             return Ok(rows);
         }

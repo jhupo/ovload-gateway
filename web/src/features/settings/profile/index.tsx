@@ -25,6 +25,7 @@ export function SettingsProfile() {
             {t('campaign.preference')}
           </label>
           <SwitchLabeled
+            containedMotion
             id='mail-subscription'
             disabled={!preference.data || preference.busy}
             checked={preference.data?.enabled ?? false}

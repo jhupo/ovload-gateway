@@ -28,6 +28,8 @@ const order = totals.extend({
   planName: z.string().nullable(),
   creditUsd: z.string(),
   id: z.uuid(),
+  displayId: z.number().int().positive(),
+  number: z.string(),
   method,
   status: z.enum(['pending', 'paid', 'cancelled', 'expired', 'failed']),
   checkout: z

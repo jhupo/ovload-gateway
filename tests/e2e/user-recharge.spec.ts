@@ -16,6 +16,7 @@ const config = {
   userOffers: [],
 }
 const orderId = '019bc52d-2109-7534-9fdb-51be1fc8c6a4'
+const orderNumber = 'ORD202612010000000001'
 
 test.beforeEach(async ({ page }) => {
   const session = await mockWorkspaceSession(page, 'customer')
@@ -49,7 +50,7 @@ test('uses the selected provider in the quote and creates an order', async ({ pa
     if (command.action === 'create') {
       order = {
         ...quote,
-        id: orderId, planName: null,
+        id: orderId, displayId: 1, number: orderNumber, planName: null,
         method: 'wechat',
         status: 'pending',
         checkout: { mode: 'qrcode', url: 'weixin://wxpay/bizpayurl?pr=fixture' },
@@ -73,16 +74,16 @@ test('uses the selected provider in the quote and creates an order', async ({ pa
   await expect(page.getByTestId('recharge-payment-total')).toContainText('51.00')
   await confirm.click()
   const dialog = page.getByRole('dialog', { name: 'Balance recharge' })
-  await expect(dialog).toContainText(orderId)
+  await expect(dialog).toContainText(orderNumber)
   await page.route('**/api/v1/payments/config', (route) => route.fulfill({
     json: { ...config, enabled: false, methods: [] },
   }))
   await page.reload()
-  await expect(dialog).toContainText(orderId)
+  await expect(dialog).toContainText(orderNumber)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('recharge-order-summary')).toHaveCount(0)
   await page.getByRole('button', { name: 'View current order' }).click()
-  await expect(dialog).toContainText(orderId)
+  await expect(dialog).toContainText(orderNumber)
   expect(commands.find((command) => command.action === 'create')).toMatchObject({
     method: 'wechat',
     amount: '50',
@@ -95,7 +96,7 @@ test('recovers an order after its create response is lost and the page reloads',
   const quote = { amountCny: '50', feeCny: '0.00', totalCny: '50.00', creditUsd: '7.00', bonusUsd: '0.20', bonusPercent: '3' }
   const order: PaymentOrder = {
     ...quote,
-    id: orderId, planName: null,
+    id: orderId, displayId: 1, number: orderNumber, planName: null,
     method: 'alipay',
     status: 'pending',
     checkout: { mode: 'redirect', url: 'https://openapi.alipay.com/gateway.do?fixture=1' },
@@ -125,12 +126,12 @@ test('recovers an order after its create response is lost and the page reloads',
   await expect(confirm).toBeDisabled()
   await expect(page.getByRole('textbox', { name: 'Custom amount · CNY' })).toHaveValue('50')
   await resume.click()
-  await expect(page.getByRole('dialog', { name: 'Balance recharge' })).toContainText(orderId)
+  await expect(page.getByRole('dialog', { name: 'Balance recharge' })).toContainText(orderNumber)
   expect(attempts).toHaveLength(2)
   expect(attempts[1]).toEqual(attempts[0])
   expect(attempts[1]).toMatchObject({ mobile: true, amount: '50', method: 'alipay' })
   await page.reload()
-  await expect(page.getByRole('dialog', { name: 'Balance recharge' })).toContainText(orderId)
+  await expect(page.getByRole('dialog', { name: 'Balance recharge' })).toContainText(orderNumber)
   await expect(resume).toHaveCount(0)
   expect(attempts).toHaveLength(2)
 })
@@ -179,7 +180,7 @@ test('checks out a plan directly through WeChat when recharge is disabled and re
       attempts.push(command)
       if(attempts.length===1) return route.abort()
     }
-    return route.fulfill({json:{...totals,id:orderId,planName:'Pro',creditUsd:'0',method:'wechat',
+    return route.fulfill({json:{...totals,id:orderId,displayId:1,number:orderNumber,planName:'Pro',creditUsd:'0',method:'wechat',
       status:command.action==='refresh'?'paid':'pending', checkout:{mode:'qrcode',url:'weixin://wxpay/bizpayurl?pr=fixture'},
       createdAt:'2026-01-01T00:00:00Z',expiresAt:'2099-01-01T00:00:00Z',paidAt:null}})
   })
@@ -195,7 +196,7 @@ test('checks out a plan directly through WeChat when recharge is disabled and re
   await page.reload()
   await resume.click()
   const dialog=page.getByRole('dialog',{name:'Pro'})
-  await expect(dialog).toContainText(orderId)
+  await expect(dialog).toContainText(orderNumber)
   await dialog.getByRole('button',{name:/Refresh/i}).click()
   await expect(dialog).toContainText('Paid')
   expect(attempts).toHaveLength(2)
@@ -209,7 +210,7 @@ test('opens the selected pending order from billing history without creating ano
   await page.route('**/api/v1/payments/config', (route) => route.fulfill({ json: { ...config, tiers: [] } }))
   await page.route('**/api/v1/commerce/orders?*', (route) => route.fulfill({
     json: { orders: [{
-      id: orderId, number: orderId, user: 'Fixture customer', email: 'customer@example.invalid',
+      id: orderId, displayId: 1, number: orderNumber, user: 'Fixture customer', email: 'customer@example.invalid',
       type: 'plan', plan: 'Pro', credited: 0, paid: 5000, fee: 0, currency: 'CNY', method: 'wechat',
       status: 'pending', created: '2026-12-01T00:00:00Z', settled: null,
     }], total: 1 },
@@ -218,7 +219,7 @@ test('opens the selected pending order from billing history without creating ano
   await page.route('**/api/v1/payments', (route) => {
     requests.push(route.request().postDataJSON())
     return route.fulfill({ json: {
-      id: orderId, planName: 'Pro', creditUsd: '0', amountCny: '50', feeCny: '0', totalCny: '50',
+      id: orderId, displayId: 1, number: orderNumber, planName: 'Pro', creditUsd: '0', amountCny: '50', feeCny: '0', totalCny: '50',
       method: 'wechat', status: 'pending', createdAt: '2026-12-01T00:00:00Z',
       expiresAt: '2099-01-01T00:00:00Z', paidAt: null,
       checkout: { mode: 'qrcode', url: 'weixin://wxpay/bizpayurl?pr=fixture' },
@@ -226,9 +227,9 @@ test('opens the selected pending order from billing history without creating ano
   })
   await page.goto('/user/recharge')
   await page.getByRole('link', { name: 'My orders', exact: true }).click()
-  await page.getByRole('button', { name: `Order details · ${orderId}`, exact: true }).click()
+  await page.getByRole('button', { name: `Order details · ${orderNumber}`, exact: true }).click()
   await page.getByRole('button', { name: 'Pay now', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: 'Pro' })).toContainText(orderId)
+  await expect(page.getByRole('dialog', { name: 'Pro' })).toContainText(orderNumber)
   expect(requests.length).toBeGreaterThan(0)
   for (const request of requests) expect(request).toEqual({ action: 'get', id: orderId })
 })
@@ -332,7 +333,7 @@ for (const method of ['wechat', 'alipay'] as const) {
         expect(command.mobile).toBe(true)
       }
       return route.fulfill({ json: {
-        ...quote, id: orderId, method, planName: null, status: 'pending', checkout: { mode: 'redirect', url },
+        ...quote, id: orderId, displayId: 1, number: orderNumber, method, planName: null, status: 'pending', checkout: { mode: 'redirect', url },
         createdAt: '2026-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z', paidAt: null,
       } })
     })
@@ -340,7 +341,7 @@ for (const method of ['wechat', 'alipay'] as const) {
     await page.getByRole('button', { name: 'Confirm payment' }).click()
     await expect(page).toHaveURL(url)
     await page.goBack()
-    await expect(page.getByRole('dialog')).toContainText(orderId)
+    await expect(page.getByRole('dialog')).toContainText(orderNumber)
     await expect(page.getByRole('dialog').getByRole('link')).toHaveAttribute('href', url)
     expect(creates).toBe(1)
     expect(opens).toBe(1)

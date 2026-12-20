@@ -2,6 +2,7 @@ import type { OrderStatus } from '@/api/contracts/commerce'
 
 export type PersonalOrder = {
   id: string
+  number: string
   type: 'balance' | 'plan'
   plan: string | null
   amountCents: number

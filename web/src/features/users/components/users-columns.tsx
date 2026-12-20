@@ -41,20 +41,20 @@ export function useUsersColumns(
   return [
     ...(canMail ? [selection] : []),
     {
-      accessorKey: 'id',
+      accessorKey: 'displayId',
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title='ID' />
       ),
       cell: ({ row }) => (
         <span
-          className='block w-28 truncate pl-3 text-xs text-muted-foreground tabular-nums'
+          className='pl-3 text-xs whitespace-nowrap text-muted-foreground tabular-nums'
           title={row.original.id}
         >
-          {row.original.id}
+          #{row.original.displayId}
         </span>
       ),
       enableHiding: false,
-      meta: { label: 'ID', className: 'w-32 min-w-32' },
+      meta: { label: 'ID', className: 'w-20 min-w-16' },
     },
     {
       accessorKey: 'username',

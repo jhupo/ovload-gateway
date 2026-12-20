@@ -9,7 +9,7 @@ type Redeemed = CommercePage<'redemptions'>['redemptions'][number]
 
 const created = '2026-12-01T00:00:00Z'
 const order: Order = {
-  id: 'fixture-order', number: 'fixture-order', user: 'Fixture customer',
+  id: 'fixture-order', displayId: 1, number: 'ORD202612010000000001', user: 'Fixture customer',
   email: 'customer@example.invalid', type: 'balance', plan: '',
   credited: 700, paid: 5000, fee: 0, currency: 'CNY', method: 'wechat',
   status: 'paid', created, settled: created,
@@ -27,7 +27,7 @@ async function mockOrders(page: Page) {
     const status = params.get('status')
     const orders: Order[] = [
       order,
-      { ...order, id: 'pending-order', number: 'pending-order', status: 'pending', settled: null },
+      { ...order, id: 'pending-order', displayId: 2, number: 'ORD202612010000000002', status: 'pending', settled: null },
     ]
     const matches = orders.filter((record) => status === 'all' || record.status === status)
     return route.fulfill({ json: { orders: matches, total: matches.length } })
@@ -85,10 +85,10 @@ test('orders render server status filters and user-visible payment details', asy
   const table = page.getByRole('table', { name: 'My orders', exact: true })
   await expect(table.locator('tbody tr')).toHaveCount(2)
   await expect(table.getByRole('columnheader', { name: 'Created', exact: true })).toBeVisible()
-  const trigger = table.getByRole('button', { name: 'Order details · fixture-order', exact: true })
+  const trigger = table.getByRole('button', { name: `Order details · ${order.number}`, exact: true })
   await trigger.click()
   const details = page.getByRole('dialog', { name: 'Order details', exact: true })
-  await expect(details).toContainText('fixture-order')
+  await expect(details).toContainText(order.number)
   await expect(details).toContainText('WeChat Pay')
   await expect(details).toContainText('Paid')
   await expect(details).not.toContainText('America/Los_Angeles')
@@ -99,7 +99,7 @@ test('orders render server status filters and user-visible payment details', asy
   await page.getByRole('option', { name: /Pending/ }).click()
   await page.keyboard.press('Escape')
   await expect(table.locator('tbody tr')).toHaveCount(1)
-  await expect(table).toContainText('pending-order')
+  await expect(table).toContainText('ORD202612010000000002')
   expect(queries.at(-1)?.get('status')).toBe('pending')
 })
 
@@ -291,7 +291,7 @@ test('mobile order and redemption records are accessible from billing and settin
     json: { redemptions: [redemption], total: 1 },
   }))
   await page.goto('/user/orders')
-  const orderDetails = page.getByRole('button', { name: 'Order details · fixture-order', exact: true })
+  const orderDetails = page.getByRole('button', { name: `Order details · ${order.number}`, exact: true })
   await orderDetails.click()
   await expect(page.getByRole('dialog', { name: 'Order details', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')

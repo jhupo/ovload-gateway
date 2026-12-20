@@ -5,14 +5,14 @@ import { defaultSite } from './settings-api-fixture'
 import { mockWorkspaceSession } from './workspace-fixture'
 
 const order: Order = {
-  id: 'fixture-order', number: 'fixture-order', user: 'Fixture customer',
+  id: 'fixture-order', displayId: 1, number: 'ORD202601010000000001', user: 'Fixture customer',
   email: 'customer@example.invalid', type: 'balance', plan: '',
   credited: 700, paid: 5000, fee: 0, currency: 'CNY', method: 'wechat',
   status: 'paid', created: '2026-01-01T00:00:00Z', settled: '2026-01-01T00:00:00Z',
 }
 
 const subscriptions = ['Starter', 'Pro'].map<Subscription>((name, index) => ({
-  id: `fixture-subscription-${index}`, userId: 'fixture-user',
+  id: `fixture-subscription-${index}`, displayId: index + 1, userId: 'fixture-user',
   plan: { ...newPlan(), id: `fixture-plan-${index}`, name },
   start: '2026-01-01T00:00:00Z', end: `2026-0${index + 2}-01T00:00:00Z`,
   dailyUsed: 0, monthlyUsed: 0, revoked: true, notes: '',
@@ -74,10 +74,10 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await page.goto('/user/orders')
-    const trigger = page.getByRole('button', { name: 'Order details · fixture-order', exact: true })
+    const trigger = page.getByRole('button', { name: `Order details · ${order.number}`, exact: true })
     await trigger.click()
     const dialog = page.getByRole('dialog', { name: 'Order details', exact: true })
-    await expect(dialog.locator('dl')).toContainText('fixture-order')
+    await expect(dialog.locator('dl')).toContainText(order.number)
     const exitState = await dialog.evaluateHandle((element) => {
       const contents: boolean[] = []
       const observer = new MutationObserver(() => {
@@ -113,9 +113,11 @@ for (const width of [390, 1440]) {
     } }))
     await page.goto('/user/recharge')
     for (const [path, title] of [['orders', 'My orders'], ['records', 'My subscriptions']]) {
-      const orders = Array.from({ length: 10 }, (_, i) => ({ ...order, id: `order-${i}` }))
+      const orders = Array.from({ length: 10 }, (_, i) => ({
+        ...order, id: `order-${i}`, displayId: i + 1, number: `ORD20260101000000${String(i + 1).padStart(4, '0')}`,
+      }))
       const records = Array.from({ length: 10 }, (_, i) => ({
-        ...subscriptions[0], id: `subscription-${i}`, end: '2099-01-01T00:00:00Z', revoked: false,
+        ...subscriptions[0], id: `subscription-${i}`, displayId: i + 1, end: '2099-01-01T00:00:00Z', revoked: false,
       }))
       let release!: () => void
       const pending = new Promise<void>(resolve => { release = resolve })

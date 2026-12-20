@@ -25,7 +25,7 @@ for (const mobile of [false, true]) {
         const expand = page.getByRole('button', { name: '查看 lin.zhou 的时间', exact: true })
         await expand.click()
         await expect(expand).toHaveAttribute('aria-expanded', 'true')
-        await expect(page.getByTestId('user-row').first()).toContainText('1001')
+        await expect(page.getByTestId('user-row').first()).toContainText('#1001')
         await expect(page.getByRole('button', { name: 'lin.zhou 的余额', exact: true })).toBeInViewport()
         await expect(page.getByRole('button', { name: '操作 lin.zhou', exact: true })).toBeInViewport()
         await capture('expanded-time')

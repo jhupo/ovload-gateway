@@ -11,7 +11,7 @@ export type CustomerIdentity = Pick<
   | 'revision'
   | 'created_at'
   | 'updated_at'
->
+> & { displayId: number }
 export type CustomerSummary = CustomerIdentity & {
   role: 'user'
   max_concurrency: number
@@ -21,7 +21,7 @@ export type CustomerSummary = CustomerIdentity & {
   last_active_at: string | null
   last_called_at: string | null
 }
-export type CustomerDetail = CustomerProfile & { notes: string }
+export type CustomerDetail = CustomerProfile & CustomerIdentity & { notes: string }
 export type CustomerDirectoryQuery = {
   page: number
   page_size: number

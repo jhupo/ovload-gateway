@@ -11,6 +11,7 @@ test('subscription money and reset boundaries', () => {
   const now = Date.parse('2026-01-15T13:00:00Z')
   const row: Subscription = {
     id: 'fixture-subscription',
+    displayId: 1,
     userId: 'fixture-user',
     plan: { ...newPlan(), timezone: 'Asia/Shanghai', resetTime: '09:00' },
     start: '2026-01-01T00:00:00Z',
@@ -43,10 +44,40 @@ const user: CommerceUser = {
   id: 'fixture-user', username: 'Fixture customer', email: 'customer@example.invalid', status: 'active',
 }
 const row: Subscription = {
-  id: 'fixture-subscription', revision: 1, userId: user.id, plan,
+  id: 'fixture-subscription', displayId: 1, revision: 1, userId: user.id, plan,
   start: '2020-01-01T00:00:00Z', end: '2099-01-01T00:00:00Z',
   dailyUsed: 20, monthlyUsed: 100, revoked: false, notes: '',
 }
+
+test('publishing optimistically updates only the selected row and rolls back on error', async ({ page }) => {
+  await mockWorkspaceSession(page, 'management', ['billing.read'])
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const other = { ...plan, id: 'other-plan', name: 'Plus' }
+  await page.route('**/api/admin/v1/commerce/plans?*', (route) => route.fulfill({
+    json: { plans: [plan, other], records: [], users: [], total: 2 },
+  }))
+  let release!: () => void
+  const response = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/admin/v1/engagement', async (route) => {
+    await response
+    await route.fulfill({ status: 500, json: { error: { code: 'identity.unavailable' } } })
+  })
+  await page.goto('/orders/plans')
+  const changes = page.getByRole('switch', { name: /Available for purchase Standard/ })
+  const untouched = page.getByRole('switch', { name: /Available for purchase Plus/ })
+  try {
+    await expect(changes).toBeChecked()
+    await changes.click()
+    await expect(changes).not.toBeChecked()
+    await expect(changes).toBeDisabled()
+    await expect(untouched).toBeChecked()
+    await expect(untouched).toBeEnabled()
+  } finally {
+    release()
+  }
+  await expect(changes).toBeChecked()
+  await expect(changes).toBeEnabled()
+})
 
 for (const width of [1440, 390]) {
   test(`subscription command reads and refreshes its server page at ${width}px`, async ({ page }) => {

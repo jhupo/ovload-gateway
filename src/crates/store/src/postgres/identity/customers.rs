@@ -60,7 +60,7 @@ pub(super) async fn provision_customer(
     let row = sqlx::query(
         "insert into identity_users (id,tenant_id,email,password_hash,display_name,max_concurrency,requests_per_minute,notes)
          values ($1,$2,$3,$4,$5,$6,$7,$8)
-         returning id,tenant_id,email,display_name,status,revision,created_at,updated_at",
+         returning id,display_id,tenant_id,email,display_name,status,revision,created_at,updated_at",
     )
     .bind(command.user_id.as_uuid())
     .bind(command.tenant_id.as_uuid())
@@ -106,7 +106,7 @@ pub(super) async fn customer(
     )
     .await?;
     let row = sqlx::query(
-        "select id,tenant_id,email,display_name,status,revision,created_at,updated_at
+        "select id,display_id,tenant_id,email,display_name,status,revision,created_at,updated_at
          from identity_users where tenant_id=$1 and id=$2",
     )
     .bind(tenant_id.as_uuid())
@@ -153,7 +153,8 @@ pub(super) async fn customers(
         .collect();
     let total: i64 = sqlx::query_scalar("select count(*) from identity_users u where ($1::uuid[] is null or u.tenant_id=any($1))
         and ($2::text[]='{}' or u.status=any($2))
-        and ($3='' or strpos(lower(u.id::text),lower($3))>0 or strpos(lower(u.display_name),lower($3))>0 or strpos(lower(u.email),lower($3))>0)")
+        and ($3='' or case when $3 ~ '^#?[0-9]+$' then u.display_id::text=ltrim($3,'#')
+            else strpos(lower(u.id::text),lower($3))>0 or strpos(lower(u.display_name),lower($3))>0 or strpos(lower(u.email),lower($3))>0 end)")
         .bind(&scopes.read)
         .bind(&statuses)
         .bind(&query.query)
@@ -161,19 +162,20 @@ pub(super) async fn customers(
         .await
         .map_err(db_error)?;
     let sort = match query.sort {
-        CustomerDirectorySort::Id => "u.id",
+        CustomerDirectorySort::Id => "u.display_id",
         CustomerDirectorySort::DisplayName => "lower(u.display_name)",
         CustomerDirectorySort::BalanceUsd => "(w.balance_usd-w.held_usd)",
         CustomerDirectorySort::CreatedAt => "u.created_at",
     };
     let direction = if query.descending { "desc" } else { "asc" };
-    let mut statement = QueryBuilder::<Postgres>::new("select u.id,u.tenant_id,u.email,u.display_name,u.status,u.revision,u.created_at,u.updated_at,u.max_concurrency,u.requests_per_minute,u.notes,(w.balance_usd-w.held_usd)::text as wallet_balance,
+    let mut statement = QueryBuilder::<Postgres>::new("select u.id,u.display_id,u.tenant_id,u.email,u.display_name,u.status,u.revision,u.created_at,u.updated_at,u.max_concurrency,u.requests_per_minute,u.notes,(w.balance_usd-w.held_usd)::text as wallet_balance,
         ($4::uuid[] is null or u.tenant_id=any($4)) as can_read_balance,
         (select s.created_at from identity_sessions s where s.tenant_id=u.tenant_id and s.user_id=u.id and s.audience='customer' order by s.created_at desc limit 1) as last_active_at,
         (select m.started_at from model_requests m where m.tenant_id=u.tenant_id and m.user_id=u.id and m.owns_client_admission order by m.started_at desc limit 1) as last_called_at
         from identity_users u join identity_tenant_wallets w on w.tenant_id=u.tenant_id
         where ($1::uuid[] is null or u.tenant_id=any($1)) and ($2::text[]='{}' or u.status=any($2))
-        and ($3='' or strpos(lower(u.id::text),lower($3))>0 or strpos(lower(u.display_name),lower($3))>0 or strpos(lower(u.email),lower($3))>0)
+        and ($3='' or case when $3 ~ '^#?[0-9]+$' then u.display_id::text=ltrim($3,'#')
+            else strpos(lower(u.id::text),lower($3))>0 or strpos(lower(u.display_name),lower($3))>0 or strpos(lower(u.email),lower($3))>0 end)
         order by ");
     statement
         .push(sort)
@@ -253,7 +255,7 @@ pub(super) async fn set_customer_active(
     let row = sqlx::query(
         "update identity_users set status=$3,revision=revision+1,authority_generation=authority_generation+1,updated_at=clock_timestamp()
          where tenant_id=$1 and id=$2
-         returning id,tenant_id,email,display_name,status,revision,created_at,updated_at",
+         returning id,display_id,tenant_id,email,display_name,status,revision,created_at,updated_at",
     )
     .bind(command.tenant_id.as_uuid())
     .bind(command.user_id.as_uuid())

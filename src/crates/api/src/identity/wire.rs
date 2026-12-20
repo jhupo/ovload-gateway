@@ -261,6 +261,8 @@ fn append_cookie(
 #[derive(Serialize)]
 pub(super) struct CustomerView {
     id: String,
+    #[serde(rename = "displayId")]
+    display_id: i64,
     tenant_id: String,
     email: String,
     display_name: String,
@@ -302,6 +304,7 @@ impl From<CustomerUserRecord> for CustomerView {
     fn from(customer: CustomerUserRecord) -> Self {
         Self {
             id: customer.id.to_string(),
+            display_id: customer.display_id,
             tenant_id: customer.tenant_id.to_string(),
             email: customer.email,
             display_name: customer.display_name,

@@ -203,6 +203,7 @@ export function PlanEditor({
               />
               <div className='flex items-center gap-2'>
                 <SwitchLabeled
+                  containedMotion
                   id={id + period}
                   checked={draft.unlimited[period]}
                   onCheckedChange={(v) =>
@@ -272,6 +273,7 @@ export function PlanEditor({
             {t('subscriptions.publish')}
           </Label>
           <SwitchLabeled
+            containedMotion
             id={id + '-published'}
             checked={draft.published}
             onCheckedChange={(v) => update('published', v)}

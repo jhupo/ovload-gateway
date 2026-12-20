@@ -52,12 +52,12 @@ export function SubscriptionTable({
       ),
     },
     {
-      accessorKey: 'id',
+      accessorKey: 'displayId',
       meta: { label: tr('id') },
       header: tr('id'),
       cell: ({ row }) => (
-        <span className='font-mono text-xs text-muted-foreground'>
-          {row.original.id}
+        <span className='text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
+          #{row.original.displayId}
         </span>
       ),
     },
@@ -172,7 +172,6 @@ export function SubscriptionTable({
       label={t('userWorkspace.subscriptions')}
       searchPlaceholder={tr('search')}
 
-      initialVisibility={{ id: false }}
       source={{ kind: 'page', page: server, onFilterChange, filterState: filters }}
       facetedFilters={[
         {

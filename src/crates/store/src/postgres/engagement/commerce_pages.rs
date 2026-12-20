@@ -55,10 +55,10 @@ pub(super) async fn read(
     }
     let source = match request.scope.as_str() {
         "subscriptions" | "records" | "subscribers" => {
-            "select s.id,s.user_id,s.starts_at stamp,concat_ws(' ',s.id,s.plan->>'name',u.display_name,u.email,s.notes) search,case when s.revoked then 'revoked' when s.ends_at<=now() then 'expired' when s.starts_at>now() then 'scheduled' else 'active' end status,'subscription' kind,s.plan_id::text plan,'' method,(s.plan->>'priceCents')::numeric amount,u.display_name name,0 sort from commerce_subscriptions s join identity_users u on u.id=s.user_id"
+            "select s.id,s.display_id,s.user_id,s.starts_at stamp,concat_ws(' ',s.id,s.plan->>'name',u.display_name,u.email,s.notes) search,case when s.revoked then 'revoked' when s.ends_at<=now() then 'expired' when s.starts_at>now() then 'scheduled' else 'active' end status,'subscription' kind,s.plan_id::text plan,'' method,(s.plan->>'priceCents')::numeric amount,u.display_name name,0 sort from commerce_subscriptions s join identity_users u on u.id=s.user_id"
         }
         "orders" => {
-            "select o.id,o.user_id,o.created_at stamp,concat_ws(' ',o.id,u.display_name,u.email,o.plan_snapshot->>'name') search,payment_order_effective_status(o.status,o.expires_at) status,case when o.plan_snapshot is null then 'balance' else 'plan' end kind,coalesce(o.plan_snapshot->>'id','') plan,coalesce(o.provider_config->>'method','alipay') method,round((o.amount_cny+o.fee_cny)*100) amount,u.display_name name,0 sort from payment_orders o join identity_users u on u.id=o.user_id union all select c.id,c.user_id,c.created_at,concat_ws(' ',c.id,u.display_name,u.email,s.plan->>'name'),'paid','plan',s.plan_id::text,'wallet',round(c.amount_usd*100),u.display_name,0 from commerce_purchases c join identity_users u on u.id=c.user_id join commerce_subscriptions s on s.id=c.subscription_id"
+            "select o.id,o.display_id,o.order_number,o.user_id,o.created_at stamp,concat_ws(' ',o.id,o.order_number,u.display_name,u.email,o.plan_snapshot->>'name') search,payment_order_effective_status(o.status,o.expires_at) status,case when o.plan_snapshot is null then 'balance' else 'plan' end kind,coalesce(o.plan_snapshot->>'id','') plan,coalesce(o.provider_config->>'method','alipay') method,round((o.amount_cny+o.fee_cny)*100) amount,u.display_name name,0 sort from payment_orders o join identity_users u on u.id=o.user_id union all select c.id,c.display_id,c.order_number,c.user_id,c.created_at,concat_ws(' ',c.id,c.order_number,u.display_name,u.email,s.plan->>'name'),'paid','plan',s.plan_id::text,'wallet',round(c.amount_usd*100),u.display_name,0 from commerce_purchases c join identity_users u on u.id=c.user_id join commerce_subscriptions s on s.id=c.subscription_id"
         }
         "plans" => {
             "select p.id,null::uuid user_id,p.created_at stamp,p.document->>'name' search,case when p.document->>'published'='true' and coalesce((p.document->>'saleEndsAt')::timestamptz,'infinity')>now() then 'published' else 'unpublished' end status,'plan' kind,p.id::text plan,'' method,(p.document->>'priceCents')::numeric amount,p.document->>'name' name,(p.document->>'sort')::int sort from commerce_plans p where not p.deleted"
@@ -114,10 +114,20 @@ pub(super) async fn read(
             sql.push(" and user_id=").push_bind(user);
         }
     }
-    if let Some(search) = p.get("search").filter(|v| !v.trim().is_empty()) {
-        sql.push(" and strpos(lower(search),lower(")
-            .push_bind(search.trim().to_owned())
-            .push("))>0");
+    let has_display_id = matches!(
+        request.scope.as_str(),
+        "orders" | "subscriptions" | "records" | "subscribers"
+    );
+    if let Some(search) = p.get("search").map(|v| v.trim()).filter(|v| !v.is_empty()) {
+        let display_id = search.strip_prefix('#').unwrap_or(search);
+        if has_display_id && !display_id.is_empty() && display_id.bytes().all(|b| b.is_ascii_digit()) {
+            sql.push(" and display_id::text=")
+                .push_bind(display_id.to_owned());
+        } else {
+            sql.push(" and strpos(lower(search),lower(")
+                .push_bind(search.to_owned())
+                .push("))>0");
+        }
     }
     if let Some(email) = p.get("email").filter(|v| !v.is_empty()) {
         sql.push(" and user_id in (select id from identity_users where email=")
@@ -161,6 +171,8 @@ pub(super) async fn read(
         Some("sort") => "sort",
         Some("status") => "status",
         Some("type" | "purchase") => "kind",
+        Some("displayId") if has_display_id => "display_id",
+        Some("number") if request.scope == "orders" => "order_number",
         Some("id" | "number") => "id",
         Some("method") => "method",
         _ => "stamp",

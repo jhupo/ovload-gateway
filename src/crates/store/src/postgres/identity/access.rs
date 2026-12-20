@@ -178,7 +178,7 @@ pub(crate) async fn lock_target(
         .map_err(db_error)?
         .ok_or(IdentityError::NotFound)?;
     let row = sqlx::query(
-        "select id, tenant_id, email, display_name, status, revision, created_at, updated_at
+        "select id, display_id, tenant_id, email, display_name, status, revision, created_at, updated_at
          from identity_users where tenant_id=$1 and id=$2 for update",
     )
     .bind(tenant.as_uuid())

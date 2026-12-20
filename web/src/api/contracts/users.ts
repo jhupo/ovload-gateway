@@ -4,6 +4,7 @@ export type UserRole = 'user'
 export type UserStatus = 'active' | 'suspended' | 'revoked'
 export type User = {
   id: string
+  displayId: number
   tenantId: string
   record: CustomerSummary
   username: string

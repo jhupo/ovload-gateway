@@ -65,6 +65,10 @@ async fn commerce_order_status_filters_match_returned_customer_orders() {
     let owner = customer(&identity, admin, "CommerceOrderStatus").await;
     let session = commerce_session(&identity, &owner).await;
     let commerce = PgCommerceStore::new(db.pool.clone());
+    sqlx::query("alter sequence order_display_id_seq restart with 9999")
+        .execute(&db.pool)
+        .await
+        .expect("exercise order numbers above four digits");
     for (stored, minutes_left, effective) in [
         ("pending", 60, "pending"),
         ("pending", -60, "expired"),
@@ -99,7 +103,79 @@ async fn commerce_order_status_filters_match_returned_customer_orders() {
         assert_eq!(result["total"], 1);
         assert_eq!(result["orders"][0]["id"], id.to_string());
         assert_eq!(result["orders"][0]["status"], effective);
+        let display_id = result["orders"][0]["displayId"].as_i64().unwrap();
+        assert!(display_id > 0);
+        let number = result["orders"][0]["number"].as_str().unwrap();
+        let suffix = format!("{display_id:04}");
+        assert!(number.starts_with("ORD") && number.ends_with(suffix.as_str()));
+        for search in [
+            display_id.to_string(),
+            format!("#{display_id}"),
+            number.to_owned(),
+        ] {
+            let matching = commerce
+                .query(
+                    &session,
+                    CommerceQuery::Page(CommercePageQuery {
+                        scope: "orders".into(),
+                        params: [("search".into(), search)].into(),
+                    }),
+                )
+                .await
+                .expect("find order by public identifier");
+            assert_eq!(matching["total"], 1);
+            assert_eq!(matching["orders"][0]["id"], id.to_string());
+        }
     }
+    let purchase = Uuid::now_v7();
+    let (subscription_id,): (Uuid,) = sqlx::query_as(
+        "with plan as (
+            insert into commerce_plans(id,document) values($1,'{\"name\":\"Fixture\"}')
+            returning id,document
+        ), subscription as (
+            insert into commerce_subscriptions(id,tenant_id,user_id,plan_id,plan,ends_at)
+            select $2,$3,$4,id,document,now()+interval '1 day' from plan
+            returning id
+        )
+        insert into commerce_purchases(id,tenant_id,user_id,subscription_id,amount_usd)
+        select $5,$3,$4,id,10 from subscription
+        returning subscription_id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(Uuid::now_v7())
+    .bind(owner.tenant_id.as_uuid())
+    .bind(owner.id.as_uuid())
+    .bind(purchase)
+    .fetch_one(&db.pool)
+    .await
+    .expect("seed wallet order using the same sequence");
+    let rows = commerce
+        .query(
+            &session,
+            CommerceQuery::Page(CommercePageQuery {
+                scope: "orders".into(),
+                params: [("sort".into(), "displayId".into())].into(),
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows["total"], 6);
+    assert_eq!(rows["orders"][0]["id"], purchase.to_string());
+    assert_eq!(rows["orders"][0]["displayId"], 10004);
+    assert_eq!(rows["orders"][0]["subscriptionId"], subscription_id.to_string());
+    assert!(rows["orders"][0]["number"].as_str().unwrap().ends_with("10004"));
+    let subscriptions = commerce
+        .query(
+            &session,
+            CommerceQuery::Page(CommercePageQuery {
+                scope: "records".into(),
+                params: Default::default(),
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(subscriptions["records"][0]["id"], subscription_id.to_string());
+    assert!(subscriptions["records"][0]["displayId"].as_i64().unwrap() > 0);
     db.close().await;
 }
 
@@ -445,6 +521,15 @@ async fn directory_pages_global_facts_and_derives_all_live_scopes_without_balanc
         .await
         .expect("global UUID search");
     assert_eq!(by_id.items[0].customer.id, gamma.id);
+    assert!(gamma.display_id > beta.display_id);
+    for term in [gamma.display_id.to_string(), format!("#{}", gamma.display_id)] {
+        let by_display_id = store
+            .customers(admin, CustomerDirectoryQuery { query: term, ..query() })
+            .await
+            .expect("global display ID search");
+        assert_eq!(by_display_id.total, 1);
+        assert_eq!(by_display_id.items[0].customer.display_id, gamma.display_id);
+    }
     store
         .set_customer_active(
             admin,

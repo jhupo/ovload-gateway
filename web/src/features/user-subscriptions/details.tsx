@@ -24,7 +24,7 @@ export function SubscriptionDetails({
   const tr = (key: string) => t(`userSubscriptions.${key}`)
   const format = useSubscriptionFormat()
   const fields = [
-    [tr('id'), record.id],
+    [tr('id'), `#${record.displayId}`],
     [tr('paid'), format.cents(record.priceCents)],
     [t('userSubscriptions.startsAt'), format.date(record.startsAt)],
     [t('userSubscriptions.expiresAt'), format.date(record.expiresAt)],

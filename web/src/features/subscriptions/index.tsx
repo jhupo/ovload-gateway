@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useMemo, useRef, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
-import { type ColumnDef } from '@tanstack/react-table'
+import { type CellContext, type ColumnDef } from '@tanstack/react-table'
 import {
   MoreHorizontal,
   Pencil,
@@ -115,6 +115,32 @@ function SubscriptionExpiry({ row }: { row: Subscription }) {
   )
 }
 
+const PlanPublicationContext = createContext<{
+  pendingPublished: Record<string, boolean>
+  ready: boolean
+  toggle: (plan: Plan, revision: number, published: boolean) => Promise<void>
+} | null>(null)
+
+function PlanPublicationCell({ row: { original: plan } }: CellContext<Plan, unknown>) {
+  const { t } = useTranslation()
+  const publication = useContext(PlanPublicationContext)
+  if (!publication) return null
+  const { pendingPublished, ready, toggle } = publication
+  const revision = plan.revision
+  return (
+    <SwitchLabeled
+      containedMotion
+      size='sm'
+      aria-label={t('subscriptions.publish') + ' ' + plan.name}
+      checked={pendingPublished[plan.id] ?? plan.published}
+      disabled={plan.id in pendingPublished || revision === undefined || !ready}
+      onCheckedChange={(published) => {
+        if (revision !== undefined) void toggle(plan, revision, published).catch(() => {})
+      }}
+    />
+  )
+}
+
 function SubscriptionWorkspace({
   plansOnly = false,
   search,
@@ -143,6 +169,24 @@ function SubscriptionWorkspace({
   })
   const { execute, busy: saving } = useCommerceCommand()
   const busy = saving || fetching || !ready || !!error
+  const [pendingPublished, setPendingPublished] = useState<Record<string, boolean>>({})
+  async function togglePublished(plan: Plan, revision: number, published: boolean) {
+    setPendingPublished((pending) => ({ ...pending, [plan.id]: published }))
+    try {
+      await execute({
+        action: 'save_plan',
+        id: plan.id,
+        revision,
+        document: { ...planDocument(plan), published },
+      })
+    } finally {
+      setPendingPublished((pending) => {
+        const next = { ...pending }
+        delete next[plan.id]
+        return next
+      })
+    }
+  }
   const [subscriberPlan, setSubscriberPlan] = useState<Plan | null>(null)
   const [editor, setEditor] = useState<EditState | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
@@ -411,26 +455,7 @@ function SubscriptionWorkspace({
       id: 'status',
       size: 100,
       header: t('subscriptions.status'),
-      cell: ({ row: { original: plan } }) => {
-        const revision = plan.revision
-        return (
-          <SwitchLabeled
-            size='sm'
-            aria-label={t('subscriptions.publish') + ' ' + plan.name}
-            checked={plan.published}
-            disabled={busy || revision === undefined}
-            onCheckedChange={(published) => {
-              if (revision === undefined) return
-              void execute({
-                action: 'save_plan',
-                id: plan.id,
-                revision,
-                document: { ...planDocument(plan), published },
-              }).catch(() => {})
-            }}
-          />
-        )
-      },
+      cell: PlanPublicationCell,
     },
     {
       id: 'subscribers',
@@ -493,7 +518,7 @@ function SubscriptionWorkspace({
   }
   const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
-    <>
+    <PlanPublicationContext.Provider value={{ pendingPublished, ready: ready && !error, toggle: togglePublished }}>
       <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
@@ -612,7 +637,7 @@ function SubscriptionWorkspace({
                       <Badge variant='secondary'>
                         {t(
                           'subscriptions.' +
-                            (p.published ? 'published' : 'unpublished')
+                            ((pendingPublished[p.id] ?? p.published) ? 'published' : 'unpublished')
                         )}
                       </Badge>
                     </div>
@@ -724,6 +749,6 @@ function SubscriptionWorkspace({
             .catch(() => {})
         }}
       />
-    </>
+    </PlanPublicationContext.Provider>
   )
 }

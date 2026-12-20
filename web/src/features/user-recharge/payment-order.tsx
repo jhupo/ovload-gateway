@@ -97,8 +97,10 @@ export function PaymentOrder({ checkout }: { checkout: PaymentOrderState }) {
             <DialogTitle className='wrap-anywhere'>
               {preview?.planName ?? current?.planName ?? tr('balanceRecharge')}
             </DialogTitle>
-            <DialogDescription className='break-all'>
-              {preview ? tr('simulation') : (current?.id ?? active)}
+            <DialogDescription>
+              {preview ? tr('simulation') : (
+                <span className='font-mono text-xs whitespace-nowrap'>{current?.number}</span>
+              )}
             </DialogDescription>
           </DialogHeader>
           {preview?.redirect && (

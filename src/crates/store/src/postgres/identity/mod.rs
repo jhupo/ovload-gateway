@@ -211,6 +211,7 @@ pub(crate) fn customer_record(row: &PgRow) -> IdentityResult<CustomerUserRecord>
     let status: String = row.try_get("status").map_err(db_error)?;
     Ok(CustomerUserRecord {
         id: UserId::new(row.try_get("id").map_err(db_error)?),
+        display_id: row.try_get("display_id").map_err(db_error)?,
         tenant_id: TenantId::new(row.try_get("tenant_id").map_err(db_error)?),
         email: row.try_get("email").map_err(db_error)?,
         display_name: row.try_get("display_name").map_err(db_error)?,

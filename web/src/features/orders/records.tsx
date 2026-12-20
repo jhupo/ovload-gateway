@@ -89,7 +89,7 @@ export function OrderRecords() {
     <Button
       variant='ghost'
       size='icon'
-      aria-label={tr('view') + ' #' + r.id}
+      aria-label={tr('view') + ' #' + r.displayId}
       onClick={(e) => {
         trigger.current = e.currentTarget
         setDetails({ record: r, open: true })
@@ -100,22 +100,24 @@ export function OrderRecords() {
   )
   const fields: {
     key: string
+    sortKey?: string
     size: number
     value: (r: Order) => string | number
     cell: (r: Order) => React.ReactNode
   }[] = [
     {
       key: 'id',
+      sortKey: 'displayId',
       size: 70,
-      value: (r) => r.id,
-      cell: (r) => <span className='text-xs tabular-nums'>#{r.id}</span>,
+      value: (r) => r.displayId,
+      cell: (r) => <span className='text-xs whitespace-nowrap tabular-nums'>#{r.displayId}</span>,
     },
     {
       key: 'number',
       size: 160,
       value: (r) => r.number,
       cell: (r) => (
-        <span className='font-mono text-xs break-all'>{r.number}</span>
+        <span className='font-mono text-xs whitespace-nowrap'>{r.number}</span>
       ),
     },
     { key: 'user', size: 175, value: (r) => r.user, cell: user },
@@ -155,7 +157,7 @@ export function OrderRecords() {
   ]
   const columns: ColumnDef<Order>[] = [
     ...fields.map((f) => ({
-      id: f.key,
+      id: f.sortKey ?? f.key,
       accessorFn: f.value,
       size: f.size,
       meta: { label: tr(f.key) },
@@ -192,8 +194,9 @@ export function OrderRecords() {
             void runExport(async (signal) => {
               const exportRows = await exportCommercePages(request, (page) => page.orders, signal)
               downloadCsv('orders.csv', [
-                [tr('number'), tr('user'), tr('purchase'), tr('paidAmount'), tr('method'), tr('status'), tr('created')],
+                [tr('id'), tr('number'), tr('user'), tr('purchase'), tr('paidAmount'), tr('method'), tr('status'), tr('created')],
                 ...exportRows.map((row) => [
+                  `#${row.displayId}`,
                   row.number,
                   row.email,
                   row.plan || tr(row.type),
@@ -250,7 +253,7 @@ export function OrderRecords() {
           mobile={(r) => (
             <div className='space-y-3'>
               <div className='flex items-center justify-between'>
-                <span className='font-mono text-xs'>#{r.id}</span>
+                <span className='text-xs whitespace-nowrap tabular-nums'>#{r.displayId}</span>
                 <div className='flex items-center gap-2'>
                   <OrderStatusBadge status={r.status} />
                   {action(r)}
@@ -297,7 +300,7 @@ export function OrderRecords() {
         >
             <div className='space-y-5'>
               <div className='flex items-center gap-3'>
-                <span className='font-semibold'>#{selected.id}</span>
+                <span className='font-semibold tabular-nums'>#{selected.displayId}</span>
                 <OrderStatusBadge status={selected.status} />
               </div>
               <dl className='grid grid-cols-2 gap-x-6 gap-y-4'>
@@ -310,7 +313,7 @@ export function OrderRecords() {
                       {selected.email}
                     </>,
                   ],
-                  ['number', selected.number],
+                  ['number', <span className='font-mono text-xs whitespace-nowrap'>{selected.number}</span>],
                   ['purchase', purchase(selected)],
                   [
                     'paidAmount',
@@ -324,7 +327,7 @@ export function OrderRecords() {
                   ['created', date(selected.created)],
                   ['settled', date(selected.settled)],
                 ].map(([key, value]) => (
-                  <div key={String(key)} className='min-w-0'>
+                  <div key={String(key)} className={key === 'number' ? 'col-span-2 min-w-0' : 'min-w-0'}>
                     <dt className='mb-1 text-xs text-muted-foreground'>
                       {tr(String(key))}
                     </dt>

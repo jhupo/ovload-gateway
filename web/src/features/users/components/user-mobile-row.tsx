@@ -65,7 +65,7 @@ export function UserMobileRow({ row }: { row: Row<User> }) {
           <div className='space-y-2 border-t border-dashed pt-3'>
             <dl className='grid grid-cols-[auto_1fr] gap-x-2 gap-y-1.5 text-[11px]'>
               <dt className='text-muted-foreground'>ID</dt>
-              <dd className='min-w-0 break-all'>{user.id}</dd>
+              <dd className='whitespace-nowrap tabular-nums'>#{user.displayId}</dd>
             </dl>
             {visible.has('createdAt') && <UserTimes user={user} />}
           </div>

@@ -137,7 +137,7 @@ async fn record(
     tenant: TenantId,
     user: UserId,
 ) -> IdentityResult<CustomerAccountRecord> {
-    let row=sqlx::query("select u.id,u.tenant_id,u.email,u.display_name,u.status,u.revision,u.created_at,u.updated_at,u.max_concurrency,u.requests_per_minute,u.email_verified_at,u.notes,t.max_concurrency as customer_max_concurrency,t.requests_per_minute as customer_requests_per_minute from identity_users u join identity_tenants t on t.id=u.tenant_id where u.tenant_id=$1 and u.id=$2")
+    let row=sqlx::query("select u.id,u.display_id,u.tenant_id,u.email,u.display_name,u.status,u.revision,u.created_at,u.updated_at,u.max_concurrency,u.requests_per_minute,u.email_verified_at,u.notes,t.max_concurrency as customer_max_concurrency,t.requests_per_minute as customer_requests_per_minute from identity_users u join identity_tenants t on t.id=u.tenant_id where u.tenant_id=$1 and u.id=$2")
         .bind(tenant.as_uuid()).bind(user.as_uuid()).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or(IdentityError::NotFound)?;
     let value = CustomerAccountRecord {
         customer: super::super::identity::customer_record(&row)?,

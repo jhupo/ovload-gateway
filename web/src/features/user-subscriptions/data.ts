@@ -3,6 +3,7 @@ export type QuotaPeriod = (typeof quotaPeriods)[number]
 export type SubscriptionStatus = 'active' | 'scheduled' | 'expired' | 'revoked'
 export type UserSubscription = {
   id: string
+  displayId: number
   plan: string
   priceCents: number
   startsAt: string

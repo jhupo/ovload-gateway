@@ -376,6 +376,7 @@ pub(super) fn account_response(
     let mut body = json!({"id":c.id.to_string(),"tenant_id":c.tenant_id.to_string(),"email":c.email,"display_name":c.display_name,"status":status,"revision":c.revision,"created_at":c.created_at,"updated_at":c.updated_at,
         "max_concurrency":value.max_concurrency,"requests_per_minute":value.requests_per_minute,"customer_max_concurrency":value.customer_max_concurrency,"customer_requests_per_minute":value.customer_requests_per_minute,"email_verified_at":value.email_verified_at});
     if request.audience == IdentityAudience::Management {
+        body["displayId"] = json!(c.display_id);
         body["notes"] = Value::String(value.notes);
     }
     version_response(body, c.revision, request)

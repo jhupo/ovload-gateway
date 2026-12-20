@@ -108,7 +108,7 @@ export async function mockManagementDirectory(page: Page, locale: 'zh' | 'en' = 
   const users = Array.from({ length: 24 }, (_, index): CustomerSummary => {
     const name = names[index] ?? `customer.${index + 1}`
     return {
-      id: String(1001 + index), tenant_id: fixtureId(index + 1001), display_name: name,
+      id: String(1001 + index), displayId: 1001 + index, tenant_id: fixtureId(index + 1001), display_name: name,
       email: `${name}@example.com`, role: 'user', status: index === 2 ? 'suspended' : 'active',
       revision: 1, notes: '', max_concurrency: 5, requests_per_minute: 60,
       balance_usd: '39.12', created_at: observedAt, updated_at: observedAt,
@@ -120,8 +120,11 @@ export async function mockManagementDirectory(page: Page, locale: 'zh' | 'en' = 
     const { page, pageSize, start } = pageBounds(params, 'page_size')
     const search = params.get('query')?.toLowerCase() ?? ''
     const status = params.get('status')?.split(',')
-    const items = users.filter(({ id, email, display_name, status: state }) =>
-      [id, email, display_name].some((value) => value.toLowerCase().includes(search)) && (!status || status.includes(state)))
+    const items = users.filter(({ id, displayId, email, display_name, status: state }) =>
+      (/^#?\d+$/.test(search)
+        ? String(displayId) === search.replace(/^#/, '')
+        : [id, email, display_name].some((value) => value.toLowerCase().includes(search))) &&
+      (!status || status.includes(state)))
     if (params.get('order') === 'desc') items.reverse()
     return route.fulfill({ json: { items: items.slice(start, start + pageSize), total: items.length, page, page_size: pageSize } })
   })

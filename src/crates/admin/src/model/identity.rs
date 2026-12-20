@@ -32,6 +32,7 @@ pub struct TenantRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomerUserRecord {
     pub id: UserId,
+    pub display_id: i64,
     pub tenant_id: TenantId,
     pub email: String,
     pub display_name: String,

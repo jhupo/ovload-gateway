@@ -28,6 +28,7 @@ export function UserSubscriptions() {
     () =>
       records.map((r) => ({
         id: r.id,
+        displayId: r.displayId,
         plan: r.plan.name,
         priceCents: r.plan.priceCents,
         startsAt: r.start,

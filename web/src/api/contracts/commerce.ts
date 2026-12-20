@@ -5,6 +5,7 @@ export type OrderStatus = z.infer<typeof orderStatusSchema>
 
 const order = z.object({
   id: z.string(),
+  displayId: z.number().int().positive(),
   number: z.string(),
   user: z.string(),
   email: z.string(),
@@ -79,6 +80,7 @@ export type Plan = z.infer<typeof planSchema>
 
 const subscription = z.object({
   id: z.string(),
+  displayId: z.number().int().positive(),
   revision: z.number().int().optional(),
   userId: z.string(),
   plan: planSchema,

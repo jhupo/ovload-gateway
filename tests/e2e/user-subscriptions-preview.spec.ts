@@ -7,8 +7,9 @@ const records: Subscription[] = [
   { id: 'subscription-pro', name: 'Pro', end: '2027-01-15T00:00:00Z', used: 300, revoked: false },
   { id: 'subscription-dev', name: 'Gemini Dev', end: '2027-03-15T00:00:00Z', used: 1700, revoked: false },
   { id: 'subscription-ended', name: 'Former plan', end: '2026-10-15T00:00:00Z', used: 300, revoked: true },
-].map(({ id, name, end, used, revoked }) => ({
+].map(({ id, name, end, used, revoked }, index) => ({
   id,
+  displayId: index + 1,
   userId: 'fixture-user',
   plan: {
     ...newPlan(),
@@ -57,13 +58,14 @@ test('subscriptions display owned quotas and request history with server filters
   const trigger = pro.getByRole('button', { name: 'Subscription details · subscription-pro', exact: true })
   await trigger.click()
   const dialog = page.getByRole('dialog', { name: 'Subscription details', exact: true })
-  await expect(dialog).toContainText('subscription-pro')
+  await expect(dialog).toContainText('#1')
   await expect(dialog).toContainText('$59.00')
   await page.keyboard.press('Escape')
   await expect(trigger).toBeFocused()
   await page.getByRole('tab', { name: 'Subscription history', exact: true }).click()
   const table = page.getByRole('table', { name: 'Subscription history', exact: true })
   await expect(table).toContainText('Former plan')
+  await expect(table).toContainText('#3')
   await expect(table).toContainText('Terminated')
   await page.getByRole('textbox', { name: 'Search plan or subscription ID…' }).fill('missing-plan')
   await expect(page.getByText('No results found.', { exact: true }).filter({ visible: true })).toBeVisible()

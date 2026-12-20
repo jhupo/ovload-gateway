@@ -43,7 +43,7 @@ const sortFields: Record<
   string,
   NonNullable<CustomerDirectoryQuery['sort']>
 > = {
-  id: 'id',
+  displayId: 'id',
   username: 'display_name',
   balanceUsd: 'balance_usd',
   createdAt: 'created_at',
@@ -132,6 +132,7 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
       canRead && grants.length
         ? (query.data?.items ?? []).map((source) => ({
             id: source.id,
+            displayId: source.displayId,
             tenantId: source.tenant_id,
             record: source,
             username: source.display_name,

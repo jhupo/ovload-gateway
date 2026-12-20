@@ -6,6 +6,7 @@ export type UserRole = (typeof roleValues)[number]
 
 export type User = {
   id: string
+  displayId: number
   tenantId: string
   record: CustomerSummary
   username: string

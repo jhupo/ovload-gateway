@@ -49,6 +49,7 @@ export function useSettingsUsers() {
           ...result.items.map(
             (record): User => ({
               id: record.id,
+              displayId: record.displayId,
               tenantId: record.tenant_id,
               record,
               username: record.display_name,
