@@ -387,10 +387,10 @@ impl CodexBackendClient {
                 );
             }
             let turn_meta_value = serde_json::Value::Object(turn_meta_obj);
+            let encoded_turn_meta = super::request::serialize_ascii_turn_metadata(&turn_meta_value);
             if header_str(headers, "x-codex-turn-metadata").is_none()
-                && let Some(encoded) =
-                    super::request::serialize_ascii_turn_metadata(&turn_meta_value)
-                && let Ok(header_val) = HeaderValue::from_str(&encoded)
+                && let Some(encoded) = encoded_turn_meta.as_deref()
+                && let Ok(header_val) = HeaderValue::from_str(encoded)
             {
                 headers.insert("x-codex-turn-metadata", header_val);
             }
@@ -417,9 +417,11 @@ impl CodexBackendClient {
                     meta_map
                         .entry("x-codex-window-id".to_owned())
                         .or_insert_with(|| serde_json::Value::String(window_id));
-                    meta_map
-                        .entry("x-codex-turn-metadata".to_owned())
-                        .or_insert(turn_meta_value);
+                    if let Some(encoded) = encoded_turn_meta {
+                        meta_map
+                            .entry("x-codex-turn-metadata".to_owned())
+                            .or_insert(serde_json::Value::String(encoded));
+                    }
                 }
             }
         }

@@ -7336,7 +7336,13 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
     assert_eq!(body1["client_metadata"]["thread_id"], session1);
     assert_eq!(body1["client_metadata"]["x-codex-window-id"], format!("{session1}:0"));
     assert!(body1["client_metadata"]["originator"].as_str().is_some());
-    assert_eq!(body1["client_metadata"]["x-codex-turn-metadata"]["session_id"], session1);
+    let body_turn_meta: Value = serde_json::from_str(
+        body1["client_metadata"]["x-codex-turn-metadata"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body_turn_meta["session_id"], session1);
 }
 
 #[tokio::test]
