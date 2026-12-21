@@ -1354,29 +1354,32 @@ impl CodexCredentialSelector {
             CodexAccountFailure::CredentialExpired => {
                 if account.authentication_kind() == CODEX_AUTHENTICATION_KIND_OAUTH
                     && account.has_refresh_token()
-                    && account
-                        .access_token_expires_at()
-                        .is_some_and(|expires_at| expires_at <= now)
+                    && account.access_token_expires_at().is_some()
                     && refresh_recovery_deadline(account.access_token_expires_at())
                         .is_some_and(|deadline| deadline > now)
                 {
+                    if account.last_error_reason() == Some(AccountErrorReason::AccessTokenExpired)
+                        && account.next_refresh_at().is_some()
+                    {
+                        return Ok(());
+                    }
                     tracing::info!(
                         account_id = %account.id(),
                         access_token_expires_at = ?account.access_token_expires_at()
                             .map(chrono::DateTime::<chrono::Utc>::from),
                         recovery_deadline = ?refresh_recovery_deadline(account.access_token_expires_at())
                             .map(chrono::DateTime::<chrono::Utc>::from),
-                        "OpenAI access token expired; retaining account for bounded OAuth refresh recovery"
+                        "OpenAI access token rejected; scheduling OAuth refresh recovery"
                     );
-                    return self
-                        .apply_credential_state(
+                    self.repository
+                        .defer_refresh(
                             account,
-                            CredentialState::Ready,
-                            AccountErrorReason::AccessTokenExpired,
                             now,
+                            Some(AccountErrorReason::AccessTokenExpired),
                             message,
                         )
-                        .await;
+                        .await?;
+                    return Ok(());
                 }
                 self.apply_credential_state(
                     account,

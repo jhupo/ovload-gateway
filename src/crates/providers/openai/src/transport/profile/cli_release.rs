@@ -277,10 +277,12 @@ mod tests {
         let profile = state.snapshot();
         assert_eq!(profile.client_kind, ClientKind::Cli);
         assert_eq!(profile.codex_version, original_version);
-        assert_eq!(profile.originator, "codex_cli_rs");
+        assert_eq!(profile.originator, "codex-tui");
         assert_eq!(
             profile.user_agent(),
-            format!("codex_cli_rs/{original_version} (Mac OS 15.7.1; arm64) unknown")
+            format!(
+                "codex-tui/{original_version} (Mac OS 15.7.1; arm64) unknown (codex-tui; {original_version})"
+            )
         );
         assert_eq!(
             state

@@ -1161,9 +1161,18 @@ fn selector_returns_capacity_error_when_every_redis_lease_is_busy() {
 }
 
 #[test]
-fn credential_expired_failure_marks_unified_account_expired() {
+fn credential_expired_failure_marks_account_without_refresh_token_expired() {
     let store = Arc::new(MemoryAccountStore::default());
-    create_account(&store, "acct_primary", "at-primary");
+    let mut access_only = secret("at-primary");
+    access_only.refresh_token = None;
+    block_on(store.seed_oauth_credential(ImportCodexOAuthCredential {
+        account_id: "acct_primary".to_owned(),
+        name: "acct_primary".to_owned(),
+        secret: access_only,
+        verified_account: profile("chatgpt-acct_primary"),
+        next_refresh_at: None,
+        enabled: true,
+    }));
     let selector = selector(&store, Arc::new(TestLeaseCoordinator::default()));
     let attempt = attempt(BTreeSet::new());
     let lease =
@@ -1196,6 +1205,34 @@ fn credential_expired_failure_marks_unified_account_expired() {
         Some(AccountErrorReason::AccessTokenExpired)
     );
     assert_eq!(account.last_error_message(), None);
+}
+
+#[test]
+fn early_oauth_credential_expiry_schedules_immediate_refresh() {
+    let store = Arc::new(MemoryAccountStore::default());
+    create_account(&store, "acct_primary", "at-primary");
+    let account = store.account("acct_primary").expect("account");
+    let selector = selector(&store, Arc::new(TestLeaseCoordinator::default()));
+    let before = SystemTime::now();
+    assert!(account.access_token_expires_at().unwrap() > before);
+    assert!(account.has_refresh_token());
+
+    block_on(selector.record_failure(&account, CodexAccountFailure::CredentialExpired, None))
+        .expect("record early credential expiry");
+
+    let retained = store.account("acct_primary").expect("recoverable account");
+    assert_eq!(retained.credential_state(), CredentialState::Ready);
+    assert_eq!(
+        retained.access_token_expires_at(),
+        account.access_token_expires_at()
+    );
+    assert_eq!(
+        retained.last_error_reason(),
+        Some(AccountErrorReason::AccessTokenExpired)
+    );
+    let next_refresh = retained.next_refresh_at().expect("scheduled refresh");
+    assert!(next_refresh >= before && next_refresh <= SystemTime::now());
+    assert!(next_refresh < account.next_refresh_at().unwrap());
 }
 
 #[test]

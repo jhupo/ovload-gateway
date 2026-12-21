@@ -372,6 +372,11 @@ pub(crate) const REFRESH_CANDIDATES_SELECT: &str = "select coalesce(proxy_enable
            access_token_expires_at <= $2
            and (next_refresh_at is null or next_refresh_at <= $4)
          )
+         or (
+           last_error_reason = 'access_token_expired'
+           and next_refresh_at is not null
+           and next_refresh_at <= $4
+         )
        )
        and not (id = any($5::text[]))
      order by access_token_expires_at, id

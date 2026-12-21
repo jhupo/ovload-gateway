@@ -454,12 +454,16 @@ impl CodexCredentialRefreshService {
             // 按账号稳定错峰偏移收窄到本轮真正到期的账号，避免同批到期账号
             // 同一轮齐刷；已过期账号 remaining 为负、偏移判定恒真，恢复窗口
             // 的强制刷新不受错峰影响。无到期时间的账号不会成为候选。
-            if !loaded
-                .account
-                .access_token_expires_at()
-                .is_some_and(|expires_at| {
-                    policy.is_refresh_due_staggered(loaded.account.id(), expires_at, now)
-                })
+            let early_recovery_due = loaded.account.last_error_reason()
+                == Some(AccountErrorReason::AccessTokenExpired)
+                && loaded.account.next_refresh_at().is_some_and(|at| at <= now);
+            if !early_recovery_due
+                && !loaded
+                    .account
+                    .access_token_expires_at()
+                    .is_some_and(|expires_at| {
+                        policy.is_refresh_due_staggered(loaded.account.id(), expires_at, now)
+                    })
             {
                 continue;
             }

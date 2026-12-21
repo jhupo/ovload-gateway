@@ -255,6 +255,7 @@ impl CodexBackendClient {
 
     pub(super) fn scope_response_request(
         &self,
+        profile: &CodexWireProfile,
         request: &CodexResponsesRequest,
         body: &mut serde_json::Value,
         headers: &mut HeaderMap,
@@ -278,6 +279,12 @@ impl CodexBackendClient {
             }
             if is_http_sse && header_str(headers, "thread-id").is_none() {
                 headers.insert("thread-id", HeaderValue::from_str(&header_anchor)?);
+            }
+            if is_http_sse && header_str(headers, "x-codex-beta-features").is_none() {
+                headers.insert(
+                    "x-codex-beta-features",
+                    HeaderValue::from_static("remote_compaction_v2"),
+                );
             }
             if is_http_sse
                 && context.client_request_id.is_none()
@@ -314,6 +321,107 @@ impl CodexBackendClient {
         {
             let window_id = HeaderValue::from_str(&format!("{session}:0"))?;
             headers.insert("x-codex-window-id", window_id);
+        }
+        if default_http_session
+            && is_http_sse
+            && !context.account_selection.account_switch()
+            && let Some(installation_id) = context.installation_id
+            && let Some(session_id) = header_str(headers, "session-id").map(str::to_owned)
+        {
+            let thread_id = header_str(headers, "thread-id")
+                .map_or_else(|| session_id.clone(), str::to_owned);
+            let window_id = header_str(headers, "x-codex-window-id")
+                .map_or_else(|| format!("{session_id}:0"), str::to_owned);
+            let turn_id = context.turn_id.unwrap_or(context.request_id).to_owned();
+            let mut turn_meta_obj = serde_json::Map::new();
+            turn_meta_obj.insert(
+                "installation_id".to_owned(),
+                serde_json::Value::String(installation_id.to_owned()),
+            );
+            turn_meta_obj.insert(
+                "session_id".to_owned(),
+                serde_json::Value::String(session_id.clone()),
+            );
+            turn_meta_obj.insert(
+                "thread_id".to_owned(),
+                serde_json::Value::String(thread_id.clone()),
+            );
+            turn_meta_obj.insert(
+                "turn_id".to_owned(),
+                serde_json::Value::String(turn_id.clone()),
+            );
+            turn_meta_obj.insert(
+                "window_id".to_owned(),
+                serde_json::Value::String(window_id.clone()),
+            );
+            turn_meta_obj.insert("window_number".to_owned(), serde_json::json!(0));
+            turn_meta_obj.insert(
+                "request_kind".to_owned(),
+                serde_json::Value::String("turn".to_owned()),
+            );
+            turn_meta_obj.insert(
+                "history_initialization".to_owned(),
+                serde_json::Value::String("new".to_owned()),
+            );
+            turn_meta_obj.insert(
+                "root_turn_id".to_owned(),
+                serde_json::Value::String(turn_id.clone()),
+            );
+            turn_meta_obj.insert(
+                "thread_source".to_owned(),
+                serde_json::Value::String("user".to_owned()),
+            );
+            if let Some(model) = body.get("model").and_then(serde_json::Value::as_str) {
+                turn_meta_obj.insert(
+                    "model".to_owned(),
+                    serde_json::Value::String(model.to_owned()),
+                );
+            }
+            if let Some(effort) = body
+                .pointer("/reasoning/effort")
+                .and_then(serde_json::Value::as_str)
+            {
+                turn_meta_obj.insert(
+                    "reasoning_effort".to_owned(),
+                    serde_json::Value::String(effort.to_owned()),
+                );
+            }
+            let turn_meta_value = serde_json::Value::Object(turn_meta_obj);
+            if header_str(headers, "x-codex-turn-metadata").is_none()
+                && let Some(encoded) =
+                    super::request::serialize_ascii_turn_metadata(&turn_meta_value)
+                && let Ok(header_val) = HeaderValue::from_str(&encoded)
+            {
+                headers.insert("x-codex-turn-metadata", header_val);
+            }
+            if let Some(body_obj) = body.as_object_mut() {
+                let metadata = body_obj
+                    .entry("client_metadata".to_owned())
+                    .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+                if let Some(meta_map) = metadata.as_object_mut() {
+                    meta_map
+                        .entry("originator".to_owned())
+                        .or_insert_with(|| serde_json::Value::String(profile.originator.clone()));
+                    meta_map
+                        .entry("session_id".to_owned())
+                        .or_insert_with(|| serde_json::Value::String(session_id));
+                    meta_map
+                        .entry("thread_id".to_owned())
+                        .or_insert_with(|| serde_json::Value::String(thread_id));
+                    meta_map
+                        .entry("turn_id".to_owned())
+                        .or_insert_with(|| serde_json::Value::String(turn_id.clone()));
+                    meta_map
+                        .entry("root_turn_id".to_owned())
+                        .or_insert_with(|| serde_json::Value::String(turn_id));
+                    meta_map
+                        .entry("x-codex-window-id".to_owned())
+                        .or_insert_with(|| serde_json::Value::String(window_id));
+                    meta_map
+                        .entry("x-codex-turn-metadata".to_owned())
+                        .or_insert(turn_meta_value);
+                }
+            }
         }
         Ok(())
     }

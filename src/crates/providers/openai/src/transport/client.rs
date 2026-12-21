@@ -724,9 +724,69 @@ pub struct CodexBackendClient {
     pub(super) egress_key: String,
     pub(super) middleware_headers: Vec<MiddlewareHeader>,
     pub(super) outbound_middleware: Option<ovload_core::engine::middleware::outbound::Pipeline>,
+    pub(super) turn_state_cache:
+        Arc<Mutex<HashMap<(String, String), (String, std::time::Instant)>>>,
 }
 
 impl CodexBackendClient {
+    pub(super) fn load_cached_turn_state(
+        &self,
+        installation_id: &str,
+        session_id: &str,
+    ) -> Option<String> {
+        const TURN_STATE_TTL: Duration = Duration::from_secs(15 * 60);
+        let now = std::time::Instant::now();
+        let mut cache = self
+            .turn_state_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let key = (installation_id.to_owned(), session_id.to_owned());
+        if let Some((value, stored_at)) = cache.get(&key) {
+            if now.duration_since(*stored_at) <= TURN_STATE_TTL {
+                return Some(value.clone());
+            }
+            cache.remove(&key);
+        }
+        None
+    }
+
+    pub(super) fn store_cached_turn_state(
+        &self,
+        installation_id: &str,
+        session_id: &str,
+        turn_state: &str,
+        request_started_at: std::time::Instant,
+    ) {
+        const TURN_STATE_TTL: Duration = Duration::from_secs(15 * 60);
+        const MAX_TURN_STATE_ENTRIES: usize = 4096;
+        if turn_state.trim().is_empty() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let key = (installation_id.to_owned(), session_id.to_owned());
+        let mut cache = self
+            .turn_state_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, existing_started_at)) = cache.get(&key)
+            && request_started_at < *existing_started_at
+        {
+            return;
+        }
+        if !cache.contains_key(&key) && cache.len() >= MAX_TURN_STATE_ENTRIES {
+            cache.retain(|_, (_, stored_at)| now.duration_since(*stored_at) <= TURN_STATE_TTL);
+            if cache.len() >= MAX_TURN_STATE_ENTRIES
+                && let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, (_, stored_at))| *stored_at)
+                    .map(|(k, _)| k.clone())
+            {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(key, (turn_state.to_owned(), request_started_at));
+    }
+
     pub(crate) fn with_model_attempt(
         mut self,
         context: ovload_core::engine::AttemptContext,

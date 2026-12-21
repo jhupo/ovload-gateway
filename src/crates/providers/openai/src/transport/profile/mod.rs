@@ -225,11 +225,17 @@ impl CodexWireProfileState {
             // 实际出站固定为已核验的开源 CLI 版本；官方最新版本仅作观测，不影响出站
             let mut profile = self.deployment_profile();
             profile.client_kind = ClientKind::Cli;
-            profile.originator = "codex_cli_rs".to_owned();
+            profile.originator = "codex-tui".to_owned();
             profile.codex_version = cli_release::PINNED_CLI_VERSION.to_owned();
             profile.desktop_version = String::new();
             profile.desktop_build = String::new();
             profile.exact_user_agent = None;
+            profile.exact_user_agent = Some(format!(
+                "{} ({}; {})",
+                profile.user_agent(),
+                profile.originator,
+                profile.codex_version,
+            ));
             profile.verified_at = DateTime::parse_from_rfc3339(cli_release::PINNED_CLI_VERIFIED_AT)
                 .map_or(DateTime::UNIX_EPOCH, |time| time.with_timezone(&Utc));
             return profile;

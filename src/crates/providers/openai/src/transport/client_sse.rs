@@ -86,6 +86,7 @@ impl CodexBackendClient {
             profile,
             websocket_pool: None,
             websocket_origin_breaker: WebSocketOriginBreaker::default(),
+            turn_state_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
 
@@ -137,12 +138,32 @@ impl CodexBackendClient {
         }
         profile.apply_context_versions(&mut upstream_body);
         self.scope_response_request(
+            &profile,
             upstream_request,
             &mut upstream_body,
             &mut headers,
             context,
             true,
         )?;
+        let turn_state_cache_key = if self.protocol == OpenAiUpstreamProtocol::Codex {
+            context.installation_id.and_then(|install_id| {
+                headers
+                    .get("session-id")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::trim)
+                    .filter(|session_id| !session_id.is_empty())
+                    .map(|session_id| (install_id.to_owned(), session_id.to_owned()))
+            })
+        } else {
+            None
+        };
+        if !headers.contains_key("x-codex-turn-state")
+            && let Some((install_id, session_id)) = &turn_state_cache_key
+            && let Some(cached_turn_state) = self.load_cached_turn_state(install_id, session_id)
+            && let Ok(value) = HeaderValue::from_str(&cached_turn_state)
+        {
+            headers.insert("x-codex-turn-state", value);
+        }
         self.apply_privacy(&mut upstream_body, &mut headers)?;
         let body =
             serde_json::to_vec(&upstream_body).map_err(CodexClientError::RequestBodyEncode)?;
@@ -210,6 +231,12 @@ impl CodexBackendClient {
         let diagnostics = response_meta::diagnostics(Some(status.as_u16()), response.headers())
             .with_response_origin(Some(response.url().clone()));
         let turn_state = response_meta::turn_state(response.headers());
+        if status.is_success()
+            && let (Some((install_id, session_id)), Some(turn_state)) =
+                (&turn_state_cache_key, turn_state.as_deref())
+        {
+            self.store_cached_turn_state(install_id, session_id, turn_state, headers_started_at);
+        }
         let set_cookie_headers = response_meta::set_cookie_headers(response.headers());
         let rate_limit_headers = response_meta::rate_limit_headers(response.headers());
         let response_metadata = response_meta::response_metadata(response.headers());
@@ -329,6 +356,7 @@ impl CodexBackendClient {
         let mut body = serde_json::Value::Object(std::mem::take(websocket_request.body_mut()));
         profile.apply_context_versions(&mut body);
         self.scope_response_request(
+            &profile,
             &websocket_request,
             &mut body,
             &mut headers,

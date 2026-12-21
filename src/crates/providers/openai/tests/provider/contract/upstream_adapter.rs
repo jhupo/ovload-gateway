@@ -1285,9 +1285,12 @@ async fn upstream_adapter_reloads_rotated_credentials_and_proxy_without_acceptin
             UpstreamSendState::Sent,
         ))
         .await;
+    let failed = store.account(account_id).unwrap();
+    assert_eq!(failed.credential_state(), CredentialState::Ready);
     assert_eq!(
-        store.account(account_id).unwrap().credential_state(),
-        CredentialState::Expired
+        failed.last_error_reason(),
+        Some(ovload_core::account::AccountErrorReason::AccessTokenExpired)
     );
+    assert!(failed.next_refresh_at().is_some());
     assert!(upstream.received_requests().await.unwrap().is_empty());
 }
