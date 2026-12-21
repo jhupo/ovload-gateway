@@ -1895,12 +1895,19 @@ fn response_cookie_rotation_returns_a_current_account_for_later_fenced_writes() 
     let outcome = block_on(selector.capture_response_cookies(
         lease.account(),
         &request_url,
-        &["cf_clearance=updated; Path=/; Domain=chatgpt.com; Secure; Max-Age=3600".to_owned()],
+        &[
+            "cf_clearance=updated; Path=/; Domain=chatgpt.com; Secure; Max-Age=3600".to_owned(),
+            "__Secure-next-auth.session-token=synthetic; Path=/; Secure".to_owned(),
+        ],
     ))
     .expect("capture response cookie");
     let current = block_on(selector.current_account(lease.account_id())).expect("current account");
 
     assert_eq!(outcome.credential_revision, Some(current.revision().get()));
+    assert_eq!(outcome.rejected, 1);
+    let data = block_on(store.repository().load_complete_data(&current)).unwrap();
+    assert_eq!(data.cookies().len(), 1);
+    assert_eq!(data.cookies()[0].name, "cf_clearance");
     assert_ne!(current.revision(), lease.account().revision());
     block_on(selector.record_failure(&current, CodexAccountFailure::QuotaExhausted, None))
         .expect("record failure with current revision");

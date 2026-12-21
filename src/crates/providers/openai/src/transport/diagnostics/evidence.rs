@@ -59,7 +59,7 @@ pub(crate) fn record_request(
         .collect::<Vec<_>>();
     let correlation = headers.map(|headers| {
         [
-            "session_id", "thread_id", "x-codex-session-id", "x-codex-thread-id",
+            "session-id", "thread-id", "x-codex-session-id", "x-codex-thread-id",
             "x-codex-window-id", "x-codex-turn-state", "x-codex-client-metadata",
         ].into_iter().map(|name| {
             let values = headers.get_all(name);

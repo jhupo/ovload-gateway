@@ -4,7 +4,7 @@
 
 use provider_openai::credential::token_client::{
     AuthorizationCodeExchangeError, AuthorizationCodeExchanger, AuthorizationCodeGrant,
-    OpenAiTokenClient, RefreshFailure, TokenClientConfig, TokenRefresher,
+    OpenAiTokenClient, RefreshFailure, RefreshReason, TokenClientConfig, TokenRefresher,
 };
 use secrecy::{ExposeSecret, SecretString};
 use wiremock::matchers::{method, path};
@@ -28,13 +28,20 @@ async fn refresh_and_code_exchange_use_the_selected_account_proxy() {
             .await;
     }
     let client = client(&direct);
-    for (proxy, expected) in [(&proxy_a, "exit-a-access"), (&proxy_b, "exit-b-access")] {
+    for (proxy, expected, reason, wire_reason) in [
+        (&proxy_a, "exit-a-access", RefreshReason::Scheduled, "scheduled"),
+        (&proxy_b, "exit-b-access", RefreshReason::Forced, "forced"),
+    ] {
+        let server = proxy;
         let proxy = ovload_core::account::OutboundProxy::parse(&proxy.uri()).unwrap();
         let refreshed = client
-            .refresh_with_proxy("initial-refresh", Some(&proxy))
+            .refresh_with_proxy("initial-refresh", Some(&proxy), reason)
             .await
             .unwrap();
         assert_eq!(refreshed.access_token.as_deref(), Some(expected));
+        let requests = server.received_requests().await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert_eq!(body["refresh_reason"], wire_reason);
         let exchanged = client
             .exchange_with_proxy(
                 AuthorizationCodeGrant {
@@ -283,7 +290,8 @@ async fn refresh_should_exchange_the_official_json_fields() {
         serde_json::json!({
             "client_id": "test-public-client",
             "grant_type": "refresh_token",
-            "refresh_token": "refresh secret"
+            "refresh_token": "refresh secret",
+            "refresh_reason": "proactive_expiry"
         })
     );
     assert_eq!(

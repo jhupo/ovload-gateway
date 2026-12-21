@@ -30,7 +30,7 @@ use super::api_key::{ApiKeyCredentialData, CODEX_AUTHENTICATION_KIND_API_KEY};
 use super::recovery_log::{CodexOAuthRecoveryOperation, record_oauth_recovery};
 use super::security::CodexCredentialCodec;
 use super::token_client::{
-    OpenAiTokenClient, PersonalAccessTokenError, RefreshFailure, TokenRefresher,
+    OpenAiTokenClient, PersonalAccessTokenError, RefreshFailure, RefreshReason, TokenRefresher,
 };
 use super::types::{
     CODEX_AUTHENTICATION_KIND_OAUTH, CodexAccountProfile, CodexCredentialData,
@@ -963,6 +963,7 @@ impl CodexCredentialAdminService {
             .refresh_with_proxy(
                 refresh_token.expose_secret(),
                 current.account.outbound_proxy(),
+                RefreshReason::Forced,
             )
             .await;
         let tokens = match tokens {
@@ -1177,7 +1178,7 @@ impl CodexCredentialAdminService {
         let refresh_token = refresh_token.ok_or(CodexCredentialAdminError::InvalidCredential)?;
         let tokens = self
             .refresher
-            .refresh_with_proxy(&refresh_token, proxy)
+            .refresh_with_proxy(&refresh_token, proxy, RefreshReason::Forced)
             .await
             .map_err(map_refresh_failure)?;
         let access_token = tokens

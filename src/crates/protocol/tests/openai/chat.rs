@@ -75,9 +75,6 @@ fn unsupported_semantics_and_invalid_tool_history_fail_before_dispatch() {
     let base = json!({"model":"public-text","messages":[{"role":"user","content":"synthetic"}]});
     for (field, value) in [
         ("n", json!(2)),
-        ("stop", json!("END")),
-        ("logprobs", json!(true)),
-        ("audio", json!({})),
         ("previous_response_id", json!("resp_other")),
         ("stream_options", json!({"include_usage":true})),
     ] {
@@ -101,6 +98,35 @@ fn unsupported_semantics_and_invalid_tool_history_fail_before_dispatch() {
     let mut body = base;
     body["messages"] = Value::Array(vec![json!({"role":"user","content":"synthetic"}); 257]);
     assert!(convert_request(&serde_json::to_vec(&body).unwrap()).is_err());
+}
+
+#[test]
+fn chat_request_ignores_unsupported_sdk_options_and_shortens_long_tool_ids() {
+    let id = "third-party".repeat(10);
+    let request = json!({
+        "model":"public-text", "user":"synthetic", "frequency_penalty":0.1,
+        "presence_penalty":0.2, "seed":42, "stop":"END", "logprobs":true,
+        "top_logprobs":2, "logit_bias":{}, "prediction":{}, "modalities":["text"],
+        "audio":{}, "max_output_tokens":128,
+        "messages":[
+            {"role":"assistant","content":null,"tool_calls":[{"id":id,"type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+            {"role":"tool","tool_call_id":id,"content":"synthetic"}
+        ]
+    });
+    let bytes = serde_json::to_vec(&request).unwrap();
+    let converted = convert_request(&bytes).unwrap();
+    let input = converted.responses["input"].as_array().unwrap();
+    let call_id = input[0]["call_id"].as_str().unwrap();
+    assert!(call_id.starts_with("call_"));
+    assert_eq!(call_id.len(), 64);
+    assert_eq!(input[0]["call_id"], input[1]["call_id"]);
+    assert_eq!(
+        converted.responses,
+        convert_request(&bytes).unwrap().responses
+    );
+    let keys = converted.responses.as_object().unwrap();
+    assert_eq!(keys.len(), 3);
+    assert!(keys.contains_key("model") && keys.contains_key("input") && keys.contains_key("stream"));
 }
 
 #[test]

@@ -157,6 +157,9 @@ impl CodexBackendClient {
     ) -> CodexClientResult<HeaderMap> {
         let mut headers = self.response_headers(profile, request, context)?;
         headers.remove("x-codex-routing-hint");
+        if self.protocol == OpenAiUpstreamProtocol::Codex {
+            insert_routing_hint(&mut headers, request);
+        }
         headers.remove("x-codex-installation-id");
         headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -183,17 +186,7 @@ impl CodexBackendClient {
         context: CodexRequestContext<'_>,
     ) -> CodexClientResult<HeaderMap> {
         let mut headers = self.response_headers(profile, request, context)?;
-        if !headers.contains_key("x-codex-routing-hint") {
-            let routing_hint = match request.service_tier() {
-                Some(tier) => format!("model={};tier={tier}", request.model()),
-                None => format!("model={}", request.model()),
-            };
-            insert_optional_protocol_header(
-                &mut headers,
-                "x-codex-routing-hint",
-                Some(&routing_hint),
-            );
-        }
+        insert_routing_hint(&mut headers, request);
         headers.insert(
             HeaderName::from_static("openai-beta"),
             HeaderValue::from_static(CODEX_WEBSOCKET_BETA),
@@ -362,6 +355,16 @@ pub(super) fn insert_optional_protocol_header(
         return;
     };
     headers.insert(HeaderName::from_static(name), value);
+}
+
+fn insert_routing_hint(headers: &mut HeaderMap, request: &CodexResponsesRequest) {
+    if !headers.contains_key("x-codex-routing-hint") {
+        let hint = match request.service_tier() {
+            Some(tier) => format!("model={};tier={tier}", request.model()),
+            None => format!("model={}", request.model()),
+        };
+        insert_optional_protocol_header(headers, "x-codex-routing-hint", Some(&hint));
+    }
 }
 
 fn header_pairs(headers: &HeaderMap) -> Vec<(String, String)> {

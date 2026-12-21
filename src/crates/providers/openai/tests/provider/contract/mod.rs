@@ -514,7 +514,10 @@ async fn attempt_middleware_overrides_resolved_settings_and_headers() {
     }
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 2);
-    assert!(captured_header_values(&requests[1], "x-codex-routing-hint").is_empty());
+    assert_eq!(
+        captured_header_values(&requests[1], "x-codex-routing-hint"),
+        vec![b"model=gpt-5.4;tier=priority".to_vec()]
+    );
 }
 
 #[tokio::test]
@@ -7166,17 +7169,63 @@ async fn codex_oauth_defaults_stateless_body_and_scopes_missing_http_session() {
         let body = captured_request_body(&request);
         assert_eq!(body["store"], false);
         assert_eq!(
-            body["instructions"],
-            instructions
-                .filter(Value::is_string)
-                .unwrap_or_else(|| json!(""))
+            body.get("instructions"),
+            instructions.as_ref().filter(|value| value.is_string())
         );
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+        assert_eq!(body["tool_choice"], "auto");
+        assert_eq!(body["parallel_tool_calls"], true);
         let session = request.headers["session-id"].to_str().unwrap();
         assert!(uuid::Uuid::parse_str(session).is_ok());
         assert_eq!(
             request.headers["x-codex-window-id"],
             format!("{session}:0").as_str()
         );
+    }
+}
+
+#[tokio::test]
+async fn codex_oauth_normalizes_options_without_removing_referenced_message_ids() {
+    let body = json!({
+        "model": "gpt-5.4",
+        "input": [
+            {"type":"message", "id":"item_inline", "role":"assistant", "content":[{"type":"output_text", "text":"inline"}]},
+            {"type":"message", "id":"item_referenced", "role":"assistant", "content":[{"type":"output_text", "text":"keep"}]},
+            {"type":"item_reference", "id":"item_referenced"},
+            {"type":"additional_tools", "tools":[{"type":"web_search_preview_2025_03_11"}]}
+        ],
+        "tools": [{"type":"web_search_preview"}],
+        "tool_choice": {"type":"web_search_preview"},
+        "include": ["web_search_call.action.sources"],
+        "parallel_tool_calls": false,
+        "max_completion_tokens": 100,
+        "stream_options": {"include_usage": true},
+        "truncation": "disabled",
+        "stop_sequences": [],
+        "prompt_cache_options": {}
+    });
+    let request = capture_scoped_http_request(
+        "req_oauth_options",
+        "acct_scope_same",
+        "acct_scope_same",
+        body.as_object().unwrap().clone(),
+        Map::new(),
+    )
+    .await;
+    let sent = captured_request_body(&request);
+    assert!(sent["input"][0].get("id").is_none());
+    assert_eq!(sent["input"][1]["id"], "item_referenced");
+    assert_eq!(sent["input"][2]["id"], "item_referenced");
+    assert_eq!(sent["input"][3]["tools"][0]["type"], "web_search");
+    assert_eq!(sent["tools"][0]["type"], "web_search");
+    assert_eq!(sent["tool_choice"]["type"], "web_search");
+    assert_eq!(sent["parallel_tool_calls"], false);
+    assert_eq!(
+        sent["include"],
+        json!(["web_search_call.action.sources", "reasoning.encrypted_content"])
+    );
+    for field in ["max_completion_tokens", "stream_options", "truncation", "stop_sequences", "prompt_cache_options"] {
+        assert!(sent.get(field).is_none(), "unexpected {field}");
     }
 }
 
@@ -8432,7 +8481,11 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
             let outbound = if let Some(server) = http_server {
                 server.verify().await;
                 let requests = server.received_requests().await.expect("upstream requests");
-                assert!(!requests[0].headers.contains_key("x-codex-routing-hint"));
+                let expected_hint = expected_tier.map_or_else(
+                    || "model=gpt-5.4".to_owned(),
+                    |tier| format!("model=gpt-5.4;tier={tier}"),
+                );
+                assert_eq!(requests[0].headers["x-codex-routing-hint"], expected_hint);
                 captured_request_body(&requests[0])
             } else {
                 websocket_server
@@ -8445,7 +8498,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 expected_tier
             );
             assert_eq!(operation, original);
-            assert_eq!(outbound["metadata"], body["metadata"]);
+            assert!(outbound.get("metadata").is_none());
             assert!(!observations.is_empty());
             for observation in &observations {
                 assert_eq!(
@@ -12938,7 +12991,9 @@ async fn grok_unrelated_text_and_unmarked_requests_are_preserved() {
         .expect("request object")
         .clone();
         let mut original_body = body.clone();
-        original_body.insert("instructions".to_owned(), json!(""));
+        original_body.insert("include".to_owned(), json!(["reasoning.encrypted_content"]));
+        original_body.insert("tool_choice".to_owned(), json!("auto"));
+        original_body.insert("parallel_tool_calls".to_owned(), json!(true));
         body = capture_grok_request(body, context, false).await;
         assert_eq!(body, original_body);
     }

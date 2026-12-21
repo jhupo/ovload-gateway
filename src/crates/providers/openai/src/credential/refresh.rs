@@ -26,7 +26,9 @@ use thiserror::Error;
 
 use super::recovery_log::{CodexOAuthRecoveryOperation, record_oauth_recovery};
 use super::repository::{CodexCredentialRepository, CredentialRepositoryError};
-use super::token_client::{RefreshFailure, RefreshUpstreamFailure, TokenPair, TokenRefresher};
+use super::token_client::{
+    RefreshFailure, RefreshReason, RefreshUpstreamFailure, TokenPair, TokenRefresher,
+};
 use super::types::{CodexOAuthSecret, parse_access_token_expiration};
 
 const PROVIDER_NAME: &str = "openai";
@@ -310,7 +312,11 @@ impl CodexCredentialRefreshService {
             .ok_or(CodexCredentialRefreshError::InvalidRefreshResponse)?;
         let refresh_result = self
             .refresher
-            .refresh_with_proxy(refresh_token.expose_secret(), due.account.outbound_proxy())
+            .refresh_with_proxy(
+                refresh_token.expose_secret(),
+                due.account.outbound_proxy(),
+                RefreshReason::Scheduled,
+            )
             .await;
         if let Err(failure) = &refresh_result {
             super::diagnostics::record_refresh_failure(

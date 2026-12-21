@@ -1,6 +1,7 @@
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet};
 
 use serde_json::{Map, Value, json};
+use sha2::{Digest as _, Sha256};
 
 use super::{ConversionError, MAX_ITEMS};
 
@@ -34,6 +35,19 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
             "service_tier",
             "metadata",
             "store",
+            // Accepted SDK options that this directional adapter does not implement.
+            "user",
+            "frequency_penalty",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "logprobs",
+            "top_logprobs",
+            "logit_bias",
+            "prediction",
+            "modalities",
+            "audio",
+            "max_output_tokens",
         ],
     )?;
     let model = string(object.get("model"))?;
@@ -75,6 +89,7 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
             if !pending.remove(id) {
                 return Err(ConversionError::InvalidRequest);
             }
+            let id = shorten_call_id(id);
             let output = string_allow_empty(message.get("content"))?;
             input.push(json!({"type":"function_call_output", "call_id":id, "output":output}));
             continue;
@@ -105,11 +120,12 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
                 if string(tool.get("type"))? != "function" {
                     return Err(ConversionError::InvalidRequest);
                 }
-                let id = identifier(tool.get("id"))?;
-                if calls.len() >= MAX_ITEMS || !calls.insert(id.to_owned()) {
+                let original_id = identifier(tool.get("id"))?;
+                let id = shorten_call_id(original_id);
+                if calls.len() >= MAX_ITEMS || !calls.insert(id.clone()) {
                     return Err(ConversionError::LimitExceeded);
                 }
-                pending.insert(id.to_owned());
+                pending.insert(original_id);
                 let function = self::object(
                     tool.get("function")
                         .ok_or(ConversionError::InvalidRequest)?,
@@ -379,6 +395,15 @@ fn identifier(value: Option<&Value>) -> Result<&str, ConversionError> {
         Err(ConversionError::InvalidRequest)
     } else {
         Ok(text)
+    }
+}
+fn shorten_call_id(id: &str) -> Cow<'_, str> {
+    if id.len() <= 64 {
+        Cow::Borrowed(id)
+    } else {
+        let mut shortened = format!("call_{:x}", Sha256::digest(id.as_bytes()));
+        shortened.truncate(64);
+        Cow::Owned(shortened)
     }
 }
 fn function_name(value: Option<&Value>) -> Result<&str, ConversionError> {

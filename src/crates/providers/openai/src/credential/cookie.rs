@@ -175,6 +175,9 @@ impl CodexCookiePolicy {
             return None;
         }
         let cookie = Cookie::parse(header.to_owned()).ok()?;
+        if !is_infrastructure_cookie(cookie.name()) {
+            return None;
+        }
         let path = cookie
             .path()
             .map(ToOwned::to_owned)
@@ -210,6 +213,14 @@ impl CodexCookiePolicy {
 pub(crate) struct ParsedCookieBatch {
     pub(crate) inputs: Vec<UpsertCodexCookie>,
     pub(crate) rejected: usize,
+}
+
+fn is_infrastructure_cookie(name: &str) -> bool {
+    matches!(
+        name,
+        "__cf_bm" | "__cflb" | "__cfruid" | "__cfseq" | "__cfwaitingroom" | "__oailb"
+            | "_cfuvid" | "cf_clearance" | "cf_ob_info" | "cf_use_ob"
+    ) || name.starts_with("cf_chl_")
 }
 
 fn cookie_expiry(cookie: &Cookie<'_>, observed_at: DateTime<Utc>) -> Option<Option<DateTime<Utc>>> {

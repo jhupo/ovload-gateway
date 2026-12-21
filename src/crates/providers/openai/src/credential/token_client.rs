@@ -274,6 +274,14 @@ impl fmt::Debug for RefreshUpstreamFailure {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefreshReason {
+    ProactiveExpiry,
+    Scheduled,
+    Forced,
+}
+
 /// Codex token 刷新端口
 #[async_trait]
 pub trait TokenRefresher: Send + Sync + 'static {
@@ -282,6 +290,7 @@ pub trait TokenRefresher: Send + Sync + 'static {
         &self,
         refresh_token: &str,
         proxy: Option<&ovload_core::account::OutboundProxy>,
+        _reason: RefreshReason,
     ) -> Result<TokenPair, RefreshFailure> {
         if proxy.is_some() {
             return Err(proxy_refresh_failure());
@@ -518,6 +527,7 @@ struct RefreshTokenRequest<'a> {
     client_id: &'a str,
     grant_type: &'static str,
     refresh_token: &'a str,
+    refresh_reason: RefreshReason,
 }
 
 #[derive(Deserialize)]
@@ -580,6 +590,7 @@ impl TokenRefresher for OpenAiTokenClient {
         &self,
         refresh_token: &str,
         proxy: Option<&ovload_core::account::OutboundProxy>,
+        reason: RefreshReason,
     ) -> Result<TokenPair, RefreshFailure> {
         self.with_proxy(proxy)
             .map_err(|source| RefreshFailure::RetryableTransport {
@@ -587,10 +598,21 @@ impl TokenRefresher for OpenAiTokenClient {
                 message: "account OAuth egress unavailable".to_owned(),
                 source: Some(source.into()),
             })?
-            .refresh(refresh_token)
+            .refresh_token(refresh_token, reason)
             .await
     }
     async fn refresh(&self, refresh_token: &str) -> Result<TokenPair, RefreshFailure> {
+        self.refresh_token(refresh_token, RefreshReason::ProactiveExpiry)
+            .await
+    }
+}
+
+impl OpenAiTokenClient {
+    async fn refresh_token(
+        &self,
+        refresh_token: &str,
+        reason: RefreshReason,
+    ) -> Result<TokenPair, RefreshFailure> {
         let headers = build_codex_profile_headers(&self.profile.snapshot()).map_err(|source| {
             RefreshFailure::Transport {
                 redacted: false,
@@ -607,6 +629,7 @@ impl TokenRefresher for OpenAiTokenClient {
                 client_id: self.config.client_id.as_str(),
                 grant_type: "refresh_token",
                 refresh_token,
+                refresh_reason: reason,
             })
             .send()
             .await

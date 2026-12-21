@@ -364,6 +364,7 @@ async fn backend_http_should_send_codex_context_without_browser_headers() {
         "content-type",
         "cookie",
         "accept",
+        "x-codex-routing-hint",
         "x-client-request-id",
         "session-id",
         "x-codex-window-id",
@@ -377,7 +378,6 @@ async fn backend_http_should_send_codex_context_without_browser_headers() {
         assert!(header_names.iter().any(|name| name == required));
     }
     for forbidden in [
-        "x-codex-routing-hint",
         "x-codex-turn-id",
         "x-openai-internal-codex-residency",
         "sec-ch-ua",

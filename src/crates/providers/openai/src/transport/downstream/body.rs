@@ -1,11 +1,128 @@
 //! 下游客户端模型请求正文的 Codex 协议兼容
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value, json};
 
 pub(super) fn normalize_codex_request_body(body: &mut Map<String, Value>) {
     body.insert("store".to_owned(), Value::Bool(false));
-    if body.get("instructions").is_none_or(Value::is_null) {
-        body.insert("instructions".to_owned(), Value::String(String::new()));
+    for field in [
+        "max_output_tokens",
+        "max_completion_tokens",
+        "max_tokens",
+        "temperature",
+        "top_p",
+        "frequency_penalty",
+        "presence_penalty",
+        "metadata",
+        "prompt_cache_retention",
+        "chat_template_kwargs",
+    ] {
+        body.shift_remove(field);
+    }
+    if let Some(options) = body
+        .get_mut("stream_options")
+        .and_then(Value::as_object_mut)
+    {
+        options.shift_remove("include_usage");
+        if options.is_empty() {
+            body.shift_remove("stream_options");
+        }
+    }
+    if body.get("instructions").is_some_and(Value::is_null) {
+        body.shift_remove("instructions");
+    }
+    if body.get("truncation").and_then(Value::as_str) == Some("disabled") {
+        body.shift_remove("truncation");
+    }
+    if body
+        .get("stop_sequences")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
+    {
+        body.shift_remove("stop_sequences");
+    }
+    if body
+        .get("prompt_cache_options")
+        .and_then(Value::as_object)
+        .is_some_and(Map::is_empty)
+    {
+        body.shift_remove("prompt_cache_options");
+    }
+
+    if let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) {
+        for tool in tools {
+            normalize_search_alias(tool);
+        }
+    }
+    let choice = body.entry("tool_choice").or_insert_with(|| json!("auto"));
+    normalize_search_alias(choice);
+    body.entry("parallel_tool_calls")
+        .or_insert(Value::Bool(true));
+    let encrypted = json!("reasoning.encrypted_content");
+    if let Some(include) = body
+        .entry("include")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        && !include.contains(&encrypted)
+    {
+        include.push(encrypted);
+    }
+
+    if let Some(input) = body.get_mut("input").and_then(Value::as_array_mut) {
+        let references: HashSet<String> = input
+            .iter()
+            .filter(|item| item["type"] == "item_reference")
+            .filter_map(|item| item["id"].as_str().map(str::to_owned))
+            .collect();
+        for item in input {
+            normalize_search_alias(item);
+            if item["type"] == "message"
+                && item["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("item_") && !references.contains(id))
+                && has_inline_text(&item["content"])
+                && let Some(message) = item.as_object_mut()
+            {
+                message.shift_remove("id");
+            }
+        }
+    }
+}
+
+fn has_inline_text(content: &Value) -> bool {
+    content.is_string()
+        || content.as_array().is_some_and(|parts| {
+            parts.iter().any(|part| {
+                matches!(part["type"].as_str(), Some("input_text" | "output_text"))
+                    && part["text"].is_string()
+            })
+        })
+}
+
+fn is_search_alias(value: &Value) -> bool {
+    matches!(
+        value.as_str(),
+        Some("web_search_preview" | "web_search_preview_2025_03_11")
+    )
+}
+
+fn normalize_search_alias(value: &mut Value) {
+    if is_search_alias(value) {
+        *value = json!("web_search");
+        return;
+    }
+    if let Some(object) = value.as_object_mut() {
+        if let Some(kind) = object.get_mut("type")
+            && is_search_alias(kind)
+        {
+            *kind = json!("web_search");
+        }
+        if let Some(tools) = object.get_mut("tools").and_then(Value::as_array_mut) {
+            for tool in tools {
+                normalize_search_alias(tool);
+            }
+        }
     }
 }
 
