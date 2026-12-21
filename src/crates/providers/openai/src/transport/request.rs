@@ -380,7 +380,7 @@ fn thread_spawn_conversation_anchor(
 const LEADING_SYSTEM_REMINDER_OPEN: &str = "<system-reminder>";
 const LEADING_SYSTEM_REMINDER_CLOSE: &str = "</system-reminder>";
 
-fn derive_stable_conversation_key(request: &CodexResponsesRequest) -> Option<String> {
+pub(super) fn derive_stable_conversation_key(request: &CodexResponsesRequest) -> Option<String> {
     let instructions = request
         .instructions()
         .chars()

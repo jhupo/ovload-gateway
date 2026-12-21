@@ -17,6 +17,8 @@ pub(super) fn normalize_codex_request_body(body: &mut Map<String, Value>) {
         "metadata",
         "prompt_cache_retention",
         "chat_template_kwargs",
+        "user",
+        "safety_identifier",
     ] {
         body.shift_remove(field);
     }

@@ -2339,7 +2339,7 @@ fn model_access_queue_waits_for_allowed_account_without_using_free_forbidden_acc
 }
 
 #[test]
-fn legacy_oauth_defaults_to_websocket_and_reimport_preserves_http() {
+fn oauth_defaults_to_http_and_reimport_preserves_websocket_opt_in() {
     use ovload_core::account::PlaintextCredential;
     use provider_openai::credential::ResponsesTransport;
     let incoming = CodexCredentialCodec::encode_new(
@@ -2351,12 +2351,12 @@ fn legacy_oauth_defaults_to_websocket_and_reimport_preserves_http() {
     let mut legacy = incoming.expose_to_provider().clone();
     legacy.remove("transport");
     let runtime = CodexCredentialCodec::decode(&PlaintextCredential::new(legacy.clone())).unwrap();
-    assert_eq!(runtime.transport, ResponsesTransport::PreferWebsocket);
-    legacy.insert("transport".to_owned(), json!("http"));
+    assert_eq!(runtime.transport, ResponsesTransport::Http);
+    legacy.insert("transport".to_owned(), json!("prefer_websocket"));
     let existing = PlaintextCredential::new(legacy);
     let preserved = CodexCredentialCodec::preserve_installation_id(&incoming, &existing).unwrap();
     assert_eq!(
         CodexCredentialCodec::decode(&preserved).unwrap().transport,
-        ResponsesTransport::Http
+        ResponsesTransport::PreferWebsocket
     );
 }

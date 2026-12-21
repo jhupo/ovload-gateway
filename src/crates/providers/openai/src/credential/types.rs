@@ -299,7 +299,7 @@ pub enum ResponsesTransport {
 
 impl ResponsesTransport {
     pub(crate) const fn oauth_default() -> Self {
-        Self::PreferWebsocket
+        Self::Http
     }
 
     fn is_oauth_default(&self) -> bool {
@@ -313,7 +313,6 @@ pub const CODEX_AUTHENTICATION_KIND_OAUTH: &str = "oauth";
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CodexOAuthCredentialData {
-    // 默认值不扩展旧凭据 JSON，恢复 WS 优先后仍可由旧版本读取
     #[serde(
         default = "ResponsesTransport::oauth_default",
         skip_serializing_if = "ResponsesTransport::is_oauth_default"

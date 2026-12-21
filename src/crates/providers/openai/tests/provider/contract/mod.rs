@@ -1307,6 +1307,11 @@ async fn create_account_with_enabled(store: &Arc<MemoryAccountStore>, id: &str, 
             enabled,
         })
         .await;
+    // These provider fixtures exercise WebSocket as well as HTTP.
+    store.set_oauth_transport(
+        id,
+        provider_openai::credential::ResponsesTransport::PreferWebsocket,
+    );
 }
 
 fn generate_operation() -> Operation {
@@ -7202,7 +7207,9 @@ async fn codex_oauth_normalizes_options_without_removing_referenced_message_ids(
         "stream_options": {"include_usage": true},
         "truncation": "disabled",
         "stop_sequences": [],
-        "prompt_cache_options": {}
+        "prompt_cache_options": {},
+        "user": "end-user-123",
+        "safety_identifier": "safe-id-123"
     });
     let request = capture_scoped_http_request(
         "req_oauth_options",
@@ -7224,9 +7231,97 @@ async fn codex_oauth_normalizes_options_without_removing_referenced_message_ids(
         sent["include"],
         json!(["web_search_call.action.sources", "reasoning.encrypted_content"])
     );
-    for field in ["max_completion_tokens", "stream_options", "truncation", "stop_sequences", "prompt_cache_options"] {
+    for field in [
+        "max_completion_tokens",
+        "stream_options",
+        "truncation",
+        "stop_sequences",
+        "prompt_cache_options",
+        "user",
+        "safety_identifier",
+    ] {
         assert!(sent.get(field).is_none(), "unexpected {field}");
     }
+}
+
+#[tokio::test]
+async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_turns() {
+    let store = Arc::new(MemoryAccountStore::default());
+    create_account(&store, "acct_anchor_same").await;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/codex/responses"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(CAPTURE_COMPLETED_SSE),
+        )
+        .expect(3)
+        .mount(&server)
+        .await;
+    let provider = provider_with_base_url(&store, server.uri());
+
+    let turn1_body = json!({
+        "model": "gpt-5.4",
+        "input": [
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Remember alpha-42"}]}
+        ]
+    });
+    let turn2_body = json!({
+        "model": "gpt-5.4",
+        "input": [
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Remember alpha-42"}]},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Noted."}]},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "What was the code?"}]}
+        ]
+    });
+    let other_body = json!({
+        "model": "gpt-5.4",
+        "input": [
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Different conversation"}]}
+        ]
+    });
+
+    for (req_id, body) in [
+        ("req_anchor_1", turn1_body),
+        ("req_anchor_2", turn2_body),
+        ("req_anchor_3", other_body),
+    ] {
+        let payload = ProtocolPayload::json_object("openai", body.as_object().unwrap().clone())
+            .unwrap()
+            .with_context(Map::from_iter([("use_websocket".into(), json!(false))]));
+        let mut stream = Arc::clone(&provider)
+            .account_scheduler()
+            .prepare_attempt(
+                planned_request(
+                    "openai",
+                    Operation::Generate(GenerateRequest::from_protocol_payload(payload)),
+                ),
+                context(req_id, CancellationToken::new()),
+            )
+            .await
+            .unwrap();
+        while let Some(event) = stream.next().await {
+            event.unwrap();
+        }
+    }
+
+    let requests = server.received_requests().await.unwrap();
+    let (req1, req2, req_other) = (&requests[0], &requests[1], &requests[2]);
+    let session1 = req1.headers["session-id"].to_str().unwrap();
+    let session2 = req2.headers["session-id"].to_str().unwrap();
+    let session_other = req_other.headers["session-id"].to_str().unwrap();
+    assert!(uuid::Uuid::parse_str(session1).is_ok());
+    assert_eq!(session1, session2);
+    assert_ne!(session1, session_other);
+    assert_eq!(req1.headers["thread-id"], session1);
+    assert_eq!(req2.headers["thread-id"], session2);
+    assert_eq!(req1.headers["x-client-request-id"], session1);
+    assert_eq!(req2.headers["x-client-request-id"], session2);
+    assert_eq!(req1.headers["x-codex-window-id"], format!("{session1}:0").as_str());
+    assert_eq!(req2.headers["x-codex-window-id"], format!("{session2}:0").as_str());
+    assert_eq!(captured_request_body(req1)["prompt_cache_key"], session1);
+    assert_eq!(captured_request_body(req2)["prompt_cache_key"], session2);
 }
 
 #[tokio::test]

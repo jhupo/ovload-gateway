@@ -136,7 +136,13 @@ impl CodexBackendClient {
             );
         }
         profile.apply_context_versions(&mut upstream_body);
-        self.scope_response_request(upstream_request, &mut upstream_body, &mut headers, context)?;
+        self.scope_response_request(
+            upstream_request,
+            &mut upstream_body,
+            &mut headers,
+            context,
+            true,
+        )?;
         self.apply_privacy(&mut upstream_body, &mut headers)?;
         let body =
             serde_json::to_vec(&upstream_body).map_err(CodexClientError::RequestBodyEncode)?;
@@ -322,7 +328,13 @@ impl CodexBackendClient {
             self.request_headers_for_websocket_response(&profile, &websocket_request, context)?;
         let mut body = serde_json::Value::Object(std::mem::take(websocket_request.body_mut()));
         profile.apply_context_versions(&mut body);
-        self.scope_response_request(&websocket_request, &mut body, &mut headers, context)?;
+        self.scope_response_request(
+            &websocket_request,
+            &mut body,
+            &mut headers,
+            context,
+            false,
+        )?;
         let original_headers = self.privacy.as_ref().map(|_| headers.clone());
         self.apply_privacy(&mut body, &mut headers)?;
         if let Some(body) = body.as_object() {

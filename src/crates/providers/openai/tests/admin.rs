@@ -2793,7 +2793,7 @@ async fn oauth_transport_settings_preserve_tokens_refresh_schedule_and_health() 
         .unwrap();
     assert_eq!(
         configuration.expose_to_provider().expose_to_provider(),
-        json!({"transport":"prefer_websocket"}).as_object().unwrap()
+        json!({"transport":"http"}).as_object().unwrap()
     );
     for transport in ["http", "prefer_websocket"] {
         let prepared = admin
@@ -2807,7 +2807,7 @@ async fn oauth_transport_settings_preserve_tokens_refresh_schedule_and_health() 
             .unwrap();
         let facts = prepared.facts();
         let mut expected = current.credential.expose_to_provider().clone();
-        if transport == "http" {
+        if transport == "prefer_websocket" {
             expected.insert("transport".to_owned(), json!(transport));
         }
         assert_eq!(

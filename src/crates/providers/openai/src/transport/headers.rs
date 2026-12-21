@@ -259,17 +259,49 @@ impl CodexBackendClient {
         body: &mut serde_json::Value,
         headers: &mut HeaderMap,
         context: CodexRequestContext<'_>,
+        is_http_sse: bool,
     ) -> CodexClientResult<()> {
         let default_http_session = self.protocol == OpenAiUpstreamProtocol::Codex
             && context.installation_id.is_some()
             && request.downstream_websocket_connection_id.is_none();
-        if default_http_session
-            && headers
-                .get("session-id")
-                .and_then(|value| value.to_str().ok())
-                .is_none_or(|session| session.trim().is_empty())
-        {
-            headers.insert("session-id", HeaderValue::from_str(context.request_id)?);
+        if default_http_session {
+            let derived_conversation =
+                is_http_sse.then(|| super::request::derive_stable_conversation_key(request)).flatten();
+            let header_anchor = resolve_http_session_anchor(
+                headers,
+                body,
+                derived_conversation.as_deref(),
+                context.request_id,
+            );
+            if header_str(headers, "session-id").is_none() {
+                headers.insert("session-id", HeaderValue::from_str(&header_anchor)?);
+            }
+            if is_http_sse && header_str(headers, "thread-id").is_none() {
+                headers.insert("thread-id", HeaderValue::from_str(&header_anchor)?);
+            }
+            if is_http_sse
+                && context.client_request_id.is_none()
+                && context.thread_id.is_none()
+                && context.session_id.is_none()
+            {
+                headers.insert(
+                    "x-client-request-id",
+                    HeaderValue::from_str(&header_anchor)?,
+                );
+            }
+            if is_http_sse
+                && let Some(cache_anchor) = derived_conversation
+                && let Some(object) = body.as_object_mut()
+                && object
+                    .get("prompt_cache_key")
+                    .and_then(serde_json::Value::as_str)
+                    .is_none_or(|value| value.trim().is_empty())
+            {
+                object.insert(
+                    "prompt_cache_key".to_owned(),
+                    serde_json::Value::String(cache_anchor),
+                );
+            }
         }
         super::correlation::scope_request(body, headers, context.installation_id);
         if default_http_session
@@ -415,4 +447,35 @@ fn websocket_header_order(name: &str) -> usize {
         .iter()
         .position(|candidate| name.eq_ignore_ascii_case(candidate))
         .unwrap_or(OFFICIAL_INSERTION_ORDER.len())
+}
+
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+fn resolve_http_session_anchor(
+    headers: &HeaderMap,
+    body: &serde_json::Value,
+    derived_conversation: Option<&str>,
+    fallback_request_id: &str,
+) -> String {
+    if let Some(existing) = header_str(headers, "session-id")
+        .or_else(|| header_str(headers, "thread-id"))
+        .or_else(|| {
+            body.get("prompt_cache_key")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && HeaderValue::from_str(value).is_ok())
+        })
+    {
+        return existing.to_owned();
+    }
+
+    derived_conversation
+        .unwrap_or(fallback_request_id)
+        .to_owned()
 }
