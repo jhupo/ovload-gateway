@@ -9,12 +9,10 @@ pub(super) fn normalize_codex_request_body(body: &mut Map<String, Value>) {
     for field in [
         "max_completion_tokens",
         "max_tokens",
-        "temperature",
         "top_p",
         "frequency_penalty",
         "presence_penalty",
         "metadata",
-        "prompt_cache_retention",
         "prompt_cache_breakpoint",
         "chat_template_kwargs",
         "user",

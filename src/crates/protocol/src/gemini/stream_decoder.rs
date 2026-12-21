@@ -39,6 +39,8 @@ pub struct DecodedGeminiChunk {
 #[derive(Debug)]
 pub struct BoundedGenerateContentStreamDecoder {
     line_buffer: Vec<u8>,
+    event_data: Vec<u8>,
+    has_data: bool,
     max_frame_bytes: usize,
     terminal_usage: StreamTerminalUsage,
     active_thought_text: String,
@@ -56,6 +58,8 @@ impl BoundedGenerateContentStreamDecoder {
     pub fn new(max_frame_bytes: usize) -> Self {
         Self {
             line_buffer: Vec::new(),
+            event_data: Vec::new(),
+            has_data: false,
             max_frame_bytes,
             terminal_usage: StreamTerminalUsage::Unknown,
             active_thought_text: String::new(),
@@ -74,7 +78,13 @@ impl BoundedGenerateContentStreamDecoder {
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<DecodedGeminiChunk>, ProtocolGeminiError> {
         let mut out = Vec::new();
         for segment in bytes.split_inclusive(|byte| *byte == b'\n') {
-            if self.line_buffer.len().saturating_add(segment.len()) > self.max_frame_bytes {
+            if self
+                .event_data
+                .len()
+                .saturating_add(self.line_buffer.len())
+                .saturating_add(segment.len())
+                > self.max_frame_bytes
+            {
                 return Err(ProtocolGeminiError::FrameTooLarge {
                     max_bytes: self.max_frame_bytes,
                 });
@@ -104,11 +114,14 @@ impl BoundedGenerateContentStreamDecoder {
     pub fn finish(
         &mut self,
     ) -> Result<(Option<DecodedGeminiChunk>, StreamTerminalUsage), ProtocolGeminiError> {
-        let trailing = if self.line_buffer.is_empty() {
-            None
+        let line = std::mem::take(&mut self.line_buffer);
+        let trailing = if line.is_empty() {
+            self.decode_sse_event()?
         } else {
-            let line = std::mem::take(&mut self.line_buffer);
-            self.decode_sse_line(&line)?
+            match self.decode_sse_line(&line)? {
+                Some(chunk) => Some(chunk),
+                None => self.decode_sse_event()?,
+            }
         };
         Ok((trailing, self.terminal_usage.clone()))
     }
@@ -122,16 +135,32 @@ impl BoundedGenerateContentStreamDecoder {
         &mut self,
         line: &[u8],
     ) -> Result<Option<DecodedGeminiChunk>, ProtocolGeminiError> {
-        let text = std::str::from_utf8(line)
-            .map_err(|_| ProtocolGeminiError::MalformedStreamEvent)?
-            .trim();
-        if text.is_empty() || text.starts_with(':') {
-            return Ok(None);
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.is_empty() {
+            return self.decode_sse_event();
         }
-        let Some(data) = text.strip_prefix("data:") else {
+        let data = if let Some(data) = line.strip_prefix(b"data:") {
+            data.strip_prefix(b" ").unwrap_or(data)
+        } else if line == b"data" {
+            &[]
+        } else {
             return Ok(None);
         };
-        let data = data.trim();
+        if self.has_data {
+            self.event_data.push(b'\n');
+        }
+        self.event_data.extend_from_slice(data);
+        self.has_data = true;
+        Ok(None)
+    }
+
+    fn decode_sse_event(&mut self) -> Result<Option<DecodedGeminiChunk>, ProtocolGeminiError> {
+        self.has_data = false;
+        let payload = std::mem::take(&mut self.event_data);
+        let data = std::str::from_utf8(&payload)
+            .map_err(|_| ProtocolGeminiError::MalformedStreamEvent)?
+            .trim();
         if data.is_empty() || data == "[DONE]" {
             return Ok(None);
         }

@@ -53,9 +53,8 @@ use ovload_core::engine::upstream_adapter::{
 };
 use ovload_core::error::{ProviderError, ProviderErrorKind};
 use ovload_core::event::{
-    ContentItem, ContentKind, FinishReason, GatewayEvent, ProtocolWireEvent, ProviderEvent,
-    ProviderResponseHeader, ProviderResponseObservation, ProviderResponseTimings, ReasoningDelta,
-    ResponseMeta, TextDelta, ToolCallDelta, UpstreamHttpVersion,
+    GatewayEvent, ProtocolWireEvent, ProviderEvent, ProviderResponseHeader,
+    ProviderResponseObservation, ProviderResponseTimings, ResponseMeta, UpstreamHttpVersion,
 };
 use ovload_core::live::{DirectRealtimeRequest, LiveGateway, LiveGatewayError, LiveRelay};
 use ovload_core::metering::{CalculatedCost, CalculatedCostBreakdown, ModelPriceOverride, Usage};
@@ -72,7 +71,6 @@ use ovload_core::routing::{
     UpstreamModelId,
 };
 use ovload_core::upstream::{OpaqueUpstreamValue, UpstreamSendState, UpstreamTransport};
-use ovload_protocol::openai::sse::{SseEvent, SseEventDecoder};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
@@ -81,7 +79,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::XaiInitializeError;
-use crate::transport::canonical::grok_billing_breakdown_with_override;
+use crate::transport::canonical::{GrokCanonicalDecoder, grok_billing_breakdown_with_override};
 use crate::transport::network::{build_client_with_optional_custom_ca, normalize_remote_dns_proxy};
 
 const XAI_API_PROVIDER_NAME: &str = "xai_api";
@@ -602,214 +600,6 @@ fn evaluate_pricing(
         service_tier,
         pricing,
     )
-}
-
-struct ResponsesSseProjector {
-    sse: SseEventDecoder,
-    model: String,
-    response_id: String,
-    added_content: BTreeMap<u32, ContentKind>,
-    started: bool,
-    completed: bool,
-}
-
-impl ResponsesSseProjector {
-    fn new(model: &str) -> Self {
-        Self {
-            sse: SseEventDecoder::default(),
-            model: model.to_owned(),
-            response_id: format!("resp_{}", uuid::Uuid::new_v4().simple()),
-            added_content: BTreeMap::new(),
-            started: false,
-            completed: false,
-        }
-    }
-
-    fn ensure_started(&mut self, id: Option<&str>, facts: &mut Vec<GatewayEvent>) {
-        if let Some(id) = id.filter(|s| !s.is_empty()) {
-            self.response_id = id.to_owned();
-        }
-        if !self.started {
-            self.started = true;
-            facts.push(GatewayEvent::Started(ResponseMeta::new(
-                &self.response_id,
-                &self.model,
-            )));
-        }
-    }
-
-    fn ensure_content(&mut self, index: u32, kind: ContentKind, facts: &mut Vec<GatewayEvent>) {
-        if self.added_content.insert(index, kind).is_none() {
-            facts.push(GatewayEvent::ContentAdded(ContentItem::new(index, kind)));
-        }
-    }
-
-    fn push(
-        &mut self,
-        chunk: &[u8],
-        requested_tier: Option<&str>,
-        explicit_pricing: Option<&ModelPriceOverride>,
-    ) -> Result<Vec<ProviderEvent>, ProviderError> {
-        let frames = self
-            .sse
-            .push(chunk)
-            .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
-        self.project_frames(frames, requested_tier, explicit_pricing)
-    }
-
-    fn finish(
-        &mut self,
-        requested_tier: Option<&str>,
-        explicit_pricing: Option<&ModelPriceOverride>,
-    ) -> Result<Vec<ProviderEvent>, ProviderError> {
-        let frames = self
-            .sse
-            .finish()
-            .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
-        self.project_frames(frames, requested_tier, explicit_pricing)
-    }
-
-    fn project_frames(
-        &mut self,
-        frames: Vec<SseEvent>,
-        requested_tier: Option<&str>,
-        explicit_pricing: Option<&ModelPriceOverride>,
-    ) -> Result<Vec<ProviderEvent>, ProviderError> {
-        let mut out = Vec::with_capacity(frames.len());
-        for frame in frames {
-            let trimmed = frame.data.trim();
-            if trimmed.is_empty() || trimmed == "[DONE]" {
-                continue;
-            }
-            let data: Value = serde_json::from_str(trimmed)
-                .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
-            let event_type = frame
-                .event
-                .as_deref()
-                .or_else(|| data.get("type").and_then(Value::as_str))
-                .unwrap_or("");
-            let wire = ProtocolWireEvent::json("openai", frame.event.clone(), data.clone())
-                .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
-            let mut facts = Vec::new();
-            match event_type {
-                "response.created" => {
-                    let id = data.pointer("/response/id").and_then(Value::as_str);
-                    self.ensure_started(id, &mut facts);
-                }
-                "response.output_text.delta" => {
-                    self.ensure_started(None, &mut facts);
-                    if let Some(delta) = data.get("delta").and_then(Value::as_str) {
-                        let idx = data
-                            .get("output_index")
-                            .and_then(Value::as_u64)
-                            .and_then(|v| u32::try_from(v).ok())
-                            .unwrap_or(0);
-                        self.ensure_content(idx, ContentKind::Text, &mut facts);
-                        facts.push(GatewayEvent::TextDelta(TextDelta {
-                            content_index: idx,
-                            text: delta.to_owned(),
-                        }));
-                    }
-                }
-                "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
-                    self.ensure_started(None, &mut facts);
-                    if let Some(delta) = data.get("delta").and_then(Value::as_str) {
-                        let idx = data
-                            .get("output_index")
-                            .and_then(Value::as_u64)
-                            .and_then(|v| u32::try_from(v).ok())
-                            .unwrap_or(0);
-                        self.ensure_content(idx, ContentKind::Reasoning, &mut facts);
-                        facts.push(GatewayEvent::ReasoningDelta(ReasoningDelta {
-                            content_index: idx,
-                            text: delta.to_owned(),
-                        }));
-                    }
-                }
-                "response.function_call_arguments.delta" => {
-                    self.ensure_started(None, &mut facts);
-                    if let Some(delta) = data.get("delta").and_then(Value::as_str) {
-                        let idx = data
-                            .get("output_index")
-                            .and_then(Value::as_u64)
-                            .and_then(|v| u32::try_from(v).ok())
-                            .unwrap_or(0);
-                        let call_id = data.get("item_id").and_then(Value::as_str).unwrap_or("fc");
-                        self.ensure_content(idx, ContentKind::ToolCall, &mut facts);
-                        facts.push(GatewayEvent::ToolCallDelta(ToolCallDelta {
-                            content_index: idx,
-                            call_id: call_id.to_owned(),
-                            name: None,
-                            arguments_delta: delta.to_owned(),
-                        }));
-                    }
-                }
-                "response.completed" | "response.incomplete" => {
-                    let id = data.pointer("/response/id").and_then(Value::as_str);
-                    self.ensure_started(id, &mut facts);
-                    if let Some(response) = data.get("response")
-                        && let Some(usage) = parse_xai_usage(response)
-                    {
-                        let tier = response
-                            .get("service_tier")
-                            .and_then(Value::as_str)
-                            .or(requested_tier);
-                        if let Some(cost) =
-                            evaluate_pricing(&self.model, &usage, tier, explicit_pricing)
-                        {
-                            facts.push(GatewayEvent::CalculatedCost(cost.calculated_cost()));
-                        }
-                        facts.push(GatewayEvent::Usage(usage));
-                    }
-                    let reason = if event_type == "response.incomplete" {
-                        FinishReason::Length
-                    } else {
-                        FinishReason::Stop
-                    };
-                    self.completed = true;
-                    facts.push(GatewayEvent::Completed(
-                        ResponseMeta::new(&self.response_id, &self.model)
-                            .with_finish_reason(reason),
-                    ));
-                }
-                "response.failed" | "error" => {
-                    return Err(err(ProviderErrorKind::Unavailable, UpstreamSendState::Sent));
-                }
-                _ => {}
-            }
-            out.push(ProviderEvent::canonical_with_wire(facts, wire));
-        }
-        Ok(out)
-    }
-}
-
-fn parse_xai_usage(response: &Value) -> Option<Usage> {
-    let raw = response.get("usage")?.as_object()?;
-    let input = raw.get("input_tokens").and_then(Value::as_u64);
-    let output = raw.get("output_tokens").and_then(Value::as_u64);
-    let total = raw
-        .get("total_tokens")
-        .and_then(Value::as_u64)
-        .or_else(|| input.zip(output).and_then(|(i, o)| i.checked_add(o)));
-    let cached = raw
-        .get("input_tokens_details")
-        .and_then(|v| v.get("cached_tokens"))
-        .and_then(Value::as_u64)
-        .or(Some(0));
-    let reasoning = raw
-        .get("output_tokens_details")
-        .and_then(|v| v.get("reasoning_tokens"))
-        .and_then(Value::as_u64);
-    Some(Usage {
-        input_tokens: input,
-        output_tokens: output,
-        total_tokens: total,
-        cached_input_tokens: cached,
-        cache_write_input_tokens: Some(0),
-        reasoning_output_tokens: reasoning,
-        image_input_tokens: Some(0),
-        image_output_tokens: Some(0),
-    })
 }
 
 impl XaiApiProvider {
@@ -1487,11 +1277,14 @@ fn run_native_stream(
             let value = HeaderValue::from_bytes(header.value()).map_err(|_| invalid_req())?;
             outgoing_headers.insert(name, value);
         }
-        let (endpoint, method, bytes, requested_service_tier) = match request {
+        let (endpoint, method, bytes, requested_service_tier, decoder) = match request {
             NativeApiRequest::Responses(body) => {
+                let model = model.as_ref().ok_or_else(denied_req)?.as_str();
+                let decoder = GrokCanonicalDecoder::for_responses_body(model, &body)
+                    .with_pricing(context.model_pricing(&provider.kind, model).cloned());
                 let tier = body.get("service_tier").and_then(Value::as_str).map(str::to_owned);
                 let bytes = serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid_req())?;
-                (endpoint_url(&selected.credential, "responses")?, reqwest::Method::POST, bytes, tier)
+                (endpoint_url(&selected.credential, "responses")?, reqwest::Method::POST, bytes, tier, Some(decoder))
             }
             NativeApiRequest::Audio(http) => {
                 let mut endpoint = endpoint_url(&selected.credential, &xai_audio_path(&http)?)?;
@@ -1503,7 +1296,7 @@ fn run_native_stream(
                         HeaderValue::from_bytes(content_type.value()).map_err(|_| invalid_req())?);
                 }
                 let method = reqwest::Method::from_bytes(http.method().as_str().as_bytes()).map_err(|_| invalid_req())?;
-                (endpoint, method, http.payload().body().clone(), None)
+                (endpoint, method, http.payload().body().clone(), None, None)
             }
         };
         let mut prepared = OutboundRequest {
@@ -1600,11 +1393,8 @@ fn run_native_stream(
             yield ProviderEvent::canonical(GatewayEvent::Completed(meta));
             return;
         }
-        let model = model.ok_or_else(denied_req)?;
-        let mut projector = ResponsesSseProjector::new(model.as_str());
+        let mut decoder = decoder.ok_or_else(denied_req)?;
         let mut stream = response.bytes_stream();
-        let explicit_pricing = context
-            .model_pricing(&provider.kind, model.as_str());
         loop {
             let next = tokio::select! {
                 biased;
@@ -1614,28 +1404,29 @@ fn run_native_stream(
                     next.map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::Sent))
                 }
             }?;
-            let eof = next.is_none();
             let projected = match next {
                 Some(chunk) => {
                     let chunk = chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
-                    projector.push(&chunk, requested_service_tier.as_deref(), explicit_pricing)?
+                    decoder.push(&chunk)?
                 }
-                None => projector.finish(requested_service_tier.as_deref(), explicit_pricing)?,
+                None => decoder.finish()?,
             };
-            if observe_xai_api_timings(&mut observation, &projected, context.timing_started_at()) {
+            let tier = decoder.response_service_tier();
+            let tier_changed = tier.is_some() && tier != observation.service_tier();
+            if let Some(tier) = tier.filter(|_| tier_changed) {
+                observation = observation.with_service_tier_if_valid(tier);
+            }
+            if observe_xai_api_timings(&mut observation, &projected, context.timing_started_at()) || tier_changed {
                 yield ProviderEvent::observation(observation.clone());
             }
             for event in projected {
                 yield event;
             }
-            if projector.completed {
+            if decoder.is_completed() {
                 provider
                     .record_success(&selected.account, context.is_diagnostic_required_account())
                     .await;
                 break;
-            }
-            if eof {
-                Err(err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
             }
         }
     };
@@ -1644,6 +1435,83 @@ fn run_native_stream(
 
 fn elapsed_ms(started_at: Instant) -> u64 {
     u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod responses_tests {
+    use super::*;
+    use ovload_core::event::FinishReason;
+    use serde_json::json;
+
+    #[test]
+    fn api_key_stream_only_calculates_cost_from_consistent_usage() {
+        for (total, reported, calculated) in
+            [(999, None, false), (110, None, true), (110, Some(123), false)]
+        {
+            let mut decoder = GrokCanonicalDecoder::for_responses_body("grok-4.5", &Map::new());
+            let mut usage = json!({"input_tokens":100,"output_tokens":10,"total_tokens":total});
+            if let Some(ticks) = reported {
+                usage["cost_in_usd_ticks"] = json!(ticks);
+            }
+            let completed = json!({"type":"response.completed","response":{
+                "id":"resp_test","status":"completed","output":[],"usage":usage
+            }});
+            let frames = format!(
+                "data: {}\n\ndata: {completed}\n\n",
+                json!({"type":"response.created","response":{"id":"resp_test"}})
+            );
+            let events = decoder.push(frames.as_bytes()).unwrap();
+            assert!(decoder.is_completed());
+            let mut facts = events.iter().flat_map(ProviderEvent::canonical_facts);
+            assert_eq!(
+                facts.clone().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))),
+                calculated
+            );
+            assert_eq!(
+                facts.any(|fact| matches!(fact, GatewayEvent::ProviderCost(_))),
+                reported.is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn api_key_stream_projects_tool_calls_and_sse_metadata() {
+        let mut decoder = GrokCanonicalDecoder::for_responses_body("grok-4.5", &Map::new());
+        let frames = concat!(
+            "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_test\"}}\n\n",
+            "event: response.output_item.added\nid: item-start\nretry: 2500\n",
+            "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"item_test\",\"call_id\":\"call_test\",\"name\":\"lookup\"}}\n\n",
+            "data: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"item_id\":\"item_test\",\"delta\":\"{}\"}\n\n",
+            "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"item_test\",\"call_id\":\"call_test\",\"name\":\"lookup\",\"arguments\":\"{}\"}}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"status\":\"completed\"}}\n\n",
+        );
+        let events = decoder.push(frames.as_bytes()).unwrap();
+        let wire = events
+            .iter()
+            .filter_map(ProviderEvent::wire_event)
+            .find(|wire| wire.event_type() == Some("response.output_item.added"))
+            .unwrap();
+        assert_eq!(wire.sse_id(), Some("item-start"));
+        assert_eq!(wire.sse_retry(), Some(2500));
+
+        let mut deltas = events
+            .iter()
+            .flat_map(ProviderEvent::canonical_facts)
+            .filter_map(|fact| match fact {
+                GatewayEvent::ToolCallDelta(delta) => Some(delta),
+                _ => None,
+            });
+        let added = deltas.next().unwrap();
+        assert_eq!(added.call_id, "call_test");
+        assert_eq!(added.name.as_deref(), Some("lookup"));
+        let arguments = deltas.next().unwrap();
+        assert_eq!(arguments.call_id, "call_test");
+        assert_eq!(arguments.arguments_delta, "{}");
+        assert!(deltas.next().is_none());
+        assert!(events.iter().flat_map(ProviderEvent::canonical_facts).any(|fact| {
+            matches!(fact, GatewayEvent::Completed(meta) if meta.finish_reason() == Some(FinishReason::ToolCall))
+        }));
+    }
 }
 
 fn build_xai_api_observation(

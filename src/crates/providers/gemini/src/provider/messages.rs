@@ -373,6 +373,7 @@ mod tests {
         let frames = decoder
             .push(
                 br#"data: {"candidates":[{"content":{"parts":[{"thoughtSignature":"signed"}]}}]}
+
 "#,
             )
             .unwrap();

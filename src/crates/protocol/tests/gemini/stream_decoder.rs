@@ -16,7 +16,7 @@ fn enforces_max_frame_bytes_and_captures_thought_signatures() {
     let line = concat!(
         "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[",
         "{\"text\":\"step 1\",\"thought\":true,\"thoughtSignature\":\"sig_abc\"}",
-        "]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":4,\"thoughtsTokenCount\":2}}}\n"
+        "]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":4,\"thoughtsTokenCount\":2}}}\n\n"
     );
     let chunks = dec.push(line.as_bytes()).expect("valid sse");
     assert_eq!(chunks.len(), 1);
@@ -33,7 +33,7 @@ fn enforces_max_frame_bytes_and_captures_thought_signatures() {
 fn limits_individual_sse_lines_across_transport_chunks() {
     let mut decoder = BoundedGenerateContentStreamDecoder::new(10);
     assert!(decoder.push(b"dat").unwrap().is_empty());
-    let chunks = decoder.push(b"a: {}\r\ndata: {}\r\n").unwrap();
+    let chunks = decoder.push(b"a: {}\r\n\r\ndata: {}\r\n\r\n").unwrap();
     assert_eq!(chunks.len(), 2);
     assert!(decoder.push(b"data: {").unwrap().is_empty());
     assert!(matches!(
@@ -43,11 +43,37 @@ fn limits_individual_sse_lines_across_transport_chunks() {
 }
 
 #[test]
+fn decodes_multiline_events_across_chunks_and_at_eof() {
+    let mut decoder = BoundedGenerateContentStreamDecoder::default();
+    assert!(decoder.push(b": comment\r\ndata: {\"candidates\":\r").unwrap().is_empty());
+    assert!(decoder.push(b"\nda").unwrap().is_empty());
+    assert!(decoder.push(b"ta: []}\r\n\r").unwrap().is_empty());
+    let chunks = decoder.push(b"\n\ndata:\n\ndata: [DONE]\n\n").unwrap();
+    assert_eq!(chunks.len(), 1);
+    let expected = Some(serde_json::json!({"candidates": []}));
+    assert_eq!(chunks[0].raw_payload, expected);
+    assert!(decoder.push(b"data: {\"candidates\":\ndata: []}").unwrap().is_empty());
+    let (trailing, _) = decoder.finish().unwrap();
+    assert_eq!(trailing.unwrap().raw_payload, expected);
+}
+
+#[test]
+fn limits_accumulated_event_data_and_partial_line_together() {
+    let mut decoder = BoundedGenerateContentStreamDecoder::new(24);
+    assert!(decoder.push(b"data: {\"candidates\":\n").unwrap().is_empty());
+    assert!(decoder.push(b"data: ").unwrap().is_empty());
+    assert!(matches!(
+        decoder.push(b"[1,2,3"),
+        Err(ProtocolGeminiError::FrameTooLarge { max_bytes: 24 })
+    ));
+}
+
+#[test]
 fn unspecified_finish_does_not_override_a_blocked_prompt() {
     let mut decoder = BoundedGenerateContentStreamDecoder::default();
     let chunks = decoder.push(concat!(
-        "data: {\"candidates\":[{\"finishReason\":\"FINISH_REASON_UNSPECIFIED\"}]}\n",
-        "data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"},\"candidates\":[{\"finishReason\":\"\"}]}\n"
+        "data: {\"candidates\":[{\"finishReason\":\"FINISH_REASON_UNSPECIFIED\"}]}\n\n",
+        "data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"},\"candidates\":[{\"finishReason\":\"\"}]}\n\n"
     ).as_bytes()).unwrap();
     assert_eq!(chunks[0].finish_reason, None);
     assert_eq!(chunks[1].finish_reason.as_deref(), Some("SAFETY"));
@@ -56,9 +82,9 @@ fn unspecified_finish_does_not_override_a_blocked_prompt() {
 #[test]
 fn rejects_error_frames_before_forwarding_to_the_client() {
     for frame in [
-        &b"data: {\"error\":{\"code\":403}}\n"[..],
-        &b"data: {\"response\":{\"error\":{\"code\":403}}}\n"[..],
-        &b"data: null\n"[..],
+        &b"data: {\"error\":{\"code\":403}}\n\n"[..],
+        &b"data: {\"response\":{\"error\":{\"code\":403}}}\n\n"[..],
+        &b"data: null\n\n"[..],
     ] {
         let mut decoder = BoundedGenerateContentStreamDecoder::default();
         assert_eq!(
@@ -72,9 +98,9 @@ fn rejects_error_frames_before_forwarding_to_the_client() {
 fn merges_partial_usage_without_summing_and_decodes_an_argumentless_tool() {
     let mut decoder = BoundedGenerateContentStreamDecoder::default();
     let chunks = decoder.push(concat!(
-        "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"cachedContentTokenCount\":3}}\n",
-        "data: {\"response\":{\"usageMetadata\":{\"thoughtsTokenCount\":2},\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"call_1\",\"name\":\"lookup\"}}]}}]}}\n",
-        "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":4,\"totalTokenCount\":16}}\n",
+        "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"cachedContentTokenCount\":3}}\n\n",
+        "data: {\"response\":{\"usageMetadata\":{\"thoughtsTokenCount\":2},\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"call_1\",\"name\":\"lookup\"}}]}}]}}\n\n",
+        "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":4,\"totalTokenCount\":16}}\n\n",
     ).as_bytes()).unwrap();
     let GeminiStreamPart::FunctionCall(call) = &chunks[1].parts[0] else {
         panic!("expected an argumentless call");
@@ -90,7 +116,7 @@ fn merges_partial_usage_without_summing_and_decodes_an_argumentless_tool() {
     assert_eq!(usage.thoughts_token_count, Some(2));
     assert_eq!(usage.candidates_token_count, Some(4));
     assert_eq!(usage.total_token_count, Some(16));
-    let malformed = b"data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"args\":[]}}]}}]}\n";
+    let malformed = b"data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"args\":[]}}]}}]}\n\n";
     assert_eq!(
         decoder.push(malformed),
         Err(ProtocolGeminiError::MalformedStreamEvent)
@@ -104,6 +130,7 @@ fn native_tool_call_id_matches_the_captured_signature() {
     let frames = decoder
         .push(
             br#"data: {"response":{"candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup"},"thoughtSignature":"sig"},{"functionCall":{"id":"upstream-id","name":"read"}}]}},{"content":{"parts":[{"functionCall":{"name":"read"},"thoughtSignature":"second"}]}}]}}
+
 "#,
         )
         .unwrap();

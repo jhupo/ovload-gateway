@@ -231,6 +231,7 @@ pub struct GrokCanonicalDecoder {
     started: bool,
     completed: bool,
     content: BTreeMap<u32, ContentKind>,
+    tool_call_ids: BTreeMap<u32, String>,
     tool_arguments_seen: BTreeSet<u32>,
     usage_emitted: bool,
     response_service_tier: Option<String>,
@@ -307,6 +308,7 @@ impl GrokCanonicalDecoder {
             started: false,
             completed: false,
             content: BTreeMap::new(),
+            tool_call_ids: BTreeMap::new(),
             tool_arguments_seen: BTreeSet::new(),
             usage_emitted: false,
             response_service_tier: None,
@@ -329,10 +331,22 @@ impl GrokCanonicalDecoder {
     pub fn for_request(upstream_model: impl Into<String>, request: &GrokResponsesRequest) -> Self {
         Self {
             response_transform: request.response_transform(),
-            requires_provider_cost: request.body().get("tool_choice").and_then(Value::as_str)
-                != Some("none")
-                && request
-                    .body()
+            ..Self::for_responses_body(upstream_model, request.body())
+        }
+    }
+
+    pub(crate) fn for_responses_body(
+        upstream_model: impl Into<String>,
+        body: &serde_json::Map<String, Value>,
+    ) -> Self {
+        Self {
+            response_service_tier: body
+                .get("service_tier")
+                .and_then(Value::as_str)
+                .map(|tier| tier.trim().to_owned())
+                .filter(|tier| !tier.is_empty()),
+            requires_provider_cost: body.get("tool_choice").and_then(Value::as_str) != Some("none")
+                && body
                     .get("tools")
                     .and_then(Value::as_array)
                     .is_some_and(|tools| {
@@ -351,6 +365,10 @@ impl GrokCanonicalDecoder {
     #[must_use]
     pub fn response_service_tier(&self) -> Option<&str> {
         self.response_service_tier.as_deref()
+    }
+
+    pub(crate) const fn is_completed(&self) -> bool {
+        self.completed
     }
 
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<ProviderEvent>, ProviderError> {
@@ -616,6 +634,7 @@ impl GrokCanonicalDecoder {
                     .and_then(Value::as_str)
                     .filter(|value| !value.is_empty())
                     .map(ToOwned::to_owned);
+                self.tool_call_ids.insert(index, call_id.to_owned());
                 output.push(GatewayEvent::ToolCallDelta(ToolCallDelta {
                     content_index: index,
                     call_id: call_id.to_owned(),
@@ -743,9 +762,11 @@ impl GrokCanonicalDecoder {
         self.ensure_content(index, ContentKind::ToolCall, output)?;
         let call_id = value
             .get("call_id")
-            .or_else(|| value.get("item_id"))
             .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
+            .filter(|id| !id.is_empty())
+            .or_else(|| self.tool_call_ids.get(&index).map(String::as_str))
+            .or_else(|| value.get("item_id").and_then(Value::as_str))
+            .filter(|id| !id.is_empty())
             .ok_or_else(protocol_error_marker)?;
         self.tool_arguments_seen.insert(index);
         output.push(GatewayEvent::ToolCallDelta(ToolCallDelta {

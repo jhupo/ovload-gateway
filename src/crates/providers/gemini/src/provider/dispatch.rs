@@ -1138,6 +1138,7 @@ mod stream_completion_tests {
     fn projects_parts_in_upstream_order() {
         let mut decoder = BoundedGenerateContentStreamDecoder::default();
         let frames = decoder.push(br#"data: {"candidates":[{"content":{"parts":[{"text":"answer"},{"text":"late","thought":true},{"functionCall":{"name":"lookup"}},{"text":"next"}]}}]}
+
 "#).unwrap();
         let mut state = GeminiCanonicalState::new("gemini", "gemini");
         let facts = state.project_frame(&frames[0]);

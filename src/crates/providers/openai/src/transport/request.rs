@@ -494,8 +494,6 @@ pub(crate) fn scope_request_to_account(
         .turn_metadata
         .as_deref()
         .and_then(|metadata| scope_turn_metadata(metadata, installation_id, reset_account_state));
-    let client_metadata_turn_metadata = metadata_string(request, "x-codex-turn-metadata")
-        .and_then(|metadata| scope_turn_metadata(&metadata, installation_id, reset_account_state));
 
     if reset_account_state {
         request.passthrough_headers.remove("x-codex-turn-state");
@@ -576,11 +574,6 @@ pub(crate) fn scope_request_to_account(
                 &mut metadata,
                 "x-codex-turn-state",
                 client_metadata_turn_state.as_deref(),
-            );
-            replace_metadata_field(
-                &mut metadata,
-                "x-codex-turn-metadata",
-                client_metadata_turn_metadata.as_deref(),
             );
             for (key, value) in scoped_turn_metadata {
                 replace_existing_metadata_field(&mut metadata, key, value.as_deref());
