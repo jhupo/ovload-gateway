@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::BTreeSet};
+use std::{borrow::Cow, collections::BTreeSet, fmt::Write as _};
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
@@ -401,7 +401,10 @@ fn shorten_call_id(id: &str) -> Cow<'_, str> {
     if id.len() <= 64 {
         Cow::Borrowed(id)
     } else {
-        let mut shortened = format!("call_{:x}", Sha256::digest(id.as_bytes()));
+        let mut shortened = String::from("call_");
+        for byte in Sha256::digest(id.as_bytes()).iter().take(30) {
+            write!(&mut shortened, "{byte:02x}").expect("writing to a String cannot fail");
+        }
         shortened.truncate(64);
         Cow::Owned(shortened)
     }
