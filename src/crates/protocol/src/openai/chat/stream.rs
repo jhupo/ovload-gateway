@@ -139,6 +139,9 @@ impl ChatStreamConverter {
         let Some(event) = events.into_iter().next() else {
             return Ok(Vec::new());
         };
+        if event.data.trim().is_empty() {
+            return Ok(Vec::new());
+        }
         if self.terminal.is_some() || self.failure {
             return Err(ConversionError::InvalidResponse);
         }

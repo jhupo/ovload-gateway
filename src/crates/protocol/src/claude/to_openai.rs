@@ -62,45 +62,71 @@ pub fn messages_to_responses_request(
                     push_message(&mut input, role, &mut parts);
                     input.push(tool_history(block)?);
                 }
-                "thinking" | "redacted_thinking" => {}
+                "thinking" | "redacted_thinking" | "server_tool_use" | "web_search_tool_result" => {}
                 _ => parts.push(message_part(role, block)?),
             }
         }
         push_message(&mut input, role, &mut parts);
     }
     output.insert("input".to_owned(), Value::Array(input));
+    let mut skipped_tool_names = std::collections::HashSet::new();
+    let mut had_tools = false;
+    let mut kept_any_tool = false;
     if let Some(tools) = body.get("tools") {
         let tools = tools.as_array().ok_or_else(invalid)?;
-        let converted = tools
-            .iter()
-            .map(|tool| {
-                let name = text(tool, "name")?;
-                let schema = tool
-                    .get("input_schema")
-                    .filter(|value| value.is_object())
-                    .ok_or_else(invalid)?;
-                let mut value = json!({"type":"function","name":name,"parameters":schema});
-                for key in ["description", "strict"] {
-                    if let Some(field) = tool.get(key) {
-                        value[key] = field.clone();
-                    }
+        had_tools = !tools.is_empty();
+        let mut converted = Vec::with_capacity(tools.len());
+        for tool in tools {
+            if let Some(kind) = tool.get("type").and_then(Value::as_str) {
+                if kind.starts_with("web_search_") {
+                    converted.push(json!({"type": "web_search"}));
+                    continue;
                 }
-                Ok::<_, ProtocolClaudeError>(value)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        output.insert("tools".to_owned(), Value::Array(converted));
+                if is_unsupported_anthropic_server_tool(kind) {
+                    if let Some(name) = tool.get("name").and_then(Value::as_str) {
+                        skipped_tool_names.insert(name.to_owned());
+                    }
+                    continue;
+                }
+            }
+            let name = text(tool, "name")?;
+            let schema = tool
+                .get("input_schema")
+                .filter(|value| value.is_object())
+                .ok_or_else(invalid)?;
+            let mut value = json!({"type":"function","name":name,"parameters":schema});
+            for key in ["description", "strict"] {
+                if let Some(field) = tool.get(key) {
+                    value[key] = field.clone();
+                }
+            }
+            converted.push(value);
+        }
+        kept_any_tool = !converted.is_empty();
+        if kept_any_tool {
+            output.insert("tools".to_owned(), Value::Array(converted));
+        }
     }
     if let Some(choice) = body.get("tool_choice") {
-        let mapped = match text(choice, "type")? {
-            "auto" => json!("auto"),
-            "none" => json!("none"),
-            "any" => json!("required"),
-            "tool" => json!({"type":"function","name":text(choice,"name")?}),
-            _ => return Err(invalid()),
-        };
-        output.insert("tool_choice".to_owned(), mapped);
-        if choice["disable_parallel_tool_use"] == true {
-            output.insert("parallel_tool_calls".to_owned(), Value::Bool(false));
+        let choice_kind = text(choice, "type")?;
+        let skip_choice = (had_tools && !kept_any_tool)
+            || (choice_kind == "tool"
+                && choice
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| skipped_tool_names.contains(name)));
+        if !skip_choice {
+            let mapped = match choice_kind {
+                "auto" => json!("auto"),
+                "none" => json!("none"),
+                "any" => json!("required"),
+                "tool" => json!({"type":"function","name":text(choice,"name")?}),
+                _ => return Err(invalid()),
+            };
+            output.insert("tool_choice".to_owned(), mapped);
+            if choice["disable_parallel_tool_use"] == true {
+                output.insert("parallel_tool_calls".to_owned(), Value::Bool(false));
+            }
         }
     }
     if let Some(thinking) = body.get("thinking") {
@@ -176,13 +202,23 @@ fn input_part(block: &Value) -> Result<Value, ProtocolClaudeError> {
     }
 }
 
+fn is_unsupported_anthropic_server_tool(kind: &str) -> bool {
+    kind.starts_with("advisor_")
+        || kind.starts_with("code_execution_")
+        || kind.starts_with("web_fetch_")
+        || kind.starts_with("tool_search_tool_")
+        || kind.starts_with("bash_")
+        || kind.starts_with("text_editor_")
+}
+
 fn tool_history(block: &Value) -> Result<Value, ProtocolClaudeError> {
     if block["type"] == "tool_use" {
         let input = block
             .get("input")
             .filter(|input| input.is_object())
             .ok_or_else(invalid)?;
-        return Ok(json!({"type":"function_call","call_id":text(block,"id")?,
+        let call_id = crate::openai::chat::shorten_call_id(text(block, "id")?);
+        return Ok(json!({"type":"function_call","call_id":call_id,
             "name":text(block,"name")?,"arguments":input.to_string()}));
     }
     let mut output = match block.get("content") {
@@ -203,7 +239,8 @@ fn tool_history(block: &Value) -> Result<Value, ProtocolClaudeError> {
             parts.insert(0, json!({"type":"input_text","text":"Tool error"}));
         }
     }
-    Ok(json!({"type":"function_call_output","call_id":text(block,"tool_use_id")?,"output":output}))
+    let call_id = crate::openai::chat::shorten_call_id(text(block, "tool_use_id")?);
+    Ok(json!({"type":"function_call_output","call_id":call_id,"output":output}))
 }
 
 fn malformed() -> ProtocolClaudeError {
@@ -314,6 +351,7 @@ fn blocks(
                 "name":text(item,"name")?,"input":input}),
             ));
         }
+        Some("web_search_call") => {}
         _ => return Err(malformed()),
     }
     Ok(output)

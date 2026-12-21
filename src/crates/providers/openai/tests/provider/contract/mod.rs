@@ -7193,8 +7193,9 @@ async fn codex_oauth_defaults_stateless_body_and_scopes_missing_http_session() {
 async fn codex_oauth_normalizes_options_without_removing_referenced_message_ids() {
     let body = json!({
         "model": "gpt-5.4",
+        "max_output_tokens": 256,
         "input": [
-            {"type":"message", "id":"item_inline", "role":"assistant", "content":[{"type":"output_text", "text":"inline"}]},
+            {"type":"message", "id":"item_inline", "role":"assistant", "prompt_cache_breakpoint":{"mode":"explicit"}, "content":[{"type":"output_text", "text":"inline", "prompt_cache_breakpoint":{"mode":"explicit"}}]},
             {"type":"message", "id":"item_referenced", "role":"assistant", "content":[{"type":"output_text", "text":"keep"}]},
             {"type":"item_reference", "id":"item_referenced"},
             {"type":"additional_tools", "tools":[{"type":"web_search_preview_2025_03_11"}]}
@@ -7208,6 +7209,7 @@ async fn codex_oauth_normalizes_options_without_removing_referenced_message_ids(
         "truncation": "disabled",
         "stop_sequences": [],
         "prompt_cache_options": {},
+        "prompt_cache_breakpoint": {"mode": "explicit"},
         "user": "end-user-123",
         "safety_identifier": "safe-id-123"
     });
@@ -7220,7 +7222,10 @@ async fn codex_oauth_normalizes_options_without_removing_referenced_message_ids(
     )
     .await;
     let sent = captured_request_body(&request);
+    assert_eq!(sent["max_output_tokens"], 256);
     assert!(sent["input"][0].get("id").is_none());
+    assert!(sent["input"][0].get("prompt_cache_breakpoint").is_none());
+    assert!(sent["input"][0]["content"][0].get("prompt_cache_breakpoint").is_none());
     assert_eq!(sent["input"][1]["id"], "item_referenced");
     assert_eq!(sent["input"][2]["id"], "item_referenced");
     assert_eq!(sent["input"][3]["tools"][0]["type"], "web_search");
@@ -7237,6 +7242,7 @@ async fn codex_oauth_normalizes_options_without_removing_referenced_message_ids(
         "truncation",
         "stop_sequences",
         "prompt_cache_options",
+        "prompt_cache_breakpoint",
         "user",
         "safety_identifier",
     ] {

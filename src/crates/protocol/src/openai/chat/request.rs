@@ -397,7 +397,7 @@ fn identifier(value: Option<&Value>) -> Result<&str, ConversionError> {
         Ok(text)
     }
 }
-fn shorten_call_id(id: &str) -> Cow<'_, str> {
+pub(crate) fn shorten_call_id(id: &str) -> Cow<'_, str> {
     if id.len() <= 64 {
         Cow::Borrowed(id)
     } else {

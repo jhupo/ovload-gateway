@@ -4,6 +4,7 @@ mod request;
 mod response;
 mod stream;
 
+pub(crate) use request::shorten_call_id;
 pub use request::{ChatRequest, convert_request};
 pub use response::convert_response;
 pub use stream::ChatStreamConverter;

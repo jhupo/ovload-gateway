@@ -7,7 +7,6 @@ use serde_json::{Map, Value, json};
 pub(super) fn normalize_codex_request_body(body: &mut Map<String, Value>) {
     body.insert("store".to_owned(), Value::Bool(false));
     for field in [
-        "max_output_tokens",
         "max_completion_tokens",
         "max_tokens",
         "temperature",
@@ -16,6 +15,7 @@ pub(super) fn normalize_codex_request_body(body: &mut Map<String, Value>) {
         "presence_penalty",
         "metadata",
         "prompt_cache_retention",
+        "prompt_cache_breakpoint",
         "chat_template_kwargs",
         "user",
         "safety_identifier",
@@ -79,6 +79,16 @@ pub(super) fn normalize_codex_request_body(body: &mut Map<String, Value>) {
             .collect();
         for item in input {
             normalize_search_alias(item);
+            if let Some(obj) = item.as_object_mut() {
+                obj.shift_remove("prompt_cache_breakpoint");
+                if let Some(parts) = obj.get_mut("content").and_then(Value::as_array_mut) {
+                    for part in parts {
+                        if let Some(part_obj) = part.as_object_mut() {
+                            part_obj.shift_remove("prompt_cache_breakpoint");
+                        }
+                    }
+                }
+            }
             if item["type"] == "message"
                 && item["id"]
                     .as_str()
@@ -198,9 +208,7 @@ pub(in crate::transport) fn normalize_codex_compatible_body(body: &mut Map<Strin
     }
 
     for field in [
-        // Pi 普通 Responses 适配将 maxTokens 映射为 max_output_tokens，
-        // temperature 则原样写入；Pi 的 Codex 适配也可能发送 temperature
-        "max_output_tokens",
+        // Pi 的 Codex 适配也可能发送 temperature
         "temperature",
         // Pi 开启长缓存时发送 24h；保留有效的 prompt_cache_key，
         // 只剥离 Codex Responses 明确拒绝的缓存保留时长参数
