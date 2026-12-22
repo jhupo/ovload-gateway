@@ -9,10 +9,10 @@ use ovload_core::account::OpaqueProviderData;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(crate) const DEFAULT_AGY_CLI_VERSION: &str = "1.5.21";
-const DEFAULT_AGY_CL: &str = "1033148117";
+pub(crate) const DEFAULT_AGY_CLI_VERSION: &str = "1.6.2";
+const DEFAULT_AGY_CL: &str = "1050352594";
 const RELEASE_ENDPOINT: &str =
-    "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest";
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json";
 const MAX_RELEASE_BYTES: usize = 128 * 1024;
 pub(crate) const CLI_RELEASE_POLL_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -52,7 +52,7 @@ async fn fetch_cli_version(client: &reqwest::Client) -> Result<String, &'static 
     let response = client
         .get(RELEASE_ENDPOINT)
         .header("user-agent", "ovload-gateway")
-        .header("accept", "application/vnd.github+json")
+        .header("accept", "application/json")
         .timeout(Duration::from_secs(30))
         .send()
         .await
@@ -72,35 +72,28 @@ async fn fetch_cli_version(client: &reqwest::Client) -> Result<String, &'static 
 
 fn parse_cli_version(body: &[u8]) -> Result<String, &'static str> {
     #[derive(Deserialize)]
-    struct Release {
-        tag_name: String,
-        draft: bool,
-        prerelease: bool,
+    struct Manifest {
+        version: String,
     }
-    let release: Release =
+    let Manifest { version } =
         serde_json::from_slice(body).map_err(|_| "Antigravity CLI release JSON invalid")?;
-    let version = release
-        .tag_name
-        .strip_prefix('v')
-        .unwrap_or(&release.tag_name);
     let mut components = version.split('.');
-    if release.draft
-        || release.prerelease
-        || !(0..3).all(|_| {
-            components.next().is_some_and(|part| {
-                part.bytes().all(|byte| byte.is_ascii_digit()) && part.parse::<u32>().is_ok()
-            })
+    let valid_components = (0..3).all(|_| {
+        components.next().is_some_and(|part| {
+            !part.is_empty()
+                && (part.len() == 1 || !part.starts_with('0'))
+                && part.bytes().all(|byte| byte.is_ascii_digit())
         })
-        || components.next().is_some()
-    {
+    });
+    if !valid_components || components.next().is_some() {
         return Err("Antigravity CLI stable version invalid");
     }
-    Ok(version.to_owned())
+    Ok(version)
 }
 
-pub(crate) const UA_WINDOWS_X64: &str = "antigravity/cli/1.5.21 (aidev_client; os_type=windows; arch=amd64; cl=1033148117; auth_method=consumer)";
-pub(crate) const UA_MACOS_ARM64: &str = "antigravity/cli/1.5.21 (aidev_client; os_type=darwin; arch=arm64; cl=1033148117; auth_method=consumer)";
-pub(crate) const UA_LINUX_X64: &str = "antigravity/cli/1.5.21 (aidev_client; os_type=linux; arch=amd64; cl=1033148117; auth_method=consumer)";
+pub(crate) const UA_WINDOWS_X64: &str = "antigravity/cli/1.6.2 (aidev_client; os_type=windows; arch=amd64; cl=1050352594; auth_method=consumer)";
+pub(crate) const UA_MACOS_ARM64: &str = "antigravity/cli/1.6.2 (aidev_client; os_type=darwin; arch=arm64; cl=1050352594; auth_method=consumer)";
+pub(crate) const UA_LINUX_X64: &str = "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=amd64; cl=1050352594; auth_method=consumer)";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -210,20 +203,23 @@ mod tests {
     }
 
     #[test]
+    fn parses_stable_versions_from_the_official_manifest() {
+        assert_eq!(parse_cli_version(br#"{"version":"1.6.2"}"#), Ok("1.6.2".to_owned()));
+        for version in ["v1.6.2", "1.6.2-rc.1", "1..2", "1.06.2", "1.6.2.0"] {
+            let manifest = json!({ "version": version });
+            assert!(parse_cli_version(&serde_json::to_vec(&manifest).unwrap()).is_err());
+        }
+    }
+
+    #[test]
     fn official_release_observation_keeps_the_bundled_version_and_build_together() {
-        let latest_version =
-            parse_cli_version(br#"{"tag_name":"v1.5.25","draft":false,"prerelease":false}"#)
-                .expect("stable release");
-        assert!(
-            parse_cli_version(br#"{"tag_name":"v1.6.0-rc.1","draft":false,"prerelease":true}"#)
-                .is_err()
-        );
+        let latest_version = parse_cli_version(br#"{"version":"1.6.3"}"#).expect("stable release");
         let release = CliReleaseSnapshot {
             latest_version: Some(latest_version),
             ..Default::default()
         };
         let preview = preview(&defaults(), &release).expect("default preview");
-        assert_eq!(preview.expose_to_provider()["latestVersion"], "1.5.25");
+        assert_eq!(preview.expose_to_provider()["latestVersion"], "1.6.3");
         assert_eq!(
             preview.expose_to_provider()["cliVersion"],
             DEFAULT_AGY_CLI_VERSION

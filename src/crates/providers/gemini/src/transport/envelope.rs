@@ -4,9 +4,11 @@ use bytes::Bytes;
 use ovload_core::provider_ports::{ThoughtSignatureLookup, ThoughtSignatureStorePort};
 use ovload_protocol::gemini::GenerateContentPayload;
 use secrecy::{ExposeSecret, SecretString};
-use serde_json::json;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{schema, signature};
+use crate::config::{AICODE_ACCOUNT_TRACK_CONSUMER, AICODE_ACCOUNT_TRACK_HEADER};
 use crate::credential::model::{GeminiChannelKind, GeminiQuotaProjectId};
 
 /// 经五步 `rewrite_request` 转换完成的 `v1internal` 线格式请求（不含密钥头）
@@ -18,6 +20,7 @@ pub struct RewrittenGeminiWireRequest {
 }
 
 /// 执行五步 `rewrite_request` 管线：签名恢复 -> Schema 清洗 -> `v1internal` 信封包装
+#[allow(clippy::too_many_arguments)]
 pub async fn rewrite_request(
     mut payload: GenerateContentPayload,
     project_id: &str,
@@ -26,13 +29,25 @@ pub async fn rewrite_request(
     channel: GeminiChannelKind,
     enable_google_one_credits: bool,
     sig_store: Option<&dyn ThoughtSignatureStorePort>,
+    native_fields: Option<&Map<String, Value>>,
 ) -> Result<RewrittenGeminiWireRequest, serde_json::Error> {
     if channel == GeminiChannelKind::Antigravity {
         schema::antigravity_response_schema(&mut payload)?;
     }
     let model = payload.model.clone();
-    let (inner_request, injected_signature_keys) =
+    let session_id = native_fields
+        .and_then(|fields| fields.get("sessionId"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .map_or_else(|| derive_session_id(project_id, &payload), str::to_owned);
+    let (mut inner_request, injected_signature_keys) =
         encode_content(payload, signature_scope, sig_store).await?;
+    if let Some(request) = inner_request.as_object_mut() {
+        request.insert("sessionId".to_owned(), Value::String(session_id));
+        if let Some(labels) = native_fields.and_then(|fields| fields.get("labels")) {
+            request.insert("labels".to_owned(), labels.clone());
+        }
+    }
 
     let mut envelope = json!({
         "project": project_id,
@@ -51,6 +66,40 @@ pub async fn rewrite_request(
         body_bytes: Bytes::from(body_vec),
         injected_signature_keys,
     })
+}
+
+fn derive_session_id(project_id: &str, payload: &GenerateContentPayload) -> String {
+    let first_turn = payload
+        .contents
+        .iter()
+        .find(|content| matches!(content.role.as_deref(), Some("user") | None))
+        .or_else(|| payload.contents.first());
+    let fallback;
+    let anchor = if let Some(turn) = first_turn {
+        if let Some(text) = turn
+            .parts
+            .iter()
+            .filter_map(|part| part.text.as_deref())
+            .find(|text| !text.trim().is_empty())
+        {
+            text
+        } else {
+            fallback = serde_json::to_string(turn).unwrap_or_default();
+            fallback.as_str()
+        }
+    } else {
+        ""
+    };
+    let mut hash = Sha256::new();
+    hash.update(b"antigravity-session-id-v1\0");
+    for field in [project_id, &payload.model, anchor] {
+        hash.update((field.len() as u64).to_be_bytes());
+        hash.update(field.as_bytes());
+    }
+    let digest = hash.finalize();
+    let mut bytes = [0; 8];
+    bytes.copy_from_slice(&digest[..8]);
+    i64::from_be_bytes(bytes).to_string()
 }
 
 pub(crate) async fn encode_content(
@@ -90,6 +139,10 @@ pub fn build_transient_send_headers_with_ua(
     headers.insert(
         http::header::USER_AGENT,
         http::HeaderValue::from_static(user_agent),
+    );
+    headers.insert(
+        AICODE_ACCOUNT_TRACK_HEADER,
+        http::HeaderValue::from_static(AICODE_ACCOUNT_TRACK_CONSUMER),
     );
     Ok(headers)
 }
@@ -160,6 +213,7 @@ mod tests {
             GeminiChannelKind::Antigravity,
             false,
             None,
+            None,
         )
         .await
         .expect("valid request");
@@ -175,8 +229,62 @@ mod tests {
             headers[http::header::USER_AGENT],
             crate::config::GATEWAY_USER_AGENT
         );
-        assert!(body["request"].get("sessionId").is_none());
+        assert_eq!(headers["x-aicode-account-track"], "consumer");
+        let user_agent = headers[http::header::USER_AGENT].to_str().unwrap();
+        assert!(user_agent.starts_with("antigravity/cli/1.6.2 "));
+        assert!(user_agent.contains("cl=1050352594"));
         assert!(headers[http::header::AUTHORIZATION].is_sensitive());
+    }
+
+    #[tokio::test]
+    async fn session_id_is_stable_across_turns_and_preserves_native_fields() {
+        async fn request(body: Value, request_id: &str) -> Value {
+            let mut payload: GenerateContentPayload = serde_json::from_value(body.clone()).unwrap();
+            payload.model = "test-model".to_owned();
+            let scope =
+                signature::SignatureScope::new("key", "account", "test-model", None, &payload)
+                    .unwrap();
+            let wire = rewrite_request(
+                payload,
+                "test-project",
+                request_id,
+                &scope,
+                GeminiChannelKind::Antigravity,
+                false,
+                None,
+                body.as_object(),
+            )
+            .await
+            .unwrap();
+            let envelope: Value = serde_json::from_slice(&wire.body_bytes).unwrap();
+            envelope["request"].clone()
+        }
+
+        let first = json!({"role":"user","parts":[{"text":""},{"text":"first"}]});
+        let initial = request(json!({"contents":[first.clone()]}), "turn-1").await;
+        let next = request(
+            json!({"contents":[first, {"role":"model","parts":[{"text":"reply"}]},
+                {"role":"user","parts":[{"text":"next"}]}]}),
+            "turn-2",
+        )
+        .await;
+        let different = request(
+            json!({"contents":[{"role":"user","parts":[{"text":"different"}]}]}),
+            "turn-3",
+        )
+        .await;
+        assert!(initial["sessionId"].as_str().unwrap().parse::<i64>().is_ok());
+        assert_eq!(initial["sessionId"], next["sessionId"]);
+        assert_ne!(initial["sessionId"], different["sessionId"]);
+        assert!(initial.get("labels").is_none());
+
+        let explicit = request(
+            json!({"sessionId":"-4432231371985114772","labels":{"source":"test"}}),
+            "turn-4",
+        )
+        .await;
+        assert_eq!(explicit["sessionId"], "-4432231371985114772");
+        assert_eq!(explicit["labels"], json!({"source":"test"}));
     }
 
     #[tokio::test]
@@ -200,6 +308,7 @@ mod tests {
             &scope,
             GeminiChannelKind::Antigravity,
             false,
+            None,
             None,
         )
         .await

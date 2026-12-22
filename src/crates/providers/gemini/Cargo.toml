@@ -12,12 +12,14 @@ name = "main"
 path = "tests/main.rs"
 
 [dependencies]
+async-compression = { version = "0.4.50", default-features = false, features = ["tokio", "gzip"] }
 async-stream = "0.3.6"
 async-trait = "0.1.89"
 aws-lc-rs = "=1.18.1"
 base64 = "0.23.0"
 bytes = "1.11.1"
 chrono = { version = "0.4.45", features = ["clock", "serde"] }
+flate2 = "1.1.9"
 futures = "0.3.32"
 getrandom = "0.4.3"
 h2 = "=0.4.20"
@@ -41,6 +43,7 @@ subtle = "2.6.1"
 thiserror = "2.0.18"
 tokio = { version = "=1.53.3", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
 tokio-rustls = { version = "=0.26.4", default-features = false }
+tokio-util = { version = "0.7.18", features = ["io"] }
 tracing = "0.1.44"
 url = "2.5.8"
 uuid = { version = "1.23.3", features = ["v4", "v7"] }

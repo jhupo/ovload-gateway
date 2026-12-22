@@ -8,6 +8,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
 use super::rpc::{RpcFailure, read_json};
+use crate::config::{AICODE_ACCOUNT_TRACK_CONSUMER, AICODE_ACCOUNT_TRACK_HEADER};
 use crate::credential::model::GeminiChannelKind;
 use crate::transport::catalog::{
     GeminiCatalogSnapshot, channel_supports_model, split_thinking_effort_suffix,
@@ -538,6 +539,7 @@ pub async fn fetch_available_models_and_credits(
             reqwest::header::USER_AGENT,
             crate::config::GATEWAY_USER_AGENT,
         )
+        .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
         .json(&body);
     if let Some(timeout) = catalog_timeout {
         request = request.timeout(timeout);
@@ -619,6 +621,7 @@ pub async fn fetch_available_models_and_credits(
                 reqwest::header::USER_AGENT,
                 crate::config::GATEWAY_USER_AGENT,
             )
+            .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
             .json(&body)
             .send()
             .await;

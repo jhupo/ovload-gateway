@@ -1,11 +1,15 @@
 //! Account-bound Gemini inference, failover and upstream response observations.
 
 use std::collections::BTreeSet;
+use std::io::{self, Write};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use async_compression::tokio::bufread::GzipDecoder;
 use bytes::Bytes;
-use futures::StreamExt;
+use flate2::{Compression, write::GzEncoder};
+use futures::{Stream, StreamExt, TryStreamExt};
 use ovload_core::{
     account::{AccountErrorReason, AccountHistorySnapshot, AccountStateChange, CredentialState},
     engine::{
@@ -29,6 +33,7 @@ use ovload_protocol::gemini::{
     BoundedGenerateContentStreamDecoder, DecodedGeminiChunk, GeminiStreamPart,
     GenerateContentPayload, StreamTerminalUsage, messages, responses,
 };
+use tokio_util::io::{ReaderStream, StreamReader};
 
 use crate::credential::onboarding::resolve_or_onboard_project;
 use crate::credential::rpc::{RpcFailure, logical_source, response_failure};
@@ -46,34 +51,38 @@ use secrecy::ExposeSecret;
 
 use super::GeminiProvider;
 
-enum UpstreamBodyStream {
-    H2(h2::RecvStream),
-    Reqwest(std::pin::Pin<Box<dyn futures::Stream<Item = Result<Bytes, reqwest::Error>> + Send>>),
-}
+struct UpstreamBodyStream(Pin<Box<dyn Stream<Item = io::Result<Bytes>> + Send>>);
 
 impl UpstreamBodyStream {
-    async fn next_chunk(&mut self) -> Option<Result<Bytes, ProviderError>> {
-        match self {
-            Self::H2(recv) => match recv.data().await {
-                Some(Ok(chunk)) => {
-                    let _ = recv.flow_control().release_capacity(chunk.len());
-                    Some(Ok(chunk))
-                }
-                Some(Err(_)) => Some(Err(ProviderError::new(
-                    ProviderErrorKind::Transport,
-                    UpstreamSendState::Sent,
-                ))),
-                None => None,
-            },
-            Self::Reqwest(stream) => match stream.next().await {
-                Some(Ok(chunk)) => Some(Ok(chunk)),
-                Some(Err(_)) => Some(Err(ProviderError::new(
-                    ProviderErrorKind::Transport,
-                    UpstreamSendState::Sent,
-                ))),
-                None => None,
-            },
+    fn h2(mut recv: h2::RecvStream) -> Self {
+        Self(Box::pin(async_stream::try_stream! {
+            while let Some(chunk) = recv.data().await {
+                let chunk = chunk.map_err(io::Error::other)?;
+                let _ = recv.flow_control().release_capacity(chunk.len());
+                yield chunk;
+            }
+        }))
+    }
+
+    fn reqwest(response: reqwest::Response) -> Self {
+        Self(Box::pin(response.bytes_stream().map_err(io::Error::other)))
+    }
+
+    fn decode_gzip(self, gzip: bool) -> Self {
+        if !gzip {
+            return self;
         }
+        let mut decoder = GzipDecoder::new(StreamReader::new(self.0));
+        decoder.multiple_members(true);
+        Self(Box::pin(ReaderStream::new(decoder)))
+    }
+
+    async fn next_chunk(&mut self) -> Option<Result<Bytes, ProviderError>> {
+        self.0.next().await.map(|chunk| {
+            chunk.map_err(|_| {
+                ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::Sent)
+            })
+        })
     }
 
     async fn collect_error_bytes(&mut self) -> Vec<u8> {
@@ -86,6 +95,18 @@ impl UpstreamBodyStream {
         }
         buf
     }
+}
+
+fn gzip_body(body: &[u8]) -> io::Result<Bytes> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(body)?;
+    encoder.finish().map(Bytes::from)
+}
+
+fn is_gzip(headers: &http::HeaderMap) -> bool {
+    headers
+        .get(http::header::CONTENT_ENCODING)
+        .is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(b"gzip"))
 }
 
 /// 构造惰性冷流：在 `AttemptCoordinator` 首次 `poll_next` 前零网络 I/O、零后台 spawn
@@ -206,6 +227,12 @@ pub fn stream_attempt(
             ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent,
         );
         let (mut final_body, injected_signature_keys, cloud_endpoint) = if let Some(project_id) = &project_id {
+            let native_fields = match &operation {
+                Operation::Generate(request) if request.protocol_payload().protocol() == "gemini" => {
+                    Some(request.protocol_payload().body())
+                }
+                _ => None,
+            };
             let wire = rewrite_request(
                 payload,
                 project_id,
@@ -214,6 +241,7 @@ pub fn stream_attempt(
                 active_envelope.channel_kind,
                 enable_credits,
                 sig_port.as_deref(),
+                native_fields,
             ).await.map_err(invalid_request)?;
             (wire.body_bytes, wire.injected_signature_keys, Some(wire.endpoint_path))
         } else {
@@ -240,6 +268,7 @@ pub fn stream_attempt(
                 && name != http::header::USER_AGENT
                 && name != http::header::CONTENT_TYPE
                 && name != API_KEY_HEADER
+                && name.as_str() != crate::config::AICODE_ACCOUNT_TRACK_HEADER
             {
                 headers.insert(name, val);
             }
@@ -258,6 +287,13 @@ pub fn stream_attempt(
         }
 
         let (status, http_version, upstream_request_id, mut body_stream) = if let (Some(project_id), Some(endpoint)) = (&project_id, cloud_endpoint) {
+            let final_body = gzip_body(&final_body).map_err(|_| ProviderError::new(
+                ProviderErrorKind::Transport, UpstreamSendState::NotSent,
+            ))?;
+            let gzip = http::HeaderValue::from_static("gzip");
+            headers.remove(http::header::CONTENT_LENGTH);
+            headers.insert(http::header::CONTENT_ENCODING, gzip.clone());
+            headers.insert(http::header::ACCEPT_ENCODING, gzip);
             let mut attempt = 0u8;
             loop {
                 context.revalidate_model_key().await?;
@@ -361,7 +397,7 @@ pub fn stream_attempt(
                 response.status().as_u16(),
                 map_http_version(response.version()),
                 extract_request_id(response.headers()),
-                UpstreamBodyStream::Reqwest(Box::pin(response.bytes_stream())),
+                UpstreamBodyStream::reqwest(response),
             )
         };
 
@@ -660,11 +696,12 @@ async fn dispatch_single_origin(
             })?;
         let status = resp.status().as_u16();
         let request_id = extract_request_id(resp.headers());
+        let gzip = is_gzip(resp.headers());
         return Ok((
             status,
             UpstreamHttpVersion::Http2,
             request_id,
-            UpstreamBodyStream::H2(resp.into_body()),
+            UpstreamBodyStream::h2(resp.into_body()).decode_gzip(gzip),
         ));
     }
 
@@ -684,11 +721,12 @@ async fn dispatch_single_origin(
     let status = resp.status().as_u16();
     let http_version = map_http_version(resp.version());
     let request_id = extract_request_id(resp.headers());
+    let gzip = is_gzip(resp.headers());
     Ok((
         status,
         http_version,
         request_id,
-        UpstreamBodyStream::Reqwest(Box::pin(resp.bytes_stream())),
+        UpstreamBodyStream::reqwest(resp).decode_gzip(gzip),
     ))
 }
 
@@ -1057,6 +1095,21 @@ fn operation_to_generate_content(
 #[cfg(test)]
 mod stream_completion_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn gzip_body_decodes_across_response_chunks() {
+        let payload = b"data: {\"candidates\":[]}\n\n";
+        let compressed = gzip_body(payload).unwrap();
+        assert!(compressed.starts_with(&[0x1f, 0x8b]));
+        let chunks = [Ok(compressed.slice(..3)), Ok(compressed.slice(3..))];
+        let mut stream =
+            UpstreamBodyStream(Box::pin(futures::stream::iter(chunks))).decode_gzip(true);
+        let mut decoded = Vec::new();
+        while let Some(chunk) = stream.next_chunk().await {
+            decoded.extend_from_slice(&chunk.unwrap());
+        }
+        assert_eq!(decoded.as_slice(), payload);
+    }
 
     #[test]
     fn converter_follows_protocol_before_inspecting_request_fields() {

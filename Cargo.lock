@@ -3470,12 +3470,14 @@ dependencies = [
 name = "provider-gemini"
 version = "0.1.2"
 dependencies = [
+ "async-compression",
  "async-stream",
  "async-trait",
  "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
  "chrono",
+ "flate2",
  "futures",
  "getrandom 0.4.3",
  "h2",
@@ -3500,6 +3502,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tracing",
  "url",
  "uuid",

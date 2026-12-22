@@ -3,7 +3,10 @@
 use std::time::Duration;
 
 use super::rpc::{RpcFailure, read_json};
-use crate::{config::GeminiConfig, credential::model::GeminiChannelKind};
+use crate::{
+    config::{AICODE_ACCOUNT_TRACK_CONSUMER, AICODE_ACCOUNT_TRACK_HEADER, GeminiConfig},
+    credential::model::GeminiChannelKind,
+};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
@@ -54,6 +57,7 @@ pub(crate) async fn load_account_info_with_origin(
                 reqwest::header::USER_AGENT,
                 crate::config::GATEWAY_USER_AGENT,
             )
+            .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
             .json(&json!({ "metadata": { "ideType": "ANTIGRAVITY" } }));
         if has_alternate {
             // Leave time in the ten-second plan refresh budget for a healthy origin.
@@ -72,13 +76,21 @@ pub(crate) async fn load_account_info_with_origin(
 
 pub fn tier_label(info: &Value, key: &str) -> Option<String> {
     let tier = info.get(key)?;
-    ["name", "id"].into_iter().find_map(|field| {
+    let field = |field: &str| {
         tier.get(field)?
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    })
+    };
+    field("name")
+        .or_else(|| {
+            Some(match field("id")? {
+                "ws-gemini-teams-standard-tier" => "Team Standard",
+                "ws-gemini-teams-premium-tier" => "Team Premium",
+                id => id,
+            })
+        })
+        .map(str::to_owned)
 }
 
 pub fn observed_plan(info: &Value) -> Option<String> {
@@ -127,6 +139,7 @@ pub async fn resolve_or_onboard_project(
                 reqwest::header::USER_AGENT,
                 crate::config::GATEWAY_USER_AGENT,
             )
+            .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
             .json(&onboard_body)
             .send()
             .await;
@@ -187,5 +200,23 @@ mod plan_tests {
             Some("Google AI Pro")
         );
         assert_eq!(observed_plan(&json!({"allowedTiers":[{"id":"pro"}]})), None);
+    }
+
+    #[test]
+    fn team_tiers_use_readable_labels_when_no_name_is_available() {
+        let info = json!({
+            "paidTier": {"name":" ","id":"ws-gemini-teams-standard-tier"},
+            "currentTier": {"id":"ws-gemini-teams-premium-tier"},
+            "namedTier": {"name":"Google Workspace","id":"ws-gemini-teams-standard-tier"},
+            "otherTier": {"id":"standard-tier"},
+        });
+        for (key, label) in [
+            ("paidTier", "Team Standard"),
+            ("currentTier", "Team Premium"),
+            ("namedTier", "Google Workspace"),
+            ("otherTier", "standard-tier"),
+        ] {
+            assert_eq!(tier_label(&info, key).as_deref(), Some(label));
+        }
     }
 }

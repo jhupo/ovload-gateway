@@ -4,7 +4,9 @@ use std::path::Path;
 
 use crate::credential::model::GeminiChannelKind;
 use serde::{Deserialize, Serialize};
-pub const GATEWAY_USER_AGENT: &str = "antigravity/cli/1.5.21 (aidev_client; os_type=windows; arch=amd64; cl=1033148117; auth_method=consumer)";
+pub const GATEWAY_USER_AGENT: &str = crate::profile::UA_WINDOWS_X64;
+pub const AICODE_ACCOUNT_TRACK_HEADER: &str = "x-aicode-account-track";
+pub const AICODE_ACCOUNT_TRACK_CONSUMER: &str = "consumer";
 pub const ANTIGRAVITY_ENVELOPE_USER_AGENT: &str = "antigravity";
 pub const CONSUMER_PROJECT_ID: &str = "aicode-consumers";
 
