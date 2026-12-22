@@ -62,6 +62,7 @@ pub struct ExecutionRequestMetadata {
     pub stream: bool,
     pub client_ip: Option<IpAddr>,
     pub user_agent: Option<String>,
+    pub request_host: Option<String>,
     pub previous_response_id: Option<PreviousResponseId>,
 }
 
@@ -78,6 +79,7 @@ impl ExecutionRequestMetadata {
             .find(|header| header.name().eq_ignore_ascii_case("user-agent"))
             .and_then(|header| std::str::from_utf8(header.value()).ok())
             .map(str::to_owned);
+        self.request_host = request.request_host.clone();
     }
 }
 

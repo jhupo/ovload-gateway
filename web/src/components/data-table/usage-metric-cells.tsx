@@ -178,6 +178,7 @@ export function LatencyUsageCell({
   totalMs,
   startedAt,
   outputRate,
+  requestHost,
   upstream,
   compact = false,
 }: {
@@ -185,6 +186,7 @@ export function LatencyUsageCell({
   totalMs: number | null
   startedAt: string
   outputRate: string | null
+  requestHost?: string | null
   upstream?: UpstreamTimings
   compact?: boolean
 }) {
@@ -238,11 +240,12 @@ export function LatencyUsageCell({
     [t('adminObservability.latencyMetrics.wsConnectMs'), upstream?.wsConnectMs],
   ] as const
   const hasTiming =
-    firstTokenMs != null || totalMs != null || outputRate != null
+    firstTokenMs != null || totalMs != null || outputRate != null || requestHost != null
   const details = hasTiming && (
     <MetricDetail caption={compact ? t('usage.latency') : undefined} title={t('usage.latencyBreakdown')}>
       <dl className='space-y-1.5 text-muted-foreground tabular-nums'>
         <MetricDetailRow label={t('liveUsage.time')} value={startedAt || '—'} />
+        {requestHost && <MetricDetailRow label={t('liveUsage.host')} value={requestHost} />}
         {schedulingRows.map(([label, ms]) =>
           ms == null ? null : (
             <MetricDetailRow key={label} label={label} value={duration(ms)} />

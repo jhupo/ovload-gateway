@@ -326,6 +326,7 @@ impl PluginModels {
                 stream,
                 client_ip: None,
                 user_agent: None,
+                request_host: None,
                 previous_response_id,
             },
             provider,

@@ -45,7 +45,8 @@ use crate::{
 };
 
 use super::{
-    request::OpenAiRequestHeaders, request_client_context, validation::ResponseValidationFacts,
+    request::OpenAiRequestHeaders, request_client_context, request_host,
+    validation::ResponseValidationFacts,
 };
 use connection::{ConnectionEvent, FramePhase, ResponsesWebSocketConnection, WriteContext};
 use forward::{
@@ -77,12 +78,14 @@ pub(crate) async fn responses_websocket(
         &headers,
         connect_info.map(|Extension(ConnectInfo(address))| address),
     );
+    let request_host = request_host(&headers);
     let request_headers = OpenAiRequestHeaders::from_headers(&headers);
     ResponsesWebSocketAdapter::new(service).upgrade_with_client_context(
         websocket,
         client,
         client_ip,
         user_agent,
+        request_host,
         request_headers,
         headers,
         middleware.map(|Extension(plan)| plan),
@@ -110,6 +113,7 @@ impl ResponsesWebSocketAdapter {
         client: AuthenticatedClient,
         client_ip: Option<IpAddr>,
         user_agent: Option<String>,
+        request_host: Option<String>,
         request_headers: OpenAiRequestHeaders,
         raw_headers: HeaderMap,
         middleware: Option<FrozenMiddlewarePlan>,
@@ -133,6 +137,7 @@ impl ResponsesWebSocketAdapter {
             connection_id,
             client_ip,
             user_agent,
+            request_host,
             request_headers,
             raw_headers,
             lifecycle: self.service.lifecycle(),
@@ -158,6 +163,7 @@ struct ResponsesWebSocketSession {
     connection_id: String,
     client_ip: Option<IpAddr>,
     user_agent: Option<String>,
+    request_host: Option<String>,
     request_headers: OpenAiRequestHeaders,
     raw_headers: HeaderMap,
     lifecycle: Arc<dyn ConnectionLifecycle>,
@@ -172,6 +178,7 @@ async fn serve_responses_websocket(socket: WebSocket, session: ResponsesWebSocke
         connection_id,
         client_ip,
         user_agent,
+        request_host,
         request_headers,
         raw_headers,
         lifecycle,
@@ -336,6 +343,7 @@ async fn serve_responses_websocket(socket: WebSocket, session: ResponsesWebSocke
         let replay_for_terminal = replay.clone();
         let connection_id_for_terminal = connection.id().to_owned();
         let user_agent_for_terminal = user_agent.clone();
+        let request_host_for_terminal = request_host.clone();
         let request_id_for_terminal = Arc::clone(&request_id);
         let capture_for_terminal = Arc::clone(&capture);
         let validation_for_terminal = validation.clone();
@@ -357,7 +365,11 @@ async fn serve_responses_websocket(socket: WebSocket, session: ResponsesWebSocke
                         );
                     let decoded = decode_response_create_with_context(payload, &request_headers)
                         .map_err(|_| MiddlewareError::Rejected)?
-                        .with_client_context(client_ip, user_agent_for_terminal);
+                        .with_client_context(
+                            client_ip,
+                            user_agent_for_terminal,
+                            request_host_for_terminal,
+                        );
                     let decoded = replay_for_terminal
                         .prepare(decoded)
                         .with_middleware_capabilities(&request)?;

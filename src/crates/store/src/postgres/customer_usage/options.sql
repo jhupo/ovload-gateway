@@ -5,7 +5,7 @@ with owned as materialized (
     from model_requests m
     left join client_api_keys k on k.id=m.client_api_key_ref and k.tenant_id=m.tenant_id and k.user_id=m.user_id
     left join account_groups g on g.id=k.account_group_id
-    where m.owns_client_admission and m.tenant_id=$1 and m.user_id=$2 and m.started_at >= $3 and m.started_at < $4
+    where m.owns_client_admission and m.outcome='succeeded' and m.tenant_id=$1 and m.user_id=$2 and m.started_at >= $3 and m.started_at < $4
 )
 select jsonb_build_object(
     'keys',coalesce((select jsonb_agg(jsonb_build_object('id',key_id,'name',key_name) order by key_name,key_id)

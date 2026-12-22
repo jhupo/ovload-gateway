@@ -318,6 +318,7 @@ pub(crate) fn usage_list_record_view(
         created_at_display,
         client_ip: record.client_ip,
         user_agent: record.user_agent,
+        request_host: record.request_host,
     }
 }
 
@@ -433,6 +434,7 @@ pub(crate) fn usage_record_view(
         created_at_display: time.datetime(&record.started_at),
         client_ip: record.client_ip,
         user_agent: record.user_agent,
+        request_host: record.request_host,
         reasoning_effort: record.reasoning_effort,
         reasoning_preset: record.reasoning_preset,
         compact: Some(record.compact),

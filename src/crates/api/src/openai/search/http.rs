@@ -56,6 +56,7 @@ pub(crate) async fn standalone_search(
         },
         client_ip,
         user_agent,
+        crate::request_context::request_host(&headers),
         async move |body, headers| search_operation(body, &headers),
     )
     .await

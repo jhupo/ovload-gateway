@@ -219,6 +219,7 @@ pub struct ResponsesRequestMetadata {
     continuation: ContinuationIntent,
     client_ip: Option<IpAddr>,
     user_agent: Option<String>,
+    request_host: Option<String>,
 }
 
 impl ResponsesRequestMetadata {
@@ -256,6 +257,11 @@ impl ResponsesRequestMetadata {
     #[must_use]
     pub fn user_agent(&self) -> Option<&str> {
         self.user_agent.as_deref()
+    }
+
+    #[must_use]
+    pub fn request_host(&self) -> Option<&str> {
+        self.request_host.as_deref()
     }
 }
 
@@ -320,9 +326,11 @@ impl DecodedResponsesRequest {
         mut self,
         client_ip: Option<IpAddr>,
         user_agent: Option<String>,
+        request_host: Option<String>,
     ) -> Self {
         self.metadata.client_ip = client_ip;
         self.metadata.user_agent = user_agent;
+        self.metadata.request_host = request_host;
         self
     }
 }
@@ -534,6 +542,7 @@ pub(super) fn decode_request_object(
             continuation,
             client_ip: None,
             user_agent: None,
+            request_host: None,
         },
     })
 }

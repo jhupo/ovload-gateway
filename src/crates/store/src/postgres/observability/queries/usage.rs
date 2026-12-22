@@ -22,7 +22,7 @@ pub(crate) fn push_usage_filter(
             .push(format!(" = any({alias}.routing_group_refs)"));
     }
     if let Some(mode) = &filter.billing_mode {
-        query.push(format!(" and exists (select 1 from model_requests owner join commerce_request_settlements b on b.operation_id=owner.id and b.user_id=owner.user_id and b.tenant_id=owner.tenant_id and b.model_key_id=owner.client_api_key_ref left join billing_reservations r on r.operation_id=b.operation_id and r.user_id=b.user_id and r.tenant_id=b.tenant_id left join commerce_execution_charges e on e.request_id=b.operation_id and e.user_id=b.user_id and e.tenant_id=b.tenant_id where owner.id={alias}.id and owner.owns_client_admission and case when r.operation_id is not null then case when r.subscription_id is null then 'wallet' else 'subscription' end when e.state='subscription' then 'subscription' when e.state in ('wallet','pending') then 'wallet' end = "))
+        query.push(format!(" and exists (select 1 from model_requests owner join commerce_request_settlements b on b.operation_id=owner.id and b.user_id=owner.user_id and b.tenant_id=owner.tenant_id and b.model_key_id=owner.client_api_key_ref left join billing_reservations r on r.operation_id=b.operation_id and r.user_id=b.user_id and r.tenant_id=b.tenant_id left join commerce_execution_charges e on e.request_id=b.operation_id and e.user_id=b.user_id and e.tenant_id=b.tenant_id where owner.id={alias}.id and owner.owns_client_admission and case when r.operation_id is not null then case when r.subscription_id is null then 'wallet' else 'subscription' end when e.state in ('wallet','subscription') then e.state end = "))
             .push_bind(mode.clone()).push(")");
     }
     if filter.user_id.is_some() || filter.tenant_id.is_some() {
@@ -183,6 +183,7 @@ pub(crate) const USAGE_LIST_RECORD_SELECT: &str =
             mr.upstream_api_overhead_ms, mr.upstream_engine_ms, mr.latency_ms, mr.admission_decision_ms,
             mr.account_selection_wait_ms, mr.capacity_used_slots, mr.capacity_total_slots,
             host(mr.client_ip) as client_ip, mr.user_agent,
+            mr.request_observation_json #>> '{request,host}' as request_host,
             mr.reasoning_effort, mr.reasoning_preset, mr.subagent_kind, mr.compact,
             mr.started_at
      from model_request_observations mr
@@ -233,7 +234,8 @@ pub(crate) const USAGE_RECORD_DETAIL_SELECT: &str =
             mr.upstream_api_overhead_ms, mr.upstream_engine_ms, mr.latency_ms, mr.admission_decision_ms,
             mr.account_selection_wait_ms, mr.capacity_used_slots, mr.capacity_total_slots,
             host(mr.client_ip) as client_ip,
-            mr.user_agent, mr.reasoning_effort, mr.reasoning_preset, mr.request_kind,
+            mr.user_agent, mr.request_observation_json #>> '{request,host}' as request_host,
+            mr.reasoning_effort, mr.reasoning_preset, mr.request_kind,
             mr.subagent_kind, mr.compact, mr.image_generation_requested,
             mr.image_generation_succeeded, mr.started_at, mr.effective_recovery_lease_expires_at as deadline_at, mr.completed_at
      from model_request_observations mr

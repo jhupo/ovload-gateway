@@ -161,6 +161,7 @@ pub struct RequestContext {
     pub headers: Vec<super::middleware::MiddlewareHeader>,
     pub peer_addr: Option<std::net::SocketAddr>,
     pub client_ip: Option<std::net::IpAddr>,
+    pub request_host: Option<String>,
 }
 
 impl std::fmt::Debug for RequestContext {

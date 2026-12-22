@@ -50,22 +50,6 @@ export function RequestType({ record }: { record: CustomerUsageRecord }) {
   )
 }
 
-export function RequestOutcome({ record }: { record: CustomerUsageRecord }) {
-  const { t } = useTranslation()
-  const tone = {
-    succeeded: 'bg-badge-success text-badge-success-foreground',
-    failed: 'bg-badge-danger text-badge-danger-foreground',
-    running: 'bg-badge-info text-badge-info-foreground',
-    incomplete: 'bg-badge-warning text-badge-warning-foreground',
-    cancelled: 'bg-muted text-muted-foreground',
-  }
-  return (
-    <Badge variant='outline' className={`border-transparent ${tone[record.outcome]}`}>
-      {t(`liveUsage.outcomes.${record.outcome}`)}
-    </Badge>
-  )
-}
-
 export function MobileRequest({ record, date, onOpen }: {
   record: CustomerUsageRecord
   date: string
@@ -92,7 +76,6 @@ export function MobileRequest({ record, date, onOpen }: {
           </Link>
         )}
         <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
-          <RequestOutcome record={record} />
           <RequestType record={record} />
           {record.context?.reasoning_effort && (
             <span className='inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground'>

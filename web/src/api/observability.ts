@@ -119,6 +119,7 @@ export type UsageRecord = UsageCustomer & {
   createdAtDisplay: string
   clientIp: string | null
   userAgent: string | null
+  requestHost: string | null
 }
 export type UsageAttempt = {
   id: string

@@ -1740,6 +1740,7 @@ async fn core_rotates_after_a_managed_adapter_http_rejection() {
                 stream: false,
                 client_ip: None,
                 user_agent: None,
+                request_host: None,
                 previous_response_id: None,
             },
         })

@@ -1,8 +1,9 @@
 import type { ColumnDef } from '@tanstack/react-table'
+import { Eye } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CustomerUsageRecord } from '@/api/customer-usage'
 import { DataTableColumnHeader } from '@/components/data-table'
-import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { useUsageFormat } from './format'
 import { CustomerChargeCell, CustomerLatencyCell, CustomerTokenCell } from './metric-cells'
 
@@ -19,19 +20,21 @@ export function useUsageColumns(
       | 'ip'
       | 'group_name'
       | 'transport'
-      | 'billing_unit'
       | 'user_agent'
-      | 'funding'
+      | 'funding',
+    labelKey: string = key,
   ): ColumnDef<CustomerUsageRecord> => ({
     id: key,
     accessorFn: (row) => row.context?.[key],
-    meta: { label: tr(key) },
-    header: tr(key),
+    meta: { label: tr(labelKey) },
+    header: tr(labelKey),
     cell: ({ getValue }) => {
       const value = getValue<string | null>()
       const text =
-        value && ['transport', 'funding', 'billing_unit'].includes(key)
-          ? tr('values.' + value)
+        value && key === 'funding'
+          ? t('usage.fundingSources.' + value)
+          : value && key === 'transport'
+            ? tr('values.' + value)
           : value
       return (
         <span className='block max-w-56 truncate' title={text ?? undefined}>
@@ -72,41 +75,13 @@ export function useUsageColumns(
     field('group_name'),
     { id: 'compact', enableHiding: false },
     field('transport'),
-    field('billing_unit'),
+    field('funding', 'billingMode'),
     {
       accessorKey: 'operation',
       meta: { label: tr('operation') },
       header: tr('operation'),
       cell: ({ getValue }) => (
         <span className='text-xs'>{getValue<string>()}</span>
-      ),
-    },
-    {
-      accessorKey: 'outcome',
-      meta: { label: tr('outcome') },
-      header: tr('outcome'),
-      cell: ({ row: { original: record } }) => (
-        <div className='flex items-center gap-2'>
-          <Badge
-            variant='secondary'
-            className={
-              record.outcome === 'succeeded'
-                ? 'bg-badge-success text-badge-success-foreground'
-                : record.outcome === 'failed'
-                  ? 'bg-badge-danger text-badge-danger-foreground'
-                  : record.outcome === 'running'
-                    ? 'bg-badge-info text-badge-info-foreground'
-                    : 'bg-badge-warning text-badge-warning-foreground'
-            }
-          >
-            {tr(`outcomes.${record.outcome}`)}
-          </Badge>
-          {record.client_status_code !== null && (
-            <span className='text-xs text-muted-foreground tabular-nums'>
-              {record.client_status_code}
-            </span>
-          )}
-        </div>
       ),
     },
     {
@@ -133,18 +108,31 @@ export function useUsageColumns(
       enableSorting: true,
       header: ({ column }) => <DataTableColumnHeader column={column} title={tr('time')} />,
       cell: ({ row: { original: record } }) => (
-        <button
-          type='button'
-          className='text-left underline underline-offset-2'
-          onClick={() => openRequest(record.request_id)}
-        >
-          <time dateTime={record.started_at}>
-            {format.date(record.started_at)}
-          </time>
-        </button>
+        <time dateTime={record.started_at} className='font-mono text-xs whitespace-nowrap tabular-nums'>
+          {format.date(record.started_at)}
+        </time>
       ),
     },
-    field('funding'),
     field('user_agent'),
+    {
+      id: 'actions',
+      meta: { rowActions: true },
+      enableHiding: false,
+      enableSorting: false,
+      header: () => <span className='sr-only'>{t('common.actions')}</span>,
+      cell: ({ row }) => (
+        <div className='inline-flex shrink-0 items-center gap-0.5 align-middle'>
+          <Button
+            type='button'
+            variant='ghost'
+            size='icon-sm'
+            aria-label={tr('viewRequest') + ' ' + row.original.request_id}
+            onClick={() => openRequest(row.original.request_id)}
+          >
+            <Eye aria-hidden='true' />
+          </Button>
+        </div>
+      ),
+    },
   ]
 }

@@ -46,6 +46,7 @@ pub(super) async fn provider_endpoint_response<F, Fut>(
     input: RequestInput,
     client_ip: Option<IpAddr>,
     user_agent: Option<String>,
+    request_host: Option<String>,
     decode: F,
 ) -> Response
 where
@@ -58,6 +59,7 @@ where
         input,
         client_ip,
         user_agent,
+        request_host,
         move |body, headers| async move {
             decode(body, headers)
                 .await
@@ -73,6 +75,7 @@ pub(super) async fn model_endpoint_response<F, Fut>(
     input: RequestInput,
     client_ip: Option<IpAddr>,
     user_agent: Option<String>,
+    request_host: Option<String>,
     decode: F,
 ) -> Response
 where
@@ -114,6 +117,7 @@ where
                                     stream: false,
                                     client_ip,
                                     user_agent,
+                                    request_host,
                                     previous_response_id: None,
                                 },
                             },
@@ -124,7 +128,7 @@ where
                         .start_prepared_provider_endpoint(
                             prepared, operation,
                             // 原生端点的模型语义由 Provider 从正文提取并检查账号政策
-                            None, client_ip, user_agent, endpoint,
+                            None, client_ip, user_agent, request_host, endpoint,
                         )
                         .await
                 };

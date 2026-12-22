@@ -600,6 +600,7 @@ fn execution_request(id: &str, operation: &Operation, timeout: Duration) -> NewM
         requested_model: Some(PublicModelId::new("gpt-5.4").unwrap()),
         client_ip: None,
         user_agent: None,
+        request_host: None,
         reasoning_effort: None,
         reasoning_preset: None,
         request_kind: None,

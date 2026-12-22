@@ -21,6 +21,7 @@ pub fn request() -> Arc<RequestContext> {
         ],
         peer_addr: Some("[2001:db8::1]:1234".parse().unwrap()),
         client_ip: Some("203.0.113.7".parse().unwrap()),
+        request_host: Some("proxy.example".to_owned()),
     })
 }
 

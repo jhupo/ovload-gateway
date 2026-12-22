@@ -129,6 +129,7 @@ pub struct UsageListRecordView {
     pub created_at_display: String,
     pub client_ip: Option<String>,
     pub user_agent: Option<String>,
+    pub request_host: Option<String>,
 }
 
 /// 单条逻辑请求详情展示
@@ -187,6 +188,7 @@ pub struct UsageRecordView {
     pub created_at_display: String,
     pub client_ip: Option<String>,
     pub user_agent: Option<String>,
+    pub request_host: Option<String>,
     pub reasoning_effort: Option<String>,
     pub reasoning_preset: Option<String>,
     pub compact: Option<bool>,

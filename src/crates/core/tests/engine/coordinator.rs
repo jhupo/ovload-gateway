@@ -1321,6 +1321,7 @@ fn model_request(operation: &Operation, deadline: SystemTime) -> NewModelRequest
         requested_model: Some(PublicModelId::new("gpt-5").expect("model")),
         client_ip: Some("127.0.0.1".parse().expect("client IP")),
         user_agent: Some("gateway-core-test".to_owned()),
+        request_host: Some("gateway.example".to_owned()),
         reasoning_effort: Some("medium".to_owned()),
         reasoning_preset: Some("balanced".to_owned()),
         request_kind: Some("responses".to_owned()),

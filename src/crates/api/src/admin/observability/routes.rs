@@ -224,7 +224,20 @@ where
         state.admin_services().timezone(),
     )
     .map_err(map_wire_error)?;
+    validate_usage_scope(
+        &query.user_id,
+        &query.tenant_id,
+        &query.billing_mode,
+        &query.user_email,
+        &query.group_id,
+    )
+    .map_err(map_wire_error)?;
     let filter = domain::UsageFilter {
+        user_email: non_empty(query.user_email),
+        group_id: non_empty(query.group_id),
+        billing_mode: non_empty(query.billing_mode),
+        user_id: non_empty(query.user_id),
+        tenant_id: non_empty(query.tenant_id),
         provider_kind: non_empty(query.provider),
         model: non_empty(query.model),
         status_code: parse_status(query.status_code).map_err(map_wire_error)?,

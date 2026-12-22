@@ -227,19 +227,38 @@ function UsageContent() {
   })
   const diagParams = new URLSearchParams(time)
   if (provider) diagParams.set('provider', provider)
+  if (search.trim()) diagParams.set('userEmail', search.trim())
+  if (filterValue('group') !== 'all') diagParams.set('groupId', filterValue('group'))
+  if (filterValue('billing') !== 'all') diagParams.set('billingMode', filterValue('billing'))
+  if (rankingUser) {
+    diagParams.set('userId', rankingUser.user_id)
+    diagParams.set('tenantId', rankingUser.tenant_id)
+  }
   diagParams.set('dimension', dimension)
+  const diagnosticsScopeKey = [
+    dimension,
+    provider ?? '',
+    search.trim(),
+    filterValue('group'),
+    filterValue('billing'),
+    rankingUser?.user_id ?? '',
+    rankingUser?.tenant_id ?? '',
+    time.toString(),
+  ].join('|')
   const insightsDiagnostics = useQuery({
     queryKey: [
       'admin-observability',
       session?.id,
       'insights-diagnostics',
+      diagnosticsScopeKey,
       diagParams.toString(),
     ],
     queryFn: ({ signal }) =>
       observability.insightsDiagnostics(diagParams, signal),
     enabled: canRead && !invalid,
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) =>
+      query?.queryKey[3] === diagnosticsScopeKey ? previous : undefined,
   })
   const refresh = () => {
     if (range !== 'custom') {

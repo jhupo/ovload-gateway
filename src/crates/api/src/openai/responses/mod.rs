@@ -11,6 +11,7 @@ mod validation;
 pub mod websocket;
 
 pub(crate) use crate::request_context::request_client_context;
+pub(crate) use crate::request_context::request_host;
 pub use error::{ProtocolError, ProtocolErrorBody, RequestDecodeError, ResponseEncodeError};
 pub(crate) use http::{chat_completions, responses};
 pub use http::{collect_execution_response, stream_execution_response};

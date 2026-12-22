@@ -142,6 +142,7 @@ impl OpenAiService {
                         stream: metadata.stream(),
                         client_ip: metadata.client_ip(),
                         user_agent: metadata.user_agent().map(str::to_owned),
+                        request_host: metadata.request_host().map(str::to_owned),
                         previous_response_id,
                     },
                 },
@@ -156,6 +157,7 @@ impl OpenAiService {
         upstream_model: Option<UpstreamModelId>,
         client_ip: Option<IpAddr>,
         user_agent: Option<String>,
+        request_host: Option<String>,
         endpoint: String,
     ) -> Result<StartedExecution, GatewayError> {
         let metadata = ExecutionRequestMetadata {
@@ -165,6 +167,7 @@ impl OpenAiService {
             stream: false,
             client_ip,
             user_agent,
+            request_host,
             previous_response_id: None,
         };
         if let Operation::GenerateImage(image) = &operation

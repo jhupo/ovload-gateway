@@ -1,12 +1,6 @@
 import { apiRequest } from './client'
 import type { Page } from './types'
 
-export type UsageOutcome =
-  | 'running'
-  | 'succeeded'
-  | 'failed'
-  | 'cancelled'
-  | 'incomplete'
 export type RetailBillingState =
   | 'held'
   | 'settled'
@@ -22,8 +16,6 @@ export type CustomerUsageFilter = {
   compact?: string
   transport?: string
   funding?: string
-  billing_unit?: string
-  outcome?: UsageOutcome
 }
 type TokenFacts = {
   input_tokens: number | null
@@ -50,15 +42,14 @@ export type CustomerUsageRecord = TokenFacts &
         | 'endpoint'
         | 'ip'
         | 'user_agent'
+        | 'host'
         | 'group_name'
-        | 'billing_unit'
         | 'transport'
         | 'funding',
         string | null
       >
     >
     operation: string
-    outcome: UsageOutcome
     client_status_code: number | null
     started_at: string
     completed_at: string | null
@@ -116,12 +107,10 @@ function query(filter: CustomerUsageFilter) {
   if (filter.api_key_id) params.set('api_key_id', filter.api_key_id)
   if (filter.public_model_id)
     params.set('public_model_id', filter.public_model_id)
-  if (filter.outcome) params.set('outcome', filter.outcome)
   for (const key of [
     'group_id',
     'transport',
     'funding',
-    'billing_unit',
     'compact',
     'sort',
   ] as const) {

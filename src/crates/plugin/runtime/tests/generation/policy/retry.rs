@@ -162,6 +162,7 @@ async fn retry_callback_effects_survive_success_failure_and_cancellation() {
                     stream: false,
                     client_ip: None,
                     user_agent: None,
+                    request_host: None,
                     previous_response_id: None,
                 },
             })

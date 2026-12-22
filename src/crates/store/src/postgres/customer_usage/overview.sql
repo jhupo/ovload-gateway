@@ -8,7 +8,7 @@ with clock as (
     from model_requests m
     left join commerce_request_settlements b on b.operation_id = m.id and b.tenant_id = m.tenant_id
       and b.user_id = m.user_id and b.model_key_id = m.client_api_key_ref
-    where m.owns_client_admission and m.tenant_id = $1 and m.user_id = $2
+    where m.owns_client_admission and m.outcome = 'succeeded' and m.tenant_id = $1 and m.user_id = $2
       and m.started_at <= (select as_of from clock)
 ), periods as (
     select p.name, jsonb_build_object(

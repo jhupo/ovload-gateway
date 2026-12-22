@@ -453,7 +453,8 @@ fn observe_operation(operation: &Operation) -> ProviderRequestObservation {
     let Operation::Generate(request) = operation else {
         return ProviderRequestObservation::default();
     };
-    let body = request.protocol_payload().body();
+    let payload = request.protocol_payload();
+    let body = payload.body();
     let reasoning_effort = [
         body.get("output_config")
             .and_then(|value| value.get("effort")),
@@ -472,9 +473,25 @@ fn observe_operation(operation: &Operation) -> ProviderRequestObservation {
             value.to_ascii_lowercase()
         }
     });
+    let is_openai = payload.protocol() == "openai";
+    let semantics = is_openai
+        .then(|| {
+            ovload_protocol::openai::codex_responses_request_semantics(body, payload.context())
+        })
+        .unwrap_or_default();
     ProviderRequestObservation {
-        reasoning_effort,
-        request_kind: Some("turn".to_owned()),
+        reasoning_effort: if is_openai {
+            semantics.reasoning_effort.or(reasoning_effort)
+        } else {
+            reasoning_effort
+        },
+        request_kind: if is_openai {
+            semantics.request_kind
+        } else {
+            Some("turn".to_owned())
+        },
+        subagent_kind: semantics.subagent_kind,
+        compact: semantics.compact,
         ..Default::default()
     }
 }
@@ -484,6 +501,21 @@ mod tests {
     use super::*;
     use ovload_core::operation::{GenerateRequest, ProtocolPayload};
     use serde_json::json;
+
+    #[test]
+    fn observes_openai_compaction_and_subagent() {
+        let payload = ProtocolPayload::json_object(
+            "openai",
+            json!({"turn_metadata": "{\"request_kind\":\"compaction\",\"subagent_kind\":\"worker\"}"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        ).unwrap();
+        let observation = observe_operation(&Operation::Generate(GenerateRequest::from_protocol_payload(payload)));
+        assert_eq!(observation.request_kind.as_deref(), Some("compaction"));
+        assert_eq!(observation.subagent_kind.as_deref(), Some("worker"));
+        assert!(observation.compact);
+    }
 
     #[test]
     fn resolves_the_selected_preset_and_fixed_version() {

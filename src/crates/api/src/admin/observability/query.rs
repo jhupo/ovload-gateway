@@ -97,6 +97,11 @@ impl DetailQuery {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiagnosticsQuery {
     pub dimension: Option<String>,
+    pub user_email: Option<String>,
+    pub group_id: Option<String>,
+    pub billing_mode: Option<String>,
+    pub user_id: Option<String>,
+    pub tenant_id: Option<String>,
     pub period: Option<String>,
     pub as_of: Option<i64>,
     pub start_time: Option<String>,
@@ -313,11 +318,14 @@ pub(crate) fn usage_filter(query: &UsageQuery) -> domain::UsageFilter {
     }
 }
 
-pub(crate) fn usage_command(
-    query: &UsageQuery,
-    timezone: ovload_core::time::DeploymentTimeZone,
-) -> Result<domain::UsageQuery, WireValidationError> {
-    for (value, name) in [(&query.user_id, "userId"), (&query.tenant_id, "tenantId")] {
+pub(crate) fn validate_usage_scope(
+    user_id: &Option<String>,
+    tenant_id: &Option<String>,
+    billing_mode: &Option<String>,
+    user_email: &Option<String>,
+    group_id: &Option<String>,
+) -> Result<(), WireValidationError> {
+    for (value, name) in [(user_id, "userId"), (tenant_id, "tenantId")] {
         if value
             .as_ref()
             .is_some_and(|id| uuid::Uuid::parse_str(id).is_err())
@@ -325,21 +333,27 @@ pub(crate) fn usage_command(
             return Err(WireValidationError::new(name));
         }
     }
-    if query
-        .billing_mode
+    if billing_mode
         .as_deref()
         .is_some_and(|mode| !matches!(mode, "wallet" | "subscription"))
     {
         return Err(WireValidationError::new("billingMode"));
     }
-    for (value, name) in [
-        (&query.user_email, "userEmail"),
-        (&query.group_id, "groupId"),
-    ] {
+    for (value, name) in [(user_email, "userEmail"), (group_id, "groupId")] {
         if value.as_ref().is_some_and(|value| value.len() > 200) {
             return Err(WireValidationError::new(name));
         }
     }
+    Ok(())
+}
+
+pub(crate) fn usage_command(
+    query: &UsageQuery,
+    timezone: ovload_core::time::DeploymentTimeZone,
+) -> Result<domain::UsageQuery, WireValidationError> {
+    validate_usage_scope(
+        &query.user_id, &query.tenant_id, &query.billing_mode, &query.user_email, &query.group_id,
+    )?;
     let (current_page, page_size) = query.validate_pagination()?;
     let page_size_value =
         DomainPageSize::new(page_size).map_err(|_| WireValidationError::new("pageSize"))?;

@@ -105,6 +105,7 @@ async fn count_tokens(
                 stream: false,
                 client_ip,
                 user_agent,
+                request_host: crate::request_context::request_host(&headers),
                 previous_response_id: None,
             },
         })
@@ -189,6 +190,7 @@ async fn provider_http(
                 stream: false,
                 client_ip,
                 user_agent,
+                request_host: crate::request_context::request_host(&headers),
                 previous_response_id: None,
             },
         })

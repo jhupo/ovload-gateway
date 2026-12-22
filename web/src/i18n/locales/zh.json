@@ -292,6 +292,9 @@
     "transport": "请求类型",
     "billing_unit": "计费模式",
     "funding": "支付来源",
+    "billingMode": "计费模式",
+    "host": "请求域名",
+    "viewRequest": "查看请求",
     "user_agent": "用户代理",
     "outputRate": "输出速度",
     "tokenTrend": "Token 使用趋势",
@@ -3190,8 +3193,8 @@
       "reconciliation_required": "待核对"
     },
     "fundingSources": {
-      "wallet": "钱包余额",
-      "subscription": "订阅额度"
+      "wallet": "余额",
+      "subscription": "套餐"
     },
     "responseId": "响应 ID",
     "httpVersion": "HTTP 版本",

@@ -89,6 +89,7 @@ pub(super) async fn responses_json_endpoint(
         },
         ip,
         user_agent,
+        crate::request_context::request_host(&headers),
         move |body, _| async move {
             let model = request_model(&body)?;
             let operation = if kind == OperationKind::CountTokens {

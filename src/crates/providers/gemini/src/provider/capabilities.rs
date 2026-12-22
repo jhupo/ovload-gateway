@@ -101,17 +101,33 @@ fn resolve_profile(configuration: &OpaqueProviderData) -> Result<OpaqueProviderD
 
 fn observe_operation(operation: &Operation) -> ProviderRequestObservation {
     let request_kind = match operation {
-        Operation::Generate(_) => "turn",
-        Operation::GenerateImage(_) => "image_generation",
+        Operation::Generate(_) => Some("turn".to_owned()),
+        Operation::GenerateImage(_) => Some("image_generation".to_owned()),
         _ => return ProviderRequestObservation::default(),
     };
-    ProviderRequestObservation {
+    let mut observation = ProviderRequestObservation {
         reasoning_effort: super::dispatch::extract_requested_effort(operation)
             .ok()
             .flatten(),
-        request_kind: Some(request_kind.to_owned()),
+        request_kind,
         ..Default::default()
+    };
+    if let Operation::Generate(request) = operation {
+        let payload = request.protocol_payload();
+        if payload.protocol() == "openai" {
+            let semantics = ovload_protocol::openai::codex_responses_request_semantics(
+                payload.body(),
+                payload.context(),
+            );
+            observation.reasoning_effort = semantics
+                .reasoning_effort
+                .or(observation.reasoning_effort);
+            observation.request_kind = semantics.request_kind;
+            observation.subagent_kind = semantics.subagent_kind;
+            observation.compact = semantics.compact;
+        }
     }
+    observation
 }
 
 fn scoped_capabilities(
@@ -175,6 +191,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn observes_openai_compaction_and_subagent() {
+        let payload = ProtocolPayload::json_object(
+            "openai",
+            json!({"turn_metadata": "{\"request_kind\":\"compaction\",\"subagent_kind\":\"worker\"}"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        ).unwrap();
+        let observation = observe_operation(&Operation::Generate(GenerateRequest::from_protocol_payload(payload)));
+        assert_eq!(observation.request_kind.as_deref(), Some("compaction"));
+        assert_eq!(observation.subagent_kind.as_deref(), Some("worker"));
+        assert!(observation.compact);
+    }
+
+    #[test]
     fn resolves_the_selected_profile_instead_of_the_default() {
         let configuration = OpaqueProviderData::new(
             json!({"preset":"macos-arm64"}).as_object().unwrap().clone(),
@@ -192,21 +223,32 @@ mod tests {
 
     #[test]
     fn observes_reasoning_effort_across_supported_protocols() {
-        for (protocol, body, effort) in [
+        for (protocol, body, effort, request_kind) in [
             (
                 "gemini",
                 json!({"generationConfig":{"thinkingConfig":{"thinkingLevel":"EXTRA_HIGH"}}}),
                 "xhigh",
+                Some("turn"),
             ),
-            ("openai", json!({"reasoning_effort":"medium"}), "medium"),
-            ("claude", json!({"output_config":{"effort":"high"}}), "high"),
+            (
+                "openai",
+                json!({"reasoning_effort":"medium"}),
+                "medium",
+                None,
+            ),
+            (
+                "claude",
+                json!({"output_config":{"effort":"high"}}),
+                "high",
+                Some("turn"),
+            ),
         ] {
             let payload =
                 ProtocolPayload::json_object(protocol, body.as_object().unwrap().clone()).unwrap();
             let operation = Operation::Generate(GenerateRequest::from_protocol_payload(payload));
             let observation = observe_operation(&operation);
             assert_eq!(observation.reasoning_effort.as_deref(), Some(effort));
-            assert_eq!(observation.request_kind.as_deref(), Some("turn"));
+            assert_eq!(observation.request_kind.as_deref(), request_kind);
         }
     }
 

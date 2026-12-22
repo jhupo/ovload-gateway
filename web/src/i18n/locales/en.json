@@ -292,6 +292,9 @@
     "transport": "Request type",
     "billing_unit": "Billing mode",
     "funding": "Funding source",
+    "billingMode": "Billing mode",
+    "host": "Request host",
+    "viewRequest": "View request",
     "user_agent": "User agent",
     "outputRate": "Output speed",
     "tokenTrend": "Token usage trend",
@@ -3195,7 +3198,7 @@
       "reconciliation_required": "Reconciliation required"
     },
     "fundingSources": {
-      "wallet": "Wallet",
+      "wallet": "Balance",
       "subscription": "Subscription"
     },
     "responseId": "Response ID",

@@ -92,6 +92,7 @@ async fn mixed_mounts_keep_independent_order_and_fresh_continuations() {
             ],
             peer_addr: Some("192.0.2.1:42000".parse().unwrap()),
             client_ip: Some("203.0.113.7".parse().unwrap()),
+            request_host: Some("proxy.example".to_owned()),
         },
     ));
     let mut expected = Vec::new();

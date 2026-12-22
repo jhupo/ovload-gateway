@@ -674,6 +674,7 @@ async fn benchmark_http_request(
             .collect(),
         peer_addr: None,
         client_ip: None,
+        request_host: None,
     });
     let next = compose(Vec::new(), |request: core::Request| {
         Box::pin(async { Ok(core::Response::new(request.into_body())) })

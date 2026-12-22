@@ -32,7 +32,7 @@ fn scope(
     filter: Option<&CustomerUsageFilter>,
 ) {
     query
-        .push(" where m.owns_client_admission and m.tenant_id=")
+        .push(" where m.owns_client_admission and m.outcome='succeeded' and m.tenant_id=")
         .push_bind(tenant.as_uuid())
         .push(" and m.user_id=")
         .push_bind(user.as_uuid());
@@ -118,7 +118,7 @@ pub(super) async fn records(
         jsonb_build_object('key_name',coalesce(m.request_observation_json #>> '{request,clientApiKeyNameSnapshot}',k.name),
             'reasoning_effort',m.request_observation_json #>> '{request,reasoningEffort}',
             'endpoint',split_part(m.request_observation_json #>> '{request,endpoint}','?',1),
-            'ip',m.request_observation_json #>> '{request,clientIp}','user_agent',m.request_observation_json #>> '{request,userAgent}',
+            'ip',m.request_observation_json #>> '{request,clientIp}','host',m.request_observation_json #>> '{request,host}','user_agent',m.request_observation_json #>> '{request,userAgent}',
             'group_name',g.name,'transport',m.client_transport,'funding',payment.funding,'billing_unit',units.billing_unit) as context,
         m.input_tokens,m.output_tokens,m.cached_input_tokens,m.cache_write_input_tokens,m.reasoning_output_tokens,m.total_tokens,
         (m.request_observation_json #>> '{timings,local,firstTokenMs}')::bigint as first_token_ms,

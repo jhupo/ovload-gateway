@@ -2,7 +2,7 @@
 
 //! OpenAI Responses HTTP 与 SSE adapter
 
-use crate::request_context::request_client_context;
+use crate::request_context::{request_client_context, request_host};
 
 use std::collections::VecDeque;
 use std::error::Error as _;
@@ -210,6 +210,7 @@ async fn responses_boundary(
     };
     let peer_address = connect_info.map(|Extension(ConnectInfo(address))| address);
     let (client_ip, user_agent) = request_client_context(&headers, peer_address);
+    let request_host = request_host(&headers);
     let stream = decoded.metadata().stream();
     let transport = if stream {
         ClientTransport::HttpSse
@@ -262,7 +263,7 @@ async fn responses_boundary(
                     )
                     .map_err(|_| MiddlewareError::Rejected)?;
                 let decoded = decoded
-                    .with_client_context(client_ip, user_agent)
+                    .with_client_context(client_ip, user_agent, request_host.clone())
                     .with_middleware_capabilities(&request)?;
                 if decoded.metadata().stream() != stream {
                     return Err(MiddlewareError::Rejected);

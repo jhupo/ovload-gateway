@@ -100,6 +100,7 @@ fn request_metadata() -> ExecutionRequestMetadata {
         stream: false,
         client_ip: None,
         user_agent: None,
+        request_host: None,
         previous_response_id: None,
     }
 }
@@ -319,6 +320,7 @@ fn execution_scope_limits_apply_only_when_starting_a_model() {
                         stream: false,
                         client_ip: None,
                         user_agent: None,
+                        request_host: None,
                         previous_response_id: None,
                     },
                     provider: None,

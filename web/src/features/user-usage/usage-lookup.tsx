@@ -30,6 +30,7 @@ export function UsageLookup({
   const { t } = useTranslation()
   const tr = (key: string) => t(`liveUsage.${key}`)
   const translated = (value?: string | null) => value ? tr('values.' + value) : '—'
+  const billingMode = (value?: string | null) => value ? t('usage.fundingSources.' + value) : '—'
   const format = useUsageFormat()
   const detail = useQuery({
     queryKey: ['customer-usage-detail', owner, id],
@@ -85,7 +86,6 @@ export function UsageLookup({
               <>
                 <MetricRows className={fieldsClass} entries={[
                   [tr('model'), row.public_model_id ?? '—'],
-                  [tr('status'), tr('outcomes.' + row.outcome)],
                   [tr('charge'), format.money(row.retail_charge_usd)],
                   [tr('duration'), format.duration(row.latency_ms)],
                 ]} />
@@ -96,6 +96,7 @@ export function UsageLookup({
                   [tr('reasoning_effort'), row.context?.reasoning_effort ?? '—'],
                   [tr('endpoint'), row.context?.endpoint ?? '—'],
                   [tr('transport'), translated(row.context?.transport)],
+                  [tr('host'), row.context?.host ?? '—'],
                   ['HTTP', String(row.client_status_code ?? '—')],
                   [tr('ip'), row.context?.ip ?? '—'],
                   [tr('user_agent'), row.context?.user_agent ?? '—'],
@@ -118,9 +119,7 @@ export function UsageLookup({
                 ]} />
                 <h3 className='border-t pt-3 text-sm font-semibold'>{tr('chargeDetails')}</h3>
                 <MetricRows className={fieldsClass} entries={[
-                  [tr('billing_unit'), translated(row.context?.billing_unit)],
-                  [tr('funding'), translated(row.context?.funding)],
-                  [t('customerAccess.billing'), row.retail_state ? tr('billingStates.' + row.retail_state) : '—'],
+                  [tr('billingMode'), billingMode(row.context?.funding)],
                 ]} />
               </>
             )}

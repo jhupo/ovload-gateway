@@ -229,6 +229,7 @@ export function RequestDetailBody({
       />,
     ],
     ['Transport', r.clientTransport || dash, r.clientTransport || undefined],
+    ...(r.requestHost ? ([[t('liveUsage.host'), r.requestHost, r.requestHost]] as [string, ReactNode, string?][]) : []),
     ['Request ID', r.requestId || r.id, r.requestId || r.id],
     ['Recorded At', r.createdAtDisplay, r.createdAtDisplay],
   ]

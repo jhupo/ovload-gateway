@@ -34,6 +34,7 @@ export function CustomerLatencyCell({ record, compact }: MetricProps) {
       totalMs={record.latency_ms}
       startedAt={format.date(record.started_at)}
       outputRate={format.outputRate(record)}
+      requestHost={record.context?.host}
     />
   )
 }
@@ -42,15 +43,11 @@ export function CustomerChargeCell({ record, compact }: MetricProps) {
   const { t } = useTranslation()
   const format = useUsageFormat()
   const amount = format.money(record.retail_charge_usd)
-  const state = record.retail_state
-    ? t('liveUsage.billingStates.' + record.retail_state)
-    : null
   const funding = record.context?.funding
-  const unit = record.context?.billing_unit
-  const details = (record.retail_charge_usd != null ||
-    state ||
-    funding ||
-    unit) && (
+  const billingMode = funding
+    ? t('usage.fundingSources.' + funding, { defaultValue: funding })
+    : null
+  const details = (record.retail_charge_usd != null || funding) && (
     <MetricDetail caption={compact ? t('usage.billing') : undefined} title={t('liveUsage.chargeDetails')}>
       <dl className='space-y-1.5 text-muted-foreground tabular-nums'>
         <MetricDetailRow
@@ -58,21 +55,7 @@ export function CustomerChargeCell({ record, compact }: MetricProps) {
           value={amount}
           className='font-bold text-emerald-600 dark:text-emerald-400'
         />
-        <MetricDetailRow label={t('liveUsage.status')} value={state ?? '—'} />
-        <MetricDetailRow
-          label={t('liveUsage.funding')}
-          value={
-            funding
-              ? t('liveUsage.values.' + funding, { defaultValue: funding })
-              : '—'
-          }
-        />
-        <MetricDetailRow
-          label={t('liveUsage.billing_unit')}
-          value={
-            unit ? t('liveUsage.values.' + unit, { defaultValue: unit }) : '—'
-          }
-        />
+        <MetricDetailRow label={t('liveUsage.billingMode')} value={billingMode ?? '—'} />
       </dl>
     </MetricDetail>
   )
@@ -90,9 +73,9 @@ export function CustomerChargeCell({ record, compact }: MetricProps) {
         >
           {amount}
         </span>
-        {state && (
-          <span className='truncate text-[11px] text-muted-foreground' title={state}>
-            {state}
+        {billingMode && (
+          <span className='truncate text-[11px] text-muted-foreground' title={billingMode}>
+            {billingMode}
           </span>
         )}
       </div>

@@ -276,6 +276,7 @@ async fn frozen_plan_applies_scope_order_and_instance_deduplication() {
                         )],
                         peer_addr: Some("[2001:db8::1]:42000".parse().unwrap()),
                         client_ip: Some("203.0.113.7".parse().unwrap()),
+                        request_host: Some("proxy.example".to_owned()),
                     }),
                 ),
             )

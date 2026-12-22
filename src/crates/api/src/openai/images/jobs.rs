@@ -122,6 +122,7 @@ pub(super) async fn start(
                 },
                 client_ip,
                 user_agent,
+                crate::request_context::request_host(&headers),
                 move |body, headers| super::http::image_operation(body, headers, kind),
             )
             .await;

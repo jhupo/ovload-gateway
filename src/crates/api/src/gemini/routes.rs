@@ -315,6 +315,7 @@ pub(crate) async fn handle_model_action(
                     stream,
                     client_ip,
                     user_agent,
+                    request_host: crate::request_context::request_host(&parts.headers),
                     previous_response_id: None,
                 },
             },

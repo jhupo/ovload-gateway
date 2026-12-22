@@ -36,6 +36,8 @@ struct RequestContext {
     client_ip: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     user_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -166,6 +168,7 @@ impl RequestObservation {
                 endpoint: request.endpoint.clone(),
                 client_ip: request.client_ip.clone(),
                 user_agent: request.user_agent.clone(),
+                host: request.request_host.clone(),
                 reasoning_effort: request.reasoning_effort.clone(),
                 reasoning_preset: request.reasoning_preset.clone(),
                 subagent_kind: request.subagent_kind.clone(),

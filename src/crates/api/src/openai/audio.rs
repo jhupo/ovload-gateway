@@ -111,6 +111,7 @@ async fn audio(
         stream: false,
         client_ip,
         user_agent,
+        request_host: crate::request_context::request_host(&parts.headers),
         previous_response_id: None,
     };
     let scope = client.policy().account_scope();

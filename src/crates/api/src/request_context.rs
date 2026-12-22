@@ -34,7 +34,36 @@ pub(crate) fn capture<B>(request: &Request<B>) -> Arc<RequestContext> {
             .collect(),
         peer_addr,
         client_ip,
+        request_host: request_host(request.headers()),
     })
+}
+
+pub(crate) fn request_host(headers: &HeaderMap) -> Option<String> {
+    fn valid_host(value: &str) -> Option<&str> {
+        let value = value.trim();
+        if value.is_empty() || value.len() > 255 || value.contains('@') {
+            return None;
+        }
+        let authority = value.parse::<axum::http::uri::Authority>().ok()?;
+        let host = authority.host();
+        (!host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']')))
+        .then_some(value)
+    }
+    headers
+        .get("x-forwarded-host")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .and_then(valid_host)
+        .or_else(|| {
+            headers
+                .get("host")
+                .and_then(|value| value.to_str().ok())
+                .and_then(valid_host)
+        })
+        .map(ToOwned::to_owned)
 }
 
 /// 保留宿主的来源地址解析顺序，插件仍可从入口快照自行解释转发头
@@ -83,5 +112,29 @@ const fn is_private_or_loopback(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => address.is_private() || address.is_loopback(),
         IpAddr::V6(address) => address.is_unique_local() || address.is_loopback(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefers_first_forwarded_host_and_falls_back_to_host() {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", " origin.example:8443 ".parse().unwrap());
+        headers.insert(
+            "x-forwarded-host",
+            " edge.example , proxy.example".parse().unwrap(),
+        );
+        assert_eq!(request_host(&headers).as_deref(), Some("edge.example"));
+        headers.insert("x-forwarded-host", "example.com/path".parse().unwrap());
+        assert_eq!(request_host(&headers).as_deref(), Some("origin.example:8443"));
+        headers.insert("x-forwarded-host", "user@example.com".parse().unwrap());
+        assert_eq!(request_host(&headers).as_deref(), Some("origin.example:8443"));
+        headers.insert("x-forwarded-host", "invalid host".parse().unwrap());
+        assert_eq!(request_host(&headers).as_deref(), Some("origin.example:8443"));
+        headers.insert("host", "x".repeat(256).parse().unwrap());
+        assert_eq!(request_host(&headers), None);
     }
 }

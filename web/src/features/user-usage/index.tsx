@@ -24,7 +24,6 @@ import {
   getCustomerUsageTrend,
   listCustomerUsage,
   type CustomerUsageFilter,
-  type UsageOutcome,
 } from '@/api/customer-usage'
 import { downloadBlob } from '@/lib/download'
 import { useIdentitySession } from '@/stores/identity-session'
@@ -61,13 +60,6 @@ import { useUsageFormat } from './format'
 type Range = 'today' | '24h' | '7d' | '30d'
 const ranges: Range[] = ['today', '24h', '7d', '30d']
 const defaultSort = 'time_desc'
-const outcomes: UsageOutcome[] = [
-  'running',
-  'succeeded',
-  'failed',
-  'cancelled',
-  'incomplete',
-]
 const filterColumnId = (key: string) => (key === 'group_id' ? 'group_name' : key)
 
 function windowFor(range: Range, now: number, timeZone: string) {
@@ -131,7 +123,6 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
         endpoint: false,
         ip: false,
         group_name: false,
-        billing_unit: false,
         user_agent: false,
         operation: false,
         funding: false,
@@ -227,28 +218,11 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
       (options?.models ?? []).map((id) => ({ id, name: id })),
     ],
     ['group_id', 'group_name', options?.groups ?? []],
-    [
-      'outcome',
-      'outcome',
-      outcomes.map((id) => ({ id, name: tr('outcomes.' + id) })),
-    ],
   ] as const
   const secondaryFields = [
     ['transport', 'transport', labels(['http_json', 'http_sse', 'websocket'])],
     ['compact', 'requestCategory', labels(['true', 'false'])],
-    ['funding', 'funding', labels(['wallet', 'subscription'])],
-    [
-      'billing_unit',
-      'billing_unit',
-      labels([
-        'per_1m_tokens',
-        'per_request',
-        'per_call',
-        'per_image',
-        'per_audio_second',
-        'mixed',
-      ]),
-    ],
+    ['funding', 'billingMode', ['wallet', 'subscription'].map((id) => ({ id, name: t('usage.fundingSources.' + id) }))],
   ] as const
   const facets = [...primaryFields, ...secondaryFields].map(([key, label, items]) => ({
     key,
@@ -266,9 +240,7 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
     group_id,
     transport,
     compact,
-    outcome,
     funding,
-    billing_unit,
   } = filter
   const columnFilters = useMemo(
     () =>
@@ -278,9 +250,7 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
         group_id,
         transport,
         compact,
-        outcome,
         funding,
-        billing_unit,
       }).flatMap(([key, value]) =>
         value ? [{ id: filterColumnId(key), value: [value] }] : []
       ),
@@ -290,9 +260,7 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
       group_id,
       transport,
       compact,
-      outcome,
       funding,
-      billing_unit,
     ]
   )
   const sort = filter.sort ?? defaultSort

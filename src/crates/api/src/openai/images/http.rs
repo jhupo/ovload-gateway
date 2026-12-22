@@ -103,6 +103,7 @@ async fn handle_image_request(
         },
         client_ip,
         user_agent,
+        crate::request_context::request_host(&headers),
         move |body, headers| image_operation(body, headers, kind),
     )
     .await

@@ -154,6 +154,7 @@ fn request(service: &DefaultExecutionService, transport: ClientTransport) -> Sta
             stream: transport != ClientTransport::HttpJson,
             client_ip: None,
             user_agent: None,
+            request_host: None,
             previous_response_id: None,
         },
     }
@@ -328,6 +329,7 @@ fn provider_http_endpoint_uses_the_same_admission_and_budget_gate() {
                 stream: false,
                 client_ip: None,
                 user_agent: None,
+                request_host: None,
                 previous_response_id: None,
             },
         }),
@@ -368,6 +370,7 @@ fn bound_token_count_reports_an_explicit_unsupported_capability() {
                 stream: false,
                 client_ip: None,
                 user_agent: None,
+        request_host: None,
                 previous_response_id: None,
             },
         }),
@@ -601,6 +604,7 @@ fn reused_client_is_reauthenticated_by_the_current_frontend_plan_without_identit
                 stream: true,
                 client_ip: None,
                 user_agent: None,
+                request_host: None,
                 previous_response_id: None,
             },
         };
@@ -1248,6 +1252,7 @@ fn plugin_origin_scope() -> ovload_core::engine::extensions::ExtensionCallScope 
             )],
             peer_addr: None,
             client_ip: Some("192.0.2.49".parse().unwrap()),
+            request_host: Some("proxy.example".to_owned()),
         },
     ))
 }
@@ -1396,6 +1401,7 @@ fn completed_parent_rejects_new_nested_execution_and_cancels_an_active_child() {
                 stream: true,
                 client_ip: None,
                 user_agent: None,
+                request_host: None,
                 previous_response_id: None,
             },
             provider: Some(ProviderKind::new("nested").unwrap()),
@@ -3724,6 +3730,7 @@ fn assert_provider_endpoint_observation(model: Option<&str>) {
             stream: false,
             client_ip: None,
             user_agent: None,
+            request_host: None,
             previous_response_id: None,
         },
     }))
@@ -3774,6 +3781,7 @@ fn known_catalog_should_reject_a_model_that_the_provider_did_not_publish() {
             stream: false,
             client_ip: None,
             user_agent: None,
+            request_host: None,
             previous_response_id: None,
         },
     }));
@@ -3866,6 +3874,7 @@ fn execution_metadata_with_continuation() -> ExecutionRequestMetadata {
         stream: false,
         client_ip: None,
         user_agent: None,
+        request_host: None,
         previous_response_id: Some(PreviousResponseId::new("response-private")),
     }
 }
@@ -4811,6 +4820,7 @@ fn repeated_connection_failures_never_block_later_requests_for_the_provider() {
                 stream: false,
                 client_ip: None,
                 user_agent: None,
+                request_host: None,
                 previous_response_id: None,
             },
         }))

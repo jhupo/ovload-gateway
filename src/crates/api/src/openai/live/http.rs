@@ -113,6 +113,7 @@ pub(crate) async fn live_call(
             Some(upstream_model_id),
             client_ip,
             user_agent,
+            crate::request_context::request_host(&headers),
             uri.path().to_owned(),
         )
         .await
@@ -242,6 +243,7 @@ pub(crate) async fn realtime_credentials(
                 stream: false,
                 client_ip,
                 user_agent,
+                request_host: crate::request_context::request_host(&parts.headers),
                 previous_response_id: None,
             },
         })

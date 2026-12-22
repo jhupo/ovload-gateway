@@ -225,6 +225,7 @@ export function UsageLatencyCell({
       totalMs={record.latencyMs}
       startedAt={record.createdAtDisplay}
       outputRate={rate}
+      requestHost={record.requestHost}
       upstream={record.latencyDetails}
       compact={compact}
     />

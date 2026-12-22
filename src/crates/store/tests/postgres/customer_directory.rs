@@ -278,7 +278,7 @@ async fn customer_usage_trend_splits_at_deployment_midnight() {
                 completed_at, tenant_id, user_id, key_generation, user_generation,
                 tenant_generation, request_observation_json
             ) values (
-                $1, 'fixture-usage-key', 'responses', 'http_sse', $2, 'failed', $2,
+                $1, 'fixture-usage-key', 'responses', 'http_sse', $2, 'succeeded', $2,
                 $3, $4, 1, 1, 1,
                 '{\"request\":{\"configRevision\":1,\"protocol\":\"openai\",
                   \"endpoint\":\"/v1/responses\",\"compact\":false},
@@ -351,7 +351,7 @@ async fn customer_usage_reports_and_filters_billing_units_for_execution_charges(
                 completed_at, tenant_id, user_id, key_generation, user_generation,
                 tenant_generation, request_observation_json, total_tokens, billing_snapshot_json
             ) values (
-                $1, 'fixture-usage-key', 'responses', 'http_sse', $2, 'failed', $2,
+                $1, 'fixture-usage-key', 'responses', 'http_sse', $2, 'succeeded', $2,
                 $3, $4, 1, 1, 1,
                 '{\"request\":{\"configRevision\":1,\"protocol\":\"openai\",\"endpoint\":\"/v1/responses\",\"compact\":false},
                   \"routing\":{\"scope\":\"all\",\"groupRefs\":[],\"groupNamesSnapshot\":[]}}'::jsonb, $5, $6::text::jsonb
