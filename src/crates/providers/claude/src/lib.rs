@@ -24,9 +24,10 @@ use futures::{StreamExt, TryStreamExt};
 use ovload_admin::ports::provider::ProviderAdmin;
 use ovload_core::account::{OpaqueProviderData, ProviderAccount, ProviderAccountId};
 use ovload_core::concurrency::ConcurrencyWaitQueue;
-use ovload_core::engine::provider::{AccountScheduler, Provider};
+use ovload_core::engine::provider::{AccountScheduler, Provider, ProviderRequestObservation};
 use ovload_core::error::{ProviderError, ProviderErrorKind};
-use ovload_core::operation::OperationKind;
+use ovload_core::operation::{Operation, OperationKind};
+use ovload_core::policy::ClientApiKeyId;
 use ovload_core::provider_ports::ProviderStorePorts;
 use ovload_core::routing::{
     ModelCapabilities, ProviderCatalogGeneration, ProviderKind, ProviderModelCapabilities,
@@ -400,12 +401,19 @@ impl Provider for ClaudeProvider {
         &self,
         configuration: &OpaqueProviderData,
     ) -> Result<OpaqueProviderData, ProviderError> {
-        profile::parse(configuration).map_err(|_| invalid())?;
-        Ok(profile::defaults())
+        resolve_profile(configuration)
     }
 
     fn default_request_profile(&self) -> Result<Option<OpaqueProviderData>, ProviderError> {
         Ok(Some(profile::defaults()))
+    }
+
+    fn request_observation(
+        &self,
+        operation: &Operation,
+        _client_api_key_id: &ClientApiKeyId,
+    ) -> ProviderRequestObservation {
+        observe_operation(operation)
     }
 
     fn name(&self) -> &str {
@@ -433,5 +441,85 @@ impl Provider for ClaudeProvider {
 
     fn account_scheduler(self: Arc<Self>) -> Arc<dyn AccountScheduler> {
         Arc::new(scheduler::ClaudeAccountScheduler { provider: self })
+    }
+}
+
+fn resolve_profile(configuration: &OpaqueProviderData) -> Result<OpaqueProviderData, ProviderError> {
+    profile::parse(configuration).map_err(|_| invalid())?;
+    Ok(configuration.clone())
+}
+
+fn observe_operation(operation: &Operation) -> ProviderRequestObservation {
+    let Operation::Generate(request) = operation else {
+        return ProviderRequestObservation::default();
+    };
+    let body = request.protocol_payload().body();
+    let reasoning_effort = [
+        body.get("output_config")
+            .and_then(|value| value.get("effort")),
+        body.get("reasoning").and_then(|value| value.get("effort")),
+        body.get("reasoning_effort"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .map(str::trim)
+    .find(|value| !value.is_empty())
+    .map(|value| {
+        if value.eq_ignore_ascii_case("extra_high") {
+            "xhigh".to_owned()
+        } else {
+            value.to_ascii_lowercase()
+        }
+    });
+    ProviderRequestObservation {
+        reasoning_effort,
+        request_kind: Some("turn".to_owned()),
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ovload_core::operation::{GenerateRequest, ProtocolPayload};
+    use serde_json::json;
+
+    #[test]
+    fn resolves_the_selected_preset_and_fixed_version() {
+        let configuration = profile::object(json!({
+            "preset":"macos-arm64", "versionMode":"fixed", "cliVersion":"2.1.100"
+        }));
+        let resolved = resolve_profile(&configuration).unwrap();
+        assert_eq!(
+            resolved.expose_to_provider(),
+            configuration.expose_to_provider()
+        );
+    }
+
+    #[test]
+    fn observes_explicit_effort_from_supported_fields() {
+        for (body, expected) in [
+            (
+                json!({"output_config":{"effort":" EXTRA_HIGH "},"reasoning_effort":"low"}),
+                Some("xhigh"),
+            ),
+            (
+                json!({"output_config":{"effort":" "},"reasoning":{"effort":" HIGH "}}),
+                Some("high"),
+            ),
+            (
+                json!({"reasoning":{"effort":4},"reasoning_effort":" MEDIUM "}),
+                Some("medium"),
+            ),
+            (json!({"reasoning_effort":false}), None),
+        ] {
+            let payload =
+                ProtocolPayload::json_object("claude", body.as_object().unwrap().clone()).unwrap();
+            let operation = Operation::Generate(GenerateRequest::from_protocol_payload(payload));
+            let observation = observe_operation(&operation);
+            assert_eq!(observation.reasoning_effort.as_deref(), expected);
+            assert_eq!(observation.request_kind.as_deref(), Some("turn"));
+        }
     }
 }

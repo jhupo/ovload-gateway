@@ -329,6 +329,87 @@ async fn customer_usage_trend_splits_at_deployment_midnight() {
     db.close().await;
 }
 
+#[tokio::test]
+async fn customer_usage_reports_and_filters_billing_units_for_execution_charges() {
+    let Some(db) = TestDatabase::create("customer_usage_execution_units").await else {
+        return;
+    };
+    let identity = PgIdentityStore::new(db.pool.clone());
+    let admin = operator(&db.pool, None, vec!["identity.users.manage"]).await;
+    let owner = customer(&identity, admin, "UsageUnits").await;
+    let session = commerce_session(&identity, &owner).await;
+    let now = Utc::now();
+    for (id, tokens, snapshot, charged) in [
+        ("req_image_tokens", 12_i64, r#"{"image":{"outputTokens":12}}"#, true),
+        ("req_tokens", 12, r#"{"image":null}"#, true),
+        ("req_unclassified", 0, "{}", true),
+        ("req_not_charged", 12, "{}", false),
+    ] {
+        sqlx::query(
+            "insert into model_requests (
+                id, client_api_key_ref, operation, client_transport, started_at, outcome,
+                completed_at, tenant_id, user_id, key_generation, user_generation,
+                tenant_generation, request_observation_json, total_tokens, billing_snapshot_json
+            ) values (
+                $1, 'fixture-usage-key', 'responses', 'http_sse', $2, 'failed', $2,
+                $3, $4, 1, 1, 1,
+                '{\"request\":{\"configRevision\":1,\"protocol\":\"openai\",\"endpoint\":\"/v1/responses\",\"compact\":false},
+                  \"routing\":{\"scope\":\"all\",\"groupRefs\":[],\"groupNamesSnapshot\":[]}}'::jsonb, $5, $6::text::jsonb
+            )",
+        )
+        .bind(id)
+        .bind(now)
+        .bind(owner.tenant_id.as_uuid())
+        .bind(owner.id.as_uuid())
+        .bind(tokens)
+        .bind(snapshot)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        if charged {
+            sqlx::query(
+                "insert into commerce_execution_charges
+                    (request_id, key_id, tenant_id, user_id, amount_usd, completed_at, state)
+                 values ($1, 'fixture-usage-key', $2, $3, 1, $4, 'wallet')",
+            )
+            .bind(id)
+            .bind(owner.tenant_id.as_uuid())
+            .bind(owner.id.as_uuid())
+            .bind(now)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    let store = PgCustomerUsageStore::new(db.pool.clone());
+    let mut filter = CustomerUsageFilter::new(
+        now - Duration::hours(1),
+        now + Duration::hours(1),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    filter.billing_unit = Some("per_1m_tokens".to_owned());
+    let page = store.list(&session, &filter, None, 10).await.unwrap();
+    let ids: Vec<&str> = page
+        .items
+        .iter()
+        .map(|item| item.request_id.as_str())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&"req_image_tokens"));
+    assert!(ids.contains(&"req_tokens"));
+    for item in &page.items {
+        assert_eq!(item.context["billing_unit"], "per_1m_tokens");
+    }
+    filter.billing_unit = Some("per_image".to_owned());
+    let image_page = store.list(&session, &filter, None, 10).await.unwrap();
+    assert!(image_page.items.is_empty());
+    db.close().await;
+}
+
 async fn assert_customer_audit(
     pool: &PgPool,
     actor: IdentityManagementActor,

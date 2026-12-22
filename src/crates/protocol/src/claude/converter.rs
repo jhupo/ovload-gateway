@@ -370,13 +370,13 @@ fn resolve_thinking_budget(body: &Map<String, Value>) -> Option<u64> {
         .and_then(|v| v.get("effort"))
         .and_then(Value::as_str)
         .or_else(|| body.get("reasoning_effort").and_then(Value::as_str))?;
-    match effort.to_ascii_lowercase().as_str() {
+    match effort.trim().to_ascii_lowercase().as_str() {
         "none" | "disabled" => None,
         "minimal" => Some(1_024),
         "low" => Some(4_096),
         "medium" => Some(10_240),
         "high" => Some(24_576),
-        "xhigh" | "max" => Some(32_000),
+        "xhigh" | "extra_high" | "max" => Some(32_000),
         _ => Some(10_240),
     }
 }

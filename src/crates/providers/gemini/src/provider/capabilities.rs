@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use ovload_core::{
-    account::{AccountModelAccess, CredentialState, ProviderAccountId},
-    engine::provider::{AccountScheduler, Provider},
+    account::{AccountModelAccess, CredentialState, OpaqueProviderData, ProviderAccountId},
+    engine::provider::{AccountScheduler, Provider, ProviderRequestObservation},
     error::ProviderError,
-    operation::OperationKind,
+    operation::{Operation, OperationKind},
+    policy::ClientApiKeyId,
     routing::{
         ModelCapabilities, ModelPresentation, ProviderCatalogGeneration, ProviderModelCapabilities,
         UpstreamModelId,
@@ -24,21 +25,23 @@ use super::GeminiProvider;
 impl Provider for GeminiProvider {
     fn resolve_request_profile(
         &self,
-        configuration: &ovload_core::account::OpaqueProviderData,
-    ) -> Result<ovload_core::account::OpaqueProviderData, ProviderError> {
-        crate::profile::parse(configuration).map_err(|_| {
-            ProviderError::new(
-                ovload_core::error::ProviderErrorKind::InvalidRequest,
-                ovload_core::upstream::UpstreamSendState::NotSent,
-            )
-        })?;
-        Ok(crate::profile::defaults())
+        configuration: &OpaqueProviderData,
+    ) -> Result<OpaqueProviderData, ProviderError> {
+        resolve_profile(configuration)
     }
 
     fn default_request_profile(
         &self,
-    ) -> Result<Option<ovload_core::account::OpaqueProviderData>, ProviderError> {
+    ) -> Result<Option<OpaqueProviderData>, ProviderError> {
         Ok(Some(crate::profile::defaults()))
+    }
+
+    fn request_observation(
+        &self,
+        operation: &Operation,
+        _client_api_key_id: &ClientApiKeyId,
+    ) -> ProviderRequestObservation {
+        observe_operation(operation)
     }
 
     fn name(&self) -> &str {
@@ -83,6 +86,31 @@ impl Provider for GeminiProvider {
 
     fn account_scheduler(self: Arc<Self>) -> Arc<dyn AccountScheduler> {
         Arc::new(GeminiAccountScheduler::new(self))
+    }
+}
+
+fn resolve_profile(configuration: &OpaqueProviderData) -> Result<OpaqueProviderData, ProviderError> {
+    crate::profile::parse(configuration).map_err(|_| {
+        ProviderError::new(
+            ovload_core::error::ProviderErrorKind::InvalidRequest,
+            ovload_core::upstream::UpstreamSendState::NotSent,
+        )
+    })?;
+    Ok(configuration.clone())
+}
+
+fn observe_operation(operation: &Operation) -> ProviderRequestObservation {
+    let request_kind = match operation {
+        Operation::Generate(_) => "turn",
+        Operation::GenerateImage(_) => "image_generation",
+        _ => return ProviderRequestObservation::default(),
+    };
+    ProviderRequestObservation {
+        reasoning_effort: super::dispatch::extract_requested_effort(operation)
+            .ok()
+            .flatten(),
+        request_kind: Some(request_kind.to_owned()),
+        ..Default::default()
     }
 }
 
@@ -141,6 +169,61 @@ fn scoped_capabilities(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ovload_core::operation::{
+        GenerateRequest, ImageRequest, ImageRequestKind, ProtocolPayload, RawJsonPayload,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn resolves_the_selected_profile_instead_of_the_default() {
+        let configuration = OpaqueProviderData::new(
+            json!({"preset":"macos-arm64"}).as_object().unwrap().clone(),
+        );
+        let resolved = resolve_profile(&configuration).unwrap();
+        assert_eq!(
+            resolved.expose_to_provider(),
+            configuration.expose_to_provider()
+        );
+        assert_eq!(
+            crate::profile::resolve_user_agent(Some(&resolved)),
+            crate::profile::UA_MACOS_ARM64
+        );
+    }
+
+    #[test]
+    fn observes_reasoning_effort_across_supported_protocols() {
+        for (protocol, body, effort) in [
+            (
+                "gemini",
+                json!({"generationConfig":{"thinkingConfig":{"thinkingLevel":"EXTRA_HIGH"}}}),
+                "xhigh",
+            ),
+            ("openai", json!({"reasoning_effort":"medium"}), "medium"),
+            ("claude", json!({"output_config":{"effort":"high"}}), "high"),
+        ] {
+            let payload =
+                ProtocolPayload::json_object(protocol, body.as_object().unwrap().clone()).unwrap();
+            let operation = Operation::Generate(GenerateRequest::from_protocol_payload(payload));
+            let observation = observe_operation(&operation);
+            assert_eq!(observation.reasoning_effort.as_deref(), Some(effort));
+            assert_eq!(observation.request_kind.as_deref(), Some("turn"));
+        }
+    }
+
+    #[test]
+    fn observes_image_generation_separately_from_text_turns() {
+        let payload = RawJsonPayload::new("gemini", bytes::Bytes::from_static(b"{}")).unwrap();
+        let operation = Operation::GenerateImage(ImageRequest::from_raw_json(
+            ImageRequestKind::Generation,
+            payload,
+        ));
+        let observation = observe_operation(&operation);
+        assert_eq!(observation.reasoning_effort, None);
+        assert_eq!(
+            observation.request_kind.as_deref(),
+            Some("image_generation")
+        );
+    }
 
     #[test]
     fn policy_denied_accounts_cannot_supply_prices_labels_or_membership() {
