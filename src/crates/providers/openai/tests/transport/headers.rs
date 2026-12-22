@@ -850,14 +850,15 @@ async fn concurrent_request_profiles_emit_independent_http_identities() {
         requests
     });
     let state = provider_openai::transport::profile::CodexWireProfileState::new(Default::default());
-    let desktop = ClientProfileSelection::default().resolve(&state).unwrap();
-    let cli = ClientProfileSelection {
-        client: ClientKind::Cli,
-        platform: ClientPlatform::Linux,
+    let desktop = ClientProfileSelection {
+        client: ClientKind::Desktop,
+        platform: ClientPlatform::Macos,
+        cli_entry: None,
         ..Default::default()
     }
     .resolve(&state)
     .unwrap();
+    let cli = ClientProfileSelection::default().resolve(&state).unwrap();
     let client = CodexBackendClient::new(
         reqwest::Client::builder().no_proxy().build().unwrap(),
         format!("http://{address}"),

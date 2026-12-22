@@ -120,20 +120,23 @@ impl GeminiProvider {
         attempt.account_info = None;
         let channel = env.channel_kind;
         let token = env.access_secret();
+        let user_agent = crate::config::GATEWAY_USER_AGENT;
         let existing = env
             .cloudaicompanion_project
             .as_deref()
             .filter(|p| !p.trim().is_empty());
         let project = match existing {
             Some(project) => Ok(project.to_owned()),
-            None => load_account_info_with_origin(client, self.config(), channel, &token)
-                .await
-                .map(|(_, doc)| {
-                    let project = extract_project_id(&doc)
-                        .unwrap_or_else(|| crate::config::CONSUMER_PROJECT_ID.to_owned());
-                    attempt.account_info = Some(doc);
-                    project
-                }),
+            None => {
+                load_account_info_with_origin(client, self.config(), channel, &token, user_agent)
+                    .await
+                    .map(|(_, doc)| {
+                        let project = extract_project_id(&doc)
+                            .unwrap_or_else(|| crate::config::CONSUMER_PROJECT_ID.to_owned());
+                        attempt.account_info = Some(doc);
+                        project
+                    })
+            }
         }
         .map_err(|error| catalog_http_error(error.into()))?;
         attempt.project_reference = self
@@ -156,6 +159,7 @@ impl GeminiProvider {
                 &project,
                 has_alternate.then_some(Duration::from_secs(5)),
                 attempt.deadline,
+                user_agent,
             )
             .await
             {
@@ -476,6 +480,7 @@ impl GeminiProvider {
                             self.config(),
                             env.channel_kind,
                             &env.access_secret(),
+                            crate::config::GATEWAY_USER_AGENT,
                         ),
                     )
                     .await

@@ -229,6 +229,10 @@ impl CodexWireProfileState {
             profile.codex_version = cli_release::PINNED_CLI_VERSION.to_owned();
             profile.desktop_version = String::new();
             profile.desktop_build = String::new();
+            let platform = ClientPlatform::Linux;
+            profile.os_type = platform.os_type().to_owned();
+            profile.os_version = platform.default_os_version().to_owned();
+            profile.arch = platform.default_arch().to_owned();
             profile.exact_user_agent = None;
             profile.exact_user_agent = Some(format!(
                 "{} ({}; {})",

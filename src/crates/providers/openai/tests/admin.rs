@@ -145,7 +145,7 @@ async fn custom_identity_preview_preserves_legacy_format_while_dashboard_shows_c
     let preview = provider.preview_client_profile(&configuration).unwrap();
     let dashboard = provider.configured_wire_profile(&configuration).unwrap();
     assert_eq!(preview.expose_to_provider()["userAgent"], user_agent);
-    assert_eq!(dashboard.product, "codex_cli_rs");
+    assert_eq!(dashboard.product, "codex-tui");
     assert_eq!(
         dashboard.user_agent,
         provider.dashboard_wire_profile().unwrap().user_agent
@@ -388,9 +388,12 @@ async fn openai_admin_provider_exposes_live_wire_profile_and_validated_billing()
         .configured_wire_profile(&selection)
         .expect("effective CLI profile for a legacy Desktop selection");
     assert_eq!(profile.version, baseline.version);
-    assert_eq!(profile.product, "codex_cli_rs");
+    assert_eq!(profile.product, "codex-tui");
+    assert_eq!(profile.target.os_type, "Linux");
+    assert_eq!(profile.target.os_version, "6.8.0");
+    assert_eq!(profile.target.arch, "x86_64");
     assert_eq!(profile.user_agent, baseline.user_agent);
-    assert!(profile.user_agent.starts_with("codex_cli_rs/"));
+    assert!(profile.user_agent.starts_with("codex-tui/"));
     let effective = bundle
         .core_provider()
         .resolve_request_profile(&selection)

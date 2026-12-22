@@ -265,6 +265,7 @@ fn sequence(target: DesktopTarget, release: &ClientRelease) -> io::Result<u64> {
         client: ClientKind::Desktop,
         platform: target.platform,
         version_mode: VersionMode::Fixed,
+        cli_entry: None,
         arch: Some(target.arch.to_owned()),
         codex_version: Some(release.codex_version.clone()),
         desktop_version: release.desktop_version.clone(),

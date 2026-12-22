@@ -15,13 +15,15 @@ class GeminiProtocolContractTests(unittest.TestCase):
         onboarding = (GEMINI_SRC / "credential/onboarding.rs").read_text(encoding="utf-8")
         envelope = (GEMINI_SRC / "transport/envelope.rs").read_text(encoding="utf-8")
 
-        self.assertIn("antigravity/cli/", config)
+        self.assertIn("antigravity/cli/", profile)
+        self.assertIn("UA_LINUX_X64", config)
         self.assertIn('"aicode-consumers"', config)
         for os_tag in ("os_type=windows", "os_type=darwin", "os_type=linux"):
             self.assertIn(os_tag, profile)
         self.assertIn("/v1internal:loadCodeAssist", onboarding)
         self.assertIn("/v1internal:onboardUser", onboarding)
         self.assertIn("/v1internal:streamGenerateContent?alt=sse", envelope)
+        self.assertIn('"requestType"', envelope)
         self.assertIn('"aicode-consumers"', envelope)
 
 

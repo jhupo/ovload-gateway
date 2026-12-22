@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::credential::model::GeminiChannelKind;
 use serde::{Deserialize, Serialize};
-pub const GATEWAY_USER_AGENT: &str = crate::profile::UA_WINDOWS_X64;
+pub const GATEWAY_USER_AGENT: &str = crate::profile::UA_LINUX_X64;
 pub const AICODE_ACCOUNT_TRACK_HEADER: &str = "x-aicode-account-track";
 pub const AICODE_ACCOUNT_TRACK_CONSUMER: &str = "consumer";
 pub const ANTIGRAVITY_ENVELOPE_USER_AGENT: &str = "antigravity";

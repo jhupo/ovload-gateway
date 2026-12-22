@@ -268,12 +268,14 @@ impl GeminiAdminProvider {
             .email
             .filter(|e| userinfo.verified_email && !e.trim().is_empty());
         let access_secret = secrecy::SecretString::from(token_resp.access_token.clone());
+        let user_agent = crate::config::GATEWAY_USER_AGENT;
         let project = resolve_or_onboard_project(
             &client,
             self.provider.config(),
             stored.channel,
             &access_secret,
             None,
+            user_agent,
         )
         .await
         .map_err(|error| RpcFailure::from(error).warn(None))
@@ -283,6 +285,7 @@ impl GeminiAdminProvider {
             self.provider.config(),
             stored.channel,
             &access_secret,
+            user_agent,
         )
         .await
         .map_err(|error| RpcFailure::from(error).warn(None))

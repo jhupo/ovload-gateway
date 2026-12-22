@@ -174,12 +174,14 @@ pub fn stream_attempt(
         let json_response = rest && !matches!(
             context.client_transport(), ClientTransport::HttpSse | ClientTransport::WebSocket
         );
+        let user_agent = crate::profile::resolve_user_agent(context.request_profile());
         let project_id = if rest { None } else { Some(resolve_or_onboard_project(
             &client,
             provider.config(),
             active_envelope.channel_kind,
             &access_secret,
             active_envelope.cloudaicompanion_project.as_deref(),
+            user_agent,
         )
         .await
         .map_err(|error| {
@@ -250,7 +252,6 @@ pub fn stream_attempt(
             (Bytes::from(serde_json::to_vec(&body).map_err(invalid_request)?), keys, None)
         };
 
-        let user_agent = crate::profile::resolve_user_agent(context.request_profile());
         let mut headers = if rest {
             http::HeaderMap::from_iter([
                 (http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/json")),

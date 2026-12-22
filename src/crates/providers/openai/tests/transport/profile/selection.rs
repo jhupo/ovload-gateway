@@ -13,6 +13,15 @@ use serde_json::json;
 fn six_presets_have_explicit_availability_and_cli_has_no_desktop_suffix() {
     let state = CodexWireProfileState::new(super::wire_profile());
     let options = state.selection_options().unwrap();
+    let defaults = &options.expose_to_provider()["defaults"];
+    assert_eq!(
+        *defaults,
+        serde_json::to_value(ClientProfileSelection::default()).unwrap()
+    );
+    assert_eq!(defaults["client"], "cli");
+    assert_eq!(defaults["platform"], "linux");
+    assert_eq!(defaults["cliEntry"], "tui");
+    assert_eq!(defaults["versionMode"], "latest");
     let presets = options.expose_to_provider()["presets"].as_array().unwrap();
     assert_eq!(presets.len(), 6);
     assert!(
@@ -28,6 +37,7 @@ fn six_presets_have_explicit_availability_and_cli_has_no_desktop_suffix() {
         let selection = ClientProfileSelection {
             client: ClientKind::Cli,
             platform,
+            cli_entry: None,
             ..Default::default()
         };
         let profile = selection.resolve(&state).unwrap();
@@ -40,7 +50,9 @@ fn six_presets_have_explicit_availability_and_cli_has_no_desktop_suffix() {
     for platform in [ClientPlatform::Linux, ClientPlatform::Windows] {
         for arch in ["arm64", "x86_64"] {
             let selection = ClientProfileSelection {
+                client: ClientKind::Desktop,
                 platform,
+                cli_entry: None,
                 arch: Some(arch.into()),
                 ..Default::default()
             };
@@ -51,6 +63,9 @@ fn six_presets_have_explicit_availability_and_cli_has_no_desktop_suffix() {
         }
     }
     let unsupported = ClientProfileSelection {
+        client: ClientKind::Desktop,
+        platform: ClientPlatform::Macos,
+        cli_entry: None,
         arch: Some("x86_64".into()),
         ..Default::default()
     };
@@ -63,9 +78,16 @@ fn six_presets_have_explicit_availability_and_cli_has_no_desktop_suffix() {
 #[test]
 fn fixed_and_frozen_profiles_survive_published_release_changes() {
     let state = CodexWireProfileState::new(super::wire_profile());
-    let automatic = ClientProfileSelection::default();
+    let automatic = ClientProfileSelection {
+        client: ClientKind::Desktop,
+        platform: ClientPlatform::Macos,
+        cli_entry: None,
+        ..Default::default()
+    };
     let frozen = automatic.resolve(&state).unwrap();
     let fixed = ClientProfileSelection {
+        client: ClientKind::Desktop,
+        cli_entry: None,
         version_mode: VersionMode::Fixed,
         codex_version: Some("0.120.0".into()),
         desktop_version: Some("26.100.1".into()),

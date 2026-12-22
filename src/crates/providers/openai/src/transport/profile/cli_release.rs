@@ -264,8 +264,8 @@ mod tests {
         let latest_version = "0.199.1";
         state.record_client_release(
             ClientKind::Cli,
-            ClientPlatform::Macos,
-            "arm64",
+            ClientPlatform::Linux,
+            "x86_64",
             Ok(ClientRelease {
                 codex_version: latest_version.to_owned(),
                 desktop_version: None,
@@ -281,12 +281,12 @@ mod tests {
         assert_eq!(
             profile.user_agent(),
             format!(
-                "codex-tui/{original_version} (Mac OS 15.7.1; arm64) unknown (codex-tui; {original_version})"
+                "codex-tui/{original_version} (Linux 6.8.0; x86_64) unknown (codex-tui; {original_version})"
             )
         );
         assert_eq!(
             state
-                .client_release(ClientKind::Cli, ClientPlatform::Macos, "arm64")
+                .client_release(ClientKind::Cli, ClientPlatform::Linux, "x86_64")
                 .map(|release| release.codex_version),
             Some(latest_version.to_owned())
         );

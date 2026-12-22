@@ -97,7 +97,9 @@ async fn releases_are_independent_atomic_cached_and_preserved_on_failures_or_rol
     let service = service(state.clone(), cache.clone(), transport.clone());
     service.refresh().await;
     let selection = ClientProfileSelection {
+        client: ClientKind::Desktop,
         platform: TARGETS[0].platform,
+        cli_entry: None,
         ..Default::default()
     };
     let frozen = selection.resolve(&state).unwrap();

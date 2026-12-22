@@ -18,6 +18,9 @@ use provider_openai::transport::profile::{
     CodexDesktopReleaseError, CodexDesktopReleaseService, CodexDesktopReleaseTransport,
     CodexWireProfile, CodexWireProfileState, parse_desktop_release,
 };
+use provider_openai::transport::profile::selection::{
+    ClientKind, ClientPlatform, ClientProfileSelection,
+};
 
 mod cli_release;
 mod desktop_artifact;
@@ -257,8 +260,12 @@ async fn bundled_release_update_should_change_core_and_desktop_identity_atomical
     assert!(status.last_error.is_none());
 
     // 设置页反复读取预设与预览时，只展示当前生效版本及最近检查时间
-    let selection =
-        provider_openai::transport::profile::selection::ClientProfileSelection::default();
+    let selection = ClientProfileSelection {
+        client: ClientKind::Desktop,
+        platform: ClientPlatform::Macos,
+        cli_entry: None,
+        ..Default::default()
+    };
     let configuration = selection.document().unwrap();
     let first = state.preview_selection(&configuration).unwrap();
     assert_eq!(
@@ -352,8 +359,6 @@ async fn cache_failure_should_not_publish_a_partially_verified_profile() {
 /// 滞后档位按发布观察序列解析：启动种子、历次核验发布与失败观察共同构成历史。
 #[tokio::test]
 async fn lagged_profiles_track_observed_release_history() {
-    use provider_openai::transport::profile::selection::ClientProfileSelection;
-
     let state = CodexWireProfileState::new(wire_profile());
     let transport = Arc::new(ReleaseTransport::new(
         [
@@ -370,6 +375,9 @@ async fn lagged_profiles_track_observed_release_history() {
         None,
     );
     let selection = |lag: Option<u32>| ClientProfileSelection {
+        client: ClientKind::Desktop,
+        platform: ClientPlatform::Macos,
+        cli_entry: None,
         version_lag: lag,
         ..Default::default()
     };
@@ -419,8 +427,6 @@ async fn lagged_profiles_track_observed_release_history() {
 /// 滞后一档不能跳回启动种子（PR #339 审查反馈的触发序列）。
 #[tokio::test]
 async fn restored_cache_release_should_stay_in_version_lag_history() {
-    use provider_openai::transport::profile::selection::ClientProfileSelection;
-
     let state = CodexWireProfileState::new(wire_profile());
     let restored = CodexBundledReleaseProfile {
         codex_version: "0.148.0-alpha.9".to_owned(),
@@ -442,6 +448,9 @@ async fn restored_cache_release_should_stay_in_version_lag_history() {
         Some(restored),
     );
     let selection = |lag: Option<u32>| ClientProfileSelection {
+        client: ClientKind::Desktop,
+        platform: ClientPlatform::Macos,
+        cli_entry: None,
         version_lag: lag,
         ..Default::default()
     };

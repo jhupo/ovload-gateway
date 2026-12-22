@@ -56,6 +56,9 @@ pub async fn rewrite_request(
         "userAgent": crate::config::ANTIGRAVITY_ENVELOPE_USER_AGENT,
         "request": inner_request,
     });
+    if channel == GeminiChannelKind::Antigravity {
+        envelope["requestType"] = json!("agent");
+    }
     if enable_google_one_credits && let Some(obj) = envelope.as_object_mut() {
         obj.insert("enabledCreditTypes".to_owned(), json!(["GOOGLE_ONE_AI"]));
     }
@@ -221,6 +224,7 @@ mod tests {
         let headers = build_transient_send_headers(&SecretString::from("test-token".to_owned()))
             .expect("valid headers");
         assert_eq!(body["requestId"], "gateway-request");
+        assert_eq!(body["requestType"], "agent");
         assert_eq!(
             body["userAgent"],
             crate::config::ANTIGRAVITY_ENVELOPE_USER_AGENT
@@ -232,6 +236,7 @@ mod tests {
         assert_eq!(headers["x-aicode-account-track"], "consumer");
         let user_agent = headers[http::header::USER_AGENT].to_str().unwrap();
         assert!(user_agent.starts_with("antigravity/cli/1.6.2 "));
+        assert!(user_agent.contains("os_type=linux; arch=amd64"));
         assert!(user_agent.contains("cl=1050352594"));
         assert!(headers[http::header::AUTHORIZATION].is_sensitive());
     }

@@ -34,8 +34,9 @@ pub async fn load_account_info(
     config: &GeminiConfig,
     channel: GeminiChannelKind,
     access_token: &SecretString,
+    user_agent: &str,
 ) -> Result<Value, OnboardingError> {
-    load_account_info_with_origin(client, config, channel, access_token)
+    load_account_info_with_origin(client, config, channel, access_token, user_agent)
         .await
         .map(|(_, doc)| doc)
 }
@@ -45,6 +46,7 @@ pub(crate) async fn load_account_info_with_origin(
     config: &GeminiConfig,
     channel: GeminiChannelKind,
     access_token: &SecretString,
+    user_agent: &str,
 ) -> Result<(String, Value), OnboardingError> {
     let candidates: Vec<String> = config.plan_origins(channel).map(str::to_owned).collect();
     let count = candidates.len();
@@ -53,10 +55,7 @@ pub(crate) async fn load_account_info_with_origin(
         let mut request = client
             .post(format!("{origin}/v1internal:loadCodeAssist"))
             .bearer_auth(access_token.expose_secret())
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::config::GATEWAY_USER_AGENT,
-            )
+            .header(reqwest::header::USER_AGENT, user_agent)
             .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
             .json(&json!({ "metadata": { "ideType": "ANTIGRAVITY" } }));
         if has_alternate {
@@ -104,12 +103,13 @@ pub async fn resolve_or_onboard_project(
     channel: GeminiChannelKind,
     access_token: &SecretString,
     existing_project: Option<&str>,
+    user_agent: &str,
 ) -> Result<String, OnboardingError> {
     if let Some(project) = existing_project.filter(|p| !p.trim().is_empty()) {
         return Ok(project.to_owned());
     }
     let (origin, doc) =
-        load_account_info_with_origin(client, config, channel, access_token).await?;
+        load_account_info_with_origin(client, config, channel, access_token, user_agent).await?;
     if let Some(project) = extract_project_id(&doc) {
         return Ok(project);
     }
@@ -135,10 +135,7 @@ pub async fn resolve_or_onboard_project(
         let resp = client
             .post(&onboard_url)
             .bearer_auth(access_token.expose_secret())
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::config::GATEWAY_USER_AGENT,
-            )
+            .header(reqwest::header::USER_AGENT, user_agent)
             .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
             .json(&onboard_body)
             .send()

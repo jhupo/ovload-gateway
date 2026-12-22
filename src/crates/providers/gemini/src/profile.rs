@@ -107,7 +107,7 @@ fn object(value: Value) -> OpaqueProviderData {
 
 #[must_use]
 pub(crate) fn defaults() -> OpaqueProviderData {
-    object(json!({ "preset": "windows-x64" }))
+    object(json!({ "preset": "linux-x64" }))
 }
 
 pub(crate) fn parse(value: &OpaqueProviderData) -> Result<ProfileSelection, ()> {
@@ -127,8 +127,8 @@ pub(crate) fn parse(value: &OpaqueProviderData) -> Result<ProfileSelection, ()> 
 pub(crate) fn user_agent_for_preset(preset: &str) -> &'static str {
     match preset {
         "macos-arm64" => UA_MACOS_ARM64,
-        "linux-x64" => UA_LINUX_X64,
-        _ => UA_WINDOWS_X64,
+        "windows-x64" => UA_WINDOWS_X64,
+        _ => UA_LINUX_X64,
     }
 }
 
@@ -136,7 +136,7 @@ pub(crate) fn user_agent_for_preset(preset: &str) -> &'static str {
 pub(crate) fn resolve_user_agent(selection: Option<&OpaqueProviderData>) -> &'static str {
     selection
         .and_then(|value| parse(value).ok())
-        .map_or(UA_WINDOWS_X64, |parsed| {
+        .map_or(UA_LINUX_X64, |parsed| {
             user_agent_for_preset(&parsed.preset)
         })
 }
@@ -144,7 +144,7 @@ pub(crate) fn resolve_user_agent(selection: Option<&OpaqueProviderData>) -> &'st
 #[must_use]
 pub(crate) fn options() -> OpaqueProviderData {
     object(json!({
-        "defaults": { "preset": "windows-x64" },
+        "defaults": defaults().expose_to_provider(),
         "presets": [
             { "configuration": { "preset": "windows-x64" }, "automaticAvailable": false },
             { "configuration": { "preset": "macos-arm64" }, "automaticAvailable": false },
@@ -184,21 +184,27 @@ mod tests {
 
     #[test]
     fn parses_presets_and_builds_expected_user_agents() {
-        assert_eq!(resolve_user_agent(None), UA_WINDOWS_X64);
+        assert_eq!(defaults().expose_to_provider()["preset"], "linux-x64");
+        assert_eq!(
+            options().expose_to_provider()["defaults"]["preset"],
+            "linux-x64"
+        );
+        assert_eq!(resolve_user_agent(None), UA_LINUX_X64);
+        assert_eq!(user_agent_for_preset("unknown"), UA_LINUX_X64);
         assert_eq!(
             resolve_user_agent(Some(&object(json!({ "preset": "macos-arm64" })))),
             UA_MACOS_ARM64
         );
         assert_eq!(
-            resolve_user_agent(Some(&object(json!({ "preset": "linux-x64" })))),
-            UA_LINUX_X64
+            resolve_user_agent(Some(&object(json!({ "preset": "windows-x64" })))),
+            UA_WINDOWS_X64
         );
         assert!(parse(&object(json!({ "preset": "unknown" }))).is_err());
         let preview_doc =
             preview(&defaults(), &CliReleaseSnapshot::default()).expect("default preview");
         assert_eq!(
             preview_doc.expose_to_provider()["userAgent"],
-            UA_WINDOWS_X64
+            UA_LINUX_X64
         );
     }
 
@@ -224,6 +230,6 @@ mod tests {
             preview.expose_to_provider()["cliVersion"],
             DEFAULT_AGY_CLI_VERSION
         );
-        assert_eq!(preview.expose_to_provider()["userAgent"], UA_WINDOWS_X64);
+        assert_eq!(preview.expose_to_provider()["userAgent"], UA_LINUX_X64);
     }
 }

@@ -516,6 +516,7 @@ impl AvailableModelsResponse {
 }
 
 /// 同步指定账号当前可用模型清单、真实配额窗口并探测 `GOOGLE_ONE_AI` 积分池资格
+#[allow(clippy::too_many_arguments)]
 pub async fn fetch_available_models_and_credits(
     client: &reqwest::Client,
     origin: &str,
@@ -524,6 +525,7 @@ pub async fn fetch_available_models_and_credits(
     project_id: &str,
     catalog_timeout: Option<Duration>,
     deadline: tokio::time::Instant,
+    user_agent: &str,
 ) -> Result<GeminiQuotaSyncResult, RpcFailure> {
     if project_id.trim().is_empty() {
         return Err(
@@ -535,10 +537,7 @@ pub async fn fetch_available_models_and_credits(
     let mut request = client
         .post(&url)
         .bearer_auth(access_token.expose_secret())
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::config::GATEWAY_USER_AGENT,
-        )
+        .header(reqwest::header::USER_AGENT, user_agent)
         .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
         .json(&body);
     if let Some(timeout) = catalog_timeout {
@@ -617,10 +616,7 @@ pub async fn fetch_available_models_and_credits(
             .post(url)
             .timeout(quota_timeout)
             .bearer_auth(access_token.expose_secret())
-            .header(
-                reqwest::header::USER_AGENT,
-                crate::config::GATEWAY_USER_AGENT,
-            )
+            .header(reqwest::header::USER_AGENT, user_agent)
             .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
             .json(&body)
             .send()
@@ -817,6 +813,7 @@ mod available_models_tests {
             " ",
             None,
             tokio::time::Instant::now(),
+            crate::config::GATEWAY_USER_AGENT,
         )
         .await
         .err()

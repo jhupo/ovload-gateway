@@ -50,7 +50,7 @@ impl ClientPlatform {
         }
     }
 
-    fn default_os_version(self) -> &'static str {
+    pub(super) fn default_os_version(self) -> &'static str {
         match self {
             Self::Macos => "15.7.1",
             Self::Linux => "6.8.0",
@@ -58,7 +58,7 @@ impl ClientPlatform {
         }
     }
 
-    fn default_arch(self) -> &'static str {
+    pub(super) fn default_arch(self) -> &'static str {
         match self {
             Self::Macos => "arm64",
             Self::Linux | Self::Windows => "x86_64",
@@ -99,11 +99,11 @@ pub struct ClientProfileSelection {
 impl Default for ClientProfileSelection {
     fn default() -> Self {
         Self {
-            client: ClientKind::Desktop,
-            platform: ClientPlatform::Macos,
+            client: ClientKind::Cli,
+            platform: ClientPlatform::Linux,
             version_mode: VersionMode::Latest,
             version_lag: None,
-            cli_entry: None,
+            cli_entry: Some(CliEntry::Tui),
             originator: None,
             os_type: None,
             os_version: None,
@@ -118,10 +118,7 @@ impl Default for ClientProfileSelection {
 
 impl ClientProfileSelection {
     pub(crate) fn automatic_cli() -> Self {
-        Self {
-            client: ClientKind::Cli,
-            ..Self::default()
-        }
+        Self::default()
     }
 
     pub fn parse(document: &OpaqueProviderData) -> Result<Self, ClientProfileError> {
@@ -391,6 +388,7 @@ impl CodexWireProfileState {
                 let configuration = ClientProfileSelection {
                     client,
                     platform,
+                    cli_entry: (client == ClientKind::Cli).then_some(CliEntry::Tui),
                     ..ClientProfileSelection::default()
                 };
                 let available = configuration.resolve(self).is_ok();

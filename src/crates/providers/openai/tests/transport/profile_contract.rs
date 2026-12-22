@@ -108,6 +108,10 @@ async fn each_core_endpoint_uses_the_current_bundled_release() {
 
 #[test]
 fn deployment_routing_survives_artifact_updates_and_profile_selection() {
+    use provider_openai::transport::profile::selection::{
+        ClientKind, ClientPlatform, ClientProfileSelection,
+    };
+
     let mut initial = test_wire_profile().snapshot();
     initial.residency = Some("us".to_owned());
     initial.account_routing_override = Some("custom-route".to_owned());
@@ -118,10 +122,14 @@ fn deployment_routing_survives_artifact_updates_and_profile_selection() {
         desktop_build: "9999".to_owned(),
         verified_at: Utc::now(),
     });
-    let snapshot =
-        provider_openai::transport::profile::selection::ClientProfileSelection::default()
-            .resolve(&profile)
-            .expect("selected profile");
+    let snapshot = ClientProfileSelection {
+        client: ClientKind::Desktop,
+        platform: ClientPlatform::Macos,
+        cli_entry: None,
+        ..Default::default()
+    }
+    .resolve(&profile)
+    .expect("selected profile");
     let model = provider_openai::transport::headers::build_codex_model_headers(
         &snapshot,
         "Bearer audit",
