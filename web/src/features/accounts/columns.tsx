@@ -95,7 +95,10 @@ export function accountColumns({
       id: 'identity',
       header: tr('account'),
       meta: {
-        className: cn('sticky z-10 w-36 min-w-36 max-w-40 border-r', canManage ? 'left-9' : 'left-0'),
+        className: cn(
+          'sticky z-10 w-44 min-w-44 max-w-52',
+          canManage ? 'left-9' : 'left-0'
+        ),
         tdClassName: pinnedCellClass,
       },
       enableSorting: false,

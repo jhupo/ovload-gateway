@@ -30,14 +30,17 @@ import {
 
 export function AccountIdentity({ account }: { account: UpstreamAccount }) {
   return (
-    <div className='min-w-0'>
-      <div className='truncate text-sm font-medium' title={account.name}>
+    <div className='grid min-w-0 gap-0.5'>
+      <div
+        className='truncate text-sm leading-5 font-medium text-foreground'
+        title={account.name}
+      >
         {account.name}
       </div>
       {account.email && (
         <div
-          className='mt-0.5 truncate text-xs text-muted-foreground'
-          title={account.email ?? undefined}
+          className='truncate text-xs leading-4 text-muted-foreground'
+          title={account.email}
         >
           {account.email}
         </div>

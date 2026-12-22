@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { format, startOfTomorrow } from 'date-fns'
+import { CalendarDays, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useCommerceCommand, useCommercePlans } from '@/hooks/use-commerce'
@@ -15,6 +17,11 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -23,9 +30,10 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { DateTimePicker } from '@/components/date-time-picker'
-import type { CodeType } from '@/api/contracts/commerce'
+import { MonthAndYearCalendar } from '@/components/shadcn-space/calendar/calendar-05'
 import { moneyToCents, positiveInteger } from './data'
+
+const codeTypes = ['balance', 'subscription', 'invitation'] as const
 
 export function CodeGenerator({
   onClose,
@@ -41,17 +49,23 @@ export function CodeGenerator({
   const { execute } = command
   const busy = command.busy || plansQuery.isPending
   const tr = (key: string) => t(`redemption.${key}`)
-  const [type, setType] = useState<CodeType>('balance')
+  const [type, setType] = useState<(typeof codeTypes)[number]>('balance')
   const [amount, setAmount] = useState('50')
   const [count, setCount] = useState('1')
   const [max, setMax] = useState('1')
   const [perUser, setPerUser] = useState('1')
   const [unlimited, setUnlimited] = useState(false)
   const [expires, setExpires] = useState('')
+  const [calendarOpen, setCalendarOpen] = useState(false)
   const [plan, setPlan] = useState(plans[0]?.id ?? '')
   const [notes, setNotes] = useState('')
   const [discard, setDiscard] = useState(false)
   const [invalid, setInvalid] = useState(false)
+  const [year, month, day] = expires.split('-').map(Number)
+  const expiryDate = expires
+    ? new Date(year, month - 1, day, 0, 0, 0, 0)
+    : undefined
+  const firstExpiryDate = startOfTomorrow()
   const dirty =
     type !== 'balance' ||
     amount !== '50' ||
@@ -97,7 +111,7 @@ export function CodeGenerator({
     <>
       <Dialog open onOpenChange={(v) => !v && close()}>
         <DialogContent
-          className='flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg'
+          className='flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl'
           onInteractOutside={(e) => {
             if (dirty) e.preventDefault()
           }}
@@ -114,26 +128,20 @@ export function CodeGenerator({
           </DialogHeader>
           <form
             id='code-generator'
-            className='min-h-0 space-y-5 overflow-y-auto overscroll-contain p-5'
+            className='min-h-0 overflow-y-auto overscroll-contain p-5'
             onSubmit={(e) => {
               e.preventDefault()
               if (busy) return
-              const value =
-                type === 'balance'
-                  ? moneyToCents(amount)
-                  : type === 'concurrency'
-                    ? Number(amount)
-                    : 0
+              const value = type === 'balance' ? moneyToCents(amount) : 0
               const valid =
                 positiveInteger(count, 100) &&
                 (unlimited || positiveInteger(max, 100000)) &&
                 positiveInteger(perUser, 100000) &&
                 (unlimited || Number(perUser) <= Number(max)) &&
                 value !== null &&
-                (type !== 'concurrency' || positiveInteger(amount, 100000)) &&
                 (type !== 'subscription' ||
                   plans.some((p) => p.id === plan && p.published)) &&
-                (!expires || Date.parse(expires) > Date.now())
+                (!expiryDate || expiryDate.getTime() > Date.now())
               setInvalid(!valid)
               if (!valid || value === null) {
                 toast.error(tr('invalid'))
@@ -147,40 +155,40 @@ export function CodeGenerator({
                 count: Number(count),
                 max_uses: unlimited ? 0 : Number(max),
                 per_user: Number(perUser),
-                expires_at: expires ? new Date(expires).toISOString() : null,
+                expires_at: expiryDate?.toISOString() ?? null,
                 notes,
               })
                 .then(onClose)
                 .catch(() => {})
             }}
           >
-            <fieldset disabled={busy} className='contents'>
+            <fieldset
+              disabled={busy}
+              className='grid min-w-0 items-start gap-4 sm:grid-cols-2'
+            >
               {invalid && (
                 <p role='alert' className='sr-only'>
                   {tr('invalid')}
                 </p>
               )}
-              <div className='space-y-2'>
+              <div
+                className={
+                  type === 'invitation' ? 'space-y-2 sm:col-span-2' : 'space-y-2'
+                }
+              >
                 <Label htmlFor='code-type'>{tr('type')}</Label>
                 <Select
                   value={type}
                   onValueChange={(v) => {
-                    setType(v as CodeType)
-                    setAmount(v === 'concurrency' ? '5' : '50')
+                    setType(v as (typeof codeTypes)[number])
+                    setAmount('50')
                   }}
                 >
                   <SelectTrigger id='code-type' className='w-full'>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {(
-                      [
-                        'balance',
-                        'concurrency',
-                        'subscription',
-                        'invitation',
-                      ] as const
-                    ).map((v) => (
+                    {codeTypes.map((v) => (
                       <SelectItem value={v} key={v}>
                         {tr(v)}
                       </SelectItem>
@@ -188,22 +196,15 @@ export function CodeGenerator({
                   </SelectContent>
                 </Select>
               </div>
-              {(type === 'balance' || type === 'concurrency') && (
+              {type === 'balance' && (
                 <div className='space-y-2'>
-                  <Label htmlFor='amount'>
-                    {tr(type === 'balance' ? 'amount' : 'threads')}
-                  </Label>
+                  <Label htmlFor='amount'>{tr('amount')}</Label>
                   <Input
                     id='amount'
                     value={amount}
                     inputMode='decimal'
                     maxLength={10}
-                    aria-invalid={
-                      invalid &&
-                      (type === 'balance'
-                        ? moneyToCents(amount) === null
-                        : !positiveInteger(amount, 1000))
-                    }
+                    aria-invalid={invalid && moneyToCents(amount) === null}
                     onChange={(e) => setAmount(e.target.value)}
                   />
                 </div>
@@ -228,8 +229,8 @@ export function CodeGenerator({
                 </div>
               )}
               {numeric('count', count, setCount, 100)}
-              <div className='space-y-3 border-t pt-4'>
-                <div className='flex items-center justify-between'>
+              <div className='space-y-2'>
+                <div className='flex items-center justify-between gap-2'>
                   <Label htmlFor='max'>{tr('max')}</Label>
                   <label className='flex items-center gap-2 text-xs'>
                     <Checkbox
@@ -248,24 +249,72 @@ export function CodeGenerator({
                   maxLength={7}
                   onChange={(e) => setMax(e.target.value)}
                   aria-invalid={
-                    invalid && !unlimited && !positiveInteger(max, 1000000)
+                    invalid && !unlimited && !positiveInteger(max, 100000)
                   }
                 />
-                {numeric('perUser', perUser, setPerUser, 1000000)}
               </div>
-              <div className='space-y-2'>
+              {numeric('perUser', perUser, setPerUser, 100000)}
+              <div className='grid min-w-0 gap-2'>
                 <Label htmlFor='expires'>{tr('expires')}</Label>
-                <DateTimePicker
-                  id='expires'
-                  value={expires}
-                  label={tr('expires')}
-                  onChange={setExpires}
-                />
-                <span className='text-xs text-muted-foreground'>
-                  {!expires && tr('never')}
-                </span>
+                <div className='flex min-w-0 items-center gap-2'>
+                  <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        id='expires'
+                        type='button'
+                        variant='outline'
+                        className='min-w-0 flex-1 justify-between px-3 font-normal'
+                        aria-invalid={
+                          invalid && !!expiryDate && expiryDate < firstExpiryDate
+                        }
+                      >
+                        <span
+                          className={
+                            expires
+                              ? 'truncate tabular-nums'
+                              : 'truncate text-muted-foreground'
+                          }
+                        >
+                          {expires || t('common.pick_date')}
+                        </span>
+                        <CalendarDays
+                          className='size-4 text-muted-foreground'
+                          aria-hidden='true'
+                        />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align='start'
+                      className='w-auto max-w-[calc(100vw-2rem)] p-0'
+                    >
+                      <MonthAndYearCalendar
+                        mode='single'
+                        selected={expiryDate}
+                        defaultMonth={expiryDate ?? firstExpiryDate}
+                        startMonth={firstExpiryDate}
+                        endMonth={new Date(2100, 11)}
+                        disabled={{ before: firstExpiryDate }}
+                        onSelect={(date) => {
+                          setExpires(date ? format(date, 'yyyy-MM-dd') : '')
+                          setCalendarOpen(false)
+                        }}
+                      />
+                    </PopoverContent>
+                  </Popover>
+                  {expires && (
+                    <Button
+                      type='button'
+                      size='icon-sm'
+                      variant='ghost'
+                      aria-label={t('datePicker.clear')}
+                      onClick={() => setExpires('')}
+                    >
+                      <X className='size-3.5' aria-hidden='true' />
+                    </Button>
+                  )}
+                </div>
               </div>
-              <div className='space-y-2'>
+              <div className='space-y-2 sm:col-span-2'>
                 <Label htmlFor='notes'>{tr('notes')}</Label>
                 <Textarea
                   id='notes'

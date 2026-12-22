@@ -128,14 +128,14 @@ function groupColumns(t: TFunction, language: string): ColumnDef<AccountGroup>[]
         return (
           <Badge
             variant='warning'
-            className='tabular-nums'
+            className='h-5 px-1.5 text-[11px] font-medium tabular-nums [&>svg]:size-2.5'
             aria-label={t('groups.capacity_label', {
               name: row.original.name,
               used: used ?? unknown,
               capacity: capacity ?? '∞',
             })}
           >
-            <Grid2X2 className='size-3' aria-hidden='true' />
+            <Grid2X2 aria-hidden='true' />
             {used ?? '—'} / {capacity ?? '∞'}
           </Badge>
         )

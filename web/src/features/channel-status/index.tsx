@@ -25,7 +25,7 @@ export function ChannelStatus() {
   const { t, i18n } = useTranslation()
   const user = useUserWorkspace()
   const session = useIdentitySession((state) => state.session)
-  const [window, setWindow] = useState<StatusWindow>('24h')
+  const [window, setWindow] = useState<StatusWindow>('90m')
   const windowButtonsRef = useRef<(HTMLButtonElement | null)[]>([])
 
   const handleWindowKeyDown = (
