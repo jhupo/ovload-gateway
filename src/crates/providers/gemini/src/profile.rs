@@ -51,7 +51,7 @@ impl CliReleaseStatus {
 async fn fetch_cli_version(client: &reqwest::Client) -> Result<String, &'static str> {
     let response = client
         .get(RELEASE_ENDPOINT)
-        .header("user-agent", "ovload-gateway")
+        .header(reqwest::header::USER_AGENT, crate::config::GATEWAY_USER_AGENT)
         .header("accept", "application/json")
         .timeout(Duration::from_secs(30))
         .send()

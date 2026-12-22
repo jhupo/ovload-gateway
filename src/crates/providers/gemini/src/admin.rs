@@ -59,7 +59,7 @@ use crate::credential::oauth::{
     GOOGLE_OAUTH_AUTH_URL, GOOGLE_OAUTH_TOKEN_URL, OAuthTokenResponse, build_refresh_form,
     resolve_oauth_client_credentials,
 };
-use crate::credential::onboarding::{load_account_info, observed_plan, resolve_or_onboard_project};
+use crate::credential::onboarding::{observed_plan, resolve_or_onboard_project};
 use crate::credential::quota::GeminiQuotaWindowSample;
 use crate::credential::rpc::{RpcFailure, read_json};
 use crate::provider::GeminiProvider;
@@ -269,7 +269,7 @@ impl GeminiAdminProvider {
             .filter(|e| userinfo.verified_email && !e.trim().is_empty());
         let access_secret = secrecy::SecretString::from(token_resp.access_token.clone());
         let user_agent = crate::config::GATEWAY_USER_AGENT;
-        let project = resolve_or_onboard_project(
+        let (project, account_info) = match resolve_or_onboard_project(
             &client,
             self.provider.config(),
             stored.channel,
@@ -278,19 +278,14 @@ impl GeminiAdminProvider {
             user_agent,
         )
         .await
-        .map_err(|error| RpcFailure::from(error).warn(None))
-        .ok();
-        let plan = load_account_info(
-            &client,
-            self.provider.config(),
-            stored.channel,
-            &access_secret,
-            user_agent,
-        )
-        .await
-        .map_err(|error| RpcFailure::from(error).warn(None))
-        .ok()
-        .and_then(|doc| observed_plan(&doc));
+        {
+            Ok((project, account_info)) => (Some(project), account_info),
+            Err(error) => {
+                RpcFailure::from(error).warn(None);
+                (None, None)
+            }
+        };
+        let plan = account_info.as_ref().and_then(observed_plan);
         let expires_at = token_resp
             .expires_in
             .map(|secs| Utc::now() + TimeDelta::seconds(secs));
@@ -430,7 +425,7 @@ async fn fetch_google_userinfo(
         .get("https://www.googleapis.com/oauth2/v2/userinfo")
         .header(
             reqwest::header::USER_AGENT,
-            concat!("Ovload-Gateway/", env!("CARGO_PKG_VERSION")),
+            crate::config::GATEWAY_USER_AGENT,
         )
         .bearer_auth(token)
         .send()

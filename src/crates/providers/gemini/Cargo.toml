@@ -31,7 +31,7 @@ hyper-util = { version = "=0.1.21", features = ["client-legacy", "http1", "tokio
 ovload-admin = { path = "../../admin" }
 ovload-core = { path = "../../core" }
 ovload-protocol = { path = "../../protocol" }
-reqwest = { version = "=0.12.28", features = ["json", "stream", "rustls-tls-native-roots", "socks"] }
+reqwest = { version = "=0.12.28", features = ["json", "stream", "gzip", "rustls-tls-native-roots", "socks"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "=0.8.3"
 rustls-pki-types = "=1.14.0"

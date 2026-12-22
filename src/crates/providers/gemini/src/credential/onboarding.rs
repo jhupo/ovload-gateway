@@ -2,12 +2,9 @@
 
 use std::time::Duration;
 
-use super::rpc::{RpcFailure, read_json};
-use crate::{
-    config::{AICODE_ACCOUNT_TRACK_CONSUMER, AICODE_ACCOUNT_TRACK_HEADER, GeminiConfig},
-    credential::model::GeminiChannelKind,
-};
-use secrecy::{ExposeSecret, SecretString};
+use super::rpc::{RpcFailure, cloudcode_post, read_json};
+use crate::{config::GeminiConfig, credential::model::GeminiChannelKind};
+use secrecy::SecretString;
 use serde_json::{Value, json};
 
 #[derive(Debug, thiserror::Error)]
@@ -52,12 +49,13 @@ pub(crate) async fn load_account_info_with_origin(
     let count = candidates.len();
     for (index, origin) in candidates.into_iter().enumerate() {
         let has_alternate = index + 1 < count;
-        let mut request = client
-            .post(format!("{origin}/v1internal:loadCodeAssist"))
-            .bearer_auth(access_token.expose_secret())
-            .header(reqwest::header::USER_AGENT, user_agent)
-            .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
-            .json(&json!({ "metadata": { "ideType": "ANTIGRAVITY" } }));
+        let mut request = cloudcode_post(
+            client,
+            &format!("{origin}/v1internal:loadCodeAssist"),
+            access_token,
+            user_agent,
+            &json!({ "metadata": { "ideType": "ANTIGRAVITY" } }),
+        );
         if has_alternate {
             // Leave time in the ten-second plan refresh budget for a healthy origin.
             request = request.timeout(Duration::from_secs(3));
@@ -104,14 +102,14 @@ pub async fn resolve_or_onboard_project(
     access_token: &SecretString,
     existing_project: Option<&str>,
     user_agent: &str,
-) -> Result<String, OnboardingError> {
+) -> Result<(String, Option<Value>), OnboardingError> {
     if let Some(project) = existing_project.filter(|p| !p.trim().is_empty()) {
-        return Ok(project.to_owned());
+        return Ok((project.to_owned(), None));
     }
     let (origin, doc) =
         load_account_info_with_origin(client, config, channel, access_token, user_agent).await?;
     if let Some(project) = extract_project_id(&doc) {
-        return Ok(project);
+        return Ok((project, Some(doc)));
     }
 
     let tier_id = doc
@@ -132,26 +130,29 @@ pub async fn resolve_or_onboard_project(
         "metadata": { "ideType": "ANTIGRAVITY" }
     });
     for attempt in 0..5_u64 {
-        let resp = client
-            .post(&onboard_url)
-            .bearer_auth(access_token.expose_secret())
-            .header(reqwest::header::USER_AGENT, user_agent)
-            .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
-            .json(&onboard_body)
+        let resp = cloudcode_post(client, &onboard_url, access_token, user_agent, &onboard_body)
             .send()
             .await;
         let (_, lro): (_, Value) = match read_json("onboardUser", resp).await {
             Ok(parsed) => parsed,
-            Err(_) => return Ok(crate::config::CONSUMER_PROJECT_ID.to_owned()),
+            Err(_) => break,
         };
         if lro.get("done").and_then(Value::as_bool) == Some(true)
             && let Some(project) = lro.get("response").and_then(extract_project_id)
         {
-            return Ok(project);
+            let refreshed = if observed_plan(&doc).is_none() {
+                load_account_info(client, config, channel, access_token, user_agent)
+                    .await
+                    .ok()
+                    .unwrap_or(doc)
+            } else {
+                doc
+            };
+            return Ok((project, Some(refreshed)));
         }
         tokio::time::sleep(Duration::from_secs(1 + attempt)).await;
     }
-    Ok(crate::config::CONSUMER_PROJECT_ID.to_owned())
+    Ok((crate::config::CONSUMER_PROJECT_ID.to_owned(), Some(doc)))
 }
 
 pub(crate) fn extract_project_id(doc: &Value) -> Option<String> {
@@ -197,6 +198,75 @@ mod plan_tests {
             Some("Google AI Pro")
         );
         assert_eq!(observed_plan(&json!({"allowedTiers":[{"id":"pro"}]})), None);
+    }
+
+    #[tokio::test]
+    async fn onboarding_reuses_the_gzipped_account_info_for_plan_detection() {
+        use std::io::Write as _;
+
+        use crate::config::GATEWAY_USER_AGENT;
+        use flate2::{Compression, write::GzEncoder};
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let mut config = GeminiConfig::default();
+        config.control_plane.antigravity = server.uri();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder
+            .write_all(br#"{"paidTier":{"name":"Google AI Pro"}}"#)
+            .unwrap();
+        Mock::given(method("POST"))
+            .and(path("/v1internal:loadCodeAssist"))
+            .and(header("user-agent", GATEWAY_USER_AGENT))
+            .and(header("x-aicode-account-track", "consumer"))
+            .and(header("accept-encoding", "gzip"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(encoder.finish().unwrap(), "application/json")
+                    .insert_header("content-encoding", "gzip"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1internal:onboardUser"))
+            .and(header("accept-encoding", "gzip"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "done": true, "response": {"cloudaicompanionProject": "test-project"}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let token = SecretString::from("test-fixture".to_owned());
+        let (project, account_info) = resolve_or_onboard_project(
+            &client,
+            &config,
+            GeminiChannelKind::Antigravity,
+            &token,
+            None,
+            GATEWAY_USER_AGENT,
+        )
+        .await
+        .unwrap();
+        assert_eq!(project, "test-project");
+        assert_eq!(
+            account_info.as_ref().and_then(observed_plan).as_deref(),
+            Some("Google AI Pro")
+        );
+        let existing = resolve_or_onboard_project(
+            &client,
+            &config,
+            GeminiChannelKind::Antigravity,
+            &token,
+            Some(&project),
+            GATEWAY_USER_AGENT,
+        )
+        .await
+        .unwrap();
+        assert_eq!(existing, (project, None));
     }
 
     #[test]

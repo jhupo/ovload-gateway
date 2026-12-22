@@ -1,9 +1,28 @@
 //! Safe diagnostics for Google JSON control-plane and OAuth responses.
 
-use serde::de::DeserializeOwned;
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+use crate::config::{AICODE_ACCOUNT_TRACK_CONSUMER, AICODE_ACCOUNT_TRACK_HEADER};
+
 const MAX_ERROR_BYTES: usize = 64 * 1024;
+
+pub(crate) fn cloudcode_post<T: Serialize + ?Sized>(
+    client: &reqwest::Client,
+    url: &str,
+    access_token: &SecretString,
+    user_agent: &str,
+    body: &T,
+) -> reqwest::RequestBuilder {
+    client
+        .post(url)
+        .bearer_auth(access_token.expose_secret())
+        .header(reqwest::header::USER_AGENT, user_agent)
+        .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
+        .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+        .json(body)
+}
 
 /// Failure classification that never retains a response body, URL, or credential.
 #[derive(Clone, Copy, Debug)]

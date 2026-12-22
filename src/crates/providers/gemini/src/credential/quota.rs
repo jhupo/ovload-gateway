@@ -4,11 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde_json::{Value, json};
 
-use super::rpc::{RpcFailure, read_json};
-use crate::config::{AICODE_ACCOUNT_TRACK_CONSUMER, AICODE_ACCOUNT_TRACK_HEADER};
+use super::rpc::{RpcFailure, cloudcode_post, read_json};
 use crate::credential::model::GeminiChannelKind;
 use crate::transport::catalog::{
     GeminiCatalogSnapshot, channel_supports_model, split_thinking_effort_suffix,
@@ -534,12 +533,7 @@ pub async fn fetch_available_models_and_credits(
     }
     let url = format!("{origin}/v1internal:fetchAvailableModels");
     let body = json!({ "project": project_id });
-    let mut request = client
-        .post(&url)
-        .bearer_auth(access_token.expose_secret())
-        .header(reqwest::header::USER_AGENT, user_agent)
-        .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
-        .json(&body);
+    let mut request = cloudcode_post(client, &url, access_token, user_agent, &body);
     if let Some(timeout) = catalog_timeout {
         request = request.timeout(timeout);
     }
@@ -612,13 +606,8 @@ pub async fn fetch_available_models_and_credits(
         // The supplementary quota RPC cannot invalidate a successful catalog read.
         let method = "retrieveUserQuotaSummary";
         let url = format!("{origin}/v1internal:{method}");
-        let response = client
-            .post(url)
+        let response = cloudcode_post(client, &url, access_token, user_agent, &body)
             .timeout(quota_timeout)
-            .bearer_auth(access_token.expose_secret())
-            .header(reqwest::header::USER_AGENT, user_agent)
-            .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
-            .json(&body)
             .send()
             .await;
         match read_json::<Value>(method, response).await {

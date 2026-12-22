@@ -175,22 +175,27 @@ pub fn stream_attempt(
             context.client_transport(), ClientTransport::HttpSse | ClientTransport::WebSocket
         );
         let user_agent = crate::profile::resolve_user_agent(context.request_profile());
-        let project_id = if rest { None } else { Some(resolve_or_onboard_project(
-            &client,
-            provider.config(),
-            active_envelope.channel_kind,
-            &access_secret,
-            active_envelope.cloudaicompanion_project.as_deref(),
-            user_agent,
-        )
-        .await
-        .map_err(|error| {
-            RpcFailure::from(error).warn(Some(active_account.id().as_str()));
-            ProviderError::new(
-                ProviderErrorKind::ProviderInfrastructureUnavailable,
-                UpstreamSendState::NotSent,
+        let project_id = if rest {
+            None
+        } else {
+            let (project_id, _) = resolve_or_onboard_project(
+                &client,
+                provider.config(),
+                active_envelope.channel_kind,
+                &access_secret,
+                active_envelope.cloudaicompanion_project.as_deref(),
+                user_agent,
             )
-        })?) };
+            .await
+            .map_err(|error| {
+                RpcFailure::from(error).warn(Some(active_account.id().as_str()));
+                ProviderError::new(
+                    ProviderErrorKind::ProviderInfrastructureUnavailable,
+                    UpstreamSendState::NotSent,
+                )
+            })?;
+            Some(project_id)
+        };
 
         if let (Some(project_id), Some(meta_port)) = (&project_id, provider.ports().gemini_metadata()) {
             if let Err(error) = meta_port

@@ -11,7 +11,7 @@ use ovload_protocol::gemini::GeminiUsageMetadata;
 
 use crate::transport::catalog::split_thinking_effort_suffix;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BuiltinGeminiRates {
     input_ticks: u128,
     output_ticks: u128,
@@ -83,6 +83,9 @@ const GEMINI_PRICING_RULES: &[(&[&str], BuiltinGeminiRates)] = &[
             "gemini-3.1-pro-preview",
             "gemini-4-neon",
             "gemini-4-carbon",
+            "gemini-helium",
+            "gemini-pro-orchestrator",
+            "gemini-pro-orchestrator-neon",
         ],
         GEMINI_PRO_NEXT_RATES,
     ),
@@ -145,7 +148,15 @@ fn builtin_rates(model: &str) -> Option<BuiltinGeminiRates> {
         && (base.contains("flash") || base.contains("argon") || base.contains("hydrogen"))
     {
         Some(GEMINI_FLASH_NEXT_RATES)
-    } else if base.starts_with("gemini-3") || base.starts_with("gemini-4") {
+    } else if [
+        "gemini-3",
+        "gemini-4",
+        "gemini-helium-",
+        "gemini-pro-orchestrator-",
+    ]
+    .into_iter()
+    .any(|prefix| base.starts_with(prefix))
+    {
         Some(GEMINI_PRO_NEXT_RATES)
     } else if base.starts_with("claude-opus") {
         Some(ANTIGRAVITY_CLAUDE_OPUS_RATES)
@@ -369,6 +380,22 @@ mod tests {
         let base = billing_breakdown("claude-opus-5-5", &sample_usage(), None).unwrap();
         let suffixed = billing_breakdown("claude-opus-5-5-high", &sample_usage(), None).unwrap();
         assert_eq!(base.total_amount(), suffixed.total_amount());
+    }
+
+    #[test]
+    fn helium_and_pro_orchestrator_use_next_pro_rates() {
+        for model in [
+            "gemini-helium-high",
+            "gemini-helium-preview",
+            "gemini-pro-orchestrator",
+            "gemini-pro-orchestrator-neon",
+            "gemini-pro-orchestrator-preview",
+        ] {
+            assert_eq!(builtin_rates(model), Some(GEMINI_PRO_NEXT_RATES), "{model}");
+        }
+        for model in ["gemini-heliumx", "gemini-pro-orchestratorfoo"] {
+            assert_eq!(builtin_rates(model), None, "{model}");
+        }
     }
 
     #[test]
