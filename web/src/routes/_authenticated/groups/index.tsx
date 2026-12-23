@@ -9,7 +9,13 @@ import {
 
 export const Route = createFileRoute('/_authenticated/groups/')({
   validateSearch: z.object({
-    page: z.number().int().positive().optional().catch(1),
+    page: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .catch(undefined)
+      .transform((value) => (value && value > 1 ? value : undefined)),
     pageSize: z
       .union([
         z.literal(10),
@@ -19,11 +25,28 @@ export const Route = createFileRoute('/_authenticated/groups/')({
         z.literal(50),
       ])
       .optional()
-      .catch(10),
-    platform: z.array(z.enum(platformValues)).optional().catch([]),
-    visibility: z.array(z.enum(visibilityValues)).optional().catch([]),
-    status: z.array(z.enum(statusValues)).optional().catch([]),
-    query: z.string().optional().catch(''),
+      .catch(undefined)
+      .transform((value) => (value && value !== 10 ? value : undefined)),
+    platform: z
+      .array(z.enum(platformValues))
+      .optional()
+      .catch(undefined)
+      .transform((value) => (value?.length ? value : undefined)),
+    visibility: z
+      .array(z.enum(visibilityValues))
+      .optional()
+      .catch(undefined)
+      .transform((value) => (value?.length ? value : undefined)),
+    status: z
+      .array(z.enum(statusValues))
+      .optional()
+      .catch(undefined)
+      .transform((value) => (value?.length ? value : undefined)),
+    query: z
+      .string()
+      .optional()
+      .catch(undefined)
+      .transform((value) => (value ? value : undefined)),
   }),
   component: Groups,
 })

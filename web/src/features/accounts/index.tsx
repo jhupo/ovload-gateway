@@ -103,13 +103,12 @@ function AccountsContent() {
     pageIndex: 0,
     pageSize: 10,
   })
+  const provider = routeSearch.provider ?? 'all'
+  const status = routeSearch.status ?? 'all'
+  const group = routeSearch.group ?? 'all'
   const filters: ColumnFiltersState = [
-    ...(routeSearch.provider !== 'all'
-      ? [{ id: 'provider', value: [routeSearch.provider] }]
-      : []),
-    ...(routeSearch.status !== 'all'
-      ? [{ id: 'status', value: [routeSearch.status] }]
-      : []),
+    ...(provider !== 'all' ? [{ id: 'provider', value: [provider] }] : []),
+    ...(status !== 'all' ? [{ id: 'status', value: [status] }] : []),
   ]
   const [sorting, setSorting] = useState<SortingState>([])
   const compact = useIsMobile(1280)
@@ -117,7 +116,7 @@ function AccountsContent() {
     { capacity: false },
     compact ? undefined : { expiresAt: 1340, lastUsedAt: 1190, usage: 1080 }
   )
-  const search = routeSearch.query
+  const search = routeSearch.query ?? ''
   const [editor, setEditor] = useState<UpstreamAccount | null>(null)
   const [onboarding, setOnboarding] = useState<{
     account?: UpstreamAccount
@@ -143,7 +142,7 @@ function AccountsContent() {
     pageSize: String(pagination.pageSize),
   })
   if (search.trim()) params.set('search', search.trim())
-  if (routeSearch.group !== 'all') params.set('groupId', routeSearch.group)
+  if (group !== 'all') params.set('groupId', group)
   for (const filter of filters) {
     const values = filter.value as string[]
     if (values.length === 1) params.set(filter.id, values[0])
@@ -289,19 +288,16 @@ function AccountsContent() {
       setPagination((current) => ({ ...current, pageIndex: 0 }))
     },
     onColumnFiltersChange: (update) => {
-      const next = (
-        typeof update === 'function' ? update(filters) : update
-      ).map((filter) => ({
-        ...filter,
-        value: (filter.value as string[]).slice(-1),
-      }))
+      const next = typeof update === 'function' ? update(filters) : update
+      const value = (id: string) => {
+        const selected = (next.find((filter) => filter.id === id)?.value as string[] | undefined)?.at(-1)
+        return selected && selected !== 'all' ? selected : undefined
+      }
       void navigate({
         search: (previous) => ({
           ...previous,
-          provider: (next.find((filter) => filter.id === 'provider')
-            ?.value[0] ?? 'all') as typeof previous.provider,
-          status: (next.find((filter) => filter.id === 'status')?.value[0] ??
-            'all') as typeof previous.status,
+          provider: value('provider') as typeof previous.provider,
+          status: value('status') as typeof previous.status,
         }),
         replace: true,
       })
@@ -309,7 +305,7 @@ function AccountsContent() {
     },
     onGlobalFilterChange: (value: string) => {
       void navigate({
-        search: (previous) => ({ ...previous, query: value.slice(0, 200) }),
+        search: (previous) => ({ ...previous, query: value.slice(0, 200) || undefined }),
         replace: true,
       })
       setPagination((current) => ({ ...current, pageIndex: 0 }))
@@ -382,10 +378,10 @@ function AccountsContent() {
           <RequestErrorToast persistent message={tr('forbidden')} />
         ) : (
           <div className='flex min-h-0 min-w-0 flex-1 flex-col gap-4'>
-            {routeSearch.group !== 'all' && (
+            {group !== 'all' && (
               <div className='flex flex-wrap items-center gap-2 text-sm'>
                 <Badge variant='outline'>
-                  {tr('groups')}: {routeSearch.group}
+                  {tr('groups')}: {group}
                 </Badge>
                 <Button
                   variant='ghost'
@@ -393,7 +389,7 @@ function AccountsContent() {
                   onClick={() => {
                     setPagination((current) => ({ ...current, pageIndex: 0 }))
                     void navigate({
-                      search: (previous) => ({ ...previous, group: 'all' }),
+                      search: (previous) => ({ ...previous, group: undefined }),
                       replace: true,
                     })
                   }}
@@ -614,12 +610,7 @@ function AccountsContent() {
                 setSorting([])
                 setRowSelection({})
                 await navigate({
-                  search: {
-                    query: '',
-                    provider: 'all',
-                    status: 'all',
-                    group: 'all',
-                  },
+                  search: {},
                   replace: true,
                   // Saving is complete; the onboarding form no longer needs a leave guard.
                   ignoreBlocker: true,

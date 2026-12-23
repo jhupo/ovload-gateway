@@ -5,25 +5,29 @@ import { Accounts } from '@/features/accounts'
 
 export const Route = createFileRoute('/_authenticated/accounts/')({
   validateSearch: z.object({
-    query: z.string().max(200).catch(''),
+    query: z.string().max(200).transform((v) => v || undefined).optional().catch(undefined),
     provider: z
       .string()
-      .catch('all')
       .transform((value) => {
+        if (!value) return undefined
         const platform = accountPlatform(value)
-        return isAccountPlatform(platform) ? platform : ('all' as const)
-      }),
+        return isAccountPlatform(platform) ? platform : undefined
+      })
+      .optional()
+      .catch(undefined),
     status: z
       .enum([
-        'all',
         'normal',
         'quota_exhausted',
         'rate_limited',
         'disabled',
         'error',
       ])
-      .catch('all'),
-    group: z.string().max(80).catch('all'),
+      .optional()
+      .catch(undefined),
+    group: z.string().max(80)
+      .transform((v) => v && v !== 'all' ? v : undefined)
+      .optional().catch(undefined),
   }),
   component: Accounts,
 })

@@ -8,11 +8,7 @@ import { newPlan } from './data'
 import { Subscriptions } from './index'
 import '@/styles/index.css'
 
-const routeSearch = vi.hoisted(() => ({
-  query: '',
-  status: 'all',
-  plan: 'all',
-}))
+const routeSearch = vi.hoisted((): { query?: string } => ({}))
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...await importOriginal<typeof import('@tanstack/react-router')>(),
@@ -75,7 +71,7 @@ test('subscription search displays a server match by plan name', async () => {
       .element(screen.getByRole('table').getByText('Sample', { exact: true }))
       .toBeVisible()
   } finally {
-    routeSearch.query = ''
+    delete routeSearch.query
   }
 })
 

@@ -11,14 +11,14 @@ const summaries = {
 }
 const history = { ...summaries.terms, release_id: previousTerms, version: 'v1.0' }
 
-test('a published draft closes its editor when the catalog refreshes', async ({ page }) => {
+test('the settings save button publishes a single-language draft and reloads both locales', async ({ page }) => {
   await mockWorkspaceSession(page, 'management', ['security.settings.manage'])
   const job = 'fc2dc70e-5423-4fd5-9730-5727eadd9a46'
   const draft = {
     revision: 4, category: 'terms', position: 0, version: 'v2.0',
-    titles: { en: 'Terms', zh: '服务条款' },
-    sections: [{ id: 'scope', level: 2, titles: { en: 'Scope', zh: '范围' },
-      markdown: { en: 'Terms apply.', zh: '条款适用。' } }],
+    titles: { en: 'Terms', zh: '' },
+    sections: [{ id: 'scope', level: 2, titles: { en: 'Scope', zh: '' },
+      markdown: { en: 'Terms apply.', zh: '' } }],
   }
   let published = false
   await page.route('**/api/admin/v1/legal/documents', (route) => route.fulfill({ json: {
@@ -28,9 +28,20 @@ test('a published draft closes its editor when the catalog refreshes', async ({ 
       current_version: published ? 'v2.0' : 'v1.0', draft: published ? null : draft,
     }],
   } }))
+  await page.route('**/api/admin/v1/legal/documents/terms/draft', async (route) => {
+    expect(route.request().method()).toBe('PUT')
+    const input = route.request().postDataJSON()
+    expect(input).toEqual({
+      version: expect.stringMatching(/^v[0-9a-f-]{36}$/),
+      category: 'terms', position: 0, titles: { en: 'Terms', zh: 'Terms' },
+      sections: [{ id: 'section-1', level: 2, titles: { en: 'Scope', zh: 'Scope' },
+        markdown: { en: 'Terms apply.', zh: 'Terms apply.' } }],
+    })
+    await route.fulfill({ json: { ...input, revision: 5 } })
+  })
   await page.route('**/api/admin/v1/legal/publications', async (route) => {
     expect(route.request().postDataJSON()).toEqual({
-      drafts: [{ slug: 'terms', revision: 4 }], required_slugs: ['terms'],
+      drafts: [{ slug: 'terms', revision: 5 }], required_slugs: ['terms'],
     })
     await route.fulfill({ status: 202, json: { id: job, status: 'pending', error: null } })
   })
@@ -40,13 +51,16 @@ test('a published draft closes its editor when the catalog refreshes', async ({ 
   })
 
   await page.goto('/legal-settings')
-  await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Edit bilingual draft' })).toBeVisible()
-  await page.getByRole('checkbox', { name: 'Publish this draft' }).check()
-  await page.getByRole('button', { name: 'Publish', exact: true }).click()
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Publish', exact: true }).click()
-  await expect(page.getByText('Current version v2.0', { exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Edit bilingual draft' })).toBeHidden()
+  await expect(page).toHaveURL(/\/general-settings\?tab=legal$/)
+  const title = page.getByRole('textbox', { name: 'Document name' })
+  await expect(title).toHaveValue('Terms')
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await save.click()
+  await expect(title).toHaveValue('Terms of service')
+  await expect(page.getByRole('textbox', { name: 'Markdown content' })).toHaveValue(/## 1\. Overview/)
+  await page.getByRole('button', { name: '中文', exact: true }).click()
+  await expect(title).toHaveValue('服务条款')
+  await expect(save).toBeDisabled()
 })
 
 test.beforeEach(async ({ page }) => {

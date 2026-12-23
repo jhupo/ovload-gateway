@@ -21,6 +21,7 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { useAuthPolicy } from '../auth/use-auth-policy'
 import { LegalSettingsContent } from '../legal-settings'
+import { useLegalSettings } from '../legal-settings/use-legal-settings'
 import { appendEmailWhitelist } from './login'
 import { RegistrationSettings } from './login-settings'
 import { useAuthSettings } from './use-auth-settings'
@@ -71,9 +72,7 @@ export type SettingsTab = 'basic' | 'login' | 'legal'
 
 type SettingsProps = {
   tab: SettingsTab
-  publication?: string
   onTabChange: (tab: SettingsTab) => void
-  onPublication: (id?: string) => void
 }
 
 export function GeneralSettings(props: SettingsProps) {
@@ -94,20 +93,21 @@ export function GeneralSettings(props: SettingsProps) {
 }
 
 function GeneralSettingsPage({
-  canManage, owner, tab, publication, onTabChange, onPublication,
+  canManage, owner, tab, onTabChange,
 }: { canManage: boolean; owner?: string } & SettingsProps) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`generalSettings.${key}`)
   const legal = tab === 'legal'
   const siteSettings = useSiteSettings(canManage)
   const authSettings = useAuthSettings(canManage)
+  const legalSettings = useLegalSettings(owner, canManage && legal)
   const [whitelistInput, setWhitelistInput] = useState('')
   const whitelistInputDirty = !!whitelistInput.trim()
   const { formRef: authFormRef } = authSettings
   const publicPolicy = useAuthPolicy()
-  const settings = tab === 'basic' ? siteSettings : authSettings
+  const settings = legal ? legalSettings : tab === 'basic' ? siteSettings : authSettings
   const { draft, errors, formRef, update } = siteSettings
-  const dirty = siteSettings.dirty || authSettings.dirty || whitelistInputDirty
+  const dirty = siteSettings.dirty || authSettings.dirty || legalSettings.dirty || whitelistInputDirty
   const policy = authSettings.draft
   const login = {
     openRegistration: policy?.registration_enabled ?? false,
@@ -121,21 +121,23 @@ function GeneralSettingsPage({
   const fileRef = useRef<HTMLInputElement>(null)
   const busy = settings.loading || settings.pending
   const blocked = !canManage || !settings.ready || busy || settings.loadFailed
+  const guarded = dirty || settings.pending || siteSettings.readingLogo
   const blocker = useBlocker({
     shouldBlockFn: ({ next }) =>
-      !legal && hasIdentitySession() &&
-      (next.routeId !== '/_authenticated/general-settings' || next.search.tab === 'legal') &&
-      (dirty || settings.pending || settings.readingLogo),
-    enableBeforeUnload: !legal && (dirty || settings.pending || settings.readingLogo),
+      hasIdentitySession() && guarded &&
+      (next.routeId !== '/_authenticated/general-settings' || (next.search.tab === 'legal') !== legal),
+    enableBeforeUnload: guarded,
     withResolver: true,
   })
-  const actions = !legal && (
+  const actions = (
     <Button
       type='submit'
-      form={tab === 'basic' ? 'general-settings-form' : 'auth-settings-form'}
+      form={legal ? 'legal-settings-form' : tab === 'basic' ? 'general-settings-form' : 'auth-settings-form'}
       disabled={
-        !(settings.dirty || (tab === 'login' && whitelistInputDirty)) ||
-        blocked || !!settings.issue || settings.readingLogo
+        blocked || siteSettings.readingLogo ||
+        (legal
+          ? !legalSettings.canSave || legalSettings.issue === 'conflict'
+          : !!settings.issue || !(settings.dirty || (tab === 'login' && whitelistInputDirty)))
       }
     >
       <Save aria-hidden='true' className='size-4' />
@@ -158,7 +160,7 @@ function GeneralSettingsPage({
         <TabsVertical
           value={tab}
           onValueChange={(value) => {
-            if (!legal && busy) return
+            if (legal ? settings.pending : busy) return
             if (value === 'basic' || value === 'login' || (value === 'legal' && canManage))
               onTabChange(value)
           }}
@@ -178,7 +180,7 @@ function GeneralSettingsPage({
           <div className='min-w-0'>
             {legal ? (
               canManage && owner
-                ? <LegalSettingsContent owner={owner} publication={publication} onPublication={onPublication} />
+                ? <LegalSettingsContent owner={owner} settings={legalSettings} blocked={blocked} />
                 : <RequestErrorToast persistent message={tr('forbidden')} />
             ) : tab === 'basic' ? (
               <div className='@container/settings min-w-0'>
@@ -188,7 +190,7 @@ function GeneralSettingsPage({
                   noValidate
                   onSubmit={(event) => {
                     event.preventDefault()
-                    void settings.save()
+                    void siteSettings.save()
                   }}
                   className='w-full min-w-0 space-y-6'
                 >
@@ -404,7 +406,7 @@ function GeneralSettingsPage({
           </div>
         </TabsVertical>
       </Main>
-      {!legal && <MobileSettingsActions>{actions}</MobileSettingsActions>}
+      <MobileSettingsActions>{actions}</MobileSettingsActions>
       <ConfirmDialog
         open={blocker.status === 'blocked'}
         isLoading={settings.pending}
@@ -418,6 +420,7 @@ function GeneralSettingsPage({
         handleConfirm={() => {
           siteSettings.reset()
           authSettings.reset()
+          legalSettings.reset()
           setWhitelistInput('')
           blocker.proceed?.()
         }}

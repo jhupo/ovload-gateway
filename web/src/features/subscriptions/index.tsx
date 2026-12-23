@@ -62,11 +62,7 @@ export function Subscriptions() {
 
 type SubscriptionSearch = ReturnType<typeof route.useSearch>
 export function SubscriptionPlans() {
-  const [search, setSearch] = useState<SubscriptionSearch>({
-    query: '',
-    status: 'all',
-    plan: 'all',
-  })
+  const [search, setSearch] = useState<SubscriptionSearch>({})
   return (
     <SubscriptionWorkspace plansOnly search={search} setSearch={setSearch} />
   )
@@ -152,7 +148,7 @@ function SubscriptionWorkspace({
 }) {
   const { t } = useTranslation()
   const tab = plansOnly ? 'plans' : 'subscriptions'
-  const { query, status, plan: planFilter } = search
+  const { query = '', status = 'all', plan: planFilter = 'all' } = search
   const {
     plans,
     records,
@@ -505,9 +501,15 @@ function SubscriptionWorkspace({
     ],
   }
   const onFilterChange = ({ search: query, columns }: ServerFilters) => {
-    const value = (id: string) =>
-      (columns.find((filter) => filter.id === id)?.value as string[] | undefined)?.[0] ?? 'all'
-    setSearch({ query: query.slice(0, 200), status: value('status') as SubscriptionSearch['status'], plan: value('plan') })
+    const value = (id: string) => {
+      const selected = (columns.find((filter) => filter.id === id)?.value as string[] | undefined)?.[0]
+      return selected && selected !== 'all' ? selected : undefined
+    }
+    setSearch({
+      query: query.slice(0, 200) || undefined,
+      status: value('status') as SubscriptionSearch['status'],
+      plan: value('plan'),
+    })
   }
   const statusFilter = {
     columnId: 'status',

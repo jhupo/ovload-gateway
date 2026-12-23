@@ -76,12 +76,8 @@ export function Announcements() {
             `${item.title} ${item.content}`
               .toLowerCase()
               .includes(search.query.toLowerCase())) &&
-          (!search.status ||
-            search.status === 'all' ||
-            announcementStatus(item, now) === search.status) &&
-          (!search.delivery ||
-            search.delivery === 'all' ||
-            item.delivery === search.delivery)
+          (!search.status || announcementStatus(item, now) === search.status) &&
+          (!search.delivery || item.delivery === search.delivery)
       ),
     [records, search.query, search.status, search.delivery, now]
   )
@@ -282,17 +278,17 @@ export function Announcements() {
   ]
   const columnFilters: ColumnFiltersState = ['status', 'delivery'].flatMap((id) => {
     const value = search[id as 'status' | 'delivery']
-    return value && value !== 'all' ? [{ id, value: [value] }] : []
+    return value ? [{ id, value: [value] }] : []
   })
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data,
     columns,
-    state: { sorting, columnVisibility, columnFilters, globalFilter: search.query },
+    state: { sorting, columnVisibility, columnFilters, globalFilter: search.query ?? '' },
     manualFiltering: true,
     onGlobalFilterChange: (query: string) => updateFilters(query, columnFilters),
     onColumnFiltersChange: (change) =>
-      updateFilters(search.query, typeof change === 'function' ? change(columnFilters) : change),
+      updateFilters(search.query ?? '', typeof change === 'function' ? change(columnFilters) : change),
     onSortingChange: setSorting,
     onColumnVisibilityChange: setColumnVisibility,
     getRowId: (a) => a.id,
@@ -301,12 +297,14 @@ export function Announcements() {
     getPaginationRowModel: getPaginationRowModel(),
   })
   function updateFilters(query: string, filters: ColumnFiltersState) {
-    const value = (id: string) =>
-      (filters.find((filter) => filter.id === id)?.value as string[] | undefined)?.[0] ?? 'all'
+    const value = (id: string) => {
+      const selected = (filters.find((filter) => filter.id === id)?.value as string[] | undefined)?.[0]
+      return selected && selected !== 'all' ? selected : undefined
+    }
     void navigate({
       search: (previous) => ({
         ...previous,
-        query: query.slice(0, 200),
+        query: query.slice(0, 200) || undefined,
         status: value('status') as typeof search.status,
         delivery: value('delivery') as typeof search.delivery,
       }),

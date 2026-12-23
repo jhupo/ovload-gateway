@@ -15,6 +15,7 @@ test('registration defaults validate across tabs and save the current auth contr
   await registration.uncheck()
   await concurrency.fill('0')
   await page.getByRole('tab', { name: 'General', exact: true }).click()
+  await expect(page).toHaveURL(/\/general-settings$/)
   await expect(save(page)).toBeDisabled()
   await registrationTab(page).click()
   await expect(concurrency).toHaveValue('0')
@@ -89,8 +90,9 @@ test('normalizes email domains and saves password recovery', async ({ page }) =>
   await expect(page.getByRole('switch', { name: 'Allow password recovery', exact: true })).toBeChecked()
 })
 
-test('edits and prepares to publish a legal draft without exposing its version', async ({ page }) => {
+test('shared Save validates legal edits and keeps them after publication fails', async ({ page }) => {
   await mockWebsiteSettings(page)
+  const job = 'fc2dc70e-5423-4fd5-9730-5727eadd9a46'
   const publishedVersion = 'published-v1'
   let draft = {
     revision: 1, version: publishedVersion, category: 'terms', position: 0,
@@ -113,27 +115,40 @@ test('edits and prepares to publish a legal draft without exposing its version',
     const body: Omit<typeof draft, 'revision'> = request.postDataJSON()
     expect(body.version).toMatch(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/)
     expect(body.version).not.toBe(publishedVersion)
+    expect(body.titles).toEqual({ zh: 'Updated terms', en: 'Updated terms' })
     draft = { ...body, revision: 2 }
     return route.fulfill({ json: draft })
   })
+  await page.route('**/api/admin/v1/legal/publications', (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      drafts: [{ slug: 'terms', revision: 2 }], required_slugs: ['terms'],
+    })
+    return route.fulfill({ status: 202, json: { id: job, status: 'pending', error: null } })
+  })
+  await page.route(`**/api/admin/v1/legal/publications/${job}`, (route) =>
+    route.fulfill({ json: { id: job, status: 'failed', error: 'invalid_markdown' } })
+  )
 
   await page.goto('/general-settings')
   await registrationTab(page).click()
   await page.getByRole('tab', { name: 'Legal documents', exact: true }).click()
   await expect(page).toHaveURL(/\/general-settings\?tab=legal$/)
   await expect(page.getByRole('tab', { name: 'Legal documents' })).toHaveAttribute('aria-selected', 'true')
-  const document = page.getByRole('button', { name: /Fixture terms/ })
-  await expect(document.getByText('Published', { exact: true })).toBeVisible()
-  await expect(document.getByText('Draft', { exact: true })).toBeVisible()
   await expect(page.getByText(publishedVersion, { exact: false })).toHaveCount(0)
-  await document.click()
-  const editor = page.getByRole('form', { name: 'Edit bilingual draft' })
-  await expect(editor.getByLabel('Version', { exact: true })).toHaveCount(0)
-  await editor.getByLabel('Document title', { exact: true }).fill('Updated terms')
-  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  const title = page.getByRole('textbox', { name: 'Document name' })
+  await expect(title).toHaveValue('Fixture terms')
+  await expect(page.getByRole('textbox', { name: 'Route slug' })).toHaveAttribute('readonly', '')
+  await title.fill('')
+  await page.getByRole('button', { name: '中文', exact: true }).click()
+  await title.fill('')
+  await save(page).click()
+  await expect(title).toHaveAttribute('aria-invalid', 'true')
+  expect(draft.revision).toBe(1)
+  await page.getByRole('button', { name: 'EN', exact: true }).click()
+  await title.fill('Updated terms')
+  await save(page).click()
+  await expect(page.getByText('Invalid Markdown content', { exact: true })).toBeVisible()
   await expect.poll(() => draft.revision).toBe(2)
-  await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
-  await page.getByRole('checkbox', { name: 'Publish this draft: terms' }).click()
-  await page.getByRole('button', { name: 'Publish', exact: true }).click()
-  await expect(page.getByRole('alertdialog').getByRole('listitem')).toHaveText(['terms'])
+  await expect(title).toHaveValue('Updated terms')
+  await expect(save(page)).toBeEnabled()
 })

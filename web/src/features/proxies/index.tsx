@@ -83,7 +83,7 @@ function ProxyDirectory() {
   const params = new URLSearchParams({
     page: String(page),
     pageSize: String(pageSize),
-    search: search.query,
+    search: search.query ?? '',
   })
   const protocols = columnFilters.find((f) => f.id === 'endpoint')?.value as
     | string[]
@@ -371,7 +371,7 @@ function ProxyDirectory() {
     state: {
       rowSelection,
       columnVisibility,
-      globalFilter: search.query,
+      globalFilter: search.query ?? '',
       columnFilters,
     },
     onColumnVisibilityChange: setColumnVisibility,
@@ -380,9 +380,9 @@ function ProxyDirectory() {
       changePage(1)
     },
     onGlobalFilterChange: (update) => {
-      const query = typeof update === 'function' ? update(search.query) : update
+      const query = typeof update === 'function' ? update(search.query ?? '') : update
       changePage(1)
-      void navigate({ search: (old) => ({ ...old, query }), replace: true })
+      void navigate({ search: (old) => ({ ...old, query: query || undefined }), replace: true })
     },
     manualFiltering: true,
     manualPagination: true,
