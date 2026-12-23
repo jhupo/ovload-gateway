@@ -7,6 +7,12 @@ import { ApiError } from '@/api/errors'
 import { parseEmailWhitelist } from './login'
 import { authSettingsErrors } from './validation'
 
+function normalizeUsdInput(value: string | null | undefined): string {
+  return value?.includes('.')
+    ? value.replace(/0+$/, '').replace(/\.$/, '')
+    : value ?? ''
+}
+
 export function useAuthSettings(canManage: boolean) {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -38,8 +44,9 @@ export function useAuthSettings(canManage: boolean) {
     request.current = controller
     setLoading(true)
     try {
-      const value = await authSettingsApi.load(controller.signal)
+      const stored = await authSettingsApi.load(controller.signal)
       if (controller.signal.aborted) return
+      const value = { ...stored, gift_usd: normalizeUsdInput(stored.gift_usd) }
       setSnapshot(value)
       loaded.current = true
       setEmailWhitelist(value.allowed_domains.join('\n'))
@@ -65,7 +72,7 @@ export function useAuthSettings(canManage: boolean) {
       request.current = null
     }
   }, [canManage]) // eslint-disable-line react-hooks/exhaustive-deps
-  async function save(whitelist = emailWhitelist) {
+  function prepareSave(whitelist = emailWhitelist) {
     if (
       !draft ||
       (!dirty && whitelist === emailWhitelist) ||
@@ -77,50 +84,62 @@ export function useAuthSettings(canManage: boolean) {
       return
     setValidated(true)
     const invalid = authSettingsErrors(draft, whitelist)
-    if (Object.keys(invalid).length) {
-      toast.error(t('generalSettings.' + Object.values(invalid)[0]), {
+    const first = Object.keys(invalid)[0]
+    if (first) {
+      toast.error(t('generalSettings.' + invalid[first]), {
         id: 'auth-settings-validation',
       })
       requestAnimationFrame(() =>
         formRef.current
-          ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+          ?.querySelector<HTMLElement>(`[name="${first}"]`)
           ?.focus()
       )
       return
     }
-    const domains = parseEmailWhitelist(whitelist)!
+    const allowed_domains = parseEmailWhitelist(whitelist)!.sort()
+    return (notify = true) => save({ ...draft, allowed_domains }, notify)
+  }
+
+  async function save(next: AuthSettings, notify: boolean) {
     const controller = new AbortController()
     request.current = controller
     setPending(true)
     try {
-      const value = await authSettingsApi.update(
-        { ...draft, allowed_domains: domains.sort() },
-        controller.signal
-      )
-      if (controller.signal.aborted) return
+      const stored = await authSettingsApi.update(next, controller.signal)
+      if (controller.signal.aborted) return false
+      const value = { ...stored, gift_usd: normalizeUsdInput(stored.gift_usd) }
       setSnapshot(value)
       setDraft(value)
       setEmailWhitelist(value.allowed_domains.join('\n'))
       setValidated(false)
       await client.invalidateQueries({ queryKey: ['registration-policy'] })
-      toast.success(t('generalSettings.saved'))
+      if (controller.signal.aborted) return false
+      if (notify) toast.success(t('generalSettings.saved'))
+      return true
     } catch (e) {
       if (!controller.signal.aborted) {
-        if (e instanceof ApiError && e.status === 409) return setIssue('conflict')
+        if (e instanceof ApiError && e.status === 409) {
+          setIssue('conflict')
+          return false
+        }
         if (!(e instanceof ApiError) || e.status >= 500) {
           try {
             const current = await authSettingsApi.load(controller.signal)
-            if (controller.signal.aborted) return
-            if (current.revision !== draft.revision) return setIssue('conflict')
+            if (controller.signal.aborted) return false
+            if (current.revision !== next.revision) {
+              setIssue('conflict')
+              return false
+            }
           } catch {
             if (!controller.signal.aborted) setIssue('saveUnconfirmed')
-            return
+            return false
           }
         }
         toast.error(e instanceof Error ? e.message : t('auth.error'), {
           id: 'auth-settings-save',
         })
       }
+      return false
     } finally {
       setPending(false)
       if (request.current === controller) request.current = null
@@ -139,9 +158,9 @@ export function useAuthSettings(canManage: boolean) {
     errors,
     formRef,
     ready: !!snapshot,
-    readingLogo: false,
     load,
-    save,
+    prepareSave,
+    save: () => prepareSave()?.(),
     reset: () => {
       if (!request.current) {
         if (issue) {

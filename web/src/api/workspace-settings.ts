@@ -17,14 +17,14 @@ export type PageSettingsValues = {
   lotteryEnabled: boolean
   monitoring: ChannelMonitoringDraft
 }
-const workspaceVisibility = z.object({
+export const workspaceVisibilitySchema = z.object({
   recharge: z.boolean(),
   securityAudit: z.boolean(),
   referral: z.boolean(),
   channelStatus: z.boolean(),
   lottery: z.boolean(),
 })
-export type WorkspaceVisibility = z.infer<typeof workspaceVisibility>
+export type WorkspaceVisibility = z.infer<typeof workspaceVisibilitySchema>
 export type ChannelStatusWindow = '90m' | '24h' | '7d' | '30d'
 export type ChannelMonitoringThresholds = {
   samples: number
@@ -128,7 +128,7 @@ export const workspaceSettingsApi = {
       '/workspace/visibility',
       { signal }
     )
-    const parsed = workspaceVisibility.safeParse(data)
+    const parsed = workspaceVisibilitySchema.safeParse(data)
     if (!parsed.success)
       throw new ApiError(503, 'identity.unavailable', 'Invalid workspace visibility')
     return parsed.data

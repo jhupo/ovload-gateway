@@ -224,7 +224,7 @@ export function useSiteSettings(canManage: boolean) {
     setErrors((previous) => ({ ...previous, logo: undefined }))
   }
 
-  async function save() {
+  function prepareSave() {
     if (
       !snapshot ||
       !dirty ||
@@ -249,6 +249,10 @@ export function useSiteSettings(canManage: boolean) {
       )
       return
     }
+    return () => save(snapshot)
+  }
+
+  async function save(snapshot: SiteSettings) {
     const controller = new AbortController()
     request.current = controller
     setPending(true)
@@ -263,7 +267,7 @@ export function useSiteSettings(canManage: boolean) {
           current.revision,
           controller.signal
         )
-        if (!active()) return
+        if (!active()) return false
         // Each confirmed write advances the baseline, even if the next write fails.
         setSnapshot(current)
         publishSiteIdentity(queryClient, current)
@@ -274,17 +278,18 @@ export function useSiteSettings(canManage: boolean) {
           current.revision,
           controller.signal
         )
-        if (!active()) return
+        if (!active()) return false
       }
       apply(current)
-      toast.success(t('generalSettings.saved'))
+      return true
     } catch (error) {
-      if (!active()) return
+      if (!active()) return false
       if (error instanceof ApiError && error.status === 409) {
         setIssue('conflict')
       } else if (!(error instanceof ApiError) || error.status >= 500) {
         setIssue('saveUnconfirmed')
       } else toast.error(error.message, { id: 'site-settings-save' })
+      return false
     } finally {
       if (!controller.signal.aborted) setPending(false)
       if (request.current === controller) request.current = null
@@ -313,6 +318,6 @@ export function useSiteSettings(canManage: boolean) {
     selectLogo,
     removeLogo,
     reset,
-    save,
+    prepareSave,
   }
 }

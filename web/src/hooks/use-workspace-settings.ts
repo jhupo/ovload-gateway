@@ -1,11 +1,12 @@
 import { useErrorToast } from '@/hooks/use-error-toast'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
   workspaceSettingsApi,
   workspaceSettingsKey,
+  workspaceVisibilitySchema,
   type SettingsDocument,
   type SettingsKind,
   type FeatureSettingsValues,
@@ -13,15 +14,52 @@ import {
 import { allows, useIdentitySession } from '@/stores/identity-session'
 
 const visibilityKey = ['workspace-visibility'] as const
+const visibilityStoragePrefix = 'ovload:workspace-visibility:'
+
+function clearVisibilityCache() {
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i)
+      if (key?.startsWith(visibilityStoragePrefix)) sessionStorage.removeItem(key)
+    }
+  } catch {
+    // Ignore storage access failures.
+  }
+}
+
+function cachedVisibility(key: string) {
+  try {
+    const cached = sessionStorage.getItem(key)
+    if (cached) return workspaceVisibilitySchema.safeParse(JSON.parse(cached)).data
+  } catch {
+    return undefined
+  }
+}
 
 export function useWorkspaceVisibility() {
   const session = useIdentitySession((state) => state.session)
   const audience = session?.audience
+  const storageKey = session && `${visibilityStoragePrefix}${session.audience}:${session.id}`
+  useEffect(() => {
+    if (!session) clearVisibilityCache()
+  }, [session])
   return useQuery({
-    queryKey: [...visibilityKey, audience, session?.id],
-    queryFn: audience
-      ? ({ signal }) => workspaceSettingsApi.visibility(audience, signal)
+    queryKey: [...visibilityKey, audience, storageKey],
+    queryFn: audience && storageKey
+      ? async ({ signal }) => {
+          const visibility = await workspaceSettingsApi.visibility(audience, signal)
+          if (!signal.aborted) {
+            try {
+              sessionStorage.setItem(storageKey, JSON.stringify(visibility))
+            } catch {
+              // Storage is optional; the query still has the fresh result.
+            }
+          }
+          return visibility
+        }
       : skipToken,
+    initialData: () => storageKey ? cachedVisibility(storageKey) : undefined,
+    initialDataUpdatedAt: 0,
     retry: false,
     staleTime: 15_000,
     refetchInterval: 30_000,

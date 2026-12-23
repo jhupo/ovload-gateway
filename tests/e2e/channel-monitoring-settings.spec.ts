@@ -100,7 +100,7 @@ test('keeps the draft when the write fails and retries with its original revisio
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('combobox').click()
   await page.getByRole('option', { name: 'OpenAI Standard', exact: true }).click()
-  await dialog.getByRole('button', { name: 'Add to draft', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
   settings.fail()
   await save.click()
   const retry = page.getByRole('button', { name: 'Retry', exact: true }).filter({ visible: true }).first()

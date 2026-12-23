@@ -27,8 +27,8 @@ export function UserDefaultsSettings({
             {
               key: 'defaultBalance',
               min: 0,
-              max: '9999999999.9999999999',
-              step: '0.0000000001',
+              max: '9999999999.99',
+              step: '0.01',
             },
             { key: 'defaultConcurrency', min: 1, max: 10000, step: 1 },
             { key: 'defaultRpm', min: 1, max: 1000000, step: 1 },

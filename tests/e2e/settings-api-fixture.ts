@@ -50,7 +50,7 @@ export const defaultAuth: AuthSettings = {
   revision: 1, registration_enabled: true, verification_required: true,
   recovery_enabled: false, allowed_domains: [], enabled_providers: [],
   default_user_concurrency: 4, default_user_rpm: 60,
-  default_customer_concurrency: 4, default_customer_rpm: 60, gift_usd: '0',
+  default_customer_concurrency: 4, default_customer_rpm: 60, gift_usd: '0.0000000000',
 }
 
 export const defaultSite: SiteSettings = {
@@ -95,7 +95,7 @@ export function mockIntegration<T>(page: Page, resource: 'mail' | 'payment', val
   })
 }
 
-export async function mockFeatureSettings(page: Page) {
+export async function mockFeatureSettings(page: Page, audit = defaultAuditDraft) {
   await mockSettings(page, ['provider_accounts.read', 'identity.users.read'])
   await page.route('**/api/admin/account-groups?*', (route) => platform(route, {
     items: [{ id: auditGroupId, name: 'OpenAI Standard', providerCounts: { openai: 1 }, enabled: true, visibility: 'public', memberCount: 1 }],
@@ -109,7 +109,7 @@ export async function mockFeatureSettings(page: Page) {
     has_audit_secrets: {},
     updated_at: updatedAt,
     values: {
-      audit: defaultAuditDraft,
+      audit,
       referral: { enabled: false, rate: '10', freezeHours: '0', eligibilityDays: '30', cap: '0', overrides: [] },
     },
   }

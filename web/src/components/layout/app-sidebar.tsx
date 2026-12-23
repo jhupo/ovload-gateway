@@ -1,4 +1,5 @@
 import { LayoutGroup } from 'motion/react'
+import { useWorkspaceVisibility } from '@/hooks/use-workspace-settings'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useLayout } from '@/context/layout-provider'
 import {
@@ -13,9 +14,10 @@ import { NavGroup } from './nav-group'
 
 export function AppSidebar({ pending = false }: { pending?: boolean }) {
   const { collapsible, variant } = useLayout()
+  const visibility = useWorkspaceVisibility()
   return (
     <Sidebar collapsible={collapsible} variant={variant}>
-      {pending ? (
+      {pending || (visibility.isPending && !visibility.data) ? (
         <div aria-hidden='true' className='space-y-5 overflow-hidden p-3'>
           <Skeleton className='mb-9 h-8 w-3/4 group-data-[collapsible=icon]:w-full' />
           {Array.from({ length: 8 }, (_, index) => (

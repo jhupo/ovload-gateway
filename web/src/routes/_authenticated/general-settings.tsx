@@ -3,7 +3,7 @@ import { GeneralSettings, type SettingsTab } from '@/features/general-settings'
 
 export const Route = createFileRoute('/_authenticated/general-settings')({
   validateSearch: (search: Record<string, unknown>): { tab?: SettingsTab } => ({
-    tab: search.tab === 'login' || search.tab === 'legal' ? search.tab : undefined,
+    tab: search.tab === 'legal' ? search.tab : undefined,
   }),
   component: GeneralSettingsRoute,
 })

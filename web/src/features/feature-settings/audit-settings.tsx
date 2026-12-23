@@ -12,6 +12,7 @@ import { type AuditDraft, type AuditErrors } from './audit-draft'
 import { SettingsSelectionTable } from '@/components/settings-selection-table'
 import { EndpointPool } from './audit-endpoint-pool'
 import { AuditRules } from './audit-rules'
+import { Choice, Field } from './audit-fields'
 import { AuditOptionsDialog, type AuditCredentials } from './audit-options-dialog'
 
 function AuditGroups({
@@ -91,7 +92,7 @@ export function AuditSettings({
         title={tr('controls')}
         action={
           <div className='grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-1.5'>
-            {(['policy', 'detection', 'retention'] as const).map((kind) => (
+            {(['policy', 'retention'] as const).map((kind) => (
               <AuditOptionsDialog
                 key={kind}
                 errors={errors}
@@ -124,6 +125,30 @@ export function AuditSettings({
             </SettingsControlCard>
           ))}
         </div>
+      </ConfigurationSection>
+      <ConfigurationSection title={tr('detection')}>
+        <Choice
+          path='shared.keywordMode'
+          label={tr('keywordMode')}
+          value={value.shared.keywordMode}
+          errors={errors}
+          options={['keyword_only', 'keyword_and_api', 'api_only'].map((mode) => ({
+            value: mode,
+            label: tr('keywordModes.' + mode),
+          }))}
+          onChange={(keywordMode) => onChange({
+            ...value,
+            shared: { ...value.shared, keywordMode: keywordMode as AuditDraft['shared']['keywordMode'] },
+          })}
+        />
+        <Field
+          path='shared.keywords'
+          label={tr('keywordList')}
+          value={value.shared.keywords}
+          multiline
+          errors={errors}
+          onChange={(keywords) => onChange({ ...value, shared: { ...value.shared, keywords } })}
+        />
       </ConfigurationSection>
       <AuditRules value={value} onChange={onChange} errors={errors} />
       <EndpointPool

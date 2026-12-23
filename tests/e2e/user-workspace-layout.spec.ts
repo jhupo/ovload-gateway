@@ -2,6 +2,39 @@ import { expect, test } from '../../web/node_modules/@playwright/test'
 import { mockCustomerUsage } from './customer-usage-fixture'
 import { mockWorkspaceSession } from './workspace-fixture'
 
+test('the sidebar waits for uncached visibility and uses the cache on refresh', async ({ page }) => {
+  await mockWorkspaceSession(page, 'customer')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  let release = () => {}
+  let response = new Promise<void>((resolve) => { release = resolve })
+  let rechargeEnabled = true
+  const endpoint = '**/api/v1/workspace/visibility'
+  await page.route(endpoint, async (route) => {
+    await response
+    return route.fulfill({ json: {
+      channelStatus: true, lottery: true, referral: true, recharge: rechargeEnabled, securityAudit: true,
+    } })
+  })
+  const sidebar = page.locator('[data-slot=sidebar-inner]')
+  const recharge = sidebar.locator('a[href="/user/recharge"]')
+  const firstRequest = page.waitForRequest(endpoint)
+  await page.goto('/user/developer')
+  await firstRequest
+  await expect(sidebar.locator('[data-slot=skeleton]').first()).toBeVisible()
+  await expect(sidebar.getByRole('link')).toHaveCount(0)
+  release()
+  await expect(recharge).toBeVisible()
+
+  response = new Promise<void>((resolve) => { release = resolve })
+  rechargeEnabled = false
+  const revalidation = page.waitForRequest(endpoint)
+  await page.reload()
+  await revalidation
+  await expect(recharge).toBeVisible()
+  release()
+  await expect(recharge).toHaveCount(0)
+})
+
 for (const width of [1440, 768, 390, 320]) {
   test(`customer header persists and subscription tabs stay horizontal at ${width}px`, async ({ page }) => {
     await mockWorkspaceSession(page, 'customer')

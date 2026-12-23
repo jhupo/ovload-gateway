@@ -3,31 +3,33 @@ import { mockWebsiteSettings } from './settings-api-fixture'
 
 const save = (page: Page) =>
   page.getByRole('button', { name: 'Save', exact: true }).filter({ visible: true })
-const registrationTab = (page: Page) =>
-  page.getByRole('tab', { name: 'Register & login', exact: true })
+const basicTab = (page: Page) =>
+  page.getByRole('tab', { name: 'General', exact: true })
 
-test('registration defaults validate across tabs and save the current auth contract', async ({ page }) => {
-  const { auth } = await mockWebsiteSettings(page)
-  await page.goto('/general-settings')
-  await registrationTab(page).click()
+test('Basic validates both settings sections before saving together', async ({ page }) => {
+  const { auth, site } = await mockWebsiteSettings(page)
+  await page.goto('/general-settings?tab=login')
+  await expect(basicTab(page)).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: 'Register & login' })).toHaveCount(0)
   const concurrency = page.getByLabel('Default concurrency', { exact: true })
   const registration = page.getByRole('switch', { name: 'Open registration', exact: true })
+  const gift = page.getByLabel('Registration gift credit', { exact: true })
+  await expect(gift).toHaveValue('0')
+  await expect(save(page)).toBeDisabled()
+  await page.getByLabel('Site name', { exact: true }).fill('Updated Gateway')
   await registration.uncheck()
   await concurrency.fill('0')
-  await page.getByRole('tab', { name: 'General', exact: true }).click()
-  await expect(page).toHaveURL(/\/general-settings$/)
-  await expect(save(page)).toBeDisabled()
-  await registrationTab(page).click()
-  await expect(concurrency).toHaveValue('0')
   await save(page).click()
-  await expect(registrationTab(page)).toHaveAttribute('aria-selected', 'true')
   await expect(concurrency).toBeFocused()
   await expect(concurrency).toHaveAttribute('aria-invalid', 'true')
   expect(auth.writes).toHaveLength(0)
+  expect(site.writes).toHaveLength(0)
   await concurrency.fill('8')
-  await page.getByLabel('Registration gift credit', { exact: true }).fill('12.50')
+  await gift.fill('12.50')
   await save(page).click()
   await expect(save(page)).toBeDisabled()
+  await expect(page.locator('[data-sonner-toast][data-type="success"]').getByText('Website settings saved')).toHaveCount(1)
+  expect(site.writes).toHaveLength(1)
   expect(auth.writes).toHaveLength(1)
   expect(auth.current()).toMatchObject({
     registration_enabled: false,
@@ -36,7 +38,7 @@ test('registration defaults validate across tabs and save the current auth contr
   })
   expect(Number(auth.current().gift_usd)).toBe(12.5)
   await page.reload()
-  await registrationTab(page).click()
+  await expect(gift).toHaveValue('12.5')
   await expect(concurrency).toHaveValue('8')
   await expect(registration).not.toBeChecked()
   await concurrency.fill('9')
@@ -48,14 +50,14 @@ test('registration defaults validate across tabs and save the current auth contr
   await legal.click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click()
   await expect(legal).toHaveAttribute('aria-selected', 'true')
-  await registrationTab(page).click()
+  await basicTab(page).click()
+  await expect(page).toHaveURL(/\/general-settings$/)
   await expect(concurrency).toHaveValue('8')
 })
 
 test('normalizes email domains and saves password recovery', async ({ page }) => {
   const { auth } = await mockWebsiteSettings(page)
   await page.goto('/general-settings')
-  await registrationTab(page).click()
   const whitelist = page.getByLabel('Email whitelist', { exact: true })
   await whitelist.fill('user@example.com')
   await save(page).click()
@@ -82,7 +84,6 @@ test('normalizes email domains and saves password recovery', async ({ page }) =>
     recovery_enabled: true,
   })
   await page.reload()
-  await registrationTab(page).click()
   await expect(whitelist).toHaveValue('')
   for (const domain of ['gmail.com', 'mail.example.com', 'outlook.com']) {
     await expect(page.getByRole('button', { name: `Remove ${domain}`, exact: true })).toBeVisible()
@@ -130,7 +131,6 @@ test('shared Save validates legal edits and keeps them after publication fails',
   )
 
   await page.goto('/general-settings')
-  await registrationTab(page).click()
   await page.getByRole('tab', { name: 'Legal documents', exact: true }).click()
   await expect(page).toHaveURL(/\/general-settings\?tab=legal$/)
   await expect(page.getByRole('tab', { name: 'Legal documents' })).toHaveAttribute('aria-selected', 'true')

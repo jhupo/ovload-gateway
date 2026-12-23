@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
-import { Calendar, Search, Shield } from 'lucide-react'
+import { Calendar, Shield } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -15,7 +15,6 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import {
-  keywordRulesSchema,
   retentionRulesSchema,
   responseRulesSchema,
   contentPolicySchema,
@@ -30,7 +29,6 @@ const auditOptionSchemas = {
     prompt: responseRulesSchema,
     content: contentPolicySchema,
   }),
-  detection: z.object({ shared: keywordRulesSchema }),
   retention: z.object({
     shared: retentionRulesSchema,
   }),
@@ -38,7 +36,7 @@ const auditOptionSchemas = {
 
 type AuditOptionsKind = keyof typeof auditOptionSchemas
 
-const optionIcons = { policy: Shield, detection: Search, retention: Calendar }
+const optionIcons = { policy: Shield, retention: Calendar }
 const tabClassName =
   'data-[state=active]:bg-primary data-[state=active]:text-primary-foreground dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground'
 
@@ -155,7 +153,9 @@ export function AuditOptionsDialog({
       })
       requestAnimationFrame(() =>
         ref.current
-          ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+          ?.querySelector<HTMLElement>(kind === 'policy'
+            ? '[role="tabpanel"][data-state="active"] [aria-invalid="true"]'
+            : '[aria-invalid="true"]')
           ?.focus()
       )
       return
@@ -245,15 +245,17 @@ export function AuditOptionsDialog({
           </div>
         </OptionsCard>
         <OptionsCard title={tr(section === 'prompt' ? 'blockPromptConfig' : 'blockDeliveryConfig')}>
-          <div className={section === 'content' ? 'grid gap-4 sm:grid-cols-2' : undefined}>
-            <Field
-              path={section + '.blockMessage'}
-              label={tr('blockMessage')}
-              value={current.blockMessage}
-              errors={errors}
-              placeholder={tr('defaultBlockMessage')}
-              onChange={(blockMessage) => patchStage(section, { blockMessage })}
-            />
+          <div className='grid gap-4 sm:grid-cols-2'>
+            <div className={section === 'prompt' ? 'sm:col-span-2' : undefined}>
+              <Field
+                path={section + '.blockMessage'}
+                label={tr('blockMessage')}
+                value={current.blockMessage}
+                errors={errors}
+                placeholder={tr('defaultBlockMessage')}
+                onChange={(blockMessage) => patchStage(section, { blockMessage })}
+              />
+            </div>
             {section === 'content' && (
               <Choice
                 path='content.delivery'
@@ -343,39 +345,21 @@ export function AuditOptionsDialog({
                     {tr('output')}
                   </TabsTrigger>
                 </TabsList>
-                <TabsContent value='prompt'>
-                  {responseFields('prompt')}
-                </TabsContent>
-                <TabsContent value='content'>
-                  {responseFields('content')}
-                </TabsContent>
+                {/* Both panels size the same grid cell, even when one is inactive. */}
+                <div className='grid min-w-0'>
+                  {(['prompt', 'content'] as const).map((section) => (
+                    <TabsContent
+                      key={section}
+                      value={section}
+                      forceMount
+                      inert={stage !== section}
+                      className='col-start-1 row-start-1 min-w-0 data-[state=inactive]:invisible'
+                    >
+                      {responseFields(section)}
+                    </TabsContent>
+                  ))}
+                </div>
               </Tabs>
-            ) : kind === 'detection' ? (
-              <OptionsCard title={tr('keywordRulesSection')}>
-                <Choice
-                  path='shared.keywordMode'
-                  label={tr('keywordMode')}
-                  value={draft.shared.keywordMode}
-                  errors={errors}
-                  options={['keyword_only', 'keyword_and_api', 'api_only'].map(
-                    (key) => ({ value: key, label: tr('keywordModes.' + key) })
-                  )}
-                  onChange={(keywordMode) =>
-                    patchShared({
-                      keywordMode:
-                        keywordMode as AuditDraft['shared']['keywordMode'],
-                    })
-                  }
-                />
-                <Field
-                  path='shared.keywords'
-                  label={tr('keywordList')}
-                  value={draft.shared.keywords}
-                  multiline
-                  errors={errors}
-                  onChange={(keywords) => patchShared({ keywords })}
-                />
-              </OptionsCard>
             ) : (
               <OptionsCard title={tr('retentionConfigSection')}>
                 <InlineToggle

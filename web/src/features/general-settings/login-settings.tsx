@@ -64,7 +64,7 @@ export function RegistrationSettings({
     key: 'openRegistration' | 'emailVerification' | 'passwordRecoveryEnabled'
   ) => (key === 'passwordRecoveryEnabled' ? 'passwordRecovery' : key)
   return (
-    <ConfigurationSection title={t('generalSettings.registration')}>
+    <ConfigurationSection title={t('generalSettings.registrationLogin')}>
       <div className='grid gap-3 @xl/settings:grid-cols-2 @3xl/settings:grid-cols-3'>
         {(
           [

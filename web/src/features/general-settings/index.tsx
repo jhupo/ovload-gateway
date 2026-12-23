@@ -1,7 +1,8 @@
 import { useId, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
-import { Globe, ImagePlus, Save, Trash2, LogIn, FileText } from 'lucide-react'
+import { Globe, ImagePlus, Save, Trash2, FileText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import {
   allows,
   hasIdentitySession,
@@ -68,7 +69,7 @@ function Field({
   )
 }
 
-export type SettingsTab = 'basic' | 'login' | 'legal'
+export type SettingsTab = 'basic' | 'legal'
 
 type SettingsProps = {
   tab: SettingsTab
@@ -105,9 +106,10 @@ function GeneralSettingsPage({
   const whitelistInputDirty = !!whitelistInput.trim()
   const { formRef: authFormRef } = authSettings
   const publicPolicy = useAuthPolicy()
-  const settings = legal ? legalSettings : tab === 'basic' ? siteSettings : authSettings
   const { draft, errors, formRef, update } = siteSettings
-  const dirty = siteSettings.dirty || authSettings.dirty || legalSettings.dirty || whitelistInputDirty
+  const authDirty = authSettings.dirty || whitelistInputDirty
+  const basicDirty = siteSettings.dirty || authDirty
+  const dirty = basicDirty || legalSettings.dirty
   const policy = authSettings.draft
   const login = {
     openRegistration: policy?.registration_enabled ?? false,
@@ -119,9 +121,31 @@ function GeneralSettingsPage({
     if (policy) authSettings.setDraft({ ...policy, ...next })
   }
   const fileRef = useRef<HTMLInputElement>(null)
-  const busy = settings.loading || settings.pending
-  const blocked = !canManage || !settings.ready || busy || settings.loadFailed
-  const guarded = dirty || settings.pending || siteSettings.readingLogo
+  const basicPending = siteSettings.pending || authSettings.pending
+  const pending = basicPending || legalSettings.pending
+  const siteBlocked = !canManage || !siteSettings.ready || siteSettings.loading || basicPending || siteSettings.loadFailed || !!siteSettings.issue
+  const authBlocked = !canManage || !authSettings.ready || authSettings.loading || basicPending || authSettings.loadFailed || !!authSettings.issue
+  const legalBlocked = !canManage || !legalSettings.ready || legalSettings.loading || pending || legalSettings.loadFailed
+  const saveBasicDisabled = !basicDirty || basicPending || siteSettings.readingLogo ||
+    (siteSettings.dirty && siteBlocked) || (authDirty && authBlocked)
+  const guarded = dirty || pending || siteSettings.readingLogo
+
+  async function saveBasic() {
+    if (saveBasicDisabled) return
+    const whitelist = appendEmailWhitelist(authSettings.emailWhitelist, whitelistInput)
+    const saveAuth = authSettings.dirty || whitelist !== authSettings.emailWhitelist
+    authSettings.setEmailWhitelist(whitelist)
+    setWhitelistInput('')
+
+    const siteWrite = siteSettings.dirty ? siteSettings.prepareSave() : undefined
+    if (siteSettings.dirty && !siteWrite) return
+    const authWrite = saveAuth ? authSettings.prepareSave(whitelist) : undefined
+    if (saveAuth && !authWrite) return
+
+    const [siteSaved, authSaved] = await Promise.all([siteWrite?.(), authWrite?.(false)])
+    if ((siteWrite || authWrite) && siteSaved !== false && authSaved !== false)
+      toast.success(tr('saved'))
+  }
   const blocker = useBlocker({
     shouldBlockFn: ({ next }) =>
       hasIdentitySession() && guarded &&
@@ -132,16 +156,15 @@ function GeneralSettingsPage({
   const actions = (
     <Button
       type='submit'
-      form={legal ? 'legal-settings-form' : tab === 'basic' ? 'general-settings-form' : 'auth-settings-form'}
+      form={legal ? 'legal-settings-form' : 'general-settings-form'}
       disabled={
-        blocked || siteSettings.readingLogo ||
-        (legal
-          ? !legalSettings.canSave || legalSettings.issue === 'conflict'
-          : !!settings.issue || !(settings.dirty || (tab === 'login' && whitelistInputDirty)))
+        legal
+          ? legalBlocked || !legalSettings.canSave || legalSettings.issue === 'conflict'
+          : saveBasicDisabled
       }
     >
       <Save aria-hidden='true' className='size-4' />
-      {tr(settings.pending ? 'saving' : 'save')}
+      {tr(pending ? 'saving' : 'save')}
     </Button>
   )
   return (
@@ -160,18 +183,13 @@ function GeneralSettingsPage({
         <TabsVertical
           value={tab}
           onValueChange={(value) => {
-            if (legal ? settings.pending : busy) return
-            if (value === 'basic' || value === 'login' || (value === 'legal' && canManage))
+            if (pending) return
+            if (value === 'basic' || (value === 'legal' && canManage))
               onTabChange(value)
           }}
           label={tr('title')}
           items={[
             { id: 'basic', label: tr('basic'), icon: Globe },
-            {
-              id: 'login',
-              label: tr('registrationLogin'),
-              icon: LogIn,
-            },
             ...(canManage || legal
               ? [{ id: 'legal', label: t('legalSettings.title'), icon: FileText }]
               : []),
@@ -180,17 +198,20 @@ function GeneralSettingsPage({
           <div className='min-w-0'>
             {legal ? (
               canManage && owner
-                ? <LegalSettingsContent owner={owner} settings={legalSettings} blocked={blocked} />
+                ? <LegalSettingsContent owner={owner} settings={legalSettings} blocked={legalBlocked} />
                 : <RequestErrorToast persistent message={tr('forbidden')} />
-            ) : tab === 'basic' ? (
+            ) : (
               <div className='@container/settings min-w-0'>
                 <form
                   id='general-settings-form'
-                  ref={formRef}
+                  ref={(node) => {
+                    formRef.current = node
+                    authFormRef.current = node
+                  }}
                   noValidate
                   onSubmit={(event) => {
                     event.preventDefault()
-                    void siteSettings.save()
+                    void saveBasic()
                   }}
                   className='w-full min-w-0 space-y-6'
                 >
@@ -204,13 +225,13 @@ function GeneralSettingsPage({
                       busy={siteSettings.loading}
                     />
                   )}
-                  {canManage && settings.loading && (
+                  {canManage && siteSettings.loading && (
                     <Skeleton
                       className='h-24 w-full'
                       aria-label={t('identity.loading')}
                     />
                   )}
-                  <fieldset disabled={blocked} className='min-w-0'>
+                  <fieldset disabled={siteBlocked} className='min-w-0'>
                     <ConfigurationSection title={tr('siteIdentity')}>
                       <div className='grid gap-5 @lg/settings:grid-cols-[104px_minmax(0,1fr)] @lg/settings:gap-6'>
                         <div className='relative w-fit self-start @lg/settings:self-center'>
@@ -317,91 +338,58 @@ function GeneralSettingsPage({
                       </div>
                     </ConfigurationSection>
                   </fieldset>
-                </form>
-              </div>
-            ) : (
-              <form
-                id='auth-settings-form'
-                ref={authFormRef}
-                noValidate
-                className='@container/settings min-w-0 space-y-6'
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  const whitelist = appendEmailWhitelist(
-                    authSettings.emailWhitelist,
-                    whitelistInput
-                  )
-                  authSettings.setEmailWhitelist(whitelist)
-                  setWhitelistInput('')
-                  void authSettings.save(whitelist)
-                }}
-              >
-                <h2 className='text-base font-semibold'>
-                  {tr('registrationLogin')}
-                </h2>
-                <Separator />
-                {(authSettings.issue || authSettings.loadFailed) && (
-                  <RequestErrorToast
-                    message={authSettings.issue ? tr(authSettings.issue) : t('featureAvailability.unavailable')}
-                    retry={authSettings.load}
-                    busy={authSettings.loading}
-                  />
-                )}
-                {!canManage && <RequestErrorToast persistent message={tr('forbidden')} />}
-                {canManage &&
-                  !policy &&
-                  (authSettings.loading || !authSettings.loadFailed) && (
-                    <Skeleton
-                      className='h-24 w-full'
-                      aria-label={t('identity.loading')}
+                  {(authSettings.issue || authSettings.loadFailed) && (
+                    <RequestErrorToast
+                      message={authSettings.issue ? tr(authSettings.issue) : t('featureAvailability.unavailable')}
+                      retry={authSettings.load}
+                      busy={authSettings.loading}
                     />
                   )}
-                {canManage && policy && (
-                  <fieldset disabled={blocked} className='min-w-0 space-y-6'>
-                        <RegistrationSettings
-                          value={login}
-                          whitelistInput={whitelistInput}
-                          onWhitelistInputChange={setWhitelistInput}
-                          errors={authSettings.errors}
-                          mailAvailable={
-                            publicPolicy.data?.mail_available === true
-                          }
-                          onChange={(value) => {
-                            authSettings.setEmailWhitelist(value.emailWhitelist)
+                  {canManage && !policy && !authSettings.loadFailed && (
+                    <Skeleton className='h-24 w-full' aria-label={t('identity.loading')} />
+                  )}
+                  {canManage && policy && (
+                    <fieldset disabled={authBlocked} className='min-w-0 space-y-6'>
+                      <RegistrationSettings
+                        value={login}
+                        whitelistInput={whitelistInput}
+                        onWhitelistInputChange={setWhitelistInput}
+                        errors={authSettings.errors}
+                        mailAvailable={publicPolicy.data?.mail_available === true}
+                        onChange={(value) => {
+                          authSettings.setEmailWhitelist(value.emailWhitelist)
+                          patchPolicy({
+                            registration_enabled: value.openRegistration,
+                            verification_required: value.emailVerification,
+                            recovery_enabled: value.passwordRecoveryEnabled,
+                          })
+                        }}
+                      />
+                      <UserDefaultsSettings
+                        value={{
+                          defaultBalance: policy.gift_usd,
+                          defaultConcurrency: String(policy.default_user_concurrency ?? ''),
+                          defaultRpm: String(policy.default_user_rpm ?? ''),
+                        }}
+                        errors={authSettings.errors}
+                        onChange={(key, value) => {
+                          if (key === 'defaultBalance') patchPolicy({ gift_usd: value })
+                          else if (key === 'defaultConcurrency')
                             patchPolicy({
-                              registration_enabled: value.openRegistration,
-                              verification_required: value.emailVerification,
-                              recovery_enabled: value.passwordRecoveryEnabled,
+                              default_user_concurrency: Number(value),
+                              default_customer_concurrency: Number(value),
                             })
-                          }}
-                        />
-                        <UserDefaultsSettings
-                          value={{
-                            defaultBalance: policy.gift_usd ?? '',
-                            defaultConcurrency: String(
-                              policy.default_user_concurrency ?? ''
-                            ),
-                            defaultRpm: String(policy.default_user_rpm ?? ''),
-                          }}
-                          errors={authSettings.errors}
-                          onChange={(key, value) => {
-                            if (key === 'defaultBalance')
-                              patchPolicy({ gift_usd: value })
-                            else if (key === 'defaultConcurrency')
-                              patchPolicy({
-                                default_user_concurrency: Number(value),
-                                default_customer_concurrency: Number(value),
-                              })
-                            else
-                              patchPolicy({
-                                default_user_rpm: Number(value),
-                                default_customer_rpm: Number(value),
-                              })
-                          }}
-                        />
-                  </fieldset>
-                )}
-              </form>
+                          else
+                            patchPolicy({
+                              default_user_rpm: Number(value),
+                              default_customer_rpm: Number(value),
+                            })
+                        }}
+                      />
+                    </fieldset>
+                  )}
+                </form>
+              </div>
             )}
           </div>
         </TabsVertical>
@@ -409,7 +397,7 @@ function GeneralSettingsPage({
       <MobileSettingsActions>{actions}</MobileSettingsActions>
       <ConfirmDialog
         open={blocker.status === 'blocked'}
-        isLoading={settings.pending}
+        isLoading={pending}
         onOpenChange={(open) => {
           if (!open) blocker.reset?.()
         }}

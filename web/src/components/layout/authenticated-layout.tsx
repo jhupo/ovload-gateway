@@ -110,6 +110,7 @@ function WorkspaceGate({ children }: { children: React.ReactNode }) {
     )
   }
   if (!workspacePathEnabled(path, visibility.data)) {
+    if (visibility.isFetching) return <WorkspacePending />
     return (
       <Navigate
         to={

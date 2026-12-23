@@ -10,8 +10,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { SettingsControlCard } from '@/components/settings-control-card'
-import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import { type AuditErrors } from './audit-draft'
 
 export function Field({
@@ -126,29 +124,5 @@ export function Choice({
         </SelectContent>
       </Select>
     </FieldLayout>
-  )
-}
-export function Toggle({
-  label,
-  checked,
-  onChange,
-  disabled = false,
-}: {
-  label: string
-  checked: boolean
-  onChange: (value: boolean) => void
-  disabled?: boolean
-}) {
-  return (
-    <SettingsControlCard title={label} compact>
-      <SwitchLabeled
-        size='sm'
-        containedMotion
-        aria-label={label}
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={onChange}
-      />
-    </SettingsControlCard>
   )
 }
