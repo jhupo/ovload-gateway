@@ -4,6 +4,16 @@ All notable changes are documented here. Versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.4]
+
+### Added
+- Standalone Linux `amd64` release tarball (`ovload-gateway-v<VERSION>-linux-amd64.tar.gz`) and SHA-256 `checksums.txt` automatically packaged and attached to every GitHub Release alongside the signed GHCR Docker image.
+- Aligned built-in security audit rules to the 9 canonical Qwen3Guard risk categories (`violent`, `non_violent_illegal_acts`, `sexual_content_or_sexual_acts`, `pii`, `suicide_and_self_harm`, `unethical_acts`, `politically_sensitive_topics`, `copyright_violation`, `jailbreak`) with full Chinese/English localization.
+
+### Changed
+- Removed the `updater` Docker sidecar container and `/var/run/docker.sock` mount to align with the hardened 3-container Compose stack (`gateway`, `postgres`, `redis`).
+- Updated the admin System Update dialog in Docker mode to display version status, Release Notes, and a one-click copyable `docker compose pull && docker compose up -d` upgrade command (keeping self-update actions for binary deployments only).
+
 ## [0.1.3]
 
 ### Added

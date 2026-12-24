@@ -3479,6 +3479,17 @@
     "searchFiles": "搜索备份文件"
   },
   "auditSettings": {
+    "builtinRules": {
+      "violent": "暴力",
+      "non_violent_illegal_acts": "非暴力违法行为",
+      "sexual_content_or_sexual_acts": "色情内容或性行为",
+      "pii": "个人身份信息",
+      "suicide_and_self_harm": "自杀与自残",
+      "unethical_acts": "不道德行为",
+      "politically_sensitive_topics": "政治敏感话题",
+      "copyright_violation": "版权侵权",
+      "jailbreak": "越狱攻击"
+    },
     "promptEnabled": "启用输入审计",
     "contentEnabled": "启用输出审计",
     "pool": "审计节点池",

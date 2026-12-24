@@ -3484,6 +3484,17 @@
     "searchFiles": "Search backup files"
   },
   "auditSettings": {
+    "builtinRules": {
+      "violent": "Violent",
+      "non_violent_illegal_acts": "Non-violent Illegal Acts",
+      "sexual_content_or_sexual_acts": "Sexual Content or Sexual Acts",
+      "pii": "PII",
+      "suicide_and_self_harm": "Suicide & Self-Harm",
+      "unethical_acts": "Unethical Acts",
+      "politically_sensitive_topics": "Politically Sensitive Topics",
+      "copyright_violation": "Copyright Violation",
+      "jailbreak": "Jailbreak"
+    },
     "promptEnabled": "Enable input audit",
     "contentEnabled": "Enable output audit",
     "pool": "Audit node pool",

@@ -124,6 +124,35 @@ jobs:
             --certificate-identity "$identity" \
             --certificate-oidc-issuer "$issuer" \
             "$image_ref"
+      - name: Package Linux release bundle
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ needs.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="dist/ovload-gateway-v${VERSION}-linux-amd64"
+          mkdir -p "$stage/deploy" "$stage/scripts" "$stage/licenses"
+          docker pull "${IMAGE_NAME}@${IMAGE_DIGEST}"
+          cid="$(docker create "${IMAGE_NAME}@${IMAGE_DIGEST}")"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker cp "$cid:/usr/local/bin/ovload-gateway" "$stage/ovload-gateway"
+          docker cp "$cid:/app/web" "$stage/web"
+          docker cp "$cid:/app/legal-renderer" "$stage/legal-renderer"
+          docker cp "$cid:/app/licenses/." "$stage/licenses/"
+          cp deploy/compose.yml deploy/.env.example deploy/config.example.yaml "$stage/deploy/"
+          cp scripts/initialize_docker.py "$stage/scripts/"
+          chmod +x "$stage/ovload-gateway" "$stage/scripts/initialize_docker.py"
+          archive="ovload-gateway-v${VERSION}-linux-amd64.tar.gz"
+          tar -C dist -czf "dist/${archive}" "ovload-gateway-v${VERSION}-linux-amd64"
+          rm -rf "$stage"
+          (cd dist && sha256sum "${archive}" > checksums.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: dist/
+          retention-days: 1
   publish:
     needs: [version, docker]
     runs-on: ubuntu-24.04
@@ -134,6 +163,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: dist/
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -155,6 +188,7 @@ jobs:
           PY
           if gh release view "$RELEASE_TAG" --json isDraft > /tmp/release.json 2>/dev/null; then
             python3 -c 'import json; assert json.load(open("/tmp/release.json"))["isDraft"], "Release already published; create a new version instead"'
+            gh release upload "$RELEASE_TAG" dist/* --clobber
             gh release edit "$RELEASE_TAG" --draft=false
           else
             args=(--verify-tag --title "Ovload Gateway $RELEASE_TAG")
@@ -164,5 +198,5 @@ jobs:
               args+=(--generate-notes)
             fi
             if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
-            gh release create "$RELEASE_TAG" "${args[@]}"
+            gh release create "$RELEASE_TAG" "${args[@]}" dist/*
           fi

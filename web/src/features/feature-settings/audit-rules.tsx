@@ -54,33 +54,40 @@ export function AuditRules({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map(({ stage, rule }) => (
-              <TableRow key={stage + rule.id}>
-                <TableCell className='max-w-56 truncate' title={rule.name}>{rule.name}</TableCell>
-                <TableCell className='whitespace-nowrap'>
-                  {tr(stage === 'prompt' ? 'input' : 'output')}
-                </TableCell>
-                <TableCell className='tabular-nums'>{rule.flagThreshold}%</TableCell>
-                <TableCell className='tabular-nums'>{rule.hitThreshold}%</TableCell>
-                <TableCell>
-                  <SwitchLabeled
-                    size='sm'
-                    containedMotion
-                    aria-label={t('auditSettings.toggleRule', { name: rule.name })}
-                    checked={rule.enabled}
-                    onCheckedChange={(enabled) => onChange({
-                      ...value,
-                      [stage]: {
-                        ...value[stage],
-                        rules: stageRules(stage).map((item) =>
-                          item.id === rule.id ? { ...item, enabled } : item
-                        ),
-                      },
-                    })}
-                  />
-                </TableCell>
-              </TableRow>
-            ))}
+            {rows.map(({ stage, rule }) => {
+              const displayName = t('auditSettings.builtinRules.' + rule.id, {
+                defaultValue: rule.name,
+              })
+              return (
+                <TableRow key={stage + rule.id}>
+                  <TableCell className='max-w-56 truncate' title={displayName}>
+                    {displayName}
+                  </TableCell>
+                  <TableCell className='whitespace-nowrap'>
+                    {tr(stage === 'prompt' ? 'input' : 'output')}
+                  </TableCell>
+                  <TableCell className='tabular-nums'>{rule.flagThreshold}%</TableCell>
+                  <TableCell className='tabular-nums'>{rule.hitThreshold}%</TableCell>
+                  <TableCell>
+                    <SwitchLabeled
+                      size='sm'
+                      containedMotion
+                      aria-label={t('auditSettings.toggleRule', { name: displayName })}
+                      checked={rule.enabled}
+                      onCheckedChange={(enabled) => onChange({
+                        ...value,
+                        [stage]: {
+                          ...value[stage],
+                          rules: stageRules(stage).map((item) =>
+                            item.id === rule.id ? { ...item, enabled } : item
+                          ),
+                        },
+                      })}
+                    />
+                  </TableCell>
+                </TableRow>
+              )
+            })}
             {!rows.length && (
               <TableRow>
                 <TableCell colSpan={5} className='h-20 text-center text-muted-foreground'>
