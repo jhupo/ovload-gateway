@@ -826,7 +826,7 @@ async fn update_should_reject_untrusted_github_api_base() {
     let fixture = Fixture::new();
     let service = ProcessSystemOperations::new(
         CancellationToken::new(),
-        fixture.config("https://api.github.example/repos"),
+        fixture.config("http://api.github.example/repos"),
     );
     let error = service
         .perform_test_update(Some(TARGET_VERSION.to_owned()))
