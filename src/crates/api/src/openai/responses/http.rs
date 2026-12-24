@@ -32,6 +32,7 @@ use ovload_core::error::{GatewayError, GatewayErrorKind};
 use ovload_core::event::{ContentKind, GatewayEvent, ProviderEvent, ProviderResponseHeader};
 use ovload_core::lifecycle::ConnectionGuard;
 use ovload_core::operation::OperationKind;
+use ovload_protocol::openai::chat::{NativeSseTerminal, UpstreamProtocol};
 use ovload_protocol::openai::sse::{DONE_SSE_FRAME, response_failed_sse_event_with_id};
 
 use crate::ApiState;
@@ -91,8 +92,10 @@ impl ClientBoundary {
                 .map(|(request, body)| (request, body, false)),
             Self::Chat => {
                 let source = super::request::decompress_request_body(body, headers, limit)?;
+                let original = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&source)
+                    .map_err(|_| super::RequestDecodeError::MalformedJson)?;
                 let request =
-                    ovload_protocol::openai::chat::convert_request(&source).map_err(|_| {
+                    ovload_protocol::openai::chat::project_http_request(&original).map_err(|_| {
                         super::RequestDecodeError::UnsupportedField {
                             field: "chat_completions".to_owned(),
                         }
@@ -107,7 +110,8 @@ impl ClientBoundary {
                 let mut clean = headers.clone();
                 clean.remove(CONTENT_ENCODING);
                 clean.remove(CONTENT_LENGTH);
-                let decoded = decode_request_with_headers(&converted, &clean, limit)?;
+                let decoded = decode_request_with_headers(&converted, &clean, limit)?
+                    .with_http_source(self.protocol(), original);
                 Ok((
                     decoded,
                     Bytes::copy_from_slice(&source),
@@ -327,7 +331,7 @@ async fn responses_boundary(
     let response = async move {
         let middleware = middleware.await;
         let expected = if stream {
-            ExpectedBody::Sse
+            ExpectedBody::Sse { keep_alive: !validation.native_sse() }
         } else {
             ExpectedBody::SingleJson
         };
@@ -398,8 +402,8 @@ async fn buffered_execution_middleware_response(
         }
     };
     let transformed = events.iter().any(ProviderEvent::middleware_transformed);
-    let encoded = match encode_collected_events(&events) {
-        Ok(encoded) => Bytes::from(encoded),
+    let (protocol, encoded) = match encode_collected_events(&events) {
+        Ok(encoded) => encoded,
         Err(error) => {
             let response =
                 protocol_error_response(StatusCode::INTERNAL_SERVER_ERROR, error.protocol_body());
@@ -417,7 +421,7 @@ async fn buffered_execution_middleware_response(
     session.trace().dump("downstream.body", &encoded);
     let headers = response_headers(session.response_headers(), false);
     Ok(pending_execution_response(
-        OPENAI_PROTOCOL.to_owned(),
+        protocol.to_owned(),
         StatusCode::OK.as_u16(),
         headers,
         MiddlewareFrame::new(encoded, MiddlewareFraming::JsonDocument, true)
@@ -444,7 +448,7 @@ async fn streaming_execution_middleware_response(
     }
     let headers = response_headers(body.response_headers(), true);
     Ok(MiddlewareResponse::new(
-        OPENAI_PROTOCOL.to_owned(),
+        body.protocol().to_owned(),
         StatusCode::OK.as_u16(),
         headers,
         Box::new(body),
@@ -476,7 +480,7 @@ pub async fn stream_execution_response(
             )
             .await
             {
-                Ok(response) => into_http_response(response, ExpectedBody::Sse).await,
+                Ok(response) => into_http_response(response, ExpectedBody::Sse { keep_alive: true }).await,
                 Err(error) => error_response(error),
             }
         },
@@ -490,7 +494,7 @@ fn validated_middleware_response(
     facts: ResponseValidationFacts,
     streaming: bool,
 ) -> MiddlewareResponse {
-    if !(200..300).contains(&response.status_code()) {
+    if response.protocol() == "chat_completions" || !(200..300).contains(&response.status_code()) {
         // 非成功响应沿用通用 SinglePayload 边界，不能套用成功 Responses 终态状态机
         return response;
     }
@@ -559,6 +563,9 @@ impl MiddlewareBody for ValidatedResponsesBody {
             };
             let frame = match inner.next_frame().await {
                 Ok(frame) => frame,
+                Err(error @ MiddlewareError::Engine(_)) if self.facts.native_sse() => {
+                    return Err(error);
+                }
                 Err(error) if self.streaming && self.committed => {
                     let _ = error;
                     return Ok(self.fail_stream().await);
@@ -632,9 +639,23 @@ impl MiddlewareBody for ValidatedResponsesBody {
     }
 }
 
-fn encode_collected_events(events: &[ProviderEvent]) -> Result<Vec<u8>, ResponseEncodeError> {
+fn encode_collected_events(
+    events: &[ProviderEvent],
+) -> Result<(&'static str, Bytes), ResponseEncodeError> {
+    for wire in events.iter().filter_map(ProviderEvent::wire_event) {
+        let protocol = match wire.protocol() {
+            "responses" => OPENAI_PROTOCOL,
+            "chat_completions" => "chat_completions",
+            _ => continue,
+        };
+        if let Some(body) = wire.raw_json_body() {
+            return Ok((protocol, body.clone()));
+        }
+    }
     let response = super::response::collect_response(events)?;
-    serde_json::to_vec(&response).map_err(|_| ResponseEncodeError::Serialization)
+    serde_json::to_vec(&response)
+        .map(|body| (OPENAI_PROTOCOL, Bytes::from(body)))
+        .map_err(|_| ResponseEncodeError::Serialization)
 }
 
 async fn guarded_engine_error_response(
@@ -745,6 +766,8 @@ fn response_headers(
 struct StreamingExecutionBody {
     session: Option<Box<dyn ExecutionSession>>,
     encoder: OpenAiResponsesEncoder,
+    native_protocol: Option<UpstreamProtocol>,
+    native_terminal: Option<NativeSseTerminal>,
     validation: ResponseValidationFacts,
     pending: VecDeque<MiddlewareFrame>,
     awaiting_terminal_eof: bool,
@@ -764,6 +787,8 @@ impl StreamingExecutionBody {
         Self {
             session: Some(session),
             encoder: OpenAiResponsesEncoder::new(),
+            native_protocol: None,
+            native_terminal: None,
             validation,
             pending: VecDeque::new(),
             awaiting_terminal_eof: false,
@@ -783,6 +808,13 @@ impl StreamingExecutionBody {
         Ok(())
     }
 
+    fn protocol(&self) -> &'static str {
+        match self.native_protocol {
+            Some(UpstreamProtocol::ChatCompletions) => "chat_completions",
+            _ => OPENAI_PROTOCOL,
+        }
+    }
+
     fn response_headers(&self) -> &[ProviderResponseHeader] {
         self.session
             .as_ref()
@@ -790,12 +822,17 @@ impl StreamingExecutionBody {
     }
 
     async fn fill_pending(&mut self) -> Result<(), MiddlewareError> {
+        let mut native_suffix = if self.committed && self.native_terminal.is_some() {
+            std::mem::take(&mut self.pending)
+        } else {
+            VecDeque::new()
+        };
         while self.pending.is_empty() && !self.output_finished {
-            if self.awaiting_terminal_eof {
-                if !self.committed {
-                    // 终态 wire 不能在首字节前被中间件整批移除
-                    return Err(MiddlewareError::InvalidState);
-                }
+            if self.awaiting_terminal_eof && !self.committed {
+                // A middleware cannot discard the terminal batch before first delivery.
+                return Err(MiddlewareError::InvalidState);
+            }
+            if self.awaiting_terminal_eof && self.native_protocol.is_none() {
                 self.verify_terminal_eof().await?;
                 self.pending.push_back(done_frame());
                 self.output_finished = true;
@@ -820,12 +857,31 @@ impl StreamingExecutionBody {
             let coordinated = match result {
                 Ok(Some(event)) => event,
                 Ok(None) if self.committed && self.is_finalized() => {
-                    self.pending.push_back(done_frame());
+                    self.pending.append(&mut native_suffix);
+                    self.pending.push_back(if self.native_protocol.is_some() {
+                        MiddlewareFrame::new(Bytes::new(), MiddlewareFraming::SseEvent, true)
+                    } else {
+                        done_frame()
+                    });
                     self.output_finished = true;
                     continue;
                 }
                 Ok(None) => return Err(invalid_execution_stream()),
+                Err(_)
+                    if self.native_terminal == Some(NativeSseTerminal::Failure)
+                        && self.is_finalized() =>
+                {
+                    self.pending.append(&mut native_suffix);
+                    self.pending.push_back(MiddlewareFrame::new(
+                        Bytes::new(), MiddlewareFraming::SseEvent, true,
+                    ));
+                    self.output_finished = true;
+                    continue;
+                }
                 Err(error) if self.committed => {
+                    if self.native_protocol.is_some() {
+                        return Err(MiddlewareError::Engine(error));
+                    }
                     self.push_stream_error(gateway_error_from_engine(&error));
                     continue;
                 }
@@ -851,7 +907,23 @@ impl StreamingExecutionBody {
                     });
                 self.validation.observe_event(&event);
                 let transformed = self.transformed_pending || event.middleware_transformed();
-                let frames = self.encoder.push_sse(&event);
+                let frames = match event.wire_event() {
+                    Some(wire) if matches!(wire.protocol(), "responses" | "chat_completions") => {
+                        let protocol = if wire.protocol() == "responses" {
+                            UpstreamProtocol::Responses
+                        } else {
+                            UpstreamProtocol::ChatCompletions
+                        };
+                        self.native_protocol = Some(protocol);
+                        if let Some(raw) = wire.raw_sse_frame() {
+                            self.native_terminal =
+                                self.native_terminal.or_else(|| protocol.sse_terminal(raw));
+                        }
+                        wire.raw_sse_frame().cloned().into_iter().collect()
+                    }
+                    _ if self.native_protocol.is_some() => Vec::new(),
+                    _ => self.encoder.push_sse(&event),
+                };
                 if frames.is_empty() {
                     self.transformed_pending = transformed;
                     continue;
@@ -862,9 +934,14 @@ impl StreamingExecutionBody {
                 }));
                 self.transformed_pending = false;
             }
-            self.awaiting_terminal_eof =
-                self.encoder.is_completed() || self.encoder.has_wire_failure();
+            self.awaiting_terminal_eof = self.native_terminal.is_some()
+                || self.encoder.is_completed()
+                || self.encoder.has_wire_failure();
             self.batch_pending = !self.committed;
+            if self.native_terminal.is_some() && self.committed {
+                native_suffix.append(&mut encoded);
+                continue;
+            }
             if encoded.is_empty() {
                 // Hidden reasoning and metering may arrive before the first public SSE frame.
                 // Release that batch on the next iteration without committing an empty response.
@@ -938,7 +1015,7 @@ impl MiddlewareBody for StreamingExecutionBody {
                 return Ok(None);
             }
             if let Err(error) = self.fill_pending().await {
-                if !self.committed {
+                if !self.committed || self.native_protocol.is_some() {
                     return Err(error);
                 }
                 let error = match error {
@@ -971,6 +1048,10 @@ impl MiddlewareBody for StreamingExecutionBody {
                 .map_err(MiddlewareError::Engine)?;
             self.committed = true;
             self.batch_pending = false;
+            if self.native_terminal.is_some() {
+                // The HTTP adapter has staged the first frame but has not sent it yet.
+                self.fill_pending().await?;
+            }
             Ok(())
         })
     }
@@ -1032,4 +1113,55 @@ fn invalid_execution_stream() -> MiddlewareError {
         GatewayErrorKind::Internal,
         "gateway response stream violated its execution lifecycle",
     ))
+}
+
+#[cfg(test)]
+mod native_delivery_tests {
+    use super::*;
+    use ovload_core::{event::ProtocolWireEvent, operation::Operation};
+
+    #[test]
+    fn chat_ingress_keeps_original_fields_alongside_the_routing_projection() {
+        let bytes = br#"{"model":"test","stream":false,"seed":42,"logprobs":true,
+            "top_logprobs":2,"logit_bias":{"123":-4},"extra_body":{"relay":true},
+            "messages":[{"role":"user","name":"client","content":"Hello"}]}"#;
+        let (request, body, _) = ClientBoundary::Chat.decode(bytes, &HeaderMap::new(), 4096).unwrap();
+        assert_eq!(body.as_ref(), bytes);
+        assert!(!request.metadata().stream());
+        let Operation::Generate(request) = request.operation() else {
+            panic!("expected a generation request");
+        };
+        let payload = request.protocol_payload();
+        assert_eq!(payload.protocol(), OPENAI_PROTOCOL);
+        assert!(payload.body().contains_key("input"));
+        let expected = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(bytes).unwrap();
+        assert_eq!(payload.http_source("chat_completions"), Some(&expected));
+    }
+
+    #[test]
+    fn responses_ingress_retains_only_the_sanitized_upstream_body() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-openai-subagent", HeaderValue::from_static("worker"));
+        let bytes = br#"{"model":"test","input":"Hi","use_websocket":true,"custom_relay_opt":123}"#;
+        let (request, _, _) = ClientBoundary::Responses.decode(bytes, &headers, 4096).unwrap();
+        let Operation::Generate(request) = request.operation() else {
+            panic!("expected a generation request");
+        };
+        let mut outbound = request.protocol_payload().http_source(OPENAI_PROTOCOL).unwrap().clone();
+        UpstreamProtocol::Responses.prepare_native(&mut outbound, "upstream-model");
+        assert!(!outbound.contains_key("use_websocket"));
+        assert_eq!(outbound["custom_relay_opt"], 123);
+        assert_eq!(outbound["client_metadata"]["x-openai-subagent"], "worker");
+    }
+
+    #[test]
+    fn buffered_native_json_is_not_reencoded() {
+        for (upstream, downstream) in [("responses", OPENAI_PROTOCOL), ("chat_completions", "chat_completions")] {
+            let raw = Bytes::from_static(b"{ \"id\":\"relay\", \"future_field\":true }\r\n");
+            let wire = ProtocolWireEvent::raw_json(upstream, raw.clone()).unwrap();
+            let (protocol, bytes) = encode_collected_events(&[ProviderEvent::wire(wire)]).unwrap();
+            assert_eq!(protocol, downstream);
+            assert_eq!(bytes, raw);
+        }
+    }
 }

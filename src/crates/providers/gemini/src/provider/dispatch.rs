@@ -31,8 +31,10 @@ use ovload_core::{
 };
 use ovload_protocol::gemini::{
     BoundedGenerateContentStreamDecoder, DecodedGeminiChunk, GeminiStreamPart,
-    GenerateContentPayload, StreamTerminalUsage, messages, responses,
+    GenerateContentPayload, ProtocolGeminiError, StreamTerminalUsage, messages, responses,
 };
+use ovload_protocol::openai::sse::SseEventDecoder;
+use serde_json::{Map, Value};
 use tokio_util::io::{ReaderStream, StreamReader};
 
 use crate::credential::onboarding::resolve_or_onboard_project;
@@ -161,15 +163,24 @@ pub fn stream_attempt(
         let resolved_model = provider
             .resolve_upstream_model(&active_account, &model, requested_effort.as_deref(), image_request)
             .ok_or_else(|| ProviderError::new(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent))?;
-        let mut payload = operation_to_generate_content(&operation, &resolved_model)?;
-        if !image_request {
-            apply_native_thinking(&mut payload, requested_effort.as_deref())?;
-        }
+        let rest = active_account.authentication_kind() == "api_key";
+        let native_rest = match &operation {
+            Operation::Generate(request) if rest => request.protocol_payload().http_source("gemini"),
+            _ => None,
+        };
+        let payload = if native_rest.is_some() {
+            None
+        } else {
+            let mut payload = operation_to_generate_content(&operation, &resolved_model)?;
+            if !image_request {
+                apply_native_thinking(&mut payload, requested_effort.as_deref())?;
+            }
+            Some(payload)
+        };
         let access_secret = active_envelope.access_secret();
         let proxy_url = active_account
             .outbound_proxy()
             .map(|p| p.expose_url().to_owned());
-        let rest = active_account.authentication_kind() == "api_key";
         let client = if rest {
             crate::transport::rest::account_client(
                 provider.transport(), &active_envelope, active_account.outbound_proxy(),
@@ -231,38 +242,44 @@ pub fn stream_attempt(
             Operation::Generate(request) => request.prompt_cache_key(),
             _ => None,
         };
-        let signature_scope = SignatureScope::new(
+        let signature_scope = payload.as_ref().map(|payload| SignatureScope::new(
             context.client_api_key_ref().as_str(), active_account.id().as_str(),
-            &resolved_model, conversation, &payload,
-        ).map_err(|_| ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
+            &resolved_model, conversation, payload,
+        )).transpose().map_err(|_| ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
         let enable_credits = provider.config().enable_google_one_ai_credits
             && active_envelope.google_one_ai_credits_available;
         let sig_port = provider.ports().thought_signatures();
         let invalid_request = |_| ProviderError::new(
             ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent,
         );
-        let (mut final_body, injected_signature_keys, cloud_endpoint) = if let Some(project_id) = &project_id {
-            let native_fields = match &operation {
-                Operation::Generate(request) if request.protocol_payload().protocol() == "gemini" => {
-                    Some(request.protocol_payload().body())
-                }
-                _ => None,
-            };
-            let wire = rewrite_request(
-                payload,
-                project_id,
-                context.request_id().as_str(),
-                &signature_scope,
-                active_envelope.channel_kind,
-                enable_credits,
-                sig_port.as_deref(),
-                native_fields,
-            ).await.map_err(invalid_request)?;
-            (wire.body_bytes, wire.injected_signature_keys, Some(wire.endpoint_path))
+        let (mut final_body, injected_signature_keys, cloud_endpoint) = if let Some(original) = native_rest {
+            (encode_native_rest_body(original, &resolved_model)?, Vec::new(), None)
+        } else if let Some((payload, signature_scope)) = payload.zip(signature_scope.as_ref()) {
+            if let Some(project_id) = &project_id {
+                let native_fields = match &operation {
+                    Operation::Generate(request) if request.protocol_payload().protocol() == "gemini" => {
+                        Some(request.protocol_payload().body())
+                    }
+                    _ => None,
+                };
+                let wire = rewrite_request(
+                    payload,
+                    project_id,
+                    context.request_id().as_str(),
+                    signature_scope,
+                    active_envelope.channel_kind,
+                    enable_credits,
+                    sig_port.as_deref(),
+                    native_fields,
+                ).await.map_err(invalid_request)?;
+                (wire.body_bytes, wire.injected_signature_keys, Some(wire.endpoint_path))
+            } else {
+                let (body, keys) = encode_content(payload, signature_scope, sig_port.as_deref())
+                    .await.map_err(invalid_request)?;
+                (Bytes::from(serde_json::to_vec(&body).map_err(invalid_request)?), keys, None)
+            }
         } else {
-            let (body, keys) = encode_content(payload, &signature_scope, sig_port.as_deref())
-                .await.map_err(invalid_request)?;
-            (Bytes::from(serde_json::to_vec(&body).map_err(invalid_request)?), keys, None)
+            Err(ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?
         };
 
         let mut headers = if rest {
@@ -572,9 +589,32 @@ pub fn stream_attempt(
         };
 
         let mut json_body = Vec::new();
+        let mut native_sse = (native_rest.is_some() && !json_response).then(SseEventDecoder::default);
         let terminal_usage = loop {
-            let (decoded_frames, terminal) = if let Some(chunk) = body_stream.next_chunk().await {
-                let chunk = chunk.map_err(|error| if image_request { error.with_retry_prohibited() } else { error })?;
+            let mut native_error = false;
+            let chunk = body_stream.next_chunk().await.transpose()
+                .map_err(|error| if image_request { error.with_retry_prohibited() } else { error })?;
+            let (decoded_frames, terminal) = if let Some(sse) = native_sse.as_mut() {
+                let frames = match &chunk {
+                    Some(chunk) => sse.push_frames(chunk),
+                    None => sse.finish_frames(),
+                };
+                let mut decoded = Vec::new();
+                for raw in frames {
+                    let (raw, _) = raw.into_parts();
+                    let frame = match decode_native_rest_frame(&mut decoder, &raw, chunk.is_none()) {
+                        Err(ProtocolGeminiError::UpstreamError) => {
+                            native_error = true;
+                            DecodedGeminiChunk::default()
+                        }
+                        result => result.map_err(|_| invalid_stream())?,
+                    };
+                    let wire = ProtocolWireEvent::raw_sse("gemini", Bytes::from(raw)).map_err(|_| invalid_stream())?;
+                    decoded.push((frame, Some(wire)));
+                    if native_error { break; }
+                }
+                (decoded, chunk.is_none().then(|| decoder.terminal_usage().clone()))
+            } else if let Some(chunk) = chunk {
                 if image_request {
                     image_stream_bytes = image_stream_bytes.saturating_add(chunk.len());
                     if image_stream_bytes > 2 * ovload_protocol::gemini::MAX_SSE_EVENT_BYTES {
@@ -588,22 +628,29 @@ pub fn stream_attempt(
                     json_body.extend_from_slice(&chunk);
                     continue;
                 }
-                (decoder.push(&chunk).map_err(|_| invalid_stream())?, None)
+                (decoder.push(&chunk).map_err(|_| invalid_stream())?.into_iter().map(|chunk| (chunk, None)).collect(), None)
             } else if json_response {
-                let frame = decoder.decode_json_response(&json_body).map_err(|_| invalid_stream())?;
-                (vec![frame], Some(decoder.terminal_usage().clone()))
+                let mut frame = decoder.decode_json_response(&json_body).map_err(|_| invalid_stream())?;
+                let wire = if native_rest.is_some() {
+                    finish_native_rest_response(&mut frame).map_err(|_| invalid_stream())?;
+                    Some(ProtocolWireEvent::raw_json("gemini", Bytes::from(std::mem::take(&mut json_body)))
+                        .map_err(|_| invalid_stream())?)
+                } else {
+                    None
+                };
+                (vec![(frame, wire)], Some(decoder.terminal_usage().clone()))
             } else {
                 let (trailing, usage) = decoder.finish().map_err(|_| invalid_stream())?;
-                (trailing.into_iter().collect(), Some(usage))
+                (trailing.into_iter().map(|chunk| (chunk, None)).collect(), Some(usage))
             };
-            for frame in decoded_frames {
+            for (frame, wire) in decoded_frames {
                 if let Some(output) = image_output.as_mut() {
                     if let Some(payload) = frame.raw_payload.as_ref() {
                         output.observe(payload, frame.finish_reason.as_deref())?;
                     }
                     continue;
                 }
-                if let Some(port) = sig_port.as_deref() {
+                if let (Some(port), Some(signature_scope)) = (sig_port.as_deref(), &signature_scope) {
                     let ttl = Duration::from_secs(provider.config().thought_signature_ttl_seconds);
                     for sig in &frame.captured_signatures {
                         let lookup = signature_scope.lookup(sig.tool_call_id.as_deref(), sig.thought_text.as_deref());
@@ -621,7 +668,9 @@ pub fn stream_attempt(
                 if observe_gemini_timings(&mut observation, &facts, context.timing_started_at()) {
                     yield ProviderEvent::observation(observation.clone());
                 }
-                if let Some(output) = openai_output.as_mut() {
+                if let Some(wire) = wire {
+                    yield ProviderEvent::canonical_with_wire(facts, wire);
+                } else if let Some(output) = openai_output.as_mut() {
                     output.observe_grounding(frame.raw_payload.as_ref());
                     for event in output.project(facts)? { yield event; }
                 } else if let Some(output) = messages_output.as_mut() {
@@ -638,6 +687,7 @@ pub fn stream_attempt(
                     yield event;
                 }
             }
+            if native_error { Err(invalid_stream())?; }
             if let Some(usage) = terminal { break usage; }
         };
 
@@ -672,6 +722,59 @@ pub fn stream_attempt(
     };
 
     Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
+}
+
+fn encode_native_rest_body(body: &Map<String, Value>, model: &str) -> Result<Bytes, ProviderError> {
+    // Image generation uses a separate operation with its own permission and billing rules.
+    if body
+        .get("generationConfig")
+        .and_then(|config| config.get("responseModalities"))
+        .and_then(Value::as_array)
+        .is_some_and(|modalities| {
+            requests_image_modality(modalities.iter().filter_map(Value::as_str))
+        })
+    {
+        return Err(ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent));
+    }
+    let mut body = body.clone();
+    if let Some(model_field) = body.get_mut("model") {
+        *model_field = Value::String(model.to_owned());
+    }
+    serde_json::to_vec(&body).map(Bytes::from).map_err(|_| {
+        ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent)
+    })
+}
+
+fn decode_native_rest_frame(
+    decoder: &mut BoundedGenerateContentStreamDecoder,
+    raw: &[u8],
+    eof: bool,
+) -> Result<DecodedGeminiChunk, ProtocolGeminiError> {
+    use ovload_protocol::gemini::MAX_SSE_EVENT_BYTES;
+
+    // The raw SSE framer can return opaque fragments above its observation budget.
+    if raw.len() > MAX_SSE_EVENT_BYTES {
+        return Err(ProtocolGeminiError::FrameTooLarge { max_bytes: MAX_SSE_EVENT_BYTES });
+    }
+    let frame = decoder.push(raw)?.pop();
+    if eof {
+        let (trailing, _) = decoder.finish()?;
+        return Ok(trailing.or(frame).unwrap_or_default());
+    }
+    Ok(frame.unwrap_or_default())
+}
+
+fn finish_native_rest_response(frame: &mut DecodedGeminiChunk) -> Result<(), ProtocolGeminiError> {
+    let response = frame.raw_payload.as_ref().ok_or(ProtocolGeminiError::MalformedStreamEvent)?;
+    if !response.get("candidates").is_some_and(Value::is_array)
+        && !response.get("promptFeedback").is_some_and(Value::is_object)
+        && !response.get("usageMetadata").is_some_and(Value::is_object)
+    {
+        return Err(ProtocolGeminiError::MalformedStreamEvent);
+    }
+    // A complete JSON response does not require an SSE finish marker.
+    frame.finish_reason.get_or_insert_with(|| "OTHER".to_owned());
+    Ok(())
 }
 
 fn invalid_api_key(document: Option<&serde_json::Value>) -> bool {
@@ -1110,10 +1213,7 @@ fn operation_to_generate_content(
         _ => return Err(invalid()),
     };
     if payload.generation_config.as_ref().is_some_and(|config| {
-        config
-            .response_modalities
-            .iter()
-            .any(|modality| modality.eq_ignore_ascii_case("image"))
+        requests_image_modality(config.response_modalities.iter().map(String::as_str))
     }) {
         return Err(invalid());
     }
@@ -1129,9 +1229,76 @@ fn operation_to_generate_content(
     crate::transport::conversation::normalize(payload).map_err(|_| invalid())
 }
 
+fn requests_image_modality<'a>(mut modalities: impl Iterator<Item = &'a str>) -> bool {
+    modalities.any(|modality| modality.eq_ignore_ascii_case("image"))
+}
+
 #[cfg(test)]
 mod stream_completion_tests {
     use super::*;
+
+    #[test]
+    fn native_rest_sse_rejects_truncated_usage_after_finish_reason() {
+        let mut decoder = BoundedGenerateContentStreamDecoder::default();
+        let first = decode_native_rest_frame(&mut decoder,
+            b"data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"future\":true}\n\n", false).unwrap();
+        assert_eq!(first.finish_reason.as_deref(), Some("STOP"));
+        for eof in [false, true] {
+            let raw: &[u8] = if eof { b"data: {\"usageMetadata\":" } else { b"data: {\"usageMetadata\":\n\n" };
+            assert!(matches!(decode_native_rest_frame(&mut decoder, raw, eof),
+                Err(ProtocolGeminiError::MalformedStreamEvent)));
+        }
+        let mut decoder = BoundedGenerateContentStreamDecoder::new(32);
+        assert!(matches!(decode_native_rest_frame(&mut decoder,
+            b"data: {\"extension\":\"too large for this frame limit\"}\n\n", false),
+            Err(ProtocolGeminiError::FrameTooLarge { .. })));
+    }
+
+    #[test]
+    fn native_rest_json_keeps_extensions_and_finishes_with_billable_usage() {
+        let model = "gemini-2.5-pro";
+        let credential = crate::credential::model::GeminiCredentialEnvelope::for_api_key(
+            "test-key", "https://relay.example",
+        ).unwrap();
+        let endpoint = generation_url(&credential, model, false).unwrap();
+        assert_eq!(endpoint.path(), "/v1beta/models/gemini-2.5-pro:generateContent");
+        assert!(endpoint.query().is_none());
+
+        let body = serde_json::json!({
+            "contents":[{"parts":[{"text":"Hello","future_part_option":true}]}],
+            "generationConfig":{"futureOption":42}, "futureField":{"enabled":true},
+        });
+        let outbound = encode_native_rest_body(body.as_object().unwrap(), model).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&outbound).unwrap(), body);
+        let mut image_body = body.as_object().unwrap().clone();
+        image_body.get_mut("generationConfig").unwrap()["responseModalities"] =
+            serde_json::json!(["TEXT", "IMAGE"]);
+        let error = encode_native_rest_body(&image_body, model).unwrap_err();
+        assert_eq!(error.kind(), ProviderErrorKind::InvalidRequest);
+        assert_eq!(error.send_state(), UpstreamSendState::NotSent);
+
+        let raw = Bytes::from_static(br#"{
+          "responseId":"gem_test", "candidates":[{"content":{"parts":[{"text":"Hi"}]},"future":true}],
+          "usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":10,"totalTokenCount":110,"cachedContentTokenCount":20},
+          "relayExtension":{}
+        }"#);
+        let mut decoder = BoundedGenerateContentStreamDecoder::default();
+        let mut frame = decoder.decode_json_response(&raw).unwrap();
+        finish_native_rest_response(&mut frame).unwrap();
+        let mut canonical = GeminiCanonicalState::new(model, model);
+        let mut facts = canonical.project_frame(&frame);
+        facts.extend(canonical.finish(decoder.terminal_usage(), None).unwrap());
+        let wire = ProtocolWireEvent::raw_json("gemini", raw.clone()).unwrap();
+        let event = ProviderEvent::canonical_with_wire(facts, wire);
+        assert_eq!(event.wire_event().unwrap().raw_json_body(), Some(&raw));
+        let facts = event.canonical_facts();
+        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+            if usage.input_tokens == Some(100) && usage.output_tokens == Some(10)
+                && usage.cached_input_tokens == Some(20) && usage.total_tokens == Some(110))));
+        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))));
+        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
+        assert!(matches!(facts.last(), Some(GatewayEvent::Completed(_))));
+    }
 
     #[tokio::test]
     async fn gzip_body_decodes_across_response_chunks() {

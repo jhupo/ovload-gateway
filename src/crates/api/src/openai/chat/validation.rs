@@ -22,6 +22,7 @@ pub(crate) struct ChatDeliveryFacts(Arc<Mutex<Expected>>);
 #[derive(Clone, Default)]
 struct Expected {
     executing: bool,
+    native: bool,
     identity: Option<Value>,
     finish: Option<Value>,
     usage: Option<Value>,
@@ -30,6 +31,15 @@ struct Expected {
 }
 
 impl ChatDeliveryFacts {
+    pub(super) fn native(&self, trace: TraceContext) {
+        let mut expected = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        expected.native = true;
+        expected.trace = trace;
+    }
+
     pub(super) fn executing(&self, trace: TraceContext) {
         let mut expected = self
             .0
@@ -447,6 +457,9 @@ impl MiddlewareBody for ValidatedChatBody {
             };
             let frame = match inner.next_frame().await {
                 Ok(frame) => frame,
+                Err(error @ MiddlewareError::Engine(_)) if self.facts.snapshot().native => {
+                    return Err(error);
+                }
                 Err(_) => return self.fail().await,
             };
             let Some(frame) = frame else {
@@ -456,6 +469,10 @@ impl MiddlewareBody for ValidatedChatBody {
                 return Ok(None);
             };
             let expected = self.facts.snapshot();
+            if expected.native && !frame.transformed() {
+                self.state.done = frame.terminal();
+                return Ok(Some(frame));
+            }
             let valid = if self.streaming && frame.framing() == MiddlewareFraming::SseEvent {
                 self.state.sse(frame.bytes(), frame.terminal(), &expected)
             } else if !self.streaming

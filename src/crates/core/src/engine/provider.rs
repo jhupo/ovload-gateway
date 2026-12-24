@@ -303,6 +303,7 @@ pub struct ProviderStream {
     events: EventStream,
     _lease: Box<dyn ResourceLease>,
     native_response_translator: Option<Box<dyn NativeResponseTranslator>>,
+    native_wire_protocol: Option<&'static str>,
     account_feedback: Option<ProviderStreamAccountFeedback>,
     validator: Result<EventSequenceValidator, EventSequenceError>,
     strict_canonical_seen: bool,
@@ -410,6 +411,7 @@ impl ProviderStream {
             events: Box::pin(events),
             _lease: Box::new(lease),
             native_response_translator: None,
+            native_wire_protocol: None,
             account_feedback: None,
             validator: Ok(EventSequenceValidator::new()),
             strict_canonical_seen: false,
@@ -546,9 +548,16 @@ impl ProviderStream {
         &self.metadata
     }
 
+    /// Declare the native wire format when it differs from the routing payload.
+    #[must_use]
+    pub fn with_native_wire_protocol(mut self, protocol: &'static str) -> Self {
+        self.native_wire_protocol = Some(protocol);
+        self
+    }
+
     fn middleware_protocol(&self, fallback: &str) -> String {
         self.native_response_translator.as_ref().map_or_else(
-            || fallback.to_owned(),
+            || self.native_wire_protocol.unwrap_or(fallback).to_owned(),
             |translator| translator.target_protocol().to_owned(),
         )
     }

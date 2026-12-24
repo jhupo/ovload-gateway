@@ -71,7 +71,7 @@ use ovload_core::routing::{
     UpstreamModelId,
 };
 use ovload_core::upstream::{OpaqueUpstreamValue, UpstreamSendState, UpstreamTransport};
-use ovload_protocol::openai::chat::{ChatResponsesStream, UpstreamProtocol};
+use ovload_protocol::openai::chat::{ChatResponsesStream, NativeGeneration, UpstreamProtocol};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
@@ -512,11 +512,7 @@ fn encode_xai_api_request(request: &ProviderRequest) -> Result<Map<String, Value
         }
         _ => return Err(unsupported_req()),
     };
-    validate_xai_api_body(&body)?;
-    crate::tool_choice::restrict_allowed_tools(&mut body, |ns, name| {
-        ns.is_empty().then(|| name.to_owned())
-    })
-    .map_err(|_| invalid_req())?;
+    prepare_xai_responses_body(&mut body, false)?;
     let model = request
         .candidate()
         .upstream_model()
@@ -525,7 +521,10 @@ fn encode_xai_api_request(request: &ProviderRequest) -> Result<Map<String, Value
     Ok(body)
 }
 
-fn validate_xai_api_body(body: &Map<String, Value>) -> Result<(), ProviderError> {
+fn prepare_xai_responses_body(
+    body: &mut Map<String, Value>,
+    allow_extensions: bool,
+) -> Result<(), ProviderError> {
     if body
         .get("model")
         .and_then(Value::as_str)
@@ -549,7 +548,7 @@ fn validate_xai_api_body(body: &Map<String, Value>) -> Result<(), ProviderError>
                 .get("type")
                 .and_then(Value::as_str)
                 .ok_or_else(invalid_req)?;
-            if !matches!(
+            if !allow_extensions && !matches!(
                 kind,
                 "function"
                     | "web_search"
@@ -569,7 +568,10 @@ fn validate_xai_api_body(body: &Map<String, Value>) -> Result<(), ProviderError>
             UpstreamSendState::NotSent,
         ));
     }
-    Ok(())
+    crate::tool_choice::restrict_allowed_tools(body, |ns, name| {
+        ns.is_empty().then(|| name.to_owned())
+    })
+    .map_err(|_| invalid_req())
 }
 
 fn evaluate_pricing(
@@ -818,7 +820,7 @@ struct XaiApiScheduler {
 }
 
 enum NativeApiRequest {
-    Generate(Map<String, Value>),
+    Generate(Map<String, Value>, Option<bool>),
     Audio(ProviderHttpRequest),
 }
 
@@ -896,9 +898,12 @@ impl AccountScheduler for XaiApiScheduler {
         let model = request.candidate().upstream_model().cloned();
         let generate = matches!(request.operation(), Operation::Generate(_));
         match request.operation() {
-            Operation::Generate(_) => {
+            Operation::Generate(generate) => {
                 let model = model.as_ref().ok_or_else(denied_req)?;
-                if matches!(
+                let payload = generate.protocol_payload();
+                if payload.http_source("openai").is_none()
+                    && payload.http_source("chat_completions").is_none()
+                    && matches!(
                     context.upstream_adapter(&self.provider.kind, model)?,
                     UpstreamAdapterSelection::Native
                 ) {
@@ -962,10 +967,23 @@ impl AccountScheduler for XaiApiScheduler {
                                 }
                                 let request = ProviderRequest::new(operation, candidate);
                                 let native = match request.operation() {
-                                    Operation::Generate(_) if generate => {
-                                        NativeApiRequest::Generate(encode_xai_api_request(
-                                            &request,
-                                        )?)
+                                    Operation::Generate(generate) => {
+                                        let protocol = selected.credential.upstream_protocol;
+                                        let source = match protocol {
+                                            UpstreamProtocol::Responses => "openai",
+                                            UpstreamProtocol::ChatCompletions => "chat_completions",
+                                        };
+                                        if let Some(body) = generate.protocol_payload().http_source(source) {
+                                            let mut body = body.clone();
+                                            let model = model.as_ref().ok_or_else(denied_req)?;
+                                            if protocol == UpstreamProtocol::Responses {
+                                                prepare_xai_responses_body(&mut body, true)?;
+                                            }
+                                            let streaming = protocol.prepare_native(&mut body, model.as_str());
+                                            NativeApiRequest::Generate(body, Some(streaming))
+                                        } else {
+                                            NativeApiRequest::Generate(encode_xai_api_request(&request)?, None)
+                                        }
                                     }
                                     Operation::ProviderHttp(http) if !generate => {
                                         NativeApiRequest::Audio(http.clone())
@@ -1254,16 +1272,25 @@ fn run_native_stream(
     )));
     let lease = Arc::clone(&selected);
     let feedback = provider.ports.account_feedback();
+    let protocol = selected.credential.upstream_protocol;
+    let native_stream = match &request {
+        NativeApiRequest::Generate(_, stream) => *stream,
+        NativeApiRequest::Audio(_) => None,
+    };
     let events = async_stream::try_stream! {
         let _capacity = provider.network_capacity.clone().try_acquire_owned().map_err(|_| {
             err(ProviderErrorKind::AccountCapacityUnavailable, UpstreamSendState::NotSent)
         })?;
         let audio = matches!(&request, NativeApiRequest::Audio(_));
-        let protocol = selected.credential.upstream_protocol;
-        let mut chat_stream = (!audio && protocol == UpstreamProtocol::ChatCompletions)
+        let mut native_generation = native_stream.map(|_| NativeGeneration::new(protocol));
+        let mut chat_stream = (!audio && native_stream.is_none() && protocol == UpstreamProtocol::ChatCompletions)
             .then(ChatResponsesStream::default);
         let mut outgoing_headers = HeaderMap::new();
-        outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("text/event-stream"));
+        outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static(if native_stream == Some(false) {
+            "application/json"
+        } else {
+            "text/event-stream"
+        }));
         outgoing_headers.insert(reqwest::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let mut auth = HeaderValue::from_str(&format!("Bearer {}", selected.credential.api_key))
             .map_err(|_| invalid_req())?;
@@ -1275,13 +1302,20 @@ fn run_native_stream(
             outgoing_headers.insert(name, value);
         }
         let (endpoint, method, bytes, requested_service_tier, decoder) = match request {
-            NativeApiRequest::Generate(body) => {
+            NativeApiRequest::Generate(body, _) => {
                 let model = model.as_ref().ok_or_else(denied_req)?.as_str();
                 let decoder = GrokCanonicalDecoder::for_responses_body(model, &body)
                     .with_pricing(context.model_pricing(&provider.kind, model).cloned());
                 let tier = body.get("service_tier").and_then(Value::as_str).map(str::to_owned);
-                let body = protocol.encode_generation(body).map_err(|_| invalid_req())?;
+                let body = if native_stream.is_some() {
+                    Value::Object(body)
+                } else {
+                    protocol.encode_generation(body).map_err(|_| invalid_req())?
+                };
                 let bytes = serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid_req())?;
+                if native_stream.is_some() && bytes.len() > 8 * 1024 * 1024 {
+                    Err(err(ProviderErrorKind::MessageTooBig, UpstreamSendState::NotSent))?;
+                }
                 (endpoint_url(&selected.credential, protocol.endpoint())?, reqwest::Method::POST, bytes, tier, Some(decoder))
             }
             NativeApiRequest::Audio(http) => {
@@ -1390,6 +1424,25 @@ fn run_native_stream(
             return;
         }
         let mut decoder = decoder.ok_or_else(denied_req)?;
+        if native_stream == Some(false) && let Some(mut native) = native_generation {
+            let bytes = tokio::select! {
+                biased;
+                _ = context.cancellation().cancelled() => Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::Sent)),
+                _ = context.deadline().wait() => Err(err(ProviderErrorKind::Timeout, UpstreamSendState::Sent)),
+                bytes = bounded_body(response, 64 * 1024 * 1024) => bytes,
+            }?;
+            let body = Bytes::from(bytes);
+            let facts = decoder.observe_native(native.observe_json(&body).map_err(|_| protocol_sent())?)?;
+            let wire = ProtocolWireEvent::raw_json(protocol.wire_protocol(), body).map_err(|_| protocol_sent())?;
+            let event = ProviderEvent::canonical_with_wire(facts, wire);
+            if observe_xai_api_response(&mut observation, std::slice::from_ref(&event), decoder.response_service_tier(), context.timing_started_at()) {
+                yield ProviderEvent::observation(observation.clone());
+            }
+            provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+            yield event;
+            return;
+        }
+        let mut native_completed = false;
         let mut stream = response.bytes_stream();
         loop {
             let next = tokio::select! {
@@ -1401,6 +1454,59 @@ fn run_native_stream(
                 }
             }?;
             let chunk = next.transpose().map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
+            if let Some(native) = native_generation.as_mut() {
+                let mut native_failure = None;
+                for frame in native.frames(chunk.as_deref()).map_err(|_| protocol_sent())? {
+                    let observed = native.observe_sse(&frame);
+                    let wire_failure = observed.iter().any(|(kind, _)| matches!(kind.as_str(), "response.failed" | "error"));
+                    let (raw, _) = frame.into_parts();
+                    let wire = ProtocolWireEvent::raw_sse(protocol.wire_protocol(), Bytes::from(raw))
+                        .map_err(|_| protocol_sent())?;
+                    if native_failure.is_some() {
+                        yield ProviderEvent::wire(wire);
+                        continue;
+                    }
+                    let facts = match decoder.observe_native(observed) {
+                        Ok(facts) => facts,
+                        Err(failure) if wire_failure => {
+                            native_failure = Some(failure);
+                            yield ProviderEvent::wire(wire);
+                            continue;
+                        }
+                        Err(failure) => Err(failure)?,
+                    };
+                    native_completed |= facts.iter().any(|fact| matches!(fact, GatewayEvent::Completed(_)));
+                    let event = ProviderEvent::canonical_with_wire(facts, wire);
+                    if observe_xai_api_response(&mut observation, std::slice::from_ref(&event), decoder.response_service_tier(), context.timing_started_at()) {
+                        yield ProviderEvent::observation(observation.clone());
+                    }
+                    yield event;
+                }
+                if let Some(failure) = native_failure {
+                    provider.record_failure(&selected.account, &failure).await;
+                    Err(failure)?;
+                }
+                if chunk.is_none() {
+                    if let Some(terminal) = native.finish() {
+                        let facts = decoder.observe_native([terminal])?;
+                        native_completed |= facts.iter().any(|fact| matches!(fact, GatewayEvent::Completed(_)));
+                        let mut facts = facts.into_iter();
+                        if let Some(first) = facts.next() {
+                            let event = facts.fold(ProviderEvent::canonical(first), ProviderEvent::with_fact);
+                            if observe_xai_api_response(&mut observation, std::slice::from_ref(&event), decoder.response_service_tier(), context.timing_started_at()) {
+                                yield ProviderEvent::observation(observation.clone());
+                            }
+                            yield event;
+                        }
+                    }
+                    if !native_completed {
+                        Err(protocol_sent())?;
+                    }
+                    provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+                    break;
+                }
+                continue;
+            }
             let projected = if let Some(chat_stream) = &mut chat_stream {
                 let frames = chat_stream.convert(chunk.as_deref())
                     .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
@@ -1410,12 +1516,7 @@ fn run_native_stream(
             } else {
                 decoder.finish()?
             };
-            let tier = decoder.response_service_tier();
-            let tier_changed = tier.is_some() && tier != observation.service_tier();
-            if let Some(tier) = tier.filter(|_| tier_changed) {
-                observation = observation.with_service_tier_if_valid(tier);
-            }
-            if observe_xai_api_timings(&mut observation, &projected, context.timing_started_at()) || tier_changed {
+            if observe_xai_api_response(&mut observation, &projected, decoder.response_service_tier(), context.timing_started_at()) {
                 yield ProviderEvent::observation(observation.clone());
             }
             for event in projected {
@@ -1429,7 +1530,12 @@ fn run_native_stream(
             }
         }
     };
-    Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
+    let stream = ProviderStream::new(metadata, events, lease).with_account_feedback(feedback);
+    Ok(if native_stream.is_some() { stream.with_native_wire_protocol(protocol.wire_protocol()) } else { stream })
+}
+
+fn protocol_sent() -> ProviderError {
+    err(ProviderErrorKind::Protocol, UpstreamSendState::Sent)
 }
 
 fn elapsed_ms(started_at: Instant) -> u64 {
@@ -1441,6 +1547,114 @@ mod responses_tests {
     use super::*;
     use ovload_core::event::FinishReason;
     use serde_json::json;
+
+
+    #[test]
+    fn native_responses_restricts_tools_and_enforces_request_limits() {
+        let body = json!({"model":"public","input":"Hi","custom_relay_opt":123,
+            "tools":[{"type":"function","name":"allowed","future_option":true},
+                     {"type":"function","name":"excluded"}],
+            "tool_choice":{"type":"allowed_tools","mode":"required",
+                "tools":[{"type":"function","name":"allowed"}]}});
+        let mut body = body.as_object().unwrap().clone();
+        prepare_xai_responses_body(&mut body, true).unwrap();
+        assert_eq!(body["tools"], json!([{"type":"function","name":"allowed","future_option":true}]));
+        assert_eq!(body["tool_choice"], "required");
+        assert_eq!(body["custom_relay_opt"], 123);
+
+        let mut too_many_tools = body.clone();
+        too_many_tools.insert("tools".into(), json!(vec![json!({"type":"function"}); 257]));
+        assert!(prepare_xai_responses_body(&mut too_many_tools, true).is_err());
+        body.insert("input".into(), json!(vec![Value::Null; 4097]));
+        assert!(prepare_xai_responses_body(&mut body, true).is_err());
+    }
+
+    #[test]
+    fn native_generation_preserves_json_with_validated_usage() {
+        for (protocol, usage_fields) in [
+            (UpstreamProtocol::ChatCompletions, ("prompt_tokens", "completion_tokens", "prompt_tokens_details")),
+            (UpstreamProtocol::Responses, ("input_tokens", "output_tokens", "input_tokens_details")),
+        ] {
+            let mut body = json!({"model":"public", "stream":false, "future_config":{"enabled":true}});
+            assert!(!protocol.prepare_native(body.as_object_mut().unwrap(), "grok-4.5"));
+            assert_eq!(body["model"], "grok-4.5");
+            assert_eq!(body["stream"], false);
+            assert_eq!(body["future_config"]["enabled"], true);
+            assert!(body.get("stream_options").is_none());
+            for (input, total) in [(Some(100), 110), (Some(100), 999), (None, 110)] {
+                let mut usage = json!({"total_tokens":total});
+                if let Some(input) = input {
+                    usage[usage_fields.0] = json!(input);
+                }
+                usage[usage_fields.1] = json!(10);
+                usage[usage_fields.2] = json!({"cached_tokens":20});
+                let mut response = json!({"id":"resp_test", "model":"grok-4.5", "relay_extension":[1,2], "usage":usage});
+                match protocol {
+                    UpstreamProtocol::Responses => {
+                        response["status"] = json!("completed");
+                        response["output"] = json!([{"type":"message","content":[{"type":"output_text","text":"Hi"}]}]);
+                    }
+                    UpstreamProtocol::ChatCompletions => {
+                        response["choices"] = json!([{"message":{"content":"Hi"},"finish_reason":"stop"}]);
+                    }
+                }
+                let raw = Bytes::from(format!(" {} ", serde_json::to_string_pretty(&response).unwrap()));
+                let mut decoder = GrokCanonicalDecoder::for_responses_body("grok-4.5", body.as_object().unwrap());
+                let mut native = NativeGeneration::new(protocol);
+                let facts = decoder.observe_native(native.observe_json(&raw).unwrap()).unwrap();
+                let wire = ProtocolWireEvent::raw_json(protocol.wire_protocol(), raw.clone()).unwrap();
+                let event = ProviderEvent::canonical_with_wire(facts, wire);
+                assert_eq!(event.wire_event().unwrap().raw_json_body(), Some(&raw));
+                let facts = event.canonical_facts();
+                assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+                    if usage.output_tokens == Some(10) && usage.cached_input_tokens == Some(20))));
+                assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
+                assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Completed(_))));
+                assert_eq!(facts.iter().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))), input.is_some() && total == 110);
+            }
+        }
+    }
+
+    #[test]
+    fn native_chat_preserves_stream_options_and_raw_sse() {
+        let protocol = UpstreamProtocol::ChatCompletions;
+        let mut body = json!({"model":"public", "stream":true, "seed":42, "logprobs":true,
+            "logit_bias":{"123":-4}, "extra_body":{"custom":true},
+            "stream_options":{"include_usage":false,"future_option":true}});
+        let mut expected = body.clone();
+        expected["model"] = json!("grok-4.5");
+        expected["stream_options"]["include_usage"] = json!(true);
+        assert!(protocol.prepare_native(body.as_object_mut().unwrap(), "grok-4.5"));
+        assert_eq!(body, expected);
+
+        let raw = concat!(
+            "id: relay-1\r\nretry: 1200\r\n",
+            "event: relay.future\r\ndata: { \"future\": true }\r\n\r\n",
+            "data: {\"id\":\"chatcmpl-test\",\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"id\":\"chatcmpl-test\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10,\"total_tokens\":110,\"prompt_tokens_details\":{\"cached_tokens\":20,\"cache_write_tokens\":30},\"cost_in_usd_ticks\":123}}\n\n",
+            "data: [DONE]\n\n",
+        ).as_bytes();
+        let mut native = NativeGeneration::new(protocol);
+        let mut decoder = GrokCanonicalDecoder::for_responses_body("grok-4.5", body.as_object().unwrap());
+        let mut forwarded = Vec::new();
+        let mut facts = Vec::new();
+        for chunk in raw.chunks(17).map(Some).chain([None]) {
+            for frame in native.frames(chunk).unwrap() {
+                let observed = native.observe_sse(&frame);
+                let (bytes, _) = frame.into_parts();
+                let wire = ProtocolWireEvent::raw_sse(protocol.wire_protocol(), Bytes::from(bytes)).unwrap();
+                forwarded.extend_from_slice(wire.raw_sse_frame().unwrap());
+                facts.extend(decoder.observe_native(observed).unwrap());
+            }
+        }
+        assert_eq!(forwarded, raw);
+        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
+        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+            if usage.input_tokens == Some(100) && usage.cached_input_tokens == Some(20) && usage.cache_write_input_tokens == Some(30))));
+        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::ProviderCost(_))));
+        assert!(matches!(facts.last(), Some(GatewayEvent::Completed(_))));
+        assert!(native.finish().is_none());
+    }
 
     #[test]
     fn explicit_chat_protocol_uses_chat_payload_and_canonical_billing() {
@@ -1683,13 +1897,18 @@ fn build_xai_api_observation(
     Ok(observation)
 }
 
-fn observe_xai_api_timings(
+fn observe_xai_api_response(
     observation: &mut ProviderResponseObservation,
     events: &[ProviderEvent],
+    service_tier: Option<&str>,
     started_at: Instant,
 ) -> bool {
+    let tier_changed = service_tier.is_some() && service_tier != observation.service_tier();
+    if let Some(tier) = service_tier.filter(|_| tier_changed) {
+        *observation = observation.clone().with_service_tier_if_valid(tier);
+    }
     if events.is_empty() {
-        return false;
+        return tier_changed;
     }
     let previous = observation.timings();
     let mut timings = previous;
@@ -1712,7 +1931,7 @@ fn observe_xai_api_timings(
         }
     }
     if timings == previous {
-        return false;
+        return tier_changed;
     }
     *observation = observation.clone().with_timings(timings);
     true

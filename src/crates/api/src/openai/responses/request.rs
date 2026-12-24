@@ -287,6 +287,14 @@ pub struct DecodedResponsesRequest {
 }
 
 impl DecodedResponsesRequest {
+    pub(super) fn with_http_source(mut self, protocol: &str, body: Map<String, Value>) -> Self {
+        self.operation = match self.operation {
+            Operation::Generate(request) => Operation::Generate(request.with_http_source(protocol, body)),
+            operation => operation,
+        };
+        self
+    }
+
     pub(crate) fn with_middleware_capabilities(
         mut self,
         request: &ovload_core::engine::middleware::MiddlewareRequest,
@@ -369,7 +377,16 @@ pub(crate) fn decode_request_with_body(
     max_decompressed_bytes: usize,
 ) -> Result<(DecodedResponsesRequest, Bytes), RequestDecodeError> {
     let body = decompress_request_body(body, headers, max_decompressed_bytes)?;
-    let decoded = decode_request_inner(&body, &OpenAiRequestHeaders::from_headers(headers))?;
+    let decoded = decode_request_object(
+        parse_request_object(&body)?,
+        &OpenAiRequestHeaders::from_headers(headers),
+        RequestDecodeSource::Http,
+    )?;
+    let Operation::Generate(request) = decoded.operation() else {
+        unreachable!("Responses decoding produces a generation request");
+    };
+    let sanitized = request.protocol_payload().body().clone();
+    let decoded = decoded.with_http_source(OPENAI_PROTOCOL, sanitized);
     Ok((decoded, Bytes::copy_from_slice(&body)))
 }
 
@@ -460,12 +477,16 @@ pub(super) fn decode_request_inner(
     body: &[u8],
     request_headers: &OpenAiRequestHeaders,
 ) -> Result<DecodedResponsesRequest, RequestDecodeError> {
+    decode_request_object(parse_request_object(body)?, request_headers, RequestDecodeSource::Http)
+}
+
+fn parse_request_object(body: &[u8]) -> Result<Map<String, Value>, RequestDecodeError> {
     let value =
         serde_json::from_slice::<Value>(body).map_err(|_| RequestDecodeError::MalformedJson)?;
     let Value::Object(object) = value else {
         return Err(RequestDecodeError::ExpectedObject);
     };
-    decode_request_object(object, request_headers, RequestDecodeSource::Http)
+    Ok(object)
 }
 
 /// 解码已解析的顶层 object；按下游传输来源恢复连接级协议上下文

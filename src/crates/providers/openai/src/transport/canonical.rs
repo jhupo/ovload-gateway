@@ -560,6 +560,36 @@ impl CodexCanonicalDecoder {
         }
     }
 
+    pub(crate) fn observe_native(
+        &mut self,
+        observations: impl IntoIterator<Item = ovload_protocol::openai::chat::NativeObservation>,
+    ) -> Result<Vec<GatewayEvent>, ProviderError> {
+        let mut facts = Vec::new();
+        for (kind, value) in observations {
+            if matches!(kind.as_str(), "response.failed" | "error") {
+                let failure = ResponsesSseFailure::from_raw_event(&kind, &value.to_string(), &value);
+                let mut error = failure.explicit_status_code.map_or_else(
+                    || ProviderError::new(ProviderErrorKind::Unavailable, UpstreamSendState::Sent),
+                    ProviderError::from_relay_status,
+                );
+                if let Some(seconds) = failure.retry_after_seconds {
+                    error = error.with_retry_after(std::time::Duration::from_secs(seconds.min(3_600)));
+                }
+                return Err(error.with_retry_prohibited());
+            }
+            if self.completed {
+                continue;
+            }
+            if matches!(kind.as_str(), "response.completed" | "response.incomplete") {
+                self.start(&value, &mut facts)?;
+                self.complete(&kind, &value, &mut facts)?;
+            } else {
+                let _ = self.decode_event(&kind, &value, &mut facts);
+            }
+        }
+        Ok(facts)
+    }
+
     fn start(
         &mut self,
         value: &Value,
@@ -1010,6 +1040,8 @@ impl CodexCanonicalDecoder {
             || response.get("status").and_then(Value::as_str) == Some("incomplete")
         {
             incomplete_finish_reason(response)
+        } else if matches!(value.get("chat_finish_reason").and_then(Value::as_str), Some("tool_calls" | "function_call")) {
+            FinishReason::ToolCall
         } else {
             FinishReason::Stop
         };

@@ -2000,6 +2000,45 @@ async fn streaming_finalized_unknown_wire_should_end_cleanly_without_synthetic_f
 }
 
 #[tokio::test]
+async fn native_responses_holds_terminal_sse_until_core_finalizes() {
+    let prelude = Bytes::from_static(b"event: response.future\r\ndata: { \"future\": true }\r\n\r\n");
+    let terminal = Bytes::from_static(b"data: { \"type\": \"response.completed\" }\r\n\r\n");
+    let done = Bytes::from_static(b"data: [DONE]\r\n\r\n");
+    for success in [false, true] {
+        let trace = Arc::new(Trace::default());
+        let wire = |bytes: Bytes| ProtocolWireEvent::raw_sse("responses", bytes).unwrap();
+        let session = FakeSession::streaming(Arc::clone(&trace), vec![
+            NextStep::Event(delivery_provider(ProviderEvent::wire(wire(prelude.clone())),
+                CommitRequirement::CommitBeforeDelivery)),
+            NextStep::Event(delivery_provider(ProviderEvent::canonical_with_wire(vec![completed()], wire(terminal.clone())),
+                CommitRequirement::AlreadyCommitted)),
+            NextStep::Event(delivery_provider(ProviderEvent::wire(wire(done.clone())),
+                CommitRequirement::AlreadyCommitted)),
+            if success {
+                NextStep::FinalizeSuccess
+            } else {
+                NextStep::Error(EngineError::Provider(ProviderError::new(
+                    ProviderErrorKind::Transport, UpstreamSendState::Sent,
+                )))
+            },
+        ]);
+        let response = stream_execution_response(Box::new(session), None).await;
+        let mut stream = response.into_body().into_data_stream();
+        assert_eq!(stream.next().await.unwrap().unwrap(), prelude);
+        if success {
+            assert_eq!(stream.next().await.unwrap().unwrap(), terminal);
+            assert!(trace.snapshot().contains(&"next_end"));
+            assert_eq!(stream.next().await.unwrap().unwrap(), done);
+            while let Some(chunk) = stream.next().await {
+                assert!(chunk.unwrap().is_empty());
+            }
+        } else {
+            assert!(stream.next().await.unwrap().is_err());
+        }
+    }
+}
+
+#[tokio::test]
 async fn streaming_completed_event_without_finalized_execution_should_fail_closed() {
     let trace = Arc::new(Trace::default());
     let session = FakeSession::streaming(

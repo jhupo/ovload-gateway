@@ -76,6 +76,24 @@ fn capability_requirements_should_read_known_openai_fields_without_rewriting_bod
 }
 
 #[test]
+fn native_http_source_cannot_override_a_middleware_rewrite() {
+    let source = json!({"model":"test","messages":[{"role":"user","content":"original"}],"extra_body":{"relay":true}});
+    let source = source.as_object().unwrap();
+    let operation = Operation::Generate(
+        generate(json!({"model":"test","input":"original"}))
+            .with_http_source("chat_completions", source.clone()),
+    );
+    let unchanged = operation.clone().replace_middleware_wire("openai", operation.middleware_body().unwrap()).unwrap();
+    let replaced = operation.replace_middleware_wire("openai", Bytes::from_static(br#"{"model":"test","input":"edited"}"#)).unwrap();
+    for (operation, expected) in [(unchanged, Some(source)), (replaced, None)] {
+        let Operation::Generate(request) = operation else {
+            panic!("expected generation");
+        };
+        assert_eq!(request.protocol_payload().http_source("chat_completions"), expected);
+    }
+}
+
+#[test]
 fn middleware_protocol_change_keeps_source_capability_facts_without_interpreting_target_json() {
     let operation = Operation::Generate(generate(json!({
         "model":"gpt-test",

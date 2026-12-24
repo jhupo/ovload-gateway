@@ -31,6 +31,7 @@ struct ExpectedResponseFacts {
     response_id: Option<String>,
     terminal: Option<TerminalKind>,
     invalid: bool,
+    native_sse: bool,
 }
 
 /// 仅保存最终协议复核所需的响应 ID 与终态类别，不缓存流正文
@@ -46,9 +47,12 @@ impl ResponseValidationFacts {
         if let Some(wire) = event
             .middleware_origin_wire()
             .or_else(|| event.wire_event())
-            .filter(|wire| wire.protocol() == "openai")
         {
-            facts.observe_wire(wire);
+            facts.native_sse |= wire.raw_sse_frame().is_some()
+                && matches!(wire.protocol(), "responses" | "chat_completions");
+            if matches!(wire.protocol(), "openai" | "responses") {
+                facts.observe_wire(wire);
+            }
         }
         for fact in event.canonical_facts() {
             if let GatewayEvent::Started(metadata) = fact {
@@ -85,6 +89,10 @@ impl ResponseValidationFacts {
 
     pub(super) fn response_id(&self) -> Option<String> {
         self.snapshot().response_id
+    }
+
+    pub(super) fn native_sse(&self) -> bool {
+        self.snapshot().native_sse
     }
 }
 

@@ -31,6 +31,8 @@ pub enum ProtocolGeminiError {
     FrameTooLarge { max_bytes: usize },
     #[error("malformed gemini sse json payload")]
     MalformedStreamEvent,
+    #[error("gemini upstream returned an error envelope")]
+    UpstreamError,
 }
 
 /// 纯净的 Google `GenerateContent` 请求中间表示（不含 `project` / `v1internal` 信封）

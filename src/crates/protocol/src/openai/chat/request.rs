@@ -15,9 +15,20 @@ pub struct ChatRequest {
 pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
     let value: Value = serde_json::from_slice(body).map_err(|_| ConversionError::InvalidRequest)?;
     let object = object(&value)?;
-    keys(
-        object,
-        &[
+    project_request(object, false)
+}
+
+/// Project known fields for routing while the HTTP boundary retains relay extensions.
+pub fn project_http_request(object: &Map<String, Value>) -> Result<ChatRequest, ConversionError> {
+    project_request(object, true)
+}
+
+fn project_request(
+    object: &Map<String, Value>,
+    allow_extensions: bool,
+) -> Result<ChatRequest, ConversionError> {
+    if !allow_extensions {
+        keys(object, &[
             "model",
             "messages",
             "stream",
@@ -48,8 +59,8 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
             "modalities",
             "audio",
             "max_output_tokens",
-        ],
-    )?;
+        ])?;
+    }
     let model = string(object.get("model"))?;
     if model.len() > 256 || model.trim() != model || model.chars().any(char::is_control) {
         return Err(ConversionError::InvalidRequest);
@@ -62,7 +73,9 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
         None | Some(Value::Null) => false,
         Some(options) if stream => {
             let options = self::object(options)?;
-            keys(options, &["include_usage"])?;
+            if !allow_extensions {
+                keys(options, &["include_usage"])?;
+            }
             boolean(options.get("include_usage"))?.unwrap_or(false)
         }
         _ => return Err(ConversionError::InvalidRequest),
@@ -79,7 +92,9 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
     let mut pending = BTreeSet::new();
     for message in messages {
         let message = self::object(message)?;
-        keys(message, &["role", "content", "tool_calls", "tool_call_id"])?;
+        if !allow_extensions {
+            keys(message, &["role", "content", "tool_calls", "tool_call_id"])?;
+        }
         let role = string(message.get("role"))?;
         if role == "tool" {
             if message.contains_key("tool_calls") {
@@ -102,7 +117,7 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
         if !pending.is_empty() {
             return Err(ConversionError::InvalidRequest);
         }
-        let content = message_content(message.get("content"), role)?;
+        let content = message_content(message.get("content"), role, allow_extensions)?;
         if !content.is_empty() {
             input.push(json!({"type":"message","role":role,"content":content}));
         }
@@ -116,7 +131,9 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
             }
             for tool in tools {
                 let tool = self::object(tool)?;
-                keys(tool, &["id", "type", "function"])?;
+                if !allow_extensions {
+                    keys(tool, &["id", "type", "function"])?;
+                }
                 if string(tool.get("type"))? != "function" {
                     return Err(ConversionError::InvalidRequest);
                 }
@@ -130,7 +147,9 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
                     tool.get("function")
                         .ok_or(ConversionError::InvalidRequest)?,
                 )?;
-                keys(function, &["name", "arguments"])?;
+                if !allow_extensions {
+                    keys(function, &["name", "arguments"])?;
+                }
                 input.push(json!({"type":"function_call", "call_id":id, "name":function_name(function.get("name"))?, "arguments":string_allow_empty(function.get("arguments"))?}));
             }
         } else if content_is_missing(message.get("content")) {
@@ -209,7 +228,9 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
         let mut converted = Vec::new();
         for tool in tools {
             let tool = self::object(tool)?;
-            keys(tool, &["type", "function"])?;
+            if !allow_extensions {
+                keys(tool, &["type", "function"])?;
+            }
             if string(tool.get("type"))? != "function" {
                 return Err(ConversionError::InvalidRequest);
             }
@@ -217,12 +238,17 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
                 tool.get("function")
                     .ok_or(ConversionError::InvalidRequest)?,
             )?;
-            keys(function, &["name", "description", "parameters", "strict"])?;
+            if !allow_extensions {
+                keys(function, &["name", "description", "parameters", "strict"])?;
+            }
             let name = function_name(function.get("name"))?;
             if !names.insert(name.to_owned()) {
                 return Err(ConversionError::InvalidRequest);
             }
             let mut converted_tool = function.clone();
+            converted_tool.retain(|key, _| {
+                matches!(key.as_str(), "name" | "description" | "parameters" | "strict")
+            });
             if function.get("description").is_some_and(|v| !v.is_string())
                 || function.get("parameters").is_some_and(|v| !v.is_object())
             {
@@ -243,7 +269,9 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
             Some(_) => return Err(ConversionError::InvalidRequest),
             None => {
                 let choice = self::object(choice)?;
-                keys(choice, &["type", "function"])?;
+                if !allow_extensions {
+                    keys(choice, &["type", "function"])?;
+                }
                 if string(choice.get("type"))? != "function" {
                     return Err(ConversionError::InvalidRequest);
                 }
@@ -252,7 +280,9 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
                         .get("function")
                         .ok_or(ConversionError::InvalidRequest)?,
                 )?;
-                keys(function, &["name"])?;
+                if !allow_extensions {
+                    keys(function, &["name"])?;
+                }
                 let name = function_name(function.get("name"))?;
                 if !names.contains(name) {
                     return Err(ConversionError::InvalidRequest);
@@ -267,10 +297,12 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
     }
     if let Some(format) = object.get("response_format") {
         let format = self::object(format)?;
-        keys(format, &["type", "json_schema"])?;
+        if !allow_extensions {
+            keys(format, &["type", "json_schema"])?;
+        }
         let converted = match string(format.get("type"))? {
             "text" | "json_object" if !format.contains_key("json_schema") => {
-                Value::Object(format.clone())
+                json!({"type":format["type"]})
             }
             "json_schema" => {
                 let schema = self::object(
@@ -278,7 +310,9 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
                         .get("json_schema")
                         .ok_or(ConversionError::InvalidRequest)?,
                 )?;
-                keys(schema, &["name", "description", "schema", "strict"])?;
+                if !allow_extensions {
+                    keys(schema, &["name", "description", "schema", "strict"])?;
+                }
                 function_name(schema.get("name"))?;
                 if !schema.get("schema").is_some_and(Value::is_object)
                     || schema.get("description").is_some_and(|v| !v.is_string())
@@ -286,6 +320,9 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
                     return Err(ConversionError::InvalidRequest);
                 }
                 let mut converted = schema.clone();
+                converted.retain(|key, _| {
+                    matches!(key.as_str(), "name" | "description" | "schema" | "strict")
+                });
                 converted.insert("type".to_owned(), Value::String("json_schema".to_owned()));
                 if let Some(strict) = boolean(schema.get("strict"))? {
                     converted.insert("strict".to_owned(), Value::Bool(strict));
@@ -304,46 +341,76 @@ pub fn convert_request(body: &[u8]) -> Result<ChatRequest, ConversionError> {
     })
 }
 
-fn message_content(value: Option<&Value>, role: &str) -> Result<Vec<Value>, ConversionError> {
+#[cfg(test)]
+#[test]
+fn http_projection_accepts_nested_function_extensions() {
+    let mut body = json!({"model":"test","messages":[{"role":"user","content":"Hi"}],
+        "tools":[{"type":"function","function":{"name":"lookup","future_option":true}}]});
+    let projection = project_http_request(body.as_object().unwrap()).unwrap();
+    assert_eq!(projection.responses["tools"][0]["name"], "lookup");
+    assert!(projection.responses["tools"][0].get("future_option").is_none());
+    assert!(convert_request(&serde_json::to_vec(&body).unwrap()).is_err());
+    body["tools"][0]["function"]["name"] = Value::Null;
+    assert!(project_http_request(body.as_object().unwrap()).is_err());
+}
+
+fn message_content(
+    value: Option<&Value>,
+    role: &str,
+    allow_extensions: bool,
+) -> Result<Vec<Value>, ConversionError> {
     match value {
         Some(Value::String(text)) => Ok(vec![json!({"type":"input_text","text":text})]),
         Some(Value::Array(parts)) => {
             if parts.is_empty() || parts.len() > 256 {
                 return Err(ConversionError::LimitExceeded);
             }
-            parts.iter().map(|part| content_part(part, role)).collect()
+            parts
+                .iter()
+                .map(|part| content_part(part, role, allow_extensions))
+                .collect()
         }
         None | Some(Value::Null) if role == "assistant" => Ok(Vec::new()),
         _ => Err(ConversionError::InvalidRequest),
     }
 }
 
-fn content_part(part: &Value, role: &str) -> Result<Value, ConversionError> {
+fn content_part(part: &Value, role: &str, allow_extensions: bool) -> Result<Value, ConversionError> {
     let part = object(part)?;
     match string(part.get("type"))? {
         "text" => {
-            keys(part, &["type", "text"])?;
+            if !allow_extensions {
+                keys(part, &["type", "text"])?;
+            }
             Ok(json!({"type":"input_text","text":string_allow_empty(part.get("text"))?}))
         }
         "input_audio" if role == "user" => {
-            keys(part, &["type", "input_audio"])?;
+            if !allow_extensions {
+                keys(part, &["type", "input_audio"])?;
+            }
             let audio = part
                 .get("input_audio")
                 .ok_or(ConversionError::InvalidRequest)?;
-            keys(object(audio)?, &["data", "format"])?;
+            if !allow_extensions {
+                keys(object(audio)?, &["data", "format"])?;
+            }
             let (data, format) =
                 crate::openai::audio::input_audio(audio).ok_or(ConversionError::InvalidRequest)?;
             Ok(json!({"type":"input_audio","input_audio":{"data":data,"format":format}}))
         }
         "image_url" if role == "user" => {
-            keys(part, &["type", "image_url"])?;
+            if !allow_extensions {
+                keys(part, &["type", "image_url"])?;
+            }
             let image = part
                 .get("image_url")
                 .ok_or(ConversionError::InvalidRequest)?;
             let (url, detail) = match image {
                 Value::String(_) => (string(Some(image))?, None),
                 Value::Object(image) => {
-                    keys(image, &["url", "detail"])?;
+                    if !allow_extensions {
+                        keys(image, &["url", "detail"])?;
+                    }
                     (string(image.get("url"))?, image.get("detail"))
                 }
                 _ => return Err(ConversionError::InvalidRequest),

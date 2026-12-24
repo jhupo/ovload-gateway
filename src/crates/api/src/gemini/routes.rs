@@ -251,6 +251,13 @@ pub(crate) async fn handle_model_action(
             "invalid GenerateContent JSON request body",
         );
     };
+    let Ok(original) = serde_json::from_slice::<Map<String, Value>>(&body) else {
+        return google_rpc_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_ARGUMENT",
+            "invalid GenerateContent JSON request body",
+        );
+    };
     let Ok(public_model) = PublicModelId::from_client_wire(model) else {
         return google_rpc_error(
             StatusCode::NOT_FOUND,
@@ -291,7 +298,10 @@ pub(crate) async fn handle_model_action(
             prepared,
             PreparedExecutionRequest {
                 public_model,
-                operation: Operation::Generate(GenerateRequest::from_protocol_payload(payload)),
+                operation: Operation::Generate(
+                    GenerateRequest::from_protocol_payload(payload)
+                        .with_http_source(GEMINI_PROTOCOL, original),
+                ),
                 metadata: ExecutionRequestMetadata {
                     protocol: GEMINI_PROTOCOL.to_owned(),
                     endpoint: format!(
@@ -358,6 +368,9 @@ fn encode_gemini_sse_wire(wire: ProtocolWireEvent) -> Option<Bytes> {
     if wire.protocol() != GEMINI_PROTOCOL {
         return None;
     }
+    if let Some(raw) = wire.raw_sse_frame() {
+        return Some(raw.clone());
+    }
     let encoded = serde_json::to_string(wire.data()).ok()?;
     Some(Bytes::from(format!("data: {encoded}\n\n")))
 }
@@ -366,6 +379,7 @@ async fn deliver_sse_generate_content(started: StartedExecution) -> Response {
     let request_id = started.request_id;
     let mut execution = PendingExecution::new(started.session);
     let mut initial_frames = VecDeque::new();
+    let mut native = false;
 
     loop {
         let next = match execution.session_mut() {
@@ -385,6 +399,9 @@ async fn deliver_sse_generate_content(started: StartedExecution) -> Response {
             Ok(Some(coordinated)) => {
                 for event in coordinated.into_provider_events() {
                     let (_, wire) = event.into_parts();
+                    native |= wire.as_ref().is_some_and(|wire| {
+                        wire.protocol() == GEMINI_PROTOCOL && wire.raw_sse_frame().is_some()
+                    });
                     if let Some(wire) = wire
                         && let Some(frame) = encode_gemini_sse_wire(wire)
                     {
@@ -438,6 +455,7 @@ async fn deliver_sse_generate_content(started: StartedExecution) -> Response {
         GeminiSseState {
             execution,
             pending: initial_frames,
+            native,
             finished: false,
         },
         next_gemini_sse_frame,
@@ -460,6 +478,7 @@ async fn deliver_sse_generate_content(started: StartedExecution) -> Response {
 struct GeminiSseState {
     execution: PendingExecution,
     pending: VecDeque<Bytes>,
+    native: bool,
     finished: bool,
 }
 
@@ -481,7 +500,7 @@ async fn next_gemini_sse_frame(
         let next = tokio::select! {
             biased;
             res = session.next_event() => Some(res),
-            () = tokio::time::sleep(SSE_KEEPALIVE_INTERVAL) => None,
+            () = tokio::time::sleep(SSE_KEEPALIVE_INTERVAL), if !state.native => None,
         };
         let Some(next) = next else {
             return Ok(Some((Bytes::from_static(SSE_KEEPALIVE_FRAME), state)));
@@ -515,6 +534,7 @@ async fn next_gemini_sse_frame(
             }
             Err(error) => {
                 state.execution.cancel_and_finalize().await;
+                if state.native { return Ok(None); }
                 state.finished = true;
                 let mapped = gateway_error_from_engine(&error);
                 let frame = json!({
@@ -554,7 +574,7 @@ async fn deliver_json_generate_content(started: StartedExecution) -> Response {
         }
     };
 
-    let Some(merged) = merge_gemini_chunks(events) else {
+    let Some(body_bytes) = json_generate_content_body(events) else {
         let response = google_rpc_error(
             StatusCode::BAD_GATEWAY,
             "UNAVAILABLE",
@@ -586,16 +606,6 @@ async fn deliver_json_generate_content(started: StartedExecution) -> Response {
     }
     execution.disarm();
 
-    let Ok(body_bytes) = serde_json::to_vec(&merged) else {
-        return with_model_request_id(
-            google_rpc_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL",
-                "failed to serialize Gemini response",
-            ),
-            &request_id,
-        );
-    };
     let content_len = body_bytes.len();
     let mut response = Response::new(Body::from(body_bytes));
     *response.status_mut() = StatusCode::OK;
@@ -607,6 +617,18 @@ async fn deliver_json_generate_content(started: StartedExecution) -> Response {
         response.headers_mut().insert(header::CONTENT_LENGTH, len);
     }
     with_model_request_id(response, &request_id)
+}
+
+fn json_generate_content_body(events: Vec<ProviderEvent>) -> Option<Bytes> {
+    if let Some(body) = events
+        .iter()
+        .filter_map(ProviderEvent::wire_event)
+        .filter(|wire| wire.protocol() == GEMINI_PROTOCOL)
+        .find_map(ProtocolWireEvent::raw_json_body)
+    {
+        return Some(body.clone());
+    }
+    serde_json::to_vec(&merge_gemini_chunks(events)?).ok().map(Bytes::from)
 }
 
 /// Aggregate streamed Gemini chunks into one canonical `GenerateContentResponse`.
@@ -757,6 +779,17 @@ mod tests {
 
     fn wire_event(payload: Value) -> ProviderEvent {
         ProviderEvent::wire(ProtocolWireEvent::json(GEMINI_PROTOCOL, None, payload).unwrap())
+    }
+
+    #[test]
+    fn native_gemini_json_and_sse_bypass_aggregation() {
+        let raw = Bytes::from_static(b"{ \"candidates\" : [], \"future\" : true }\n");
+        let wire = ProtocolWireEvent::raw_json(GEMINI_PROTOCOL, raw.clone()).unwrap();
+        assert_eq!(json_generate_content_body(vec![ProviderEvent::wire(wire)]), Some(raw));
+
+        let raw = Bytes::from_static(b"event: future\r\ndata: { \"future\": true }\r\n\r\n");
+        let wire = ProtocolWireEvent::raw_sse(GEMINI_PROTOCOL, raw.clone()).unwrap();
+        assert_eq!(encode_gemini_sse_wire(wire), Some(raw));
     }
 
     #[test]

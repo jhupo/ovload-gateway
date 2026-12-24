@@ -75,7 +75,7 @@ use ovload_core::settings::privacy::{
     PrivacyPreviewResult,
 };
 use ovload_core::upstream::{OpaqueUpstreamValue, UpstreamSendState, UpstreamTransport};
-use ovload_protocol::openai::chat::{ChatResponsesStream, UpstreamProtocol};
+use ovload_protocol::openai::chat::{ChatResponsesStream, NativeGeneration, UpstreamProtocol};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
@@ -515,6 +515,7 @@ async fn fetch_models(
 struct NativeApiRequest {
     path: &'static str,
     body: NativeApiBody,
+    native_stream: Option<bool>,
 }
 
 enum NativeApiBody {
@@ -549,6 +550,139 @@ fn realtime_credentials_use_public_api_paths() {
 mod tests {
     use super::*;
     use serde_json::json;
+
+
+    #[test]
+    fn native_generation_preserves_json_with_validated_usage() {
+        for (protocol, usage_fields) in [
+            (UpstreamProtocol::ChatCompletions, ("prompt_tokens", "completion_tokens", "prompt_tokens_details")),
+            (UpstreamProtocol::Responses, ("input_tokens", "output_tokens", "input_tokens_details")),
+        ] {
+            let mut body = json!({"model":"public", "stream":false, "future_config":{"enabled":true}});
+            assert!(!protocol.prepare_native(body.as_object_mut().unwrap(), "gpt-4o"));
+            assert_eq!(body["model"], "gpt-4o");
+            assert_eq!(body["stream"], false);
+            assert_eq!(body["future_config"]["enabled"], true);
+            assert!(body.get("stream_options").is_none());
+            for (input, total) in [(Some(100), 110), (Some(100), 999), (None, 110)] {
+                let mut usage = json!({"total_tokens":total});
+                if let Some(input) = input {
+                    usage[usage_fields.0] = json!(input);
+                }
+                usage[usage_fields.1] = json!(10);
+                usage[usage_fields.2] = json!({"cached_tokens":20});
+                let mut response = json!({"id":"resp_test", "model":"gpt-4o", "relay_extension":[1,2], "usage":usage});
+                match protocol {
+                    UpstreamProtocol::Responses => {
+                        response["status"] = json!("completed");
+                        response["output"] = json!([{"type":"message","content":[{"type":"output_text","text":"Hi"}]}]);
+                    }
+                    UpstreamProtocol::ChatCompletions => {
+                        response["choices"] = json!([{"message":{"content":"Hi"},"finish_reason":"stop"}]);
+                    }
+                }
+                let raw = Bytes::from(format!(" {} ", serde_json::to_string_pretty(&response).unwrap()));
+                let mut decoder = generation_decoder("gpt-4o", &body, None, None);
+                let mut native = NativeGeneration::new(protocol);
+                let facts = decoder.observe_native(native.observe_json(&raw).unwrap()).unwrap();
+                let wire = ProtocolWireEvent::raw_json(protocol.wire_protocol(), raw.clone()).unwrap();
+                let event = ProviderEvent::canonical_with_wire(facts, wire);
+                assert_eq!(event.wire_event().unwrap().raw_json_body(), Some(&raw));
+                let facts = event.canonical_facts();
+                assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+                    if usage.output_tokens == Some(10) && usage.cached_input_tokens == Some(20))));
+                assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
+                assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Completed(_))));
+                assert_eq!(facts.iter().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))), input.is_some() && total == 110);
+            }
+        }
+    }
+
+    #[test]
+    fn native_chat_observes_tool_calls_without_reencoding_wire() {
+        use ovload_core::event::ContentKind;
+
+        let protocol = UpstreamProtocol::ChatCompletions;
+        let request = json!({"model":"gpt-4o"});
+        let raw_json = Bytes::from_static(br#"{ "id":"chatcmpl-test", "choices":[{"message":{
+            "tool_calls":[{"id":"call_test","function":{"name":"lookup","arguments":"{}"}}]},
+            "finish_reason":"tool_calls"}], "relay_extension":true }"#);
+        let raw_sse = concat!(
+            "data: {\"id\":\"chatcmpl-test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_test\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\"}}]}}]}\r\n\r\n",
+            "data: {\"id\":\"chatcmpl-test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ).as_bytes();
+        for streaming in [false, true] {
+            let mut native = NativeGeneration::new(protocol);
+            let mut decoder = generation_decoder("gpt-4o", &request, None, None);
+            let mut facts = Vec::new();
+            if streaming {
+                let mut forwarded = Vec::new();
+                for chunk in raw_sse.chunks(21).map(Some).chain([None]) {
+                    for frame in native.frames(chunk).unwrap() {
+                        facts.extend(decoder.observe_native(native.observe_sse(&frame)).unwrap());
+                        let (raw, _) = frame.into_parts();
+                        let wire = ProtocolWireEvent::raw_sse(protocol.wire_protocol(), Bytes::from(raw)).unwrap();
+                        forwarded.extend_from_slice(wire.raw_sse_frame().unwrap());
+                    }
+                }
+                assert_eq!(forwarded, raw_sse);
+            } else {
+                let wire = ProtocolWireEvent::raw_json(protocol.wire_protocol(), raw_json.clone()).unwrap();
+                assert_eq!(wire.raw_json_body(), Some(&raw_json));
+                facts.extend(decoder.observe_native(native.observe_json(&raw_json).unwrap()).unwrap());
+            }
+            assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::ContentAdded(item) if item.kind() == ContentKind::ToolCall)));
+            assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::ToolCallDelta(delta)
+                if delta.call_id == "call_test" && delta.name.as_deref() == Some("lookup"))));
+            let arguments: String = facts.iter().filter_map(|fact| match fact {
+                GatewayEvent::ToolCallDelta(delta) if delta.call_id == "call_test" => Some(delta.arguments_delta.as_str()),
+                _ => None,
+            }).collect();
+            assert_eq!(arguments, "{}");
+        }
+    }
+
+    #[test]
+    fn native_chat_preserves_stream_options_and_raw_sse() {
+        let protocol = UpstreamProtocol::ChatCompletions;
+        let mut body = json!({"model":"public", "stream":true, "seed":42, "logprobs":true,
+            "logit_bias":{"123":-4}, "extra_body":{"custom":true},
+            "stream_options":{"include_usage":false,"future_option":true}});
+        let mut expected = body.clone();
+        expected["model"] = json!("gpt-4o");
+        expected["stream_options"]["include_usage"] = json!(true);
+        assert!(protocol.prepare_native(body.as_object_mut().unwrap(), "gpt-4o"));
+        assert_eq!(body, expected);
+
+        let raw = concat!(
+            "id: relay-1\r\nretry: 1200\r\n",
+            "event: relay.future\r\ndata: { \"future\": true }\r\n\r\n",
+            "data: {\"id\":\"chatcmpl-test\",\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"id\":\"chatcmpl-test\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10,\"total_tokens\":110,\"prompt_tokens_details\":{\"cached_tokens\":20}}}\n\n",
+            "data: [DONE]\n\n",
+        ).as_bytes();
+        let mut native = NativeGeneration::new(protocol);
+        let mut decoder = generation_decoder("gpt-4o", &body, None, None);
+        let mut forwarded = Vec::new();
+        let mut facts = Vec::new();
+        for chunk in raw.chunks(17).map(Some).chain([None]) {
+            for frame in native.frames(chunk).unwrap() {
+                let observed = native.observe_sse(&frame);
+                let (bytes, _) = frame.into_parts();
+                let wire = ProtocolWireEvent::raw_sse(protocol.wire_protocol(), Bytes::from(bytes)).unwrap();
+                forwarded.extend_from_slice(wire.raw_sse_frame().unwrap());
+                facts.extend(decoder.observe_native(observed).unwrap());
+            }
+        }
+        assert_eq!(forwarded, raw);
+        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
+        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+            if usage.input_tokens == Some(100) && usage.cached_input_tokens == Some(20))));
+        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))));
+        assert!(matches!(facts.last(), Some(GatewayEvent::Completed(_))));
+        assert!(native.finish().is_none());
+    }
 
     #[test]
     fn explicit_chat_protocol_uses_chat_payload_and_canonical_billing() {
@@ -727,7 +861,26 @@ mod tests {
     }
 }
 
-fn encode_openai_api_request(request: &ProviderRequest) -> Result<NativeApiRequest, ProviderError> {
+fn encode_openai_api_request(
+    request: &ProviderRequest,
+    protocol: Option<UpstreamProtocol>,
+) -> Result<NativeApiRequest, ProviderError> {
+    if let Operation::Generate(generate) = request.operation()
+        && let Some(protocol) = protocol
+        && let Some(original) = generate.protocol_payload().http_source(match protocol {
+            UpstreamProtocol::Responses => "openai",
+            UpstreamProtocol::ChatCompletions => "chat_completions",
+        })
+    {
+        let model = request.candidate().upstream_model().ok_or_else(unsupported_req)?;
+        let mut body = original.clone();
+        let streaming = protocol.prepare_native(&mut body, model.as_str());
+        return Ok(NativeApiRequest {
+            path: protocol.endpoint(),
+            body: NativeApiBody::Json(body),
+            native_stream: Some(streaming),
+        });
+    }
     let (path, mut body) = match request.operation() {
         Operation::ProviderHttp(http)
             if http.is_audio() && http.method() == ProviderHttpMethod::Post =>
@@ -741,6 +894,7 @@ fn encode_openai_api_request(request: &ProviderRequest) -> Result<NativeApiReque
             return Ok(NativeApiRequest {
                 path,
                 body: NativeApiBody::Audio(http.clone()),
+                native_stream: None,
             });
         }
         Operation::ProviderHttp(http)
@@ -751,6 +905,7 @@ fn encode_openai_api_request(request: &ProviderRequest) -> Result<NativeApiReque
             return Ok(NativeApiRequest {
                 path: realtime_credential_path(http.endpoint()).ok_or_else(unsupported_req)?,
                 body: NativeApiBody::RealtimeCredential(http.clone()),
+                native_stream: None,
             });
         }
         Operation::Generate(generate) => {
@@ -796,6 +951,7 @@ fn encode_openai_api_request(request: &ProviderRequest) -> Result<NativeApiReque
     Ok(NativeApiRequest {
         path,
         body: NativeApiBody::Json(body),
+        native_stream: None,
     })
 }
 
@@ -1131,7 +1287,7 @@ impl AccountScheduler for OpenAiApiScheduler {
                 UpstreamAdapterSelection::Native
             )
         {
-            encode_openai_api_request(&request)?;
+            encode_openai_api_request(&request, None)?;
         }
         let selected = tokio::select! {
             biased;
@@ -1184,7 +1340,7 @@ impl AccountScheduler for OpenAiApiScheduler {
                                     );
                                 }
                                 let request = ProviderRequest::new(operation, candidate);
-                                let native = encode_openai_api_request(&request)?;
+                                let native = encode_openai_api_request(&request, Some(selected.credential.upstream_protocol))?;
                                 let stream = run_native_stream(
                                     provider,
                                     selected,
@@ -1467,14 +1623,17 @@ fn run_native_stream(
     )));
     let lease = Arc::clone(&selected);
     let feedback = provider.ports.account_feedback();
+    let protocol = selected.credential.upstream_protocol;
+    let native = request.native_stream.is_some();
     let events = async_stream::try_stream! {
         let _capacity = provider.network_capacity.clone().try_acquire_owned().map_err(|_| {
             err(ProviderErrorKind::AccountCapacityUnavailable, UpstreamSendState::NotSent)
         })?;
-        let streaming = request.path == "responses";
-        let protocol = selected.credential.upstream_protocol;
-        let mut endpoint = endpoint_url(&selected.credential, if streaming { protocol.endpoint() } else { request.path })?;
-        let mut chat_stream = (streaming && protocol == UpstreamProtocol::ChatCompletions)
+        let generation = native || request.path == "responses";
+        let streaming = request.native_stream.unwrap_or(generation);
+        let mut endpoint = endpoint_url(&selected.credential, if generation { protocol.endpoint() } else { request.path })?;
+        let mut native_generation = native.then(|| NativeGeneration::new(protocol));
+        let mut chat_stream = (!native && streaming && protocol == UpstreamProtocol::ChatCompletions)
             .then(ChatResponsesStream::default);
         let audio = matches!(&request.body, NativeApiBody::Audio(_));
         let realtime_credential = matches!(&request.body, NativeApiBody::RealtimeCredential(_));
@@ -1505,7 +1664,7 @@ fn run_native_stream(
                         .map_err(|_| invalid_req())?;
                 }
                 let tier = body.get("service_tier").and_then(Value::as_str).map(str::to_owned);
-                let decoder = if streaming {
+                let decoder = if generation {
                     let model = model.as_ref().ok_or_else(denied_req)?.as_str();
                     Some(generation_decoder(
                         model,
@@ -1516,13 +1675,17 @@ fn run_native_stream(
                 } else {
                     None
                 };
-                if streaming {
+                if streaming && !native {
                     body = match body {
                         Value::Object(prompt) => protocol.encode_generation(prompt).map_err(|_| invalid_req()),
                         _ => Err(invalid_req()),
                     }?;
                 }
-                (serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid_req())?, tier, decoder)
+                let bytes = serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid_req())?;
+                if native && bytes.len() > 8 * 1024 * 1024 {
+                    Err(err(ProviderErrorKind::MessageTooBig, UpstreamSendState::NotSent))?;
+                }
+                (bytes, tier, decoder)
             }
             NativeApiBody::RealtimeCredential(http) => {
                 let beta = http.headers().iter().find(|header| header.name() == "openai-beta");
@@ -1631,6 +1794,19 @@ fn run_native_stream(
                 _ = context.deadline().wait() => Err(err(ProviderErrorKind::Timeout, UpstreamSendState::Sent)),
                 bytes = bounded_body(response, limit) => bytes,
             }?;
+            if let Some(mut native) = native_generation {
+                let mut decoder = decoder.ok_or_else(denied_req)?;
+                let body = Bytes::from(bytes);
+                let facts = decoder.observe_native(native.observe_json(&body).map_err(|_| protocol_sent())?)?;
+                let wire = ProtocolWireEvent::raw_json(protocol.wire_protocol(), body).map_err(|_| protocol_sent())?;
+                let event = ProviderEvent::canonical_with_wire(facts, wire);
+                if observe_openai_api_timings(&mut observation, std::slice::from_ref(&event), context.timing_started_at()) {
+                    yield ProviderEvent::observation(observation.clone());
+                }
+                provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+                yield event;
+                return;
+            }
             if realtime_credential {
                 if !serde_json::from_slice::<Value>(&bytes).is_ok_and(|body| body.is_object()) {
                     Err(err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
@@ -1701,6 +1877,7 @@ fn run_native_stream(
             return;
         }
         let mut decoder = decoder.ok_or_else(denied_req)?;
+        let mut native_completed = false;
         let mut stream = response.bytes_stream();
         loop {
             let next = tokio::select! {
@@ -1713,6 +1890,59 @@ fn run_native_stream(
             }?;
             let chunk = next.transpose().map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
             let eof = chunk.is_none();
+            if let Some(native) = native_generation.as_mut() {
+                let mut native_failure = None;
+                for frame in native.frames(chunk.as_deref()).map_err(|_| protocol_sent())? {
+                    let observed = native.observe_sse(&frame);
+                    let wire_failure = observed.iter().any(|(kind, _)| matches!(kind.as_str(), "response.failed" | "error"));
+                    let (raw, _) = frame.into_parts();
+                    let wire = ProtocolWireEvent::raw_sse(protocol.wire_protocol(), Bytes::from(raw))
+                        .map_err(|_| protocol_sent())?;
+                    if native_failure.is_some() {
+                        yield ProviderEvent::wire(wire);
+                        continue;
+                    }
+                    let facts = match decoder.observe_native(observed) {
+                        Ok(facts) => facts,
+                        Err(failure) if wire_failure => {
+                            native_failure = Some(failure);
+                            yield ProviderEvent::wire(wire);
+                            continue;
+                        }
+                        Err(failure) => Err(failure)?,
+                    };
+                    native_completed |= facts.iter().any(|fact| matches!(fact, GatewayEvent::Completed(_)));
+                    let event = ProviderEvent::canonical_with_wire(facts, wire);
+                    if observe_openai_api_timings(&mut observation, std::slice::from_ref(&event), context.timing_started_at()) {
+                        yield ProviderEvent::observation(observation.clone());
+                    }
+                    yield event;
+                }
+                if let Some(failure) = native_failure {
+                    provider.record_failure(&selected.account, &failure).await;
+                    Err(failure)?;
+                }
+                if eof {
+                    if let Some(terminal) = native.finish() {
+                        let facts = decoder.observe_native([terminal])?;
+                        native_completed |= facts.iter().any(|fact| matches!(fact, GatewayEvent::Completed(_)));
+                        let mut facts = facts.into_iter();
+                        if let Some(first) = facts.next() {
+                            let event = facts.fold(ProviderEvent::canonical(first), ProviderEvent::with_fact);
+                            if observe_openai_api_timings(&mut observation, std::slice::from_ref(&event), context.timing_started_at()) {
+                                yield ProviderEvent::observation(observation.clone());
+                            }
+                            yield event;
+                        }
+                    }
+                    if !native_completed {
+                        Err(protocol_sent())?;
+                    }
+                    provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+                    break;
+                }
+                continue;
+            }
             let (events, failure) = map_decoder_outcome(if let Some(chat_stream) = &mut chat_stream {
                 let frames = chat_stream.convert(chunk.as_deref())
                     .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
@@ -1750,7 +1980,12 @@ fn run_native_stream(
             }
         }
     };
-    Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
+    let stream = ProviderStream::new(metadata, events, lease).with_account_feedback(feedback);
+    Ok(if native { stream.with_native_wire_protocol(protocol.wire_protocol()) } else { stream })
+}
+
+fn protocol_sent() -> ProviderError {
+    err(ProviderErrorKind::Protocol, UpstreamSendState::Sent)
 }
 
 fn generation_decoder(

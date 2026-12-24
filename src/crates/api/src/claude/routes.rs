@@ -416,6 +416,9 @@ fn encode_claude_sse_wire(wire: ProtocolWireEvent) -> Option<Bytes> {
     if wire.protocol() != CLAUDE_PROTOCOL {
         return None;
     }
+    if let Some(raw) = wire.raw_sse_frame() {
+        return Some(raw.clone());
+    }
     let event_type = wire
         .event_type()
         .map(str::to_owned)
@@ -426,10 +429,23 @@ fn encode_claude_sse_wire(wire: ProtocolWireEvent) -> Option<Bytes> {
     )))
 }
 
+#[cfg(test)]
+#[test]
+fn native_claude_delivery_keeps_json_and_unknown_sse_bytes() {
+    let raw = Bytes::from_static(b"{ \"type\": \"message\", \"future\": true }\n");
+    let wire = ProtocolWireEvent::raw_json(CLAUDE_PROTOCOL, raw.clone()).unwrap();
+    assert_eq!(extract_json_wire_body(vec![ProviderEvent::wire(wire)]), Some(raw));
+
+    let raw = Bytes::from_static(b"event: future\r\ndata: { \"future\": true }\r\n\r\n");
+    let wire = ProtocolWireEvent::raw_sse(CLAUDE_PROTOCOL, raw.clone()).unwrap();
+    assert_eq!(encode_claude_sse_wire(wire), Some(raw));
+}
+
 async fn deliver_sse_messages(started: StartedExecution) -> Response {
     let request_id = started.request_id;
     let mut execution = PendingExecution::new(started.session);
     let mut initial_frames = VecDeque::new();
+    let mut native = false;
 
     loop {
         let next = match execution.session_mut() {
@@ -449,6 +465,9 @@ async fn deliver_sse_messages(started: StartedExecution) -> Response {
             Ok(Some(coordinated)) => {
                 for event in coordinated.into_provider_events() {
                     let (_, wire) = event.into_parts();
+                    native |= wire.as_ref().is_some_and(|wire| {
+                        wire.protocol() == CLAUDE_PROTOCOL && wire.raw_sse_frame().is_some()
+                    });
                     if let Some(wire) = wire
                         && let Some(frame) = encode_claude_sse_wire(wire)
                     {
@@ -502,6 +521,7 @@ async fn deliver_sse_messages(started: StartedExecution) -> Response {
         ClaudeSseState {
             execution,
             pending: initial_frames,
+            native,
             finished: false,
         },
         next_sse_frame,
@@ -521,6 +541,7 @@ async fn deliver_sse_messages(started: StartedExecution) -> Response {
 struct ClaudeSseState {
     execution: PendingExecution,
     pending: VecDeque<Bytes>,
+    native: bool,
     finished: bool,
 }
 
@@ -542,7 +563,7 @@ async fn next_sse_frame(
         let next = tokio::select! {
             biased;
             res = session.next_event() => Some(res),
-            () = tokio::time::sleep(SSE_PING_INTERVAL) => None,
+            () = tokio::time::sleep(SSE_PING_INTERVAL), if !state.native => None,
         };
         let Some(next) = next else {
             return Ok(Some((Bytes::from_static(SSE_PING_FRAME), state)));
@@ -576,6 +597,7 @@ async fn next_sse_frame(
             }
             Err(error) => {
                 state.execution.cancel_and_finalize().await;
+                if state.native { return Ok(None); }
                 state.finished = true;
                 return Ok(Some((Bytes::from(sse_error_frame(&error)), state)));
             }

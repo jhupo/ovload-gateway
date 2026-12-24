@@ -531,6 +531,37 @@ impl GrokCanonicalDecoder {
         })
     }
 
+    pub(crate) fn observe_native(
+        &mut self,
+        observations: impl IntoIterator<Item = ovload_protocol::openai::chat::NativeObservation>,
+    ) -> Result<Vec<GatewayEvent>, ProviderError> {
+        let mut facts = Vec::new();
+        for (kind, value) in observations {
+            if matches!(kind.as_str(), "response.failed" | "error") {
+                return Err(upstream_event_error(&value).with_retry_prohibited());
+            }
+            if self.completed {
+                continue;
+            }
+            if let Some(response) = response_object(&value) {
+                if let Some(tier) = response.get("service_tier").and_then(Value::as_str) {
+                    self.response_service_tier = Some(tier.trim().to_owned());
+                }
+                self.requires_provider_cost |= !token_only_response(response);
+            }
+            if let Some(item) = value.get("item") {
+                self.requires_provider_cost |= !token_only_output(item);
+            }
+            if matches!(kind.as_str(), "response.completed" | "response.incomplete") {
+                self.start(&value, &mut facts)?;
+                self.complete(&kind, &value, &mut facts)?;
+            } else {
+                let _ = self.decode_event(&kind, &value, &mut facts);
+            }
+        }
+        Ok(facts)
+    }
+
     fn decode_event(
         &mut self,
         event_type: &str,
@@ -823,7 +854,7 @@ impl GrokCanonicalDecoder {
             || response.get("status").and_then(Value::as_str) == Some("incomplete");
         let finish_reason = if incomplete {
             incomplete_finish_reason(response)
-        } else if self
+        } else if matches!(value.get("chat_finish_reason").and_then(Value::as_str), Some("tool_calls" | "function_call")) || self
             .content
             .values()
             .any(|kind| *kind == ContentKind::ToolCall)

@@ -64,7 +64,7 @@ impl MiddlewareBody for BufferedBody {
 pub(crate) enum ExpectedBody {
     SingleJson,
     SinglePayload,
-    Sse,
+    Sse { keep_alive: bool },
 }
 
 impl ExpectedBody {
@@ -82,7 +82,7 @@ impl ExpectedBody {
                         || Self::SingleJson.validate(frame).is_ok())
             }
             // 原生超大 SSE 帧允许按原字节片段交付；插件写入边界由 Runtime 校验
-            Self::Sse => frame.framing() == MiddlewareFraming::SseEvent,
+            Self::Sse { .. } => frame.framing() == MiddlewareFraming::SseEvent,
         };
         if valid {
             Ok(())
@@ -142,14 +142,14 @@ pub(crate) async fn into_http_response_with_protocol(
             })
         });
     }
-    if matches!(expected, ExpectedBody::Sse) {
+    if matches!(expected, ExpectedBody::Sse { .. }) {
         headers.insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-cache, no-transform"),
         );
         headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
     }
-    let exhausted = empty || !matches!(expected, ExpectedBody::Sse);
+    let exhausted = empty || !matches!(expected, ExpectedBody::Sse { .. });
     if !empty && exhausted {
         match body.next_frame().await {
             Ok(None) => {}
@@ -167,7 +167,7 @@ pub(crate) async fn into_http_response_with_protocol(
         exhausted,
         terminal_seen: empty,
     };
-    let keep_alive = matches!(expected, ExpectedBody::Sse);
+    let keep_alive = matches!(expected, ExpectedBody::Sse { keep_alive: true });
     let stream = Box::pin(futures::stream::try_unfold(delivery, HttpDelivery::next));
     // 固定同一条输出流；心跳不能取消并重建正在等待的 next_frame 或结算 future
     let stream = futures::stream::unfold(stream, move |mut stream| async move {

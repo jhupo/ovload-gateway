@@ -180,14 +180,17 @@ impl BoundedGenerateContentStreamDecoder {
         let mut value: Value =
             serde_json::from_slice(bytes).map_err(|_| ProtocolGeminiError::MalformedStreamEvent)?;
         if value.get("error").is_some() {
-            return Err(ProtocolGeminiError::MalformedStreamEvent);
+            return Err(ProtocolGeminiError::UpstreamError);
         }
         // Cloud Code wraps the public GenerateContent response under "response".
         let mut response = match value.as_object_mut() {
             Some(object) => object.remove("response").unwrap_or(value),
             None => return Err(ProtocolGeminiError::MalformedStreamEvent),
         };
-        if !response.is_object() || response.get("error").is_some() {
+        if response.get("error").is_some() {
+            return Err(ProtocolGeminiError::UpstreamError);
+        }
+        if !response.is_object() {
             return Err(ProtocolGeminiError::MalformedStreamEvent);
         }
         let mut chunk = DecodedGeminiChunk::default();

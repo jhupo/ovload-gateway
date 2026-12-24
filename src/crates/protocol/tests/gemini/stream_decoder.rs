@@ -81,16 +81,13 @@ fn unspecified_finish_does_not_override_a_blocked_prompt() {
 
 #[test]
 fn rejects_error_frames_before_forwarding_to_the_client() {
-    for frame in [
-        &b"data: {\"error\":{\"code\":403}}\n\n"[..],
-        &b"data: {\"response\":{\"error\":{\"code\":403}}}\n\n"[..],
-        &b"data: null\n\n"[..],
+    for (frame, error) in [
+        (&b"data: {\"error\":{\"code\":403}}\n\n"[..], ProtocolGeminiError::UpstreamError),
+        (&b"data: {\"response\":{\"error\":{\"code\":403}}}\n\n"[..], ProtocolGeminiError::UpstreamError),
+        (&b"data: null\n\n"[..], ProtocolGeminiError::MalformedStreamEvent),
     ] {
         let mut decoder = BoundedGenerateContentStreamDecoder::default();
-        assert_eq!(
-            decoder.push(frame),
-            Err(ProtocolGeminiError::MalformedStreamEvent)
-        );
+        assert_eq!(decoder.push(frame), Err(error));
     }
 }
 

@@ -24,6 +24,10 @@ pub(crate) fn project_response(
     trace: TraceContext,
     facts: ChatDeliveryFacts,
 ) -> MiddlewareResponse {
+    if response.protocol() == "chat_completions" {
+        facts.native(trace);
+        return response;
+    }
     facts.executing(trace.clone());
     let (_, status, headers, body, envelope) = response.into_parts();
     let mut response = MiddlewareResponse::new(

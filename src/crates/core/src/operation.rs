@@ -200,6 +200,7 @@ pub struct ProtocolPayload {
     protocol: String,
     body: Map<String, Value>,
     context: Map<String, Value>,
+    http_source: Option<Arc<(String, Map<String, Value>)>>,
 }
 
 impl ProtocolPayload {
@@ -220,7 +221,14 @@ impl ProtocolPayload {
             protocol,
             body,
             context: Map::new(),
+            http_source: None,
         })
+    }
+
+    #[must_use]
+    pub fn http_source(&self, protocol: &str) -> Option<&Map<String, Value>> {
+        let (source, body) = self.http_source.as_deref()?;
+        (source == protocol).then_some(body)
     }
 
     /// 返回协议名称
@@ -438,6 +446,13 @@ impl ClientTurn {
 }
 
 impl GenerateRequest {
+    /// Retain the parsed HTTP request separately from its routing projection.
+    #[must_use]
+    pub fn with_http_source(mut self, protocol: &str, body: Map<String, Value>) -> Self {
+        Arc::make_mut(&mut self.payload).protocol_payload.http_source =
+            Some(Arc::new((protocol.to_owned(), body)));
+        self
+    }
     /// 创建携带协议不透明正文的生成请求
     ///
     /// 完整请求只以原始 wire object 保存；Core 仅局部只读已知字段以推导路由能力，
@@ -1133,11 +1148,17 @@ impl Operation {
                     }
                     None => protocol_payload.body().clone(),
                 };
+                let keep_source = !translating && &body == protocol_payload.body();
                 let replacement = ProtocolPayload {
                     protocol: target_protocol
                         .unwrap_or_else(|| protocol_payload.protocol().to_owned()),
                     body,
                     context,
+                    http_source: if keep_source {
+                        protocol_payload.http_source.clone()
+                    } else {
+                        None
+                    },
                 };
                 let mut payload = (*request.payload).clone();
                 payload.protocol_payload = replacement;

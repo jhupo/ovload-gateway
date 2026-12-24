@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::openai::sse::SseEventDecoder;
+use crate::openai::sse::{SseEvent, SseEventDecoder};
 
 use super::ProtocolClaudeError;
 
@@ -21,6 +21,15 @@ pub struct ClaudeTokenUsage {
 }
 
 impl ClaudeTokenUsage {
+    #[must_use]
+    pub fn from_message(value: &Value) -> Option<Self> {
+        value.get("input_tokens")?.as_u64()?;
+        value.get("output_tokens")?.as_u64()?;
+        let mut usage = Self::default();
+        usage.merge_from_json(value).ok()?;
+        Some(usage)
+    }
+
     /// 计算包含缓存命中与缓存写入的总输入 token（对齐网关全局输入口径）
     #[must_use]
     pub fn total_input_tokens(self) -> Option<u64> {
@@ -127,10 +136,17 @@ pub struct ClaudeNativeSseDecoder {
     message_id: Option<String>,
     model: String,
     usage: ClaudeTokenUsage,
+    native_input_observed: bool,
+    native_output_observed: bool,
+    native_usage_invalid: bool,
     stop_reason: Option<String>,
     stop_sequence: Option<String>,
     finished: bool,
     blocks: BTreeMap<u32, AccumulatedBlock>,
+}
+
+fn is_metering_event(kind: &str) -> bool {
+    matches!(kind, "message_start" | "message_delta" | "message_stop")
 }
 
 #[derive(Debug, Clone)]
@@ -161,6 +177,9 @@ impl ClaudeNativeSseDecoder {
             message_id: None,
             model: fallback_model.to_owned(),
             usage: ClaudeTokenUsage::default(),
+            native_input_observed: false,
+            native_output_observed: false,
+            native_usage_invalid: false,
             stop_reason: None,
             stop_sequence: None,
             finished: false,
@@ -213,6 +232,61 @@ impl ClaudeNativeSseDecoder {
             return Err(ProtocolClaudeError::MalformedStreamEvent);
         }
         Ok(())
+    }
+
+    /// Observe a complete SSE event without accumulating a replacement message.
+    pub fn observe_native_event(
+        &mut self,
+        frame: SseEvent,
+    ) -> Result<Option<ClaudeStreamEvent>, ProtocolClaudeError> {
+        let Ok(value) = serde_json::from_str::<Value>(&frame.data) else {
+            self.native_usage_invalid |= frame.event.as_deref().is_some_and(is_metering_event);
+            return Ok(None);
+        };
+        let event_type = frame.event.or_else(|| value.get("type")?.as_str().map(str::to_owned));
+        if event_type.as_deref() == Some("error") || value.get("error").is_some() {
+            return Err(ProtocolClaudeError::MalformedStreamEvent);
+        }
+        let Some(event_type) = event_type.filter(|_| !self.finished) else {
+            return Ok(None);
+        };
+        let previous_usage = self.usage;
+        let metering = is_metering_event(&event_type);
+        if metering {
+            let usage = if event_type == "message_start" {
+                value.pointer("/message/usage")
+            } else {
+                value.get("usage")
+            };
+            self.native_usage_invalid |= !value.is_object()
+                || (event_type == "message_start" && !value.get("message").is_some_and(Value::is_object))
+                || usage.is_some_and(|usage| !usage.is_object()
+                    || (event_type == "message_stop"
+                        && ClaudeTokenUsage::default().merge_from_json(usage).is_err()));
+        }
+        let event = self.ingest_event(event_type, value).ok();
+        if let Some(event) = event.as_ref() {
+            let usage = match event.event_type.as_str() {
+                "message_start" => event.raw_json.pointer("/message/usage"),
+                "message_delta" => event.raw_json.get("usage"),
+                _ => None,
+            };
+            if let Some(usage) = usage {
+                self.native_input_observed |= usage.get("input_tokens").is_some();
+                self.native_output_observed |= usage.get("output_tokens").is_some();
+            }
+        } else {
+            self.usage = previous_usage;
+            self.native_usage_invalid |= metering;
+        }
+        self.blocks.clear();
+        Ok(event)
+    }
+
+    #[must_use]
+    pub fn native_usage(&self) -> Option<ClaudeTokenUsage> {
+        (self.native_input_observed && self.native_output_observed && !self.native_usage_invalid)
+            .then_some(self.usage)
     }
 
     #[must_use]

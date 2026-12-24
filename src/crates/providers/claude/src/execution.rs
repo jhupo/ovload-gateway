@@ -35,7 +35,8 @@ use ovload_protocol::claude::codec::{
 };
 use ovload_protocol::claude::converter::responses_to_messages_request;
 use ovload_protocol::claude::stream_decoder::{
-    ClaudeBlockEvent, ClaudeNativeSseDecoder, ClaudeToResponsesTranslator,
+    ClaudeBlockEvent, ClaudeNativeSseDecoder, ClaudeToResponsesTranslator, ClaudeTokenUsage,
+    MAX_CLAUDE_STREAM_BYTES,
 };
 use ovload_protocol::claude::{ANTHROPIC_BETA_HEADER, CLAUDE_CODE_SYSTEM_PROMPT};
 use ovload_protocol::openai::sse::SseEventDecoder;
@@ -95,9 +96,9 @@ fn prepare_claude_generate_body(
         _ => return Err(invalid()),
     };
     native.insert("model".to_owned(), Value::String(model.to_owned()));
-    // Always stream from Anthropic HTTP so OAuth TLS/H2 timing matches real Claude Code CLI,
-    // and reconstruct a complete `message` JSON payload when the downstream caller set `stream: false`.
-    native.insert("stream".to_owned(), Value::Bool(true));
+    if credential.oauth.is_some() || protocol != "claude" {
+        native.insert("stream".to_owned(), Value::Bool(true));
+    }
 
     if let Some(tokens) = &credential.oauth {
         ensure_prompt_cache_breakpoints(&mut native);
@@ -175,6 +176,7 @@ pub(crate) fn stream_operation(
     let ingress_protocol = payload.protocol().to_owned();
     let original_body = payload.body().clone();
     let native_claude_ingress = ingress_protocol == "claude";
+    let passthrough = native_claude_ingress && selected.credential.oauth.is_none();
     let requested_betas = payload.context().get(ANTHROPIC_BETA_HEADER).cloned();
 
     let metadata = ProviderCallMetadata::new(
@@ -215,6 +217,9 @@ pub(crate) fn stream_operation(
             requested_betas.as_ref().and_then(Value::as_str),
             &middleware_headers,
         )?;
+        if passthrough && !client_stream {
+            outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("application/json"));
+        }
         if let Some(privacy) = context.privacy() {
             let mut body_val = Value::Object(body_map);
             privacy
@@ -290,7 +295,26 @@ pub(crate) fn stream_operation(
             .get(provider.kind.as_str())
             .and_then(|models| models.get(model.as_str()));
 
+        if passthrough && !client_stream {
+            let bytes = tokio::select! {
+                biased;
+                _ = context.cancellation().cancelled() => Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::Sent)),
+                _ = context.deadline().wait() => Err(err(ProviderErrorKind::Timeout, UpstreamSendState::Sent)),
+                bytes = bounded_body(response, MAX_CLAUDE_STREAM_BYTES) => bytes,
+            }?;
+            let event = native_message_event(
+                Bytes::from(bytes), model.as_str(), requested_service_tier.as_deref(), explicit_pricing,
+            )?;
+            if observe_claude_timings(&mut observation, event.canonical_facts(), context.timing_started_at()) {
+                yield ProviderEvent::observation(observation.clone());
+            }
+            provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+            yield event;
+            return;
+        }
+
         let mut claude_decoder = ClaudeNativeSseDecoder::new(model.as_str());
+        let mut native_sse = passthrough.then(SseEventDecoder::default);
         let mut responses_translator = (!native_claude_ingress).then(|| {
             ClaudeToResponsesTranslator::new(
                 model.as_str(),
@@ -313,14 +337,41 @@ pub(crate) fn stream_operation(
                     next.map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::Sent))
                 }
             }?;
-            let Some(chunk) = next else {
+            let chunk = next.transpose().map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
+            let decoded_events = if let Some(sse) = native_sse.as_mut() {
+                let frames = match &chunk {
+                    Some(chunk) => sse.push_frames(chunk),
+                    None => sse.finish_frames(),
+                };
+                let mut events = Vec::new();
+                for frame in frames {
+                    let (raw, mut parsed) = frame.into_parts();
+                    let wire = ProtocolWireEvent::raw_sse("claude", Bytes::from(raw)).map_err(|_| protocol_sent())?;
+                    let decoded = parsed.pop().map(|event| claude_decoder.observe_native_event(event)).transpose();
+                    events.push((decoded.map(Option::flatten), Some(wire)));
+                }
+                events
+            } else if let Some(chunk) = &chunk {
+                claude_decoder.push(chunk).map_err(|_| protocol_sent())?.into_iter()
+                    .map(|event| (Ok(Some(event)), None)).collect()
+            } else {
                 claude_decoder.finish().map_err(|_| protocol_sent())?;
                 break;
             };
-            let chunk = chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
-            let decoded_events = claude_decoder.push(&chunk).map_err(|_| protocol_sent())?;
 
-            for ev in decoded_events {
+            for (decoded, wire) in decoded_events {
+                let ev = match decoded {
+                    Ok(Some(event)) => event,
+                    Ok(None) => {
+                        if let Some(wire) = wire { yield ProviderEvent::wire(wire); }
+                        continue;
+                    }
+                    Err(_) => {
+                        if let Some(wire) = wire { yield ProviderEvent::wire(wire); }
+                        Err(protocol_sent())?;
+                        unreachable!();
+                    }
+                };
                 let mut facts = Vec::new();
                 if let Some(ref block) = ev.block_event {
                     match block {
@@ -447,44 +498,23 @@ pub(crate) fn stream_operation(
                             model.as_str(),
                         )));
                     }
-                    let u = claude_decoder.usage();
-                    if let (Some(total_in), Some(total)) = (u.total_input_tokens(), u.total_tokens())
-                    {
-                        let usage = Usage {
-                            input_tokens: Some(total_in),
-                            output_tokens: Some(u.output_tokens),
-                            cached_input_tokens: Some(u.cache_read_input_tokens),
-                            cache_write_input_tokens: Some(u.cache_creation_input_tokens),
-                            reasoning_output_tokens: None,
-                            image_input_tokens: Some(0),
-                            image_output_tokens: Some(0),
-                            total_tokens: Some(total),
-                        };
-                        if let Some(cost) = pricing::evaluate(
-                            model.as_str(),
-                            &usage,
-                            requested_service_tier.as_deref(),
-                            explicit_pricing,
-                        ) {
-                            facts.push(GatewayEvent::CalculatedCost(cost.calculated_cost()));
-                        }
-                        facts.push(GatewayEvent::Usage(usage));
-                    }
-                    let reason = match claude_decoder.stop_reason() {
-                        Some("max_tokens") => FinishReason::Length,
-                        Some("tool_use") => FinishReason::ToolCall,
-                        _ => FinishReason::Stop,
-                    };
-                    facts.push(GatewayEvent::Completed(
-                        ResponseMeta::new(&message_id, model.as_str()).with_finish_reason(reason),
-                    ));
+                    append_message_terminal(
+                        &mut facts,
+                        ResponseMeta::new(&message_id, model.as_str()),
+                        claude_decoder.stop_reason(),
+                        if passthrough { claude_decoder.native_usage() } else { Some(claude_decoder.usage()) },
+                        requested_service_tier.as_deref(),
+                        explicit_pricing,
+                    );
                 }
 
                 if observe_claude_timings(&mut observation, &facts, context.timing_started_at()) {
                     yield ProviderEvent::observation(observation.clone());
                 }
 
-                if native_claude_ingress {
+                if let Some(wire) = wire {
+                    yield ProviderEvent::canonical_with_wire(facts, wire);
+                } else if native_claude_ingress {
                     if !client_stream {
                         if ev.is_terminal {
                             let full_msg = claude_decoder.into_non_streaming_message();
@@ -560,12 +590,84 @@ pub(crate) fn stream_operation(
                     }
                 }
             }
-            if claude_decoder.is_finished() {
+            if passthrough && (claude_decoder.is_finished() || chunk.is_none()) {
+                claude_decoder.finish().map_err(|_| protocol_sent())?;
+                provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+                break;
+            }
+            if !passthrough && claude_decoder.is_finished() {
                 break;
             }
         }
     };
     Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
+}
+
+fn native_message_event(
+    bytes: Bytes,
+    model: &str,
+    service_tier: Option<&str>,
+    pricing: Option<&ovload_core::metering::ModelPriceOverride>,
+) -> Result<ProviderEvent, ProviderError> {
+    let message: Value = serde_json::from_slice(&bytes).map_err(|_| protocol_sent())?;
+    if message.get("type").and_then(Value::as_str) != Some("message") || message.get("error").is_some() {
+        return Err(protocol_sent());
+    }
+    let id = message.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).ok_or_else(protocol_sent)?;
+    let content = message.get("content").and_then(Value::as_array).ok_or_else(protocol_sent)?;
+    let meta = ResponseMeta::new(id, model);
+    let mut facts = vec![GatewayEvent::Started(meta.clone())];
+    for (index, block) in content.iter().enumerate() {
+        if block.get("type").and_then(Value::as_str) == Some("text")
+            && let Some(text) = block.get("text").and_then(Value::as_str).filter(|text| !text.is_empty())
+        {
+            let index = u32::try_from(index).map_err(|_| protocol_sent())?;
+            facts.push(GatewayEvent::ContentAdded(ContentItem::new(index, ContentKind::Text)));
+            facts.push(GatewayEvent::TextDelta(TextDelta { content_index: index, text: text.to_owned() }));
+        }
+    }
+    append_message_terminal(
+        &mut facts, meta, message.get("stop_reason").and_then(Value::as_str),
+        message.get("usage").and_then(ClaudeTokenUsage::from_message), service_tier, pricing,
+    );
+    let wire = ProtocolWireEvent::raw_json("claude", bytes).map_err(|_| protocol_sent())?;
+    Ok(ProviderEvent::canonical_with_wire(facts, wire))
+}
+
+fn append_message_terminal(
+    facts: &mut Vec<GatewayEvent>,
+    meta: ResponseMeta,
+    stop_reason: Option<&str>,
+    usage: Option<ClaudeTokenUsage>,
+    service_tier: Option<&str>,
+    explicit_pricing: Option<&ovload_core::metering::ModelPriceOverride>,
+) {
+    if let Some(u) = usage
+        && let (Some(total_in), Some(total)) = (u.total_input_tokens(), u.total_tokens())
+    {
+        let usage = Usage {
+            input_tokens: Some(total_in),
+            output_tokens: Some(u.output_tokens),
+            cached_input_tokens: Some(u.cache_read_input_tokens),
+            cache_write_input_tokens: Some(u.cache_creation_input_tokens),
+            total_tokens: Some(total),
+            image_input_tokens: Some(0),
+            image_output_tokens: Some(0),
+            ..Usage::default()
+        };
+        if let Some(model) = meta.model()
+            && let Some(cost) = pricing::evaluate(model, &usage, service_tier, explicit_pricing)
+        {
+            facts.push(GatewayEvent::CalculatedCost(cost.calculated_cost()));
+        }
+        facts.push(GatewayEvent::Usage(usage));
+    }
+    let reason = match stop_reason {
+        Some("max_tokens") => FinishReason::Length,
+        Some("tool_use") => FinishReason::ToolCall,
+        _ => FinishReason::Stop,
+    };
+    facts.push(GatewayEvent::Completed(meta.with_finish_reason(reason)));
 }
 
 fn count_tokens_stream(
@@ -669,7 +771,8 @@ fn count_tokens_input_tokens(bytes: &[u8]) -> Result<u64, ProviderError> {
 #[test]
 fn prompt_cache_breakpoints_are_only_added_for_oauth() {
     let body = json!({
-        "model": "claude-test", "max_tokens": 32, "system": "Instructions",
+        "model": "public", "max_tokens": 32, "system": "Instructions",
+        "stream": false, "future_option": {"enabled": true},
         "messages": [{"role": "user", "content": [
             {"type": "text", "text": "Test", "cache_control": {"type": "ephemeral"}}
         ]}]
@@ -681,9 +784,11 @@ fn prompt_cache_breakpoints_are_only_added_for_oauth() {
         base_url: "https://relay.example/v1".into(),
         oauth: None,
     };
-    let (_, api_key) = prepare_claude_generate_body("claude", body, "claude-test", &credential).unwrap();
-    assert_eq!(api_key["system"], body["system"]);
-    assert_eq!(api_key["messages"], body["messages"]);
+    let (stream, api_key) = prepare_claude_generate_body("claude", body, "claude-test", &credential).unwrap();
+    assert!(!stream);
+    let mut expected = body.clone();
+    expected.insert("model".to_owned(), json!("claude-test"));
+    assert_eq!(api_key, expected);
     credential.oauth = Some(crate::oauth::Tokens {
         refresh_token: "test-refresh".into(),
         expires_at: chrono::Utc::now(),
@@ -691,9 +796,64 @@ fn prompt_cache_breakpoints_are_only_added_for_oauth() {
         subject: "test-subject".into(),
         email: None,
     });
-    let (_, oauth) = prepare_claude_generate_body("claude", body, "claude-test", &credential).unwrap();
+    let (client_stream, oauth) = prepare_claude_generate_body("claude", body, "claude-test", &credential).unwrap();
+    assert!(!client_stream);
+    assert_eq!(oauth["stream"], true);
     assert_eq!(oauth["system"][1]["text"], "Instructions");
     assert_eq!(oauth["system"][1]["cache_control"]["type"], "ephemeral");
+}
+
+#[cfg(test)]
+#[test]
+fn malformed_native_metering_event_prevents_billing() {
+    use ovload_protocol::openai::sse::SseEvent;
+
+    let model = "claude-sonnet-4-6";
+    for delta in ["message_delta", "relay.future"] {
+        let mut decoder = ClaudeNativeSseDecoder::new(model);
+        for (kind, data) in [
+            ("message_start", json!({"message":{"id":"msg_test","model":model,
+                "usage":{"input_tokens":100,"output_tokens":1}}})),
+            (delta, json!({"usage":{"output_tokens":"invalid"}})),
+            ("message_stop", json!({})),
+        ] {
+            decoder.observe_native_event(SseEvent {
+                event: Some(kind.into()), data: data.to_string(), id: None, retry: None,
+            }).unwrap();
+        }
+        assert!(decoder.is_finished());
+        let mut facts = Vec::new();
+        append_message_terminal(&mut facts, ResponseMeta::new("msg_test", model), None,
+            decoder.native_usage(), None, None);
+        assert_eq!(facts.iter().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))),
+            delta == "relay.future");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn native_message_preserves_json_and_charges_cache_read_and_write_tokens() {
+    let raw = Bytes::from_static(br#"{
+      "type":"message", "id":"msg_test", "stop_reason":"end_turn",
+      "content":[{"type":"text","text":"Hi","future_field":true}], "relay_extension":[],
+      "usage":{"input_tokens":100,"output_tokens":10,"cache_read_input_tokens":20,"cache_creation_input_tokens":30}
+    }"#);
+    let model = "claude-sonnet-4-6";
+    let event = native_message_event(raw.clone(), model, None, None).unwrap();
+    assert_eq!(event.wire_event().unwrap().raw_json_body(), Some(&raw));
+    let facts = event.canonical_facts();
+    assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+        if usage.input_tokens == Some(150) && usage.output_tokens == Some(10)
+            && usage.cached_input_tokens == Some(20) && usage.cache_write_input_tokens == Some(30)
+            && usage.total_tokens == Some(160))));
+    assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))));
+    assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
+    assert!(matches!(facts.last(), Some(GatewayEvent::Completed(_))));
+
+    let error = native_message_event(Bytes::from_static(br#"{"type":"error","error":{}}"#), model, None, None)
+        .unwrap_err();
+    assert_eq!(error.kind(), ProviderErrorKind::Protocol);
+    assert!(!error.replay_is_safe());
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -8,9 +8,303 @@ use super::{
     response::{ReasoningPart, finish_reason, identity, required_text, usage},
 };
 use crate::openai::sse::{
-    DONE_SSE_FRAME, SseEvent, SseEventDecoder, encode_sse_event_with_metadata, parse_sse_events,
-    sse_frame_is_done,
+    DONE_SSE_FRAME, MAX_SSE_EVENT_BUFFER_BYTES, SseEvent, SseEventDecoder, SseFrame,
+    encode_sse_event_with_metadata, parse_sse_events, sse_frame_is_done,
 };
+
+/// A Responses-shaped observation for the provider's canonical billing decoder.
+/// These values never replace native client wire data.
+pub type NativeObservation = (String, Value);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NativeSseTerminal {
+    Success,
+    Failure,
+}
+
+impl super::UpstreamProtocol {
+    #[must_use]
+    pub fn sse_terminal(self, raw: &[u8]) -> Option<NativeSseTerminal> {
+        let raw = std::str::from_utf8(raw).ok()?;
+        if sse_frame_is_done(raw) {
+            return Some(NativeSseTerminal::Success);
+        }
+        self.event_terminal(&parse_sse_events(raw).ok()?)
+    }
+
+    fn event_terminal(self, events: &[SseEvent]) -> Option<NativeSseTerminal> {
+        events.iter().find_map(|event| {
+            let value = serde_json::from_str::<Value>(&event.data).ok();
+            let kind = event
+                .event
+                .as_deref()
+                .or_else(|| value.as_ref()?.get("type")?.as_str());
+            match self {
+                Self::Responses => match kind {
+                    Some("response.completed" | "response.incomplete") => {
+                        Some(NativeSseTerminal::Success)
+                    }
+                    Some("response.failed" | "error") => Some(NativeSseTerminal::Failure),
+                    _ => None,
+                },
+                Self::ChatCompletions => {
+                    let value = value.as_ref()?;
+                    if value.get("error").is_some_and(Value::is_object) {
+                        return Some(NativeSseTerminal::Failure);
+                    }
+                    value.get("choices")?.as_array()?.iter()
+                        .any(|choice| choice.get("finish_reason").is_some_and(Value::is_string))
+                        .then_some(NativeSseTerminal::Success)
+                }
+            }
+        })
+    }
+}
+
+pub struct NativeGeneration {
+    protocol: super::UpstreamProtocol,
+    sse: SseEventDecoder,
+    terminal_frames: Vec<SseFrame>,
+    terminal_bytes: usize,
+    chat_response: Option<Value>,
+    chat_finish: Option<String>,
+    chat_calls: BTreeMap<(u64, u64), (usize, String)>,
+}
+
+impl NativeGeneration {
+    pub fn new(protocol: super::UpstreamProtocol) -> Self {
+        Self {
+            protocol,
+            sse: SseEventDecoder::default(),
+            terminal_frames: Vec::new(),
+            terminal_bytes: 0,
+            chat_response: None,
+            chat_finish: None,
+            chat_calls: BTreeMap::new(),
+        }
+    }
+
+    pub fn frames(&mut self, chunk: Option<&[u8]>) -> Result<Vec<SseFrame>, ConversionError> {
+        let mut ready = Vec::new();
+        let frames = match chunk {
+            Some(chunk) => self.sse.push_frames(chunk),
+            None => self.sse.finish_frames(),
+        };
+        for frame in frames {
+            if self.terminal_frames.is_empty()
+                && !is_done_frame(&frame)
+                && self.protocol.event_terminal(frame.events()).is_none()
+            {
+                ready.push(frame);
+                continue;
+            }
+            self.terminal_bytes = self.terminal_bytes.saturating_add(frame.raw().len());
+            if self.terminal_bytes > MAX_SSE_EVENT_BUFFER_BYTES || self.terminal_frames.len() >= 65_536
+            {
+                return Err(ConversionError::LimitExceeded);
+            }
+            self.terminal_frames.push(frame);
+        }
+        // Keep the terminal suffix and its observations private until transport EOF.
+        if chunk.is_none() {
+            ready.append(&mut self.terminal_frames);
+        }
+        Ok(ready)
+    }
+
+    pub fn observe_sse(&mut self, frame: &SseFrame) -> Vec<NativeObservation> {
+        if is_done_frame(frame) {
+            return self.finish().into_iter().collect();
+        }
+        let mut observed = Vec::new();
+        for event in frame.events() {
+            let Ok(value) = serde_json::from_str::<Value>(&event.data) else {
+                continue;
+            };
+            if self.protocol == super::UpstreamProtocol::ChatCompletions {
+                self.observe_chat(&value, &mut observed);
+            } else if let Some(kind) = event.event.as_deref().or_else(|| value.get("type").and_then(Value::as_str)) {
+                observed.push((kind.to_owned(), value));
+            }
+        }
+        observed
+    }
+
+    pub fn observe_json(&mut self, bytes: &[u8]) -> Result<Vec<NativeObservation>, ConversionError> {
+        let body: Value = serde_json::from_slice(bytes).map_err(|_| ConversionError::InvalidResponse)?;
+        if !body.is_object() || body.get("error").is_some_and(|error| !error.is_null())
+            || body.get("id").and_then(Value::as_str).is_none_or(str::is_empty)
+        {
+            return Err(ConversionError::InvalidResponse);
+        }
+        if self.protocol == super::UpstreamProtocol::ChatCompletions {
+            let mut observed = Vec::new();
+            self.observe_chat(&body, &mut observed);
+            observed.push(self.finish().ok_or(ConversionError::InvalidResponse)?);
+            return Ok(observed);
+        }
+        let kind = match body.get("status").and_then(Value::as_str) {
+            Some("completed") => "response.completed",
+            Some("incomplete") => "response.incomplete",
+            _ => return Err(ConversionError::InvalidResponse),
+        };
+        let mut observed = vec![("response.created".into(), response_identity(&body))];
+        if let Some(output) = body.get("output").and_then(Value::as_array) {
+            for (output_index, item) in output.iter().enumerate() {
+                let Some(parts) = item.get("content").and_then(Value::as_array) else {
+                    continue;
+                };
+                for (content_index, part) in parts.iter().enumerate() {
+                    if let Some(text) = part.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                        observed.push(("response.output_text.delta".into(), json!({
+                            "output_index": output_index, "content_index": content_index, "delta": text,
+                        })));
+                    }
+                }
+            }
+        }
+        observed.push((kind.into(), json!({"response":body})));
+        Ok(observed)
+    }
+
+    fn observe_chat(&mut self, body: &Value, observed: &mut Vec<NativeObservation>) {
+        if let Some(error) = body.get("error").filter(|value| value.is_object()) {
+            observed.push(("error".into(), json!({"error":error})));
+            return;
+        }
+        if self.chat_response.is_none() {
+            if !body.get("choices").is_some_and(Value::is_array)
+                || body.get("id").and_then(Value::as_str).is_none_or(str::is_empty)
+            {
+                return;
+            }
+            let identity = response_identity(body);
+            self.chat_response = Some(identity["response"].clone());
+            observed.push(("response.created".into(), identity));
+        }
+        let response = self.chat_response.as_mut().expect("chat response initialized");
+        // The canonical usage parser already accepts Chat Completions token names.
+        for field in ["usage", "tool_usage"] {
+            if let Some(value) = body.get(field).filter(|value| value.is_object()) {
+                response[field] = value.clone();
+            }
+        }
+        if let Some(tier) = body.get("service_tier").and_then(Value::as_str) {
+            response["service_tier"] = json!(tier);
+        }
+        for (index, choice) in body.get("choices").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
+                self.chat_finish.get_or_insert_with(|| reason.to_owned());
+            }
+            let delta = choice.get("delta").or_else(|| choice.get("message"));
+            for (field, kind, index) in [
+                ("content", "response.output_text.delta", 0),
+                ("refusal", "response.refusal.delta", 0),
+                ("reasoning_content", "response.reasoning_summary_text.delta", 1),
+            ] {
+                if let Some(text) = delta.and_then(|delta| delta.get(field)).and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                    observed.push((kind.into(), json!({"output_index":index,"content_index":0,"summary_index":0,"delta":text})));
+                }
+            }
+            if let Some(calls) = delta.and_then(|delta| delta.get("tool_calls")).and_then(Value::as_array) {
+                let choice_index = choice.get("index").and_then(Value::as_u64).unwrap_or(index as u64);
+                self.observe_chat_calls(choice_index, calls, observed);
+            }
+        }
+    }
+
+    fn observe_chat_calls(
+        &mut self,
+        choice: u64,
+        calls: &[Value],
+        observed: &mut Vec<NativeObservation>,
+    ) {
+        for (index, call) in calls.iter().enumerate() {
+            let key = (choice, call.get("index").and_then(Value::as_u64).unwrap_or(index as u64));
+            let Some(function) = call.get("function") else {
+                continue;
+            };
+            let call_count = self.chat_calls.len();
+            let (output, id) = match self.chat_calls.entry(key) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) if call_count < MAX_ITEMS => {
+                    let Some(id) = call
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|id| super::valid_tool_call_id(id))
+                    else {
+                        continue;
+                    };
+                    // Text and reasoning use the first two output indices.
+                    let output = call_count + 2;
+                    observed.push(("response.output_item.added".into(), json!({
+                        "output_index":output,
+                        "item":{"type":"function_call","call_id":id,"name":function["name"]},
+                    })));
+                    entry.insert((output, id.to_owned()))
+                }
+                Entry::Vacant(_) => continue,
+            };
+            if let Some(delta) = function.get("arguments").and_then(Value::as_str).filter(|delta| !delta.is_empty()) {
+                observed.push(("response.function_call_arguments.delta".into(), json!({
+                    "output_index":*output,"call_id":id.as_str(),"delta":delta,
+                })));
+            }
+        }
+    }
+
+    pub fn finish(&mut self) -> Option<NativeObservation> {
+        let reason = self.chat_finish.take()?;
+        let mut response = self.chat_response.take()?;
+        let kind = match reason.as_str() {
+            "length" | "content_filter" => {
+                response["status"] = json!("incomplete");
+                response["incomplete_details"] = json!({"reason": if reason == "length" { "max_output_tokens" } else { "content_filter" }});
+                "response.incomplete"
+            }
+            _ => {
+                response["status"] = json!("completed");
+                "response.completed"
+            }
+        };
+        Some((kind.into(), json!({"response":response,"chat_finish_reason":reason})))
+    }
+}
+
+fn response_identity(body: &Value) -> Value {
+    json!({"response":{"id":body["id"], "model":body["model"], "output":[]}})
+}
+
+fn is_done_frame(frame: &SseFrame) -> bool {
+    frame.events().is_empty() && std::str::from_utf8(frame.raw()).is_ok_and(sse_frame_is_done)
+}
+
+#[cfg(test)]
+#[test]
+fn native_responses_keeps_unknown_events_and_completion_bytes() {
+    let raw = concat!(
+        "event: response.future\r\nid: custom\r\ndata: { \"extra\": true }\r\n\r\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\"}}\n\n",
+        "data: [DONE]\n\n",
+    ).as_bytes();
+    let mut native = NativeGeneration::new(super::UpstreamProtocol::Responses);
+    let mut forwarded = Vec::new();
+    let mut kinds = Vec::new();
+    for chunk in raw.chunks(11) {
+        for frame in native.frames(Some(chunk)).unwrap() {
+            forwarded.extend_from_slice(frame.raw());
+            kinds.extend(native.observe_sse(&frame).into_iter().map(|(kind, _)| kind));
+        }
+    }
+    // A read error here must drop the terminal suffix rather than expose it.
+    assert_eq!(kinds, ["response.future"]);
+    for frame in native.frames(None).unwrap() {
+        forwarded.extend_from_slice(frame.raw());
+        kinds.extend(native.observe_sse(&frame).into_iter().map(|(kind, _)| kind));
+    }
+    assert_eq!(forwarded, raw);
+    assert_eq!(kinds, ["response.future", "response.completed"]);
+}
 
 /// Translate one Chat SSE stream into Responses frames for the canonical decoders.
 #[derive(Default)]
@@ -88,18 +382,8 @@ impl ChatResponsesStream {
         if let Some(tier) = value.get("service_tier").and_then(Value::as_str) {
             response["service_tier"] = json!(tier);
         }
-        if let Some(mut usage) = value.get("usage").and_then(Value::as_object).cloned() {
-            for (chat, responses) in [
-                ("prompt_tokens", "input_tokens"),
-                ("completion_tokens", "output_tokens"),
-                ("prompt_tokens_details", "input_tokens_details"),
-                ("completion_tokens_details", "output_tokens_details"),
-            ] {
-                if let Some(value) = usage.shift_remove(chat) {
-                    usage.insert(responses.into(), value);
-                }
-            }
-            response["usage"] = Value::Object(usage);
+        if let Some(usage) = value.get("usage").and_then(Value::as_object) {
+            response["usage"] = responses_usage(usage.clone());
         }
         let choices = value["choices"].as_array().ok_or(ConversionError::InvalidResponse)?;
         let choice = match choices.as_slice() {
