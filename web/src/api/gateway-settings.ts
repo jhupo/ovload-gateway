@@ -23,14 +23,6 @@ function safeJsonNumbers(value: unknown): boolean {
 }
 const preservedJson = z.json().refine(safeJsonNumbers)
 const requestProfileSchema = z.record(z.string(), preservedJson)
-const schedulingWeightNames = [
-  'loadWeight',
-  'quotaWeight',
-  'healthWeight',
-  'latencyWeight',
-  'resetWeight',
-  'queueWeight',
-] as const
 const weight = z
   .number()
   .min(0)

@@ -57,7 +57,6 @@ export type LegalDraft = z.infer<typeof draft>
 export type LegalDraftInput = Omit<LegalDraft, 'revision'> &
   Pick<LegalDocument, 'category' | 'position'>
 export type LegalDocument = z.infer<typeof document>
-type LegalCatalog = z.infer<typeof catalog>
 type PublishInput = { drafts: { slug: string; revision: number }[]; required_slugs: string[] }
 
 async function request<T>(
