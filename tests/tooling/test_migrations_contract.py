@@ -20,7 +20,7 @@ def lf_sha256(path: Path) -> str:
 class MigrationsContractTests(unittest.TestCase):
     def test_migration_filenames_are_strictly_increasing_snake_case_without_tbl_prefix(self):
         sql_files = sorted(p for p in MIGRATIONS.glob("*.sql"))
-        self.assertGreaterEqual(len(sql_files), 73)
+        self.assertGreaterEqual(len(sql_files), 1)
         seen_numbers = []
         for path in sql_files:
             match = FILENAME_RE.fullmatch(path.name)

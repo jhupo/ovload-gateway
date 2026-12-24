@@ -31,7 +31,7 @@
 
 **共享组件被放在偶然先使用它的功能内。** [用量](../../web/src/features/usage/index.tsx#L56) 从订单取日期控件，返利管理另写日期弹出层。[个人订单](../../web/src/features/user-orders/index.tsx#L28)、订阅、兑换共享个人设置下的 `ContentSection`。付款优惠和返利设置从用户管理取 `UserIdentity`。页面设置从功能设置借选择表，从旧渠道目录借错误分类。安全审计从功能设置借审计与返利默认草稿。前端纯展示放实际使用的共享层，配置默认来自配置契约。权限可见性以已经读取并验证的配置为准。
 
-**条款正文有合理复用，样式仍能进一步隔离。** [管理预览](../../web/src/features/legal-settings/draft-editor.tsx#L11) 同时导入 `LegalArticle` 和整个阅读器样式。正文基础排版由正文模块拥有，公开页的三栏、粘性顶栏和目录属阅读器布局。PDF 有独立入口，清理生产 UI 时需保留发布渲染依赖。现行阅读范围见 [条款中心与登录同意](../LEGAL_CENTER_DESIGN.md)。
+**条款正文有合理复用，样式仍能进一步隔离。** [管理预览](../../web/src/features/legal-settings/index.tsx) 同时导入 `LegalArticle` 和整个阅读器样式。正文基础排版由正文模块拥有，公开页的三栏、粘性顶栏和目录属阅读器布局。PDF 有独立入口，清理生产 UI 时需保留发布渲染依赖。现行阅读范围见 [条款中心与登录同意](../LEGAL_CENTER_DESIGN.md)。
 
 ### 大文件的职责拆点
 

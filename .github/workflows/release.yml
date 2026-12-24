@@ -138,15 +138,31 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         shell: bash
         run: |
           set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          version = os.environ["VERSION"]
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", re.M | re.S)
+          match = pattern.search(text)
+          if match and match.group(1).strip():
+              Path("/tmp/release-notes.md").write_text(match.group(1).strip() + "\n", encoding="utf-8")
+          PY
           if gh release view "$RELEASE_TAG" --json isDraft > /tmp/release.json 2>/dev/null; then
             python3 -c 'import json; assert json.load(open("/tmp/release.json"))["isDraft"], "Release already published; create a new version instead"'
             gh release edit "$RELEASE_TAG" --draft=false
           else
-            args=(--verify-tag --generate-notes --title "Ovload Gateway $RELEASE_TAG")
+            args=(--verify-tag --title "Ovload Gateway $RELEASE_TAG")
+            if [ -s /tmp/release-notes.md ]; then
+              args+=(--notes-file /tmp/release-notes.md --generate-notes)
+            else
+              args+=(--generate-notes)
+            fi
             if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
             gh release create "$RELEASE_TAG" "${args[@]}"
           fi

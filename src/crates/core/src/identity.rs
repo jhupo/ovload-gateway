@@ -36,6 +36,18 @@ pub fn provider_filter_aliases(platform: &str) -> Option<&'static [&'static str]
     }
 }
 
+/// Paired OAuth / API-key sibling provider slug within the same platform family.
+#[must_use]
+pub fn sibling_provider_kind(provider: &str) -> Option<&'static str> {
+    match provider {
+        "openai" => Some("openai_api"),
+        "openai_api" => Some("openai"),
+        "xai" => Some("xai_api"),
+        "xai_api" => Some("xai"),
+        _ => None,
+    }
+}
+
 /// 编译进二进制的 Provider adapter slug
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
 #[serde(transparent)]
@@ -66,4 +78,15 @@ impl fmt::Display for ProviderKind {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn sibling_provider_kind_pairs_oauth_and_api_channels() {
+    assert_eq!(sibling_provider_kind("openai"), Some("openai_api"));
+    assert_eq!(sibling_provider_kind("openai_api"), Some("openai"));
+    assert_eq!(sibling_provider_kind("xai"), Some("xai_api"));
+    assert_eq!(sibling_provider_kind("xai_api"), Some("xai"));
+    assert_eq!(sibling_provider_kind("claude"), None);
+    assert_eq!(sibling_provider_kind("gemini"), None);
 }

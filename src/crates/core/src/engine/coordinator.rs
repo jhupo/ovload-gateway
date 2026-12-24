@@ -1667,11 +1667,9 @@ where
         self.unavailable_candidates.insert(self.candidate_index);
         // A sibling previously skipped for local capacity may now be available.
         // Recheck only candidates already authorized by the frozen routing plan.
-        let sibling = match candidates[self.candidate_index].provider().as_str() {
-            "openai" => Some("openai_api"),
-            "openai_api" => Some("openai"),
-            _ => None,
-        };
+        let sibling = crate::identity::sibling_provider_kind(
+            candidates[self.candidate_index].provider().as_str(),
+        );
         let next = sibling
             .and_then(|sibling| {
                 candidates.iter().enumerate().find_map(|(index, candidate)| {

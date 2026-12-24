@@ -1254,18 +1254,38 @@ fn dual_provider_plan(
     secondary: &str,
     retryable_http_statuses: Vec<u16>,
 ) -> RoutingPlan {
-    let openai = ProviderKind::new("openai").expect("provider");
+    dual_provider_plan_between(
+        operation,
+        max_account_rotations,
+        "openai",
+        secondary,
+        retryable_http_statuses,
+    )
+}
+
+fn dual_provider_plan_between(
+    operation: &Operation,
+    max_account_rotations: u32,
+    primary: &str,
+    secondary: &str,
+    retryable_http_statuses: Vec<u16>,
+) -> RoutingPlan {
+    let primary_provider = ProviderKind::new(primary).expect("provider");
     let secondary_provider = ProviderKind::new(secondary).expect("provider");
+    let primary_first = format!("acct_{primary}_first");
+    let primary_second = format!("acct_{primary}_second");
+    let primary_third = format!("acct_{primary}_third");
+    let primary_fourth = format!("acct_{primary}_fourth");
     let secondary_account = format!("acct_{secondary}_first");
     let group = AccountGroupId::new("grp_00000000000000000000000000000001").unwrap();
     let public_model = PublicModelId::new("gpt-5").expect("public model");
     let capabilities = ModelCapabilities::new(BTreeSet::from([operation.kind()]), Some(32_000))
         .with_upstream_feature_validation();
     let entries = [
-        (openai.clone(), "acct_openai_first"),
-        (openai.clone(), "acct_openai_second"),
-        (openai.clone(), "acct_openai_third"),
-        (openai.clone(), "acct_openai_fourth"),
+        (primary_provider.clone(), primary_first.as_str()),
+        (primary_provider.clone(), primary_second.as_str()),
+        (primary_provider.clone(), primary_third.as_str()),
+        (primary_provider.clone(), primary_fourth.as_str()),
         (secondary_provider.clone(), secondary_account.as_str()),
     ]
     .into_iter()
@@ -1283,7 +1303,7 @@ fn dual_provider_plan(
             "Test group".to_owned(),
         )],
         BTreeSet::from([group]),
-        BTreeSet::from([openai.clone(), secondary_provider.clone()]),
+        BTreeSet::from([primary_provider.clone(), secondary_provider.clone()]),
     )
     .unwrap();
     let snapshot = RuntimeSnapshot::new(
@@ -1291,10 +1311,10 @@ fn dual_provider_plan(
         ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None)
             .with_max_account_rotations(max_account_rotations)
             .with_retryable_http_statuses(retryable_http_statuses),
-        vec![openai.clone(), secondary_provider.clone()],
+        vec![primary_provider.clone(), secondary_provider.clone()],
         vec![
             ProviderModel::new(
-                openai,
+                primary_provider,
                 UpstreamModelId::new("gpt-5").expect("upstream model"),
                 capabilities.clone(),
             ),
@@ -7548,6 +7568,82 @@ fn openai_pools_fail_over_only_for_eligible_uncommitted_retries() {
         } else {
             assert_eq!(block_on(session.collect_uncommitted()).is_ok(), succeeds);
         }
+        if reverse {
+            assert_eq!(oauth.contexts.lock().unwrap().len(), 2);
+        } else {
+            assert_eq!(api_key.contexts.lock().unwrap().len(), usize::from(succeeds));
+        }
+    }
+}
+
+#[test]
+fn xai_pools_fail_over_in_both_directions() {
+    for (reverse, status, configured, succeeds) in [
+        (false, 401, false, true),
+        (true, 429, false, true),
+        (false, 502, true, true),
+        (false, 502, false, false),
+    ] {
+        let operation = generate_operation();
+        let route_plan = dual_provider_plan_between(
+            &operation,
+            1,
+            "xai",
+            "xai_api",
+            if configured { vec![502] } else { Vec::new() },
+        );
+        let mut error = ProviderError::from_relay_status(status);
+        if matches!(status, 401 | 429) {
+            error = error.with_replay_safe();
+        }
+        let unavailable = || {
+            Script::Error(ProviderError::new(
+                ProviderErrorKind::NoEligibleAccount,
+                UpstreamSendState::NotSent,
+            ))
+        };
+        let failure = |account_id| Script::Stream {
+            account_id,
+            items: vec![Err(error.clone())],
+        };
+        let success = |account_id| Script::Stream {
+            account_id,
+            items: complete_stream(None),
+        };
+        let (oauth_scripts, api_scripts) = if reverse {
+            (
+                vec![unavailable(), success("acct_xai_first")],
+                vec![failure("acct_xai_api_first"), unavailable()],
+            )
+        } else {
+            (
+                vec![failure("acct_xai_first"), unavailable()],
+                vec![success("acct_xai_api_first")],
+            )
+        };
+        let mut registry = ProviderRegistry::builder();
+        let oauth = Arc::new(ScriptedProvider::named("xai", oauth_scripts));
+        let api_key = Arc::new(ScriptedProvider::named("xai_api", api_scripts));
+        registry.register(oauth.clone()).unwrap();
+        registry.register(api_key.clone()).unwrap();
+        let coordinator = AttemptCoordinator::new(GatewayEngine::new(
+            Arc::new(FakeStore::default()),
+            registry.build(),
+        ));
+        let mut session = block_on(coordinator.start(
+            ovload_core::engine::coordinator::AuthorizedModelRequest::new(
+                model_request(&operation, SystemTime::now() + Duration::from_secs(30)),
+                crate::model_keys::guard("key_client_1"),
+            )
+            .unwrap(),
+            operation,
+            route_plan,
+            None,
+            None,
+            CancellationToken::new(),
+        ))
+        .unwrap();
+        assert_eq!(block_on(session.collect_uncommitted()).is_ok(), succeeds);
         if reverse {
             assert_eq!(oauth.contexts.lock().unwrap().len(), 2);
         } else {
