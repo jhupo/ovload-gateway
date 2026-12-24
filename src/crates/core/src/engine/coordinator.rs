@@ -1672,11 +1672,14 @@ where
         );
         let next = sibling
             .and_then(|sibling| {
-                candidates.iter().enumerate().find_map(|(index, candidate)| {
-                    (candidate.provider().as_str() == sibling
-                        && !self.unavailable_candidates.contains(&index))
-                    .then_some(index)
-                })
+                candidates
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, candidate)| {
+                        (candidate.provider().as_str() == sibling
+                            && !self.unavailable_candidates.contains(&index))
+                        .then_some(index)
+                    })
             })
             .or_else(|| {
                 (self.candidate_index + 1..candidates.len())

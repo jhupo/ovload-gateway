@@ -449,8 +449,9 @@ impl GenerateRequest {
     /// Retain the parsed HTTP request separately from its routing projection.
     #[must_use]
     pub fn with_http_source(mut self, protocol: &str, body: Map<String, Value>) -> Self {
-        Arc::make_mut(&mut self.payload).protocol_payload.http_source =
-            Some(Arc::new((protocol.to_owned(), body)));
+        Arc::make_mut(&mut self.payload)
+            .protocol_payload
+            .http_source = Some(Arc::new((protocol.to_owned(), body)));
         self
     }
     /// 创建携带协议不透明正文的生成请求

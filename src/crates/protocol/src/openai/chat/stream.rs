@@ -52,7 +52,10 @@ impl super::UpstreamProtocol {
                     if value.get("error").is_some_and(Value::is_object) {
                         return Some(NativeSseTerminal::Failure);
                     }
-                    value.get("choices")?.as_array()?.iter()
+                    value
+                        .get("choices")?
+                        .as_array()?
+                        .iter()
                         .any(|choice| choice.get("finish_reason").is_some_and(Value::is_string))
                         .then_some(NativeSseTerminal::Success)
                 }
@@ -99,7 +102,8 @@ impl NativeGeneration {
                 continue;
             }
             self.terminal_bytes = self.terminal_bytes.saturating_add(frame.raw().len());
-            if self.terminal_bytes > MAX_SSE_EVENT_BUFFER_BYTES || self.terminal_frames.len() >= 65_536
+            if self.terminal_bytes > MAX_SSE_EVENT_BUFFER_BYTES
+                || self.terminal_frames.len() >= 65_536
             {
                 return Err(ConversionError::LimitExceeded);
             }
@@ -123,17 +127,29 @@ impl NativeGeneration {
             };
             if self.protocol == super::UpstreamProtocol::ChatCompletions {
                 self.observe_chat(&value, &mut observed);
-            } else if let Some(kind) = event.event.as_deref().or_else(|| value.get("type").and_then(Value::as_str)) {
+            } else if let Some(kind) = event
+                .event
+                .as_deref()
+                .or_else(|| value.get("type").and_then(Value::as_str))
+            {
                 observed.push((kind.to_owned(), value));
             }
         }
         observed
     }
 
-    pub fn observe_json(&mut self, bytes: &[u8]) -> Result<Vec<NativeObservation>, ConversionError> {
-        let body: Value = serde_json::from_slice(bytes).map_err(|_| ConversionError::InvalidResponse)?;
-        if !body.is_object() || body.get("error").is_some_and(|error| !error.is_null())
-            || body.get("id").and_then(Value::as_str).is_none_or(str::is_empty)
+    pub fn observe_json(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<Vec<NativeObservation>, ConversionError> {
+        let body: Value =
+            serde_json::from_slice(bytes).map_err(|_| ConversionError::InvalidResponse)?;
+        if !body.is_object()
+            || body.get("error").is_some_and(|error| !error.is_null())
+            || body
+                .get("id")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
         {
             return Err(ConversionError::InvalidResponse);
         }
@@ -155,7 +171,11 @@ impl NativeGeneration {
                     continue;
                 };
                 for (content_index, part) in parts.iter().enumerate() {
-                    if let Some(text) = part.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                    if let Some(text) = part
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty())
+                    {
                         observed.push(("response.output_text.delta".into(), json!({
                             "output_index": output_index, "content_index": content_index, "delta": text,
                         })));
@@ -174,7 +194,10 @@ impl NativeGeneration {
         }
         if self.chat_response.is_none() {
             if !body.get("choices").is_some_and(Value::is_array)
-                || body.get("id").and_then(Value::as_str).is_none_or(str::is_empty)
+                || body
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
             {
                 return;
             }
@@ -182,7 +205,10 @@ impl NativeGeneration {
             self.chat_response = Some(identity["response"].clone());
             observed.push(("response.created".into(), identity));
         }
-        let response = self.chat_response.as_mut().expect("chat response initialized");
+        let response = self
+            .chat_response
+            .as_mut()
+            .expect("chat response initialized");
         // The canonical usage parser already accepts Chat Completions token names.
         for field in ["usage", "tool_usage"] {
             if let Some(value) = body.get(field).filter(|value| value.is_object()) {
@@ -192,7 +218,13 @@ impl NativeGeneration {
         if let Some(tier) = body.get("service_tier").and_then(Value::as_str) {
             response["service_tier"] = json!(tier);
         }
-        for (index, choice) in body.get("choices").and_then(Value::as_array).into_iter().flatten().enumerate() {
+        for (index, choice) in body
+            .get("choices")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
                 self.chat_finish.get_or_insert_with(|| reason.to_owned());
             }
@@ -200,14 +232,28 @@ impl NativeGeneration {
             for (field, kind, index) in [
                 ("content", "response.output_text.delta", 0),
                 ("refusal", "response.refusal.delta", 0),
-                ("reasoning_content", "response.reasoning_summary_text.delta", 1),
+                (
+                    "reasoning_content",
+                    "response.reasoning_summary_text.delta",
+                    1,
+                ),
             ] {
-                if let Some(text) = delta.and_then(|delta| delta.get(field)).and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                if let Some(text) = delta
+                    .and_then(|delta| delta.get(field))
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                {
                     observed.push((kind.into(), json!({"output_index":index,"content_index":0,"summary_index":0,"delta":text})));
                 }
             }
-            if let Some(calls) = delta.and_then(|delta| delta.get("tool_calls")).and_then(Value::as_array) {
-                let choice_index = choice.get("index").and_then(Value::as_u64).unwrap_or(index as u64);
+            if let Some(calls) = delta
+                .and_then(|delta| delta.get("tool_calls"))
+                .and_then(Value::as_array)
+            {
+                let choice_index = choice
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(index as u64);
                 self.observe_chat_calls(choice_index, calls, observed);
             }
         }
@@ -220,35 +266,48 @@ impl NativeGeneration {
         observed: &mut Vec<NativeObservation>,
     ) {
         for (index, call) in calls.iter().enumerate() {
-            let key = (choice, call.get("index").and_then(Value::as_u64).unwrap_or(index as u64));
+            let key = (
+                choice,
+                call.get("index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(index as u64),
+            );
             let Some(function) = call.get("function") else {
                 continue;
             };
             let call_count = self.chat_calls.len();
-            let (output, id) = match self.chat_calls.entry(key) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) if call_count < MAX_ITEMS => {
-                    let Some(id) = call
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .filter(|id| super::valid_tool_call_id(id))
-                    else {
-                        continue;
-                    };
-                    // Text and reasoning use the first two output indices.
-                    let output = call_count + 2;
-                    observed.push(("response.output_item.added".into(), json!({
+            let (output, id) =
+                match self.chat_calls.entry(key) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) if call_count < MAX_ITEMS => {
+                        let Some(id) = call
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .filter(|id| super::valid_tool_call_id(id))
+                        else {
+                            continue;
+                        };
+                        // Text and reasoning use the first two output indices.
+                        let output = call_count + 2;
+                        observed.push(("response.output_item.added".into(), json!({
                         "output_index":output,
                         "item":{"type":"function_call","call_id":id,"name":function["name"]},
                     })));
-                    entry.insert((output, id.to_owned()))
-                }
-                Entry::Vacant(_) => continue,
-            };
-            if let Some(delta) = function.get("arguments").and_then(Value::as_str).filter(|delta| !delta.is_empty()) {
-                observed.push(("response.function_call_arguments.delta".into(), json!({
-                    "output_index":*output,"call_id":id.as_str(),"delta":delta,
-                })));
+                        entry.insert((output, id.to_owned()))
+                    }
+                    Entry::Vacant(_) => continue,
+                };
+            if let Some(delta) = function
+                .get("arguments")
+                .and_then(Value::as_str)
+                .filter(|delta| !delta.is_empty())
+            {
+                observed.push((
+                    "response.function_call_arguments.delta".into(),
+                    json!({
+                        "output_index":*output,"call_id":id.as_str(),"delta":delta,
+                    }),
+                ));
             }
         }
     }
@@ -267,7 +326,10 @@ impl NativeGeneration {
                 "response.completed"
             }
         };
-        Some((kind.into(), json!({"response":response,"chat_finish_reason":reason})))
+        Some((
+            kind.into(),
+            json!({"response":response,"chat_finish_reason":reason}),
+        ))
     }
 }
 
@@ -286,7 +348,8 @@ fn native_responses_keeps_unknown_events_and_completion_bytes() {
         "event: response.future\r\nid: custom\r\ndata: { \"extra\": true }\r\n\r\n",
         "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\"}}\n\n",
         "data: [DONE]\n\n",
-    ).as_bytes();
+    )
+    .as_bytes();
     let mut native = NativeGeneration::new(super::UpstreamProtocol::Responses);
     let mut forwarded = Vec::new();
     let mut kinds = Vec::new();
@@ -338,11 +401,16 @@ impl ChatResponsesStream {
             if frame.raw().len() > MAX_FRAME_BYTES {
                 return Err(ConversionError::LimitExceeded);
             }
-            let raw = std::str::from_utf8(frame.raw()).map_err(|_| ConversionError::InvalidResponse)?;
+            let raw =
+                std::str::from_utf8(frame.raw()).map_err(|_| ConversionError::InvalidResponse)?;
             if sse_frame_is_done(raw) {
                 self.complete(&mut frames)?;
             } else {
-                for event in frame.events().iter().filter(|event| !event.data.trim().is_empty()) {
+                for event in frame
+                    .events()
+                    .iter()
+                    .filter(|event| !event.data.trim().is_empty())
+                {
                     self.project(event, &mut frames)?;
                 }
             }
@@ -354,8 +422,13 @@ impl ChatResponsesStream {
         Ok(frames.data)
     }
 
-    fn project(&mut self, event: &SseEvent, frames: &mut ResponsesFrames) -> Result<(), ConversionError> {
-        let value: Value = serde_json::from_str(&event.data).map_err(|_| ConversionError::InvalidResponse)?;
+    fn project(
+        &mut self,
+        event: &SseEvent,
+        frames: &mut ResponsesFrames,
+    ) -> Result<(), ConversionError> {
+        let value: Value =
+            serde_json::from_str(&event.data).map_err(|_| ConversionError::InvalidResponse)?;
         if let Some(error) = value.get("error").filter(|value| value.is_object()) {
             frames.emit(Some(event), "error", json!({"error":error}));
             self.done = true;
@@ -375,29 +448,60 @@ impl ChatResponsesStream {
                 "created_at":value["created"].as_u64().ok_or(ConversionError::InvalidResponse)?,
                 "status":"in_progress", "output":[]
             });
-            frames.emit(Some(event), "response.created", json!({"response":response}));
+            frames.emit(
+                Some(event),
+                "response.created",
+                json!({"response":response}),
+            );
             self.response = Some(response);
         }
-        let response = self.response.as_mut().ok_or(ConversionError::InvalidResponse)?;
+        let response = self
+            .response
+            .as_mut()
+            .ok_or(ConversionError::InvalidResponse)?;
         if let Some(tier) = value.get("service_tier").and_then(Value::as_str) {
             response["service_tier"] = json!(tier);
         }
         if let Some(usage) = value.get("usage").and_then(Value::as_object) {
             response["usage"] = responses_usage(usage.clone());
         }
-        let choices = value["choices"].as_array().ok_or(ConversionError::InvalidResponse)?;
+        let choices = value["choices"]
+            .as_array()
+            .ok_or(ConversionError::InvalidResponse)?;
         let choice = match choices.as_slice() {
             [] => return Ok(()),
-            [choice] if choice["index"].as_u64() == Some(0) && self.finish_reason.is_none() => choice,
+            [choice] if choice["index"].as_u64() == Some(0) && self.finish_reason.is_none() => {
+                choice
+            }
             _ => return Err(ConversionError::InvalidResponse),
         };
         let delta = &choice["delta"];
         for (field, delta_type, part_field, part_type, item_type) in [
-            ("content", "response.output_text.delta", "text", "output_text", "message"),
-            ("refusal", "response.refusal.delta", "refusal", "refusal", "message"),
-            ("reasoning_content", "response.reasoning_summary_text.delta", "text", "summary_text", "reasoning"),
+            (
+                "content",
+                "response.output_text.delta",
+                "text",
+                "output_text",
+                "message",
+            ),
+            (
+                "refusal",
+                "response.refusal.delta",
+                "refusal",
+                "refusal",
+                "message",
+            ),
+            (
+                "reasoning_content",
+                "response.reasoning_summary_text.delta",
+                "text",
+                "summary_text",
+                "reasoning",
+            ),
         ] {
-            let Some(text) = delta[field].as_str().filter(|text| !text.is_empty()) else { continue };
+            let Some(text) = delta[field].as_str().filter(|text| !text.is_empty()) else {
+                continue;
+            };
             self.reserve_output(text.len())?;
             let index = if let Some(&index) = self.text_items.get(field) {
                 index
@@ -410,31 +514,53 @@ impl ChatResponsesStream {
                     json!({"id":format!("msg_{index}"), "type":"message", "role":"assistant",
                         "status":"in_progress", "content":[]})
                 };
-                frames.emit(Some(event), "response.output_item.added", json!({"output_index":index, "item":item}));
+                frames.emit(
+                    Some(event),
+                    "response.output_item.added",
+                    json!({"output_index":index, "item":item}),
+                );
                 let (part_key, event_type, index_key) = if item_type == "reasoning" {
-                    ("summary", "response.reasoning_summary_part.added", "summary_index")
+                    (
+                        "summary",
+                        "response.reasoning_summary_part.added",
+                        "summary_index",
+                    )
                 } else {
                     ("content", "response.content_part.added", "content_index")
                 };
-                frames.emit(Some(event), event_type, json!({
-                    "output_index":index, "item_id":item["id"], (index_key):0, "part":part
-                }));
+                frames.emit(
+                    Some(event),
+                    event_type,
+                    json!({
+                        "output_index":index, "item_id":item["id"], (index_key):0, "part":part
+                    }),
+                );
                 item[part_key] = json!([part]);
                 self.output.push(item);
                 self.text_items.insert(field, index);
                 index
             };
             let item = &mut self.output[index];
-            let (part_key, index_key) = if item_type == "reasoning" { ("summary", "summary_index") } else { ("content", "content_index") };
+            let (part_key, index_key) = if item_type == "reasoning" {
+                ("summary", "summary_index")
+            } else {
+                ("content", "content_index")
+            };
             let part = &mut item[part_key][0][part_field];
             append_text(part, text);
-            frames.emit(Some(event), delta_type, json!({
-                "output_index":index, "item_id":item["id"], (index_key):0, "delta":text
-            }));
+            frames.emit(
+                Some(event),
+                delta_type,
+                json!({
+                    "output_index":index, "item_id":item["id"], (index_key):0, "delta":text
+                }),
+            );
         }
         if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
             for call in calls {
-                let tool = call["index"].as_u64().ok_or(ConversionError::InvalidResponse)?;
+                let tool = call["index"]
+                    .as_u64()
+                    .ok_or(ConversionError::InvalidResponse)?;
                 let index = if let Some(&index) = self.tool_items.get(&tool) {
                     index
                 } else {
@@ -447,12 +573,20 @@ impl ChatResponsesStream {
                     let index = self.next_output_index()?;
                     let item = json!({"type":"function_call", "id":format!("fc_{index}"),
                         "call_id":id, "name":name, "arguments":"", "status":"in_progress"});
-                    frames.emit(Some(event), "response.output_item.added", json!({"output_index":index, "item":item}));
+                    frames.emit(
+                        Some(event),
+                        "response.output_item.added",
+                        json!({"output_index":index, "item":item}),
+                    );
                     self.output.push(item);
                     self.tool_items.insert(tool, index);
                     index
                 };
-                if let Some(arguments) = call.pointer("/function/arguments").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                if let Some(arguments) = call
+                    .pointer("/function/arguments")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                {
                     self.reserve_output(arguments.len())?;
                     let item = &mut self.output[index];
                     append_text(&mut item["arguments"], arguments);
@@ -482,13 +616,22 @@ impl ChatResponsesStream {
 
     fn next_output_index(&self) -> Result<usize, ConversionError> {
         let index = self.output.len();
-        (index < MAX_ITEMS).then_some(index).ok_or(ConversionError::LimitExceeded)
+        (index < MAX_ITEMS)
+            .then_some(index)
+            .ok_or(ConversionError::LimitExceeded)
     }
 
     fn complete(&mut self, frames: &mut ResponsesFrames) -> Result<(), ConversionError> {
         let reason = self.finish_reason.ok_or(ConversionError::InvalidResponse)?;
-        let mut response = self.response.take().ok_or(ConversionError::InvalidResponse)?;
-        let status = if reason == "completed" { "completed" } else { "incomplete" };
+        let mut response = self
+            .response
+            .take()
+            .ok_or(ConversionError::InvalidResponse)?;
+        let status = if reason == "completed" {
+            "completed"
+        } else {
+            "incomplete"
+        };
         response["status"] = json!(status);
         if status == "incomplete" {
             response["incomplete_details"] = json!({"reason":reason});
@@ -503,10 +646,14 @@ impl ChatResponsesStream {
                         } else {
                             ("response.output_text.done", "text")
                         };
-                        frames.emit(None, kind, json!({
-                            "output_index":index, "item_id":item["id"], "content_index":0,
-                            (field):part[field],
-                        }));
+                        frames.emit(
+                            None,
+                            kind,
+                            json!({
+                                "output_index":index, "item_id":item["id"], "content_index":0,
+                                (field):part[field],
+                            }),
+                        );
                         frames.emit(None, "response.content_part.done", json!({
                             "output_index":index, "item_id":item["id"], "content_index":0, "part":part
                         }));
@@ -531,10 +678,22 @@ impl ChatResponsesStream {
                 }
                 _ => {}
             }
-            frames.emit(None, "response.output_item.done", json!({"output_index":index, "item":item}));
+            frames.emit(
+                None,
+                "response.output_item.done",
+                json!({"output_index":index, "item":item}),
+            );
         }
         response["output"] = Value::Array(std::mem::take(&mut self.output));
-        frames.emit(None, if status == "completed" { "response.completed" } else { "response.incomplete" }, json!({"response":response}));
+        frames.emit(
+            None,
+            if status == "completed" {
+                "response.completed"
+            } else {
+                "response.incomplete"
+            },
+            json!({"response":response}),
+        );
         self.done = true;
         Ok(())
     }
@@ -570,9 +729,15 @@ impl ResponsesFrames {
         data["type"] = json!(kind);
         data["sequence_number"] = json!(self.next_sequence);
         self.next_sequence += 1;
-        self.data.extend_from_slice(encode_sse_event_with_metadata(
-            kind, &data.to_string(), source.and_then(|event| event.id.as_deref()), source.and_then(|event| event.retry),
-        ).as_bytes());
+        self.data.extend_from_slice(
+            encode_sse_event_with_metadata(
+                kind,
+                &data.to_string(),
+                source.and_then(|event| event.id.as_deref()),
+                source.and_then(|event| event.retry),
+            )
+            .as_bytes(),
+        );
     }
 }
 

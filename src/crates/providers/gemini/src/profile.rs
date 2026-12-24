@@ -11,8 +11,7 @@ use serde_json::{Value, json};
 
 pub(crate) const DEFAULT_AGY_CLI_VERSION: &str = "1.6.2";
 const DEFAULT_AGY_CL: &str = "1050352594";
-const RELEASE_ENDPOINT: &str =
-    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json";
+const RELEASE_ENDPOINT: &str = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json";
 const MAX_RELEASE_BYTES: usize = 128 * 1024;
 pub(crate) const CLI_RELEASE_POLL_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -51,7 +50,10 @@ impl CliReleaseStatus {
 async fn fetch_cli_version(client: &reqwest::Client) -> Result<String, &'static str> {
     let response = client
         .get(RELEASE_ENDPOINT)
-        .header(reqwest::header::USER_AGENT, crate::config::GATEWAY_USER_AGENT)
+        .header(
+            reqwest::header::USER_AGENT,
+            crate::config::GATEWAY_USER_AGENT,
+        )
         .header("accept", "application/json")
         .timeout(Duration::from_secs(30))
         .send()
@@ -136,9 +138,7 @@ pub(crate) fn user_agent_for_preset(preset: &str) -> &'static str {
 pub(crate) fn resolve_user_agent(selection: Option<&OpaqueProviderData>) -> &'static str {
     selection
         .and_then(|value| parse(value).ok())
-        .map_or(UA_LINUX_X64, |parsed| {
-            user_agent_for_preset(&parsed.preset)
-        })
+        .map_or(UA_LINUX_X64, |parsed| user_agent_for_preset(&parsed.preset))
 }
 
 #[must_use]
@@ -202,15 +202,15 @@ mod tests {
         assert!(parse(&object(json!({ "preset": "unknown" }))).is_err());
         let preview_doc =
             preview(&defaults(), &CliReleaseSnapshot::default()).expect("default preview");
-        assert_eq!(
-            preview_doc.expose_to_provider()["userAgent"],
-            UA_LINUX_X64
-        );
+        assert_eq!(preview_doc.expose_to_provider()["userAgent"], UA_LINUX_X64);
     }
 
     #[test]
     fn parses_stable_versions_from_the_official_manifest() {
-        assert_eq!(parse_cli_version(br#"{"version":"1.6.2"}"#), Ok("1.6.2".to_owned()));
+        assert_eq!(
+            parse_cli_version(br#"{"version":"1.6.2"}"#),
+            Ok("1.6.2".to_owned())
+        );
         for version in ["v1.6.2", "1.6.2-rc.1", "1..2", "1.06.2", "1.6.2.0"] {
             let manifest = json!({ "version": version });
             assert!(parse_cli_version(&serde_json::to_vec(&manifest).unwrap()).is_err());

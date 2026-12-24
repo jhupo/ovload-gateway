@@ -610,25 +610,49 @@ fn native_message_event(
     pricing: Option<&ovload_core::metering::ModelPriceOverride>,
 ) -> Result<ProviderEvent, ProviderError> {
     let message: Value = serde_json::from_slice(&bytes).map_err(|_| protocol_sent())?;
-    if message.get("type").and_then(Value::as_str) != Some("message") || message.get("error").is_some() {
+    if message.get("type").and_then(Value::as_str) != Some("message")
+        || message.get("error").is_some()
+    {
         return Err(protocol_sent());
     }
-    let id = message.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).ok_or_else(protocol_sent)?;
-    let content = message.get("content").and_then(Value::as_array).ok_or_else(protocol_sent)?;
+    let id = message
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(protocol_sent)?;
+    let content = message
+        .get("content")
+        .and_then(Value::as_array)
+        .ok_or_else(protocol_sent)?;
     let meta = ResponseMeta::new(id, model);
     let mut facts = vec![GatewayEvent::Started(meta.clone())];
     for (index, block) in content.iter().enumerate() {
         if block.get("type").and_then(Value::as_str) == Some("text")
-            && let Some(text) = block.get("text").and_then(Value::as_str).filter(|text| !text.is_empty())
+            && let Some(text) = block
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
         {
             let index = u32::try_from(index).map_err(|_| protocol_sent())?;
-            facts.push(GatewayEvent::ContentAdded(ContentItem::new(index, ContentKind::Text)));
-            facts.push(GatewayEvent::TextDelta(TextDelta { content_index: index, text: text.to_owned() }));
+            facts.push(GatewayEvent::ContentAdded(ContentItem::new(
+                index,
+                ContentKind::Text,
+            )));
+            facts.push(GatewayEvent::TextDelta(TextDelta {
+                content_index: index,
+                text: text.to_owned(),
+            }));
         }
     }
     append_message_terminal(
-        &mut facts, meta, message.get("stop_reason").and_then(Value::as_str),
-        message.get("usage").and_then(ClaudeTokenUsage::from_message), service_tier, pricing,
+        &mut facts,
+        meta,
+        message.get("stop_reason").and_then(Value::as_str),
+        message
+            .get("usage")
+            .and_then(ClaudeTokenUsage::from_message),
+        service_tier,
+        pricing,
     );
     let wire = ProtocolWireEvent::raw_json("claude", bytes).map_err(|_| protocol_sent())?;
     Ok(ProviderEvent::canonical_with_wire(facts, wire))
@@ -784,7 +808,8 @@ fn prompt_cache_breakpoints_are_only_added_for_oauth() {
         base_url: "https://relay.example/v1".into(),
         oauth: None,
     };
-    let (stream, api_key) = prepare_claude_generate_body("claude", body, "claude-test", &credential).unwrap();
+    let (stream, api_key) =
+        prepare_claude_generate_body("claude", body, "claude-test", &credential).unwrap();
     assert!(!stream);
     let mut expected = body.clone();
     expected.insert("model".to_owned(), json!("claude-test"));
@@ -796,7 +821,8 @@ fn prompt_cache_breakpoints_are_only_added_for_oauth() {
         subject: "test-subject".into(),
         email: None,
     });
-    let (client_stream, oauth) = prepare_claude_generate_body("claude", body, "claude-test", &credential).unwrap();
+    let (client_stream, oauth) =
+        prepare_claude_generate_body("claude", body, "claude-test", &credential).unwrap();
     assert!(!client_stream);
     assert_eq!(oauth["stream"], true);
     assert_eq!(oauth["system"][1]["text"], "Instructions");
@@ -812,21 +838,39 @@ fn malformed_native_metering_event_prevents_billing() {
     for delta in ["message_delta", "relay.future"] {
         let mut decoder = ClaudeNativeSseDecoder::new(model);
         for (kind, data) in [
-            ("message_start", json!({"message":{"id":"msg_test","model":model,
-                "usage":{"input_tokens":100,"output_tokens":1}}})),
+            (
+                "message_start",
+                json!({"message":{"id":"msg_test","model":model,
+                "usage":{"input_tokens":100,"output_tokens":1}}}),
+            ),
             (delta, json!({"usage":{"output_tokens":"invalid"}})),
             ("message_stop", json!({})),
         ] {
-            decoder.observe_native_event(SseEvent {
-                event: Some(kind.into()), data: data.to_string(), id: None, retry: None,
-            }).unwrap();
+            decoder
+                .observe_native_event(SseEvent {
+                    event: Some(kind.into()),
+                    data: data.to_string(),
+                    id: None,
+                    retry: None,
+                })
+                .unwrap();
         }
         assert!(decoder.is_finished());
         let mut facts = Vec::new();
-        append_message_terminal(&mut facts, ResponseMeta::new("msg_test", model), None,
-            decoder.native_usage(), None, None);
-        assert_eq!(facts.iter().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))),
-            delta == "relay.future");
+        append_message_terminal(
+            &mut facts,
+            ResponseMeta::new("msg_test", model),
+            None,
+            decoder.native_usage(),
+            None,
+            None,
+        );
+        assert_eq!(
+            facts
+                .iter()
+                .any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))),
+            delta == "relay.future"
+        );
     }
 }
 
@@ -842,16 +886,33 @@ fn native_message_preserves_json_and_charges_cache_read_and_write_tokens() {
     let event = native_message_event(raw.clone(), model, None, None).unwrap();
     assert_eq!(event.wire_event().unwrap().raw_json_body(), Some(&raw));
     let facts = event.canonical_facts();
-    assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+    assert!(
+        facts
+            .iter()
+            .any(|fact| matches!(fact, GatewayEvent::Usage(usage)
         if usage.input_tokens == Some(150) && usage.output_tokens == Some(10)
             && usage.cached_input_tokens == Some(20) && usage.cache_write_input_tokens == Some(30)
-            && usage.total_tokens == Some(160))));
-    assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))));
-    assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
+            && usage.total_tokens == Some(160)))
+    );
+    assert!(
+        facts
+            .iter()
+            .any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_)))
+    );
+    assert!(
+        facts
+            .iter()
+            .any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi"))
+    );
     assert!(matches!(facts.last(), Some(GatewayEvent::Completed(_))));
 
-    let error = native_message_event(Bytes::from_static(br#"{"type":"error","error":{}}"#), model, None, None)
-        .unwrap_err();
+    let error = native_message_event(
+        Bytes::from_static(br#"{"type":"error","error":{}}"#),
+        model,
+        None,
+        None,
+    )
+    .unwrap_err();
     assert_eq!(error.kind(), ProviderErrorKind::Protocol);
     assert!(!error.replay_is_safe());
 }
@@ -859,8 +920,14 @@ fn native_message_preserves_json_and_charges_cache_read_and_write_tokens() {
 #[cfg(test)]
 #[test]
 fn count_tokens_success_requires_a_nonnegative_integer_and_no_error() {
-    assert_eq!(count_tokens_input_tokens(br#"{"input_tokens":42}"#).unwrap(), 42);
-    assert_eq!(count_tokens_input_tokens(br#"{"input_tokens":0}"#).unwrap(), 0);
+    assert_eq!(
+        count_tokens_input_tokens(br#"{"input_tokens":42}"#).unwrap(),
+        42
+    );
+    assert_eq!(
+        count_tokens_input_tokens(br#"{"input_tokens":0}"#).unwrap(),
+        0
+    );
     for body in [
         r#"{"error":{"message":"quota exhausted"}}"#,
         r#"{"input_tokens":42,"error":{}}"#,

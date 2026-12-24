@@ -54,7 +54,8 @@ impl ModelKeyService {
             || query.search.len() > 256
             || query.groups.len() > 1000
             || query.statuses.len() > 3
-            || query.statuses
+            || query
+                .statuses
                 .iter()
                 .any(|s| !matches!(s.as_str(), "active" | "expired" | "disabled"))
         {

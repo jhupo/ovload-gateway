@@ -370,7 +370,7 @@ fn bound_token_count_reports_an_explicit_unsupported_capability() {
                 stream: false,
                 client_ip: None,
                 user_agent: None,
-        request_host: None,
+                request_host: None,
                 previous_response_id: None,
             },
         }),

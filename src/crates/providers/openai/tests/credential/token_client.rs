@@ -29,7 +29,12 @@ async fn refresh_and_code_exchange_use_the_selected_account_proxy() {
     }
     let client = client(&direct);
     for (proxy, expected, reason, wire_reason) in [
-        (&proxy_a, "exit-a-access", RefreshReason::Scheduled, "scheduled"),
+        (
+            &proxy_a,
+            "exit-a-access",
+            RefreshReason::Scheduled,
+            "scheduled",
+        ),
         (&proxy_b, "exit-b-access", RefreshReason::Forced, "forced"),
     ] {
         let server = proxy;

@@ -7225,7 +7225,11 @@ async fn codex_oauth_normalizes_options_without_removing_referenced_message_ids(
     assert_eq!(sent["max_output_tokens"], 256);
     assert!(sent["input"][0].get("id").is_none());
     assert!(sent["input"][0].get("prompt_cache_breakpoint").is_none());
-    assert!(sent["input"][0]["content"][0].get("prompt_cache_breakpoint").is_none());
+    assert!(
+        sent["input"][0]["content"][0]
+            .get("prompt_cache_breakpoint")
+            .is_none()
+    );
     assert_eq!(sent["input"][1]["id"], "item_referenced");
     assert_eq!(sent["input"][2]["id"], "item_referenced");
     assert_eq!(sent["input"][3]["tools"][0]["type"], "web_search");
@@ -7234,7 +7238,10 @@ async fn codex_oauth_normalizes_options_without_removing_referenced_message_ids(
     assert_eq!(sent["parallel_tool_calls"], false);
     assert_eq!(
         sent["include"],
-        json!(["web_search_call.action.sources", "reasoning.encrypted_content"])
+        json!([
+            "web_search_call.action.sources",
+            "reasoning.encrypted_content"
+        ])
     );
     for field in [
         "max_completion_tokens",
@@ -7325,22 +7332,35 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
     assert_eq!(req2.headers["thread-id"], session2);
     assert_eq!(req1.headers["x-client-request-id"], session1);
     assert_eq!(req2.headers["x-client-request-id"], session2);
-    assert_eq!(req1.headers["x-codex-window-id"], format!("{session1}:0").as_str());
-    assert_eq!(req2.headers["x-codex-window-id"], format!("{session2}:0").as_str());
+    assert_eq!(
+        req1.headers["x-codex-window-id"],
+        format!("{session1}:0").as_str()
+    );
+    assert_eq!(
+        req2.headers["x-codex-window-id"],
+        format!("{session2}:0").as_str()
+    );
     assert_eq!(captured_request_body(req1)["prompt_cache_key"], session1);
     assert_eq!(captured_request_body(req2)["prompt_cache_key"], session2);
     assert!(req1.headers.get("x-codex-turn-state").is_none());
     assert_eq!(req2.headers["x-codex-turn-state"], "sticky-turn-state-v1");
     assert!(req_other.headers.get("x-codex-turn-state").is_none());
-    assert_eq!(req1.headers["x-codex-beta-features"], "remote_compaction_v2");
-    let turn_meta: Value = serde_json::from_str(req1.headers["x-codex-turn-metadata"].to_str().unwrap()).unwrap();
+    assert_eq!(
+        req1.headers["x-codex-beta-features"],
+        "remote_compaction_v2"
+    );
+    let turn_meta: Value =
+        serde_json::from_str(req1.headers["x-codex-turn-metadata"].to_str().unwrap()).unwrap();
     assert_eq!(turn_meta["session_id"], session1);
     assert_eq!(turn_meta["thread_id"], session1);
     assert_eq!(turn_meta["model"], "gpt-5.4");
     let body1 = captured_request_body(req1);
     assert_eq!(body1["client_metadata"]["session_id"], session1);
     assert_eq!(body1["client_metadata"]["thread_id"], session1);
-    assert_eq!(body1["client_metadata"]["x-codex-window-id"], format!("{session1}:0"));
+    assert_eq!(
+        body1["client_metadata"]["x-codex-window-id"],
+        format!("{session1}:0")
+    );
     assert!(body1["client_metadata"]["originator"].as_str().is_some());
     let body_turn_meta: Value = serde_json::from_str(
         body1["client_metadata"]["x-codex-turn-metadata"]

@@ -548,15 +548,17 @@ fn prepare_xai_responses_body(
                 .get("type")
                 .and_then(Value::as_str)
                 .ok_or_else(invalid_req)?;
-            if !allow_extensions && !matches!(
-                kind,
-                "function"
-                    | "web_search"
-                    | "web_search_preview"
-                    | "x_search"
-                    | "code_execution"
-                    | "mcp"
-            ) {
+            if !allow_extensions
+                && !matches!(
+                    kind,
+                    "function"
+                        | "web_search"
+                        | "web_search_preview"
+                        | "x_search"
+                        | "code_execution"
+                        | "mcp"
+                )
+            {
                 return Err(unsupported_req());
             }
         }
@@ -904,9 +906,10 @@ impl AccountScheduler for XaiApiScheduler {
                 if payload.http_source("openai").is_none()
                     && payload.http_source("chat_completions").is_none()
                     && matches!(
-                    context.upstream_adapter(&self.provider.kind, model)?,
-                    UpstreamAdapterSelection::Native
-                ) {
+                        context.upstream_adapter(&self.provider.kind, model)?,
+                        UpstreamAdapterSelection::Native
+                    )
+                {
                     encode_xai_api_request(&request)?;
                 }
             }
@@ -973,16 +976,22 @@ impl AccountScheduler for XaiApiScheduler {
                                             UpstreamProtocol::Responses => "openai",
                                             UpstreamProtocol::ChatCompletions => "chat_completions",
                                         };
-                                        if let Some(body) = generate.protocol_payload().http_source(source) {
+                                        if let Some(body) =
+                                            generate.protocol_payload().http_source(source)
+                                        {
                                             let mut body = body.clone();
                                             let model = model.as_ref().ok_or_else(denied_req)?;
                                             if protocol == UpstreamProtocol::Responses {
                                                 prepare_xai_responses_body(&mut body, true)?;
                                             }
-                                            let streaming = protocol.prepare_native(&mut body, model.as_str());
+                                            let streaming =
+                                                protocol.prepare_native(&mut body, model.as_str());
                                             NativeApiRequest::Generate(body, Some(streaming))
                                         } else {
-                                            NativeApiRequest::Generate(encode_xai_api_request(&request)?, None)
+                                            NativeApiRequest::Generate(
+                                                encode_xai_api_request(&request)?,
+                                                None,
+                                            )
                                         }
                                     }
                                     Operation::ProviderHttp(http) if !generate => {
@@ -1531,7 +1540,11 @@ fn run_native_stream(
         }
     };
     let stream = ProviderStream::new(metadata, events, lease).with_account_feedback(feedback);
-    Ok(if native_stream.is_some() { stream.with_native_wire_protocol(protocol.wire_protocol()) } else { stream })
+    Ok(if native_stream.is_some() {
+        stream.with_native_wire_protocol(protocol.wire_protocol())
+    } else {
+        stream
+    })
 }
 
 fn protocol_sent() -> ProviderError {
@@ -1548,7 +1561,6 @@ mod responses_tests {
     use ovload_core::event::FinishReason;
     use serde_json::json;
 
-
     #[test]
     fn native_responses_restricts_tools_and_enforces_request_limits() {
         let body = json!({"model":"public","input":"Hi","custom_relay_opt":123,
@@ -1558,7 +1570,10 @@ mod responses_tests {
                 "tools":[{"type":"function","name":"allowed"}]}});
         let mut body = body.as_object().unwrap().clone();
         prepare_xai_responses_body(&mut body, true).unwrap();
-        assert_eq!(body["tools"], json!([{"type":"function","name":"allowed","future_option":true}]));
+        assert_eq!(
+            body["tools"],
+            json!([{"type":"function","name":"allowed","future_option":true}])
+        );
         assert_eq!(body["tool_choice"], "required");
         assert_eq!(body["custom_relay_opt"], 123);
 
@@ -1572,10 +1587,21 @@ mod responses_tests {
     #[test]
     fn native_generation_preserves_json_with_validated_usage() {
         for (protocol, usage_fields) in [
-            (UpstreamProtocol::ChatCompletions, ("prompt_tokens", "completion_tokens", "prompt_tokens_details")),
-            (UpstreamProtocol::Responses, ("input_tokens", "output_tokens", "input_tokens_details")),
+            (
+                UpstreamProtocol::ChatCompletions,
+                (
+                    "prompt_tokens",
+                    "completion_tokens",
+                    "prompt_tokens_details",
+                ),
+            ),
+            (
+                UpstreamProtocol::Responses,
+                ("input_tokens", "output_tokens", "input_tokens_details"),
+            ),
         ] {
-            let mut body = json!({"model":"public", "stream":false, "future_config":{"enabled":true}});
+            let mut body =
+                json!({"model":"public", "stream":false, "future_config":{"enabled":true}});
             assert!(!protocol.prepare_native(body.as_object_mut().unwrap(), "grok-4.5"));
             assert_eq!(body["model"], "grok-4.5");
             assert_eq!(body["stream"], false);
@@ -1595,22 +1621,45 @@ mod responses_tests {
                         response["output"] = json!([{"type":"message","content":[{"type":"output_text","text":"Hi"}]}]);
                     }
                     UpstreamProtocol::ChatCompletions => {
-                        response["choices"] = json!([{"message":{"content":"Hi"},"finish_reason":"stop"}]);
+                        response["choices"] =
+                            json!([{"message":{"content":"Hi"},"finish_reason":"stop"}]);
                     }
                 }
-                let raw = Bytes::from(format!(" {} ", serde_json::to_string_pretty(&response).unwrap()));
-                let mut decoder = GrokCanonicalDecoder::for_responses_body("grok-4.5", body.as_object().unwrap());
+                let raw = Bytes::from(format!(
+                    " {} ",
+                    serde_json::to_string_pretty(&response).unwrap()
+                ));
+                let mut decoder =
+                    GrokCanonicalDecoder::for_responses_body("grok-4.5", body.as_object().unwrap());
                 let mut native = NativeGeneration::new(protocol);
-                let facts = decoder.observe_native(native.observe_json(&raw).unwrap()).unwrap();
-                let wire = ProtocolWireEvent::raw_json(protocol.wire_protocol(), raw.clone()).unwrap();
+                let facts = decoder
+                    .observe_native(native.observe_json(&raw).unwrap())
+                    .unwrap();
+                let wire =
+                    ProtocolWireEvent::raw_json(protocol.wire_protocol(), raw.clone()).unwrap();
                 let event = ProviderEvent::canonical_with_wire(facts, wire);
                 assert_eq!(event.wire_event().unwrap().raw_json_body(), Some(&raw));
                 let facts = event.canonical_facts();
-                assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
-                    if usage.output_tokens == Some(10) && usage.cached_input_tokens == Some(20))));
-                assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
-                assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Completed(_))));
-                assert_eq!(facts.iter().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))), input.is_some() && total == 110);
+                assert!(
+                    facts
+                        .iter()
+                        .any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+                    if usage.output_tokens == Some(10) && usage.cached_input_tokens == Some(20)))
+                );
+                assert!(facts.iter().any(
+                    |fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")
+                ));
+                assert!(
+                    facts
+                        .iter()
+                        .any(|fact| matches!(fact, GatewayEvent::Completed(_)))
+                );
+                assert_eq!(
+                    facts
+                        .iter()
+                        .any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))),
+                    input.is_some() && total == 110
+                );
             }
         }
     }
@@ -1635,23 +1684,33 @@ mod responses_tests {
             "data: [DONE]\n\n",
         ).as_bytes();
         let mut native = NativeGeneration::new(protocol);
-        let mut decoder = GrokCanonicalDecoder::for_responses_body("grok-4.5", body.as_object().unwrap());
+        let mut decoder =
+            GrokCanonicalDecoder::for_responses_body("grok-4.5", body.as_object().unwrap());
         let mut forwarded = Vec::new();
         let mut facts = Vec::new();
         for chunk in raw.chunks(17).map(Some).chain([None]) {
             for frame in native.frames(chunk).unwrap() {
                 let observed = native.observe_sse(&frame);
                 let (bytes, _) = frame.into_parts();
-                let wire = ProtocolWireEvent::raw_sse(protocol.wire_protocol(), Bytes::from(bytes)).unwrap();
+                let wire = ProtocolWireEvent::raw_sse(protocol.wire_protocol(), Bytes::from(bytes))
+                    .unwrap();
                 forwarded.extend_from_slice(wire.raw_sse_frame().unwrap());
                 facts.extend(decoder.observe_native(observed).unwrap());
             }
         }
         assert_eq!(forwarded, raw);
-        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
+        assert!(
+            facts
+                .iter()
+                .any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi"))
+        );
         assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
             if usage.input_tokens == Some(100) && usage.cached_input_tokens == Some(20) && usage.cache_write_input_tokens == Some(30))));
-        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::ProviderCost(_))));
+        assert!(
+            facts
+                .iter()
+                .any(|fact| matches!(fact, GatewayEvent::ProviderCost(_)))
+        );
         assert!(matches!(facts.last(), Some(GatewayEvent::Completed(_))));
         assert!(native.finish().is_none());
     }
@@ -1669,7 +1728,12 @@ mod responses_tests {
             (UpstreamProtocol::ChatCompletions, "/v1/chat/completions"),
         ] {
             credential.upstream_protocol = protocol;
-            assert_eq!(endpoint_url(&credential, protocol.endpoint()).unwrap().path(), path);
+            assert_eq!(
+                endpoint_url(&credential, protocol.endpoint())
+                    .unwrap()
+                    .path(),
+                path
+            );
             let payload = protocol.encode_generation(body.clone()).unwrap();
             assert_eq!(payload["stream"], true);
             if protocol == UpstreamProtocol::ChatCompletions {
@@ -1681,7 +1745,11 @@ mod responses_tests {
             }
         }
 
-        for (total, reported, calculated) in [(999, None, false), (110, None, true), (110, Some(123), false)] {
+        for (total, reported, calculated) in [
+            (999, None, false),
+            (110, None, true),
+            (110, Some(123), false),
+        ] {
             let mut chat = ChatResponsesStream::default();
             let mut decoder = GrokCanonicalDecoder::for_responses_body("grok-4.5", body);
             let mut usage = json!({"prompt_tokens":100,"completion_tokens":10,"total_tokens":total,
@@ -1695,17 +1763,29 @@ mod responses_tests {
             }]});
             let final_usage = json!({"id":"chatcmpl-test", "choices":[], "usage":usage});
             let frames = format!("data: {tool}\n\ndata: {final_usage}\n\ndata: [DONE]\n\n");
-            let events = decoder.push(&chat.convert(Some(frames.as_bytes())).unwrap()).unwrap();
+            let events = decoder
+                .push(&chat.convert(Some(frames.as_bytes())).unwrap())
+                .unwrap();
             let facts = || events.iter().flat_map(ProviderEvent::canonical_facts);
             assert!(facts().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
                 if usage.input_tokens == Some(100) && usage.output_tokens == Some(10)
                     && usage.cached_input_tokens == Some(20) && usage.cache_write_input_tokens == Some(30))));
-            assert!(facts().any(|fact| matches!(fact, GatewayEvent::ToolCallDelta(delta)
-                if delta.call_id == "call_lookup" && delta.name.as_deref() == Some("lookup"))));
-            assert!(facts().any(|fact| matches!(fact, GatewayEvent::Completed(meta)
-                if meta.finish_reason() == Some(FinishReason::ToolCall))));
-            assert_eq!(facts().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))), calculated);
-            assert_eq!(facts().any(|fact| matches!(fact, GatewayEvent::ProviderCost(_))), reported.is_some());
+            assert!(
+                facts().any(|fact| matches!(fact, GatewayEvent::ToolCallDelta(delta)
+                if delta.call_id == "call_lookup" && delta.name.as_deref() == Some("lookup")))
+            );
+            assert!(
+                facts().any(|fact| matches!(fact, GatewayEvent::Completed(meta)
+                if meta.finish_reason() == Some(FinishReason::ToolCall)))
+            );
+            assert_eq!(
+                facts().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))),
+                calculated
+            );
+            assert_eq!(
+                facts().any(|fact| matches!(fact, GatewayEvent::ProviderCost(_))),
+                reported.is_some()
+            );
         }
     }
 
@@ -1718,22 +1798,44 @@ mod responses_tests {
         for (index, (status, body, retry_after, kind, delay, cooldown)) in [
             (401, "", "", ProviderErrorKind::Unauthorized, None, None),
             (403, "", "", ProviderErrorKind::PermissionDenied, None, None),
-            (429, r#"{"error":{"code":"insufficient_quota"}}"#, "7",
-                ProviderErrorKind::QuotaExhausted, Some(7), Some(3_600)),
-            (429, r#"{"error":{"type":"rate_limit_exceeded"}}"#,
-                "Sun, 06 Nov 1994 08:49:37 GMT", ProviderErrorKind::RateLimited, Some(0), Some(1)),
+            (
+                429,
+                r#"{"error":{"code":"insufficient_quota"}}"#,
+                "7",
+                ProviderErrorKind::QuotaExhausted,
+                Some(7),
+                Some(3_600),
+            ),
+            (
+                429,
+                r#"{"error":{"type":"rate_limit_exceeded"}}"#,
+                "Sun, 06 Nov 1994 08:49:37 GMT",
+                ProviderErrorKind::RateLimited,
+                Some(0),
+                Some(1),
+            ),
             (500, "", "", ProviderErrorKind::Unavailable, None, None),
             (502, "", "", ProviderErrorKind::Unavailable, None, None),
             (503, "", "", ProviderErrorKind::Unavailable, None, None),
             (504, "", "", ProviderErrorKind::Unavailable, None, None),
-        ].into_iter().enumerate() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let route = format!("/{index}");
             let mut template = ResponseTemplate::new(status).set_body_string(body);
             if !retry_after.is_empty() {
                 template = template.insert_header("retry-after", retry_after);
             }
-            Mock::given(path(route.as_str())).respond_with(template).mount(&server).await;
-            let response = client.get(format!("{}{route}", server.uri())).send().await.unwrap();
+            Mock::given(path(route.as_str()))
+                .respond_with(template)
+                .mount(&server)
+                .await;
+            let response = client
+                .get(format!("{}{route}", server.uri()))
+                .send()
+                .await
+                .unwrap();
             let error = status_error(response).await;
             assert_eq!(error.send_state(), UpstreamSendState::Sent);
             assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429));
@@ -1746,10 +1848,16 @@ mod responses_tests {
     #[test]
     fn relay_urls_normalize_roots_versions_custom_paths_and_pasted_endpoints() {
         for (path, expected) in [
-            ("", "/v1"), ("/", "/v1"), ("/v1", "/v1"), ("/v1beta/", "/v1beta"),
-            ("/openai/v1/", "/openai/v1"), ("/custom/proxy///", "/custom/proxy"),
-            ("/responses", "/v1"), ("/v1/responses/", "/v1"),
-            ("/custom/proxy/chat/completions/", "/custom/proxy"), ("/v1beta/models", "/v1beta"),
+            ("", "/v1"),
+            ("/", "/v1"),
+            ("/v1", "/v1"),
+            ("/v1beta/", "/v1beta"),
+            ("/openai/v1/", "/openai/v1"),
+            ("/custom/proxy///", "/custom/proxy"),
+            ("/responses", "/v1"),
+            ("/v1/responses/", "/v1"),
+            ("/custom/proxy/chat/completions/", "/custom/proxy"),
+            ("/v1beta/models", "/v1beta"),
         ] {
             let credential = ApiKeyCredential {
                 schema_version: 1,
@@ -1757,8 +1865,10 @@ mod responses_tests {
                 base_url: format!("https://relay.example{path}"),
                 upstream_protocol: UpstreamProtocol::Responses,
             };
-            assert_eq!(endpoint_url(&credential, "responses").unwrap().path(),
-                format!("{expected}/responses"));
+            assert_eq!(
+                endpoint_url(&credential, "responses").unwrap().path(),
+                format!("{expected}/responses")
+            );
         }
     }
 
@@ -1778,20 +1888,32 @@ mod responses_tests {
                 upstream_protocol: UpstreamProtocol::Responses,
             })
         };
-        assert!(rotate("https://RELAY.example:443/v1/responses/", None).unwrap().1);
+        assert!(
+            rotate("https://RELAY.example:443/v1/responses/", None)
+                .unwrap()
+                .1
+        );
         assert!(!rotate("https://relay.example/proxy", None).unwrap().1);
-        assert!(!rotate("https://relay.example/v1", Some("new-key")).unwrap().1);
+        assert!(
+            !rotate("https://relay.example/v1", Some("new-key"))
+                .unwrap()
+                .1
+        );
         for base in ["https://other.example/v1", "https://relay.example:8443/v1"] {
-            assert!(matches!(rotate(base, None), Err(error) if error.kind() == ProviderAdminErrorKind::Invalid));
+            assert!(
+                matches!(rotate(base, None), Err(error) if error.kind() == ProviderAdminErrorKind::Invalid)
+            );
             assert!(!rotate(base, Some("new-key")).unwrap().1);
         }
     }
 
     #[test]
     fn api_key_stream_only_calculates_cost_from_consistent_usage() {
-        for (total, reported, calculated) in
-            [(999, None, false), (110, None, true), (110, Some(123), false)]
-        {
+        for (total, reported, calculated) in [
+            (999, None, false),
+            (110, None, true),
+            (110, Some(123), false),
+        ] {
             let mut decoder = GrokCanonicalDecoder::for_responses_body("grok-4.5", &Map::new());
             let mut usage = json!({"input_tokens":100,"output_tokens":10,"total_tokens":total});
             if let Some(ticks) = reported {
@@ -1808,7 +1930,9 @@ mod responses_tests {
             assert!(decoder.is_completed());
             let mut facts = events.iter().flat_map(ProviderEvent::canonical_facts);
             assert_eq!(
-                facts.clone().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))),
+                facts
+                    .clone()
+                    .any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))),
                 calculated
             );
             assert_eq!(
@@ -2171,14 +2295,20 @@ struct RotationDoc {
 }
 
 impl RotationDoc {
-    fn apply(self, current: ApiKeyCredential) -> Result<(ApiKeyCredential, bool), ProviderAdminError> {
+    fn apply(
+        self,
+        current: ApiKeyCredential,
+    ) -> Result<(ApiKeyCredential, bool), ProviderAdminError> {
         if self.transport != "http" {
             return Err(admin_unsupported());
         }
         let current_base = parse_base_url(&current.base_url).map_err(|_| admin_invalid())?;
         let base = parse_base_url(&self.base_url).map_err(|_| admin_invalid())?;
         let preserve_credential_state = current_base == base
-            && self.api_key.as_ref().is_none_or(|key| key == &current.api_key);
+            && self
+                .api_key
+                .as_ref()
+                .is_none_or(|key| key == &current.api_key);
         if self.api_key.is_none() && current_base.origin() != base.origin() {
             return Err(admin_invalid());
         }
@@ -2474,7 +2604,10 @@ impl ProviderAdmin for XaiApiProvider {
         let fields = Map::from_iter([
             ("base_url".into(), Value::String(credential.base_url)),
             ("transport".into(), Value::String("http".into())),
-            ("upstream_protocol".into(), serde_json::json!(credential.upstream_protocol)),
+            (
+                "upstream_protocol".into(),
+                serde_json::json!(credential.upstream_protocol),
+            ),
         ]);
         Ok(Some(ProviderDocument::new(OpaqueProviderData::new(fields))))
     }

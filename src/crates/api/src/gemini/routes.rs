@@ -534,7 +534,9 @@ async fn next_gemini_sse_frame(
             }
             Err(error) => {
                 state.execution.cancel_and_finalize().await;
-                if state.native { return Ok(None); }
+                if state.native {
+                    return Ok(None);
+                }
                 state.finished = true;
                 let mapped = gateway_error_from_engine(&error);
                 let frame = json!({
@@ -628,7 +630,9 @@ fn json_generate_content_body(events: Vec<ProviderEvent>) -> Option<Bytes> {
     {
         return Some(body.clone());
     }
-    serde_json::to_vec(&merge_gemini_chunks(events)?).ok().map(Bytes::from)
+    serde_json::to_vec(&merge_gemini_chunks(events)?)
+        .ok()
+        .map(Bytes::from)
 }
 
 /// Aggregate streamed Gemini chunks into one canonical `GenerateContentResponse`.
@@ -785,7 +789,10 @@ mod tests {
     fn native_gemini_json_and_sse_bypass_aggregation() {
         let raw = Bytes::from_static(b"{ \"candidates\" : [], \"future\" : true }\n");
         let wire = ProtocolWireEvent::raw_json(GEMINI_PROTOCOL, raw.clone()).unwrap();
-        assert_eq!(json_generate_content_body(vec![ProviderEvent::wire(wire)]), Some(raw));
+        assert_eq!(
+            json_generate_content_body(vec![ProviderEvent::wire(wire)]),
+            Some(raw)
+        );
 
         let raw = Bytes::from_static(b"event: future\r\ndata: { \"future\": true }\r\n\r\n");
         let wire = ProtocolWireEvent::raw_sse(GEMINI_PROTOCOL, raw.clone()).unwrap();

@@ -28,38 +28,41 @@ fn project_request(
     allow_extensions: bool,
 ) -> Result<ChatRequest, ConversionError> {
     if !allow_extensions {
-        keys(object, &[
-            "model",
-            "messages",
-            "stream",
-            "stream_options",
-            "n",
-            "max_tokens",
-            "max_completion_tokens",
-            "temperature",
-            "top_p",
-            "tools",
-            "tool_choice",
-            "parallel_tool_calls",
-            "reasoning_effort",
-            "response_format",
-            "service_tier",
-            "metadata",
-            "store",
-            // Accepted SDK options that this directional adapter does not implement.
-            "user",
-            "frequency_penalty",
-            "presence_penalty",
-            "seed",
-            "stop",
-            "logprobs",
-            "top_logprobs",
-            "logit_bias",
-            "prediction",
-            "modalities",
-            "audio",
-            "max_output_tokens",
-        ])?;
+        keys(
+            object,
+            &[
+                "model",
+                "messages",
+                "stream",
+                "stream_options",
+                "n",
+                "max_tokens",
+                "max_completion_tokens",
+                "temperature",
+                "top_p",
+                "tools",
+                "tool_choice",
+                "parallel_tool_calls",
+                "reasoning_effort",
+                "response_format",
+                "service_tier",
+                "metadata",
+                "store",
+                // Accepted SDK options that this directional adapter does not implement.
+                "user",
+                "frequency_penalty",
+                "presence_penalty",
+                "seed",
+                "stop",
+                "logprobs",
+                "top_logprobs",
+                "logit_bias",
+                "prediction",
+                "modalities",
+                "audio",
+                "max_output_tokens",
+            ],
+        )?;
     }
     let model = string(object.get("model"))?;
     if model.len() > 256 || model.trim() != model || model.chars().any(char::is_control) {
@@ -247,7 +250,10 @@ fn project_request(
             }
             let mut converted_tool = function.clone();
             converted_tool.retain(|key, _| {
-                matches!(key.as_str(), "name" | "description" | "parameters" | "strict")
+                matches!(
+                    key.as_str(),
+                    "name" | "description" | "parameters" | "strict"
+                )
             });
             if function.get("description").is_some_and(|v| !v.is_string())
                 || function.get("parameters").is_some_and(|v| !v.is_object())
@@ -348,7 +354,11 @@ fn http_projection_accepts_nested_function_extensions() {
         "tools":[{"type":"function","function":{"name":"lookup","future_option":true}}]});
     let projection = project_http_request(body.as_object().unwrap()).unwrap();
     assert_eq!(projection.responses["tools"][0]["name"], "lookup");
-    assert!(projection.responses["tools"][0].get("future_option").is_none());
+    assert!(
+        projection.responses["tools"][0]
+            .get("future_option")
+            .is_none()
+    );
     assert!(convert_request(&serde_json::to_vec(&body).unwrap()).is_err());
     body["tools"][0]["function"]["name"] = Value::Null;
     assert!(project_http_request(body.as_object().unwrap()).is_err());
@@ -376,10 +386,18 @@ fn message_content(
 }
 
 fn text_part_type(role: &str) -> &'static str {
-    if role == "assistant" { "output_text" } else { "input_text" }
+    if role == "assistant" {
+        "output_text"
+    } else {
+        "input_text"
+    }
 }
 
-fn content_part(part: &Value, role: &str, allow_extensions: bool) -> Result<Value, ConversionError> {
+fn content_part(
+    part: &Value,
+    role: &str,
+    allow_extensions: bool,
+) -> Result<Value, ConversionError> {
     let part = object(part)?;
     match string(part.get("type"))? {
         "text" => {
@@ -434,7 +452,9 @@ fn content_part(part: &Value, role: &str, allow_extensions: bool) -> Result<Valu
 }
 
 /// Encode the Responses payload used by the gateway as a streaming Chat request.
-pub(super) fn responses_to_chat_request(body: &Map<String, Value>) -> Result<Value, ConversionError> {
+pub(super) fn responses_to_chat_request(
+    body: &Map<String, Value>,
+) -> Result<Value, ConversionError> {
     if ["previous_response_id", "conversation", "prompt"]
         .iter()
         .any(|key| body.get(*key).is_some_and(|value| !value.is_null()))
@@ -461,7 +481,10 @@ pub(super) fn responses_to_chat_request(body: &Map<String, Value>) -> Result<Val
                         let content = match item.get("content") {
                             Some(text @ Value::String(_)) => text.clone(),
                             Some(Value::Array(parts)) => Value::Array(
-                                parts.iter().map(responses_content_part).collect::<Result<_, _>>()?,
+                                parts
+                                    .iter()
+                                    .map(responses_content_part)
+                                    .collect::<Result<_, _>>()?,
                             ),
                             _ => return Err(ConversionError::InvalidRequest),
                         };
@@ -469,7 +492,9 @@ pub(super) fn responses_to_chat_request(body: &Map<String, Value>) -> Result<Val
                     }
                     Some("reasoning") => {}
                     Some("function_call") => {
-                        if messages.last().and_then(|message| message["role"].as_str()) != Some("assistant") {
+                        if messages.last().and_then(|message| message["role"].as_str())
+                            != Some("assistant")
+                        {
                             messages.push(json!({"role":"assistant", "content":null}));
                         }
                         let message = messages.last_mut().ok_or(ConversionError::InvalidRequest)?;
@@ -498,15 +523,27 @@ pub(super) fn responses_to_chat_request(body: &Map<String, Value>) -> Result<Val
         "model":string(body.get("model"))?, "messages":messages,
         "stream":true, "stream_options":{"include_usage":true}
     });
-    for key in ["temperature", "top_p", "parallel_tool_calls", "service_tier", "store",
-        "metadata", "user", "safety_identifier", "prompt_cache_key"] {
+    for key in [
+        "temperature",
+        "top_p",
+        "parallel_tool_calls",
+        "service_tier",
+        "store",
+        "metadata",
+        "user",
+        "safety_identifier",
+        "prompt_cache_key",
+    ] {
         if let Some(value) = body.get(key) {
             chat[key] = value.clone();
         }
     }
     for (key, value) in [
         ("max_completion_tokens", body.get("max_output_tokens")),
-        ("reasoning_effort", body.get("reasoning").and_then(|value| value.get("effort"))),
+        (
+            "reasoning_effort",
+            body.get("reasoning").and_then(|value| value.get("effort")),
+        ),
     ] {
         if let Some(value) = value {
             chat[key] = value.clone();

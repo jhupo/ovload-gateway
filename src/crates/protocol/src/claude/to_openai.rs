@@ -62,7 +62,8 @@ pub fn messages_to_responses_request(
                     push_message(&mut input, role, &mut parts);
                     input.push(tool_history(block)?);
                 }
-                "thinking" | "redacted_thinking" | "server_tool_use" | "web_search_tool_result" => {}
+                "thinking" | "redacted_thinking" | "server_tool_use" | "web_search_tool_result" => {
+                }
                 _ => parts.push(message_part(role, block)?),
             }
         }

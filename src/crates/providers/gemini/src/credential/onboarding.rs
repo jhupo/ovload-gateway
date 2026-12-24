@@ -130,9 +130,15 @@ pub async fn resolve_or_onboard_project(
         "metadata": { "ideType": "ANTIGRAVITY" }
     });
     for attempt in 0..5_u64 {
-        let resp = cloudcode_post(client, &onboard_url, access_token, user_agent, &onboard_body)
-            .send()
-            .await;
+        let resp = cloudcode_post(
+            client,
+            &onboard_url,
+            access_token,
+            user_agent,
+            &onboard_body,
+        )
+        .send()
+        .await;
         let (_, lro): (_, Value) = match read_json("onboardUser", resp).await {
             Ok(parsed) => parsed,
             Err(_) => break,

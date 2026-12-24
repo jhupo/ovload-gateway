@@ -161,7 +161,7 @@ async fn merged_model_less_first_attempt_should_match_sequential_semantics() {
         routing_group_names_snapshot: serde_json::json!([]),
         client_ip: None,
         user_agent: None,
-            request_host: None,
+        request_host: None,
         reasoning_effort: None,
         reasoning_preset: None,
         request_kind: None,

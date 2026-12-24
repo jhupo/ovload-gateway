@@ -854,7 +854,10 @@ impl GrokCanonicalDecoder {
             || response.get("status").and_then(Value::as_str) == Some("incomplete");
         let finish_reason = if incomplete {
             incomplete_finish_reason(response)
-        } else if matches!(value.get("chat_finish_reason").and_then(Value::as_str), Some("tool_calls" | "function_call")) || self
+        } else if matches!(
+            value.get("chat_finish_reason").and_then(Value::as_str),
+            Some("tool_calls" | "function_call")
+        ) || self
             .content
             .values()
             .any(|kind| *kind == ContentKind::ToolCall)

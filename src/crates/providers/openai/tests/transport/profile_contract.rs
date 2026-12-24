@@ -92,7 +92,10 @@ async fn each_core_endpoint_uses_the_current_bundled_release() {
             }
             if request.url.path().ends_with("/responses") {
                 assert_eq!(headers["accept"], "text/event-stream");
-                assert_eq!(headers["x-codex-routing-hint"], "model=gpt-test;tier=priority");
+                assert_eq!(
+                    headers["x-codex-routing-hint"],
+                    "model=gpt-test;tier=priority"
+                );
             } else {
                 assert_eq!(headers["accept"], "*/*");
             }

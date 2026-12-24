@@ -83,13 +83,24 @@ fn native_http_source_cannot_override_a_middleware_rewrite() {
         generate(json!({"model":"test","input":"original"}))
             .with_http_source("chat_completions", source.clone()),
     );
-    let unchanged = operation.clone().replace_middleware_wire("openai", operation.middleware_body().unwrap()).unwrap();
-    let replaced = operation.replace_middleware_wire("openai", Bytes::from_static(br#"{"model":"test","input":"edited"}"#)).unwrap();
+    let unchanged = operation
+        .clone()
+        .replace_middleware_wire("openai", operation.middleware_body().unwrap())
+        .unwrap();
+    let replaced = operation
+        .replace_middleware_wire(
+            "openai",
+            Bytes::from_static(br#"{"model":"test","input":"edited"}"#),
+        )
+        .unwrap();
     for (operation, expected) in [(unchanged, Some(source)), (replaced, None)] {
         let Operation::Generate(request) = operation else {
             panic!("expected generation");
         };
-        assert_eq!(request.protocol_payload().http_source("chat_completions"), expected);
+        assert_eq!(
+            request.protocol_payload().http_source("chat_completions"),
+            expected
+        );
     }
 }
 

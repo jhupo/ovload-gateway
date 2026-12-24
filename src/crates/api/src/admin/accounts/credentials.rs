@@ -339,13 +339,17 @@ mod connection_tests {
         for protocol in ["responses", "chat_completions"] {
             let update: AccountConnectionUpdateRequest = serde_json::from_value(
                 serde_json::json!({"transport":"http", "upstreamProtocol":protocol}),
-            ).unwrap();
+            )
+            .unwrap();
             let data = provider_document_value(update.into_document());
             assert_eq!(data["upstream_protocol"], protocol);
         }
-        assert!(serde_json::from_value::<AccountConnectionUpdateRequest>(
-            serde_json::json!({"transport":"http", "upstreamProtocol":"auto"}),
-        ).is_err());
+        assert!(
+            serde_json::from_value::<AccountConnectionUpdateRequest>(
+                serde_json::json!({"transport":"http", "upstreamProtocol":"auto"}),
+            )
+            .is_err()
+        );
     }
 
     #[test]

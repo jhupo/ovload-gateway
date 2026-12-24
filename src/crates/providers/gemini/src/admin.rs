@@ -747,7 +747,9 @@ impl ProviderAdmin for GeminiAdminProvider {
         model: &str,
     ) -> Result<Option<&'static str>, ProviderAdminError> {
         let explicit = crate::transport::rest::explicit_model(
-            &account.authentication_kind, &account.model_access, model,
+            &account.authentication_kind,
+            &account.model_access,
+            model,
         );
         let observation = self.provider.account_catalog(account_id, false).await;
         if let Ok(observation) = &observation {
@@ -763,7 +765,11 @@ impl ProviderAdmin for GeminiAdminProvider {
             }
         }
         if let Some(entry) = explicit {
-            return Ok(Some(if entry.image_generation { "image" } else { "text" }));
+            return Ok(Some(if entry.image_generation {
+                "image"
+            } else {
+                "text"
+            }));
         }
         observation.map(|_| None)
     }
@@ -1473,19 +1479,25 @@ mod tests {
 
     #[test]
     fn rest_rotation_requires_a_replacement_key_for_a_new_origin() {
-        let current = GeminiCredentialEnvelope::for_api_key(
-            "test-key",
-            "https://relay.example/v1beta",
-        )
-        .unwrap();
+        let current =
+            GeminiCredentialEnvelope::for_api_key("test-key", "https://relay.example/v1beta")
+                .unwrap();
         let same = json!({"base_url":"https://RELAY.example:443/proxy/models/"});
         let rotated = rotate_rest_credential(&current, same.as_object().unwrap()).unwrap();
-        assert_eq!(rotated.base_url.as_deref(), Some("https://relay.example/proxy"));
+        assert_eq!(
+            rotated.base_url.as_deref(),
+            Some("https://relay.example/proxy")
+        );
         assert!(rotated.api_key == current.api_key);
-        for base in ["https://other.example/v1beta", "https://relay.example:8443/v1beta"] {
+        for base in [
+            "https://other.example/v1beta",
+            "https://relay.example:8443/v1beta",
+        ] {
             let change = json!({"base_url":base});
             let result = rotate_rest_credential(&current, change.as_object().unwrap());
-            assert!(matches!(result, Err(error) if error.kind() == ProviderAdminErrorKind::Invalid));
+            assert!(
+                matches!(result, Err(error) if error.kind() == ProviderAdminErrorKind::Invalid)
+            );
             let change = json!({"base_url":base,"api_key":"new-key"});
             assert!(rotate_rest_credential(&current, change.as_object().unwrap()).is_ok());
         }

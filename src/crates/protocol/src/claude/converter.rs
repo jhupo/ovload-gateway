@@ -333,7 +333,9 @@ pub fn responses_to_messages_request(
     }
 
     let forced_tool = matches!(
-        native.get("tool_choice").and_then(|choice| choice["type"].as_str()),
+        native
+            .get("tool_choice")
+            .and_then(|choice| choice["type"].as_str()),
         Some("any" | "tool")
     );
     let thinking_budget = resolve_thinking_budget(body)

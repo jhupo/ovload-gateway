@@ -734,14 +734,20 @@ fn encode_native_rest_body(body: &Map<String, Value>, model: &str) -> Result<Byt
             requests_image_modality(modalities.iter().filter_map(Value::as_str))
         })
     {
-        return Err(ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent));
+        return Err(ProviderError::new(
+            ProviderErrorKind::InvalidRequest,
+            UpstreamSendState::NotSent,
+        ));
     }
     let mut body = body.clone();
     if let Some(model_field) = body.get_mut("model") {
         *model_field = Value::String(model.to_owned());
     }
     serde_json::to_vec(&body).map(Bytes::from).map_err(|_| {
-        ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent)
+        ProviderError::new(
+            ProviderErrorKind::InvalidRequest,
+            UpstreamSendState::NotSent,
+        )
     })
 }
 
@@ -754,7 +760,9 @@ fn decode_native_rest_frame(
 
     // The raw SSE framer can return opaque fragments above its observation budget.
     if raw.len() > MAX_SSE_EVENT_BYTES {
-        return Err(ProtocolGeminiError::FrameTooLarge { max_bytes: MAX_SSE_EVENT_BYTES });
+        return Err(ProtocolGeminiError::FrameTooLarge {
+            max_bytes: MAX_SSE_EVENT_BYTES,
+        });
     }
     let frame = decoder.push(raw)?.pop();
     if eof {
@@ -765,7 +773,10 @@ fn decode_native_rest_frame(
 }
 
 fn finish_native_rest_response(frame: &mut DecodedGeminiChunk) -> Result<(), ProtocolGeminiError> {
-    let response = frame.raw_payload.as_ref().ok_or(ProtocolGeminiError::MalformedStreamEvent)?;
+    let response = frame
+        .raw_payload
+        .as_ref()
+        .ok_or(ProtocolGeminiError::MalformedStreamEvent)?;
     if !response.get("candidates").is_some_and(Value::is_array)
         && !response.get("promptFeedback").is_some_and(Value::is_object)
         && !response.get("usageMetadata").is_some_and(Value::is_object)
@@ -773,7 +784,9 @@ fn finish_native_rest_response(frame: &mut DecodedGeminiChunk) -> Result<(), Pro
         return Err(ProtocolGeminiError::MalformedStreamEvent);
     }
     // A complete JSON response does not require an SSE finish marker.
-    frame.finish_reason.get_or_insert_with(|| "OTHER".to_owned());
+    frame
+        .finish_reason
+        .get_or_insert_with(|| "OTHER".to_owned());
     Ok(())
 }
 
@@ -1240,28 +1253,48 @@ mod stream_completion_tests {
     #[test]
     fn native_rest_sse_rejects_truncated_usage_after_finish_reason() {
         let mut decoder = BoundedGenerateContentStreamDecoder::default();
-        let first = decode_native_rest_frame(&mut decoder,
-            b"data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"future\":true}\n\n", false).unwrap();
+        let first = decode_native_rest_frame(
+            &mut decoder,
+            b"data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"future\":true}\n\n",
+            false,
+        )
+        .unwrap();
         assert_eq!(first.finish_reason.as_deref(), Some("STOP"));
         for eof in [false, true] {
-            let raw: &[u8] = if eof { b"data: {\"usageMetadata\":" } else { b"data: {\"usageMetadata\":\n\n" };
-            assert!(matches!(decode_native_rest_frame(&mut decoder, raw, eof),
-                Err(ProtocolGeminiError::MalformedStreamEvent)));
+            let raw: &[u8] = if eof {
+                b"data: {\"usageMetadata\":"
+            } else {
+                b"data: {\"usageMetadata\":\n\n"
+            };
+            assert!(matches!(
+                decode_native_rest_frame(&mut decoder, raw, eof),
+                Err(ProtocolGeminiError::MalformedStreamEvent)
+            ));
         }
         let mut decoder = BoundedGenerateContentStreamDecoder::new(32);
-        assert!(matches!(decode_native_rest_frame(&mut decoder,
-            b"data: {\"extension\":\"too large for this frame limit\"}\n\n", false),
-            Err(ProtocolGeminiError::FrameTooLarge { .. })));
+        assert!(matches!(
+            decode_native_rest_frame(
+                &mut decoder,
+                b"data: {\"extension\":\"too large for this frame limit\"}\n\n",
+                false
+            ),
+            Err(ProtocolGeminiError::FrameTooLarge { .. })
+        ));
     }
 
     #[test]
     fn native_rest_json_keeps_extensions_and_finishes_with_billable_usage() {
         let model = "gemini-2.5-pro";
         let credential = crate::credential::model::GeminiCredentialEnvelope::for_api_key(
-            "test-key", "https://relay.example",
-        ).unwrap();
+            "test-key",
+            "https://relay.example",
+        )
+        .unwrap();
         let endpoint = generation_url(&credential, model, false).unwrap();
-        assert_eq!(endpoint.path(), "/v1beta/models/gemini-2.5-pro:generateContent");
+        assert_eq!(
+            endpoint.path(),
+            "/v1beta/models/gemini-2.5-pro:generateContent"
+        );
         assert!(endpoint.query().is_none());
 
         let body = serde_json::json!({
@@ -1292,11 +1325,23 @@ mod stream_completion_tests {
         let event = ProviderEvent::canonical_with_wire(facts, wire);
         assert_eq!(event.wire_event().unwrap().raw_json_body(), Some(&raw));
         let facts = event.canonical_facts();
-        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+        assert!(
+            facts
+                .iter()
+                .any(|fact| matches!(fact, GatewayEvent::Usage(usage)
             if usage.input_tokens == Some(100) && usage.output_tokens == Some(10)
-                && usage.cached_input_tokens == Some(20) && usage.total_tokens == Some(110))));
-        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))));
-        assert!(facts.iter().any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
+                && usage.cached_input_tokens == Some(20) && usage.total_tokens == Some(110)))
+        );
+        assert!(
+            facts
+                .iter()
+                .any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_)))
+        );
+        assert!(
+            facts
+                .iter()
+                .any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi"))
+        );
         assert!(matches!(facts.last(), Some(GatewayEvent::Completed(_))));
     }
 

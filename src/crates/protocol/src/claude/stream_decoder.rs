@@ -243,7 +243,9 @@ impl ClaudeNativeSseDecoder {
             self.native_usage_invalid |= frame.event.as_deref().is_some_and(is_metering_event);
             return Ok(None);
         };
-        let event_type = frame.event.or_else(|| value.get("type")?.as_str().map(str::to_owned));
+        let event_type = frame
+            .event
+            .or_else(|| value.get("type")?.as_str().map(str::to_owned));
         if event_type.as_deref() == Some("error") || value.get("error").is_some() {
             return Err(ProtocolClaudeError::MalformedStreamEvent);
         }
@@ -259,10 +261,13 @@ impl ClaudeNativeSseDecoder {
                 value.get("usage")
             };
             self.native_usage_invalid |= !value.is_object()
-                || (event_type == "message_start" && !value.get("message").is_some_and(Value::is_object))
-                || usage.is_some_and(|usage| !usage.is_object()
-                    || (event_type == "message_stop"
-                        && ClaudeTokenUsage::default().merge_from_json(usage).is_err()));
+                || (event_type == "message_start"
+                    && !value.get("message").is_some_and(Value::is_object))
+                || usage.is_some_and(|usage| {
+                    !usage.is_object()
+                        || (event_type == "message_stop"
+                            && ClaudeTokenUsage::default().merge_from_json(usage).is_err())
+                });
         }
         let event = self.ingest_event(event_type, value).ok();
         if let Some(event) = event.as_ref() {

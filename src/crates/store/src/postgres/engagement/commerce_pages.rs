@@ -120,7 +120,10 @@ pub(super) async fn read(
     );
     if let Some(search) = p.get("search").map(|v| v.trim()).filter(|v| !v.is_empty()) {
         let display_id = search.strip_prefix('#').unwrap_or(search);
-        if has_display_id && !display_id.is_empty() && display_id.bytes().all(|b| b.is_ascii_digit()) {
+        if has_display_id
+            && !display_id.is_empty()
+            && display_id.bytes().all(|b| b.is_ascii_digit())
+        {
             sql.push(" and display_id::text=")
                 .push_bind(display_id.to_owned());
         } else {

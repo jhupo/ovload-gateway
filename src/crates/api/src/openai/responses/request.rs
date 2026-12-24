@@ -289,7 +289,9 @@ pub struct DecodedResponsesRequest {
 impl DecodedResponsesRequest {
     pub(super) fn with_http_source(mut self, protocol: &str, body: Map<String, Value>) -> Self {
         self.operation = match self.operation {
-            Operation::Generate(request) => Operation::Generate(request.with_http_source(protocol, body)),
+            Operation::Generate(request) => {
+                Operation::Generate(request.with_http_source(protocol, body))
+            }
             operation => operation,
         };
         self
@@ -477,7 +479,11 @@ pub(super) fn decode_request_inner(
     body: &[u8],
     request_headers: &OpenAiRequestHeaders,
 ) -> Result<DecodedResponsesRequest, RequestDecodeError> {
-    decode_request_object(parse_request_object(body)?, request_headers, RequestDecodeSource::Http)
+    decode_request_object(
+        parse_request_object(body)?,
+        request_headers,
+        RequestDecodeSource::Http,
+    )
 }
 
 fn parse_request_object(body: &[u8]) -> Result<Map<String, Value>, RequestDecodeError> {

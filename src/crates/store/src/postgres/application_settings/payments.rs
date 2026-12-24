@@ -528,8 +528,17 @@ mod plan_sale_tests {
             .expect("valid fixture")
             .to_utc();
         assert!(sale_open(&json!({}), now));
-        assert!(sale_open(&json!({"saleEndsAt":"2026-12-01T08:01:00+08:00"}), now));
-        assert!(!sale_open(&json!({"saleEndsAt":"2026-12-01T08:00:00+08:00"}), now));
-        assert!(!sale_open(&json!({"saleEndsAt":"2026-11-30T23:00:00Z"}), now));
+        assert!(sale_open(
+            &json!({"saleEndsAt":"2026-12-01T08:01:00+08:00"}),
+            now
+        ));
+        assert!(!sale_open(
+            &json!({"saleEndsAt":"2026-12-01T08:00:00+08:00"}),
+            now
+        ));
+        assert!(!sale_open(
+            &json!({"saleEndsAt":"2026-11-30T23:00:00Z"}),
+            now
+        ));
     }
 }

@@ -109,7 +109,10 @@ impl RestModel {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
             || UpstreamModelId::new(id).is_err()
             || (!self.supported_generation_methods.is_empty()
-                && !self.supported_generation_methods.iter().any(|method| method == "generateContent"))
+                && !self
+                    .supported_generation_methods
+                    .iter()
+                    .any(|method| method == "generateContent"))
         {
             return None;
         }
@@ -230,12 +233,14 @@ mod tests {
     #[test]
     fn relay_model_discovery_accepts_abbreviated_records() {
         for name in ["gemini-example", "models/gemini-example"] {
-            let model: RestModel = serde_json::from_value(serde_json::json!({"name": name})).unwrap();
+            let model: RestModel =
+                serde_json::from_value(serde_json::json!({"name": name})).unwrap();
             assert_eq!(model.into_catalog_model().unwrap().id, "gemini-example");
         }
         let embedding: RestModel = serde_json::from_value(serde_json::json!({
             "name": "models/embedding", "supportedGenerationMethods": ["embedContent"]
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(embedding.into_catalog_model().is_none());
         assert!(!REST_USER_AGENT.contains("ovload-gateway"));
     }

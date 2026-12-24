@@ -7510,19 +7510,25 @@ fn openai_pools_fail_over_only_for_eligible_uncommitted_retries() {
                 UpstreamSendState::NotSent,
             ))
         };
-        let failure = |account_id| if committed {
-            let prelude = ProviderEvent::wire(ProtocolWireEvent::json(
+        let failure =
+            |account_id| {
+                if committed {
+                    let prelude = ProviderEvent::wire(ProtocolWireEvent::json(
                 "openai",
                 Some("response.created".to_owned()),
                 json!({"type":"response.created","response":{"id":"first","output":[]}}),
             ).unwrap()).with_replayable_prelude();
-            Script::ObservedStream {
-                account_id,
-                items: vec![Ok(prelude), Err(error)],
-            }
-        } else {
-            Script::Stream { account_id, items: vec![Err(error)] }
-        };
+                    Script::ObservedStream {
+                        account_id,
+                        items: vec![Ok(prelude), Err(error)],
+                    }
+                } else {
+                    Script::Stream {
+                        account_id,
+                        items: vec![Err(error)],
+                    }
+                }
+            };
         let success = |account_id| Script::Stream {
             account_id,
             items: complete_stream(None),
@@ -7547,18 +7553,20 @@ fn openai_pools_fail_over_only_for_eligible_uncommitted_retries() {
             Arc::new(FakeStore::default()),
             registry.build(),
         ));
-        let mut session = block_on(coordinator.start(
-            ovload_core::engine::coordinator::AuthorizedModelRequest::new(
-                model_request(&operation, SystemTime::now() + Duration::from_secs(30)),
-                crate::model_keys::guard("key_client_1"),
-            )
-            .unwrap(),
-            operation,
-            route_plan,
-            None,
-            None,
-            CancellationToken::new(),
-        ))
+        let mut session = block_on(
+            coordinator.start(
+                ovload_core::engine::coordinator::AuthorizedModelRequest::new(
+                    model_request(&operation, SystemTime::now() + Duration::from_secs(30)),
+                    crate::model_keys::guard("key_client_1"),
+                )
+                .unwrap(),
+                operation,
+                route_plan,
+                None,
+                None,
+                CancellationToken::new(),
+            ),
+        )
         .unwrap();
         if committed {
             let prelude = block_on(session.next_event()).unwrap().unwrap();
@@ -7571,7 +7579,10 @@ fn openai_pools_fail_over_only_for_eligible_uncommitted_retries() {
         if reverse {
             assert_eq!(oauth.contexts.lock().unwrap().len(), 2);
         } else {
-            assert_eq!(api_key.contexts.lock().unwrap().len(), usize::from(succeeds));
+            assert_eq!(
+                api_key.contexts.lock().unwrap().len(),
+                usize::from(succeeds)
+            );
         }
     }
 }
@@ -7630,24 +7641,29 @@ fn xai_pools_fail_over_in_both_directions() {
             Arc::new(FakeStore::default()),
             registry.build(),
         ));
-        let mut session = block_on(coordinator.start(
-            ovload_core::engine::coordinator::AuthorizedModelRequest::new(
-                model_request(&operation, SystemTime::now() + Duration::from_secs(30)),
-                crate::model_keys::guard("key_client_1"),
-            )
-            .unwrap(),
-            operation,
-            route_plan,
-            None,
-            None,
-            CancellationToken::new(),
-        ))
+        let mut session = block_on(
+            coordinator.start(
+                ovload_core::engine::coordinator::AuthorizedModelRequest::new(
+                    model_request(&operation, SystemTime::now() + Duration::from_secs(30)),
+                    crate::model_keys::guard("key_client_1"),
+                )
+                .unwrap(),
+                operation,
+                route_plan,
+                None,
+                None,
+                CancellationToken::new(),
+            ),
+        )
         .unwrap();
         assert_eq!(block_on(session.collect_uncommitted()).is_ok(), succeeds);
         if reverse {
             assert_eq!(oauth.contexts.lock().unwrap().len(), 2);
         } else {
-            assert_eq!(api_key.contexts.lock().unwrap().len(), usize::from(succeeds));
+            assert_eq!(
+                api_key.contexts.lock().unwrap().len(),
+                usize::from(succeeds)
+            );
         }
     }
 }

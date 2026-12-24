@@ -96,7 +96,8 @@ fn explicit_output_limit_caps_or_disables_thinking() {
         let body = responses_to_messages_request(&as_map(json!({
             "model":"claude", "input":"hello", "reasoning":{"effort":"high"},
             "max_output_tokens": max
-        }))).unwrap();
+        })))
+        .unwrap();
         assert_eq!(body["max_tokens"], max);
         if max <= 1_024 {
             assert!(!body.contains_key("thinking"));
@@ -107,7 +108,8 @@ fn explicit_output_limit_caps_or_disables_thinking() {
     }
     let default = responses_to_messages_request(&as_map(json!({
         "model":"claude", "input":"hello", "reasoning":{"effort":"high"}
-    }))).unwrap();
+    })))
+    .unwrap();
     assert_eq!(default["thinking"]["budget_tokens"], 24_576);
     assert_eq!(default["max_tokens"], 32_768);
 }
@@ -122,7 +124,8 @@ fn forced_tool_choices_disable_thinking() {
         let body = responses_to_messages_request(&as_map(json!({
             "model":"claude", "input":"hello", "reasoning":{"effort":"high"},
             "tools":[{"type":"function","name":"lookup"}], "tool_choice":choice
-        }))).unwrap();
+        })))
+        .unwrap();
         assert_eq!(body["tool_choice"]["type"], mapped);
         assert_eq!(body.contains_key("thinking"), mapped == "auto");
     }

@@ -45,14 +45,24 @@ fn limits_individual_sse_lines_across_transport_chunks() {
 #[test]
 fn decodes_multiline_events_across_chunks_and_at_eof() {
     let mut decoder = BoundedGenerateContentStreamDecoder::default();
-    assert!(decoder.push(b": comment\r\ndata: {\"candidates\":\r").unwrap().is_empty());
+    assert!(
+        decoder
+            .push(b": comment\r\ndata: {\"candidates\":\r")
+            .unwrap()
+            .is_empty()
+    );
     assert!(decoder.push(b"\nda").unwrap().is_empty());
     assert!(decoder.push(b"ta: []}\r\n\r").unwrap().is_empty());
     let chunks = decoder.push(b"\n\ndata:\n\ndata: [DONE]\n\n").unwrap();
     assert_eq!(chunks.len(), 1);
     let expected = Some(serde_json::json!({"candidates": []}));
     assert_eq!(chunks[0].raw_payload, expected);
-    assert!(decoder.push(b"data: {\"candidates\":\ndata: []}").unwrap().is_empty());
+    assert!(
+        decoder
+            .push(b"data: {\"candidates\":\ndata: []}")
+            .unwrap()
+            .is_empty()
+    );
     let (trailing, _) = decoder.finish().unwrap();
     assert_eq!(trailing.unwrap().raw_payload, expected);
 }
@@ -60,7 +70,12 @@ fn decodes_multiline_events_across_chunks_and_at_eof() {
 #[test]
 fn limits_accumulated_event_data_and_partial_line_together() {
     let mut decoder = BoundedGenerateContentStreamDecoder::new(24);
-    assert!(decoder.push(b"data: {\"candidates\":\n").unwrap().is_empty());
+    assert!(
+        decoder
+            .push(b"data: {\"candidates\":\n")
+            .unwrap()
+            .is_empty()
+    );
     assert!(decoder.push(b"data: ").unwrap().is_empty());
     assert!(matches!(
         decoder.push(b"[1,2,3"),
@@ -82,9 +97,18 @@ fn unspecified_finish_does_not_override_a_blocked_prompt() {
 #[test]
 fn rejects_error_frames_before_forwarding_to_the_client() {
     for (frame, error) in [
-        (&b"data: {\"error\":{\"code\":403}}\n\n"[..], ProtocolGeminiError::UpstreamError),
-        (&b"data: {\"response\":{\"error\":{\"code\":403}}}\n\n"[..], ProtocolGeminiError::UpstreamError),
-        (&b"data: null\n\n"[..], ProtocolGeminiError::MalformedStreamEvent),
+        (
+            &b"data: {\"error\":{\"code\":403}}\n\n"[..],
+            ProtocolGeminiError::UpstreamError,
+        ),
+        (
+            &b"data: {\"response\":{\"error\":{\"code\":403}}}\n\n"[..],
+            ProtocolGeminiError::UpstreamError,
+        ),
+        (
+            &b"data: null\n\n"[..],
+            ProtocolGeminiError::MalformedStreamEvent,
+        ),
     ] {
         let mut decoder = BoundedGenerateContentStreamDecoder::default();
         assert_eq!(decoder.push(frame), Err(error));

@@ -13,13 +13,13 @@ use ovload_core::provider_ports::{
     ProviderStoreErrorKind,
 };
 use ovload_core::routing::ProviderKind;
+use provider_openai::transport::profile::selection::{
+    ClientKind, ClientPlatform, ClientProfileSelection,
+};
 use provider_openai::transport::profile::{
     CodexArtifactProfileCache, CodexBundledReleaseProfile, CodexDesktopRelease,
     CodexDesktopReleaseError, CodexDesktopReleaseService, CodexDesktopReleaseTransport,
     CodexWireProfile, CodexWireProfileState, parse_desktop_release,
-};
-use provider_openai::transport::profile::selection::{
-    ClientKind, ClientPlatform, ClientProfileSelection,
 };
 
 mod cli_release;

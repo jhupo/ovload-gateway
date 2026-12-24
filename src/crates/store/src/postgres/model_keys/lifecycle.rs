@@ -31,7 +31,11 @@ pub(super) async fn list(
         .bind(i64::from(query.size))
         .bind(i64::from(query.page))
         .bind(query.timezone.name())
-        .bind(query.billing.map(|value| matches!(value, ModelKeyBilling::Subscription)))
+        .bind(
+            query
+                .billing
+                .map(|value| matches!(value, ModelKeyBilling::Subscription)),
+        )
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;

@@ -94,14 +94,20 @@ struct RotationDoc {
 }
 
 impl RotationDoc {
-    fn apply(self, current: ClaudeCredential) -> Result<(ClaudeCredential, bool), ProviderAdminError> {
+    fn apply(
+        self,
+        current: ClaudeCredential,
+    ) -> Result<(ClaudeCredential, bool), ProviderAdminError> {
         if self.transport != "http" {
             return Err(admin_unsupported());
         }
         let current_base = base_url(&current.base_url).map_err(|_| admin_invalid())?;
         let base = base_url(&self.base_url).map_err(|_| admin_invalid())?;
         let preserve_credential_state = current_base == base
-            && self.api_key.as_ref().is_none_or(|key| key == &current.api_key);
+            && self
+                .api_key
+                .as_ref()
+                .is_none_or(|key| key == &current.api_key);
         if self.api_key.is_none() && current_base.origin() != base.origin() {
             return Err(admin_invalid());
         }
@@ -387,7 +393,9 @@ impl ProviderAdmin for ClaudeProvider {
             let credential = ClaudeCredential {
                 schema_version: imported.schema_version,
                 api_key: imported.api_key,
-                base_url: base_url(&imported.base_url).map_err(|_| admin_invalid())?.into(),
+                base_url: base_url(&imported.base_url)
+                    .map_err(|_| admin_invalid())?
+                    .into(),
                 oauth: imported.oauth,
             };
             credential.validate().map_err(|_| admin_invalid())?;
@@ -647,11 +655,21 @@ mod tests {
                 oauth: None,
             })
         };
-        assert!(rotate("https://RELAY.example:443/v1/messages/", None).unwrap().1);
+        assert!(
+            rotate("https://RELAY.example:443/v1/messages/", None)
+                .unwrap()
+                .1
+        );
         assert!(!rotate("https://relay.example/proxy", None).unwrap().1);
-        assert!(!rotate("https://relay.example/v1", Some("new-key")).unwrap().1);
+        assert!(
+            !rotate("https://relay.example/v1", Some("new-key"))
+                .unwrap()
+                .1
+        );
         for base in ["https://other.example/v1", "https://relay.example:8443/v1"] {
-            assert!(matches!(rotate(base, None), Err(error) if error.kind() == ProviderAdminErrorKind::Invalid));
+            assert!(
+                matches!(rotate(base, None), Err(error) if error.kind() == ProviderAdminErrorKind::Invalid)
+            );
             assert!(!rotate(base, Some("new-key")).unwrap().1);
         }
     }

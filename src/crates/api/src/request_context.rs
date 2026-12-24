@@ -47,9 +47,9 @@ pub(crate) fn request_host(headers: &HeaderMap) -> Option<String> {
         let authority = value.parse::<axum::http::uri::Authority>().ok()?;
         let host = authority.host();
         (!host.is_empty()
-            && host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']')))
+            && host.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']')
+            }))
         .then_some(value)
     }
     headers
@@ -129,11 +129,20 @@ mod tests {
         );
         assert_eq!(request_host(&headers).as_deref(), Some("edge.example"));
         headers.insert("x-forwarded-host", "example.com/path".parse().unwrap());
-        assert_eq!(request_host(&headers).as_deref(), Some("origin.example:8443"));
+        assert_eq!(
+            request_host(&headers).as_deref(),
+            Some("origin.example:8443")
+        );
         headers.insert("x-forwarded-host", "user@example.com".parse().unwrap());
-        assert_eq!(request_host(&headers).as_deref(), Some("origin.example:8443"));
+        assert_eq!(
+            request_host(&headers).as_deref(),
+            Some("origin.example:8443")
+        );
         headers.insert("x-forwarded-host", "invalid host".parse().unwrap());
-        assert_eq!(request_host(&headers).as_deref(), Some("origin.example:8443"));
+        assert_eq!(
+            request_host(&headers).as_deref(),
+            Some("origin.example:8443")
+        );
         headers.insert("host", "x".repeat(256).parse().unwrap());
         assert_eq!(request_host(&headers), None);
     }

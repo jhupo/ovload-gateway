@@ -434,7 +434,10 @@ fn encode_claude_sse_wire(wire: ProtocolWireEvent) -> Option<Bytes> {
 fn native_claude_delivery_keeps_json_and_unknown_sse_bytes() {
     let raw = Bytes::from_static(b"{ \"type\": \"message\", \"future\": true }\n");
     let wire = ProtocolWireEvent::raw_json(CLAUDE_PROTOCOL, raw.clone()).unwrap();
-    assert_eq!(extract_json_wire_body(vec![ProviderEvent::wire(wire)]), Some(raw));
+    assert_eq!(
+        extract_json_wire_body(vec![ProviderEvent::wire(wire)]),
+        Some(raw)
+    );
 
     let raw = Bytes::from_static(b"event: future\r\ndata: { \"future\": true }\r\n\r\n");
     let wire = ProtocolWireEvent::raw_sse(CLAUDE_PROTOCOL, raw.clone()).unwrap();
@@ -597,7 +600,9 @@ async fn next_sse_frame(
             }
             Err(error) => {
                 state.execution.cancel_and_finalize().await;
-                if state.native { return Ok(None); }
+                if state.native {
+                    return Ok(None);
+                }
                 state.finished = true;
                 return Ok(Some((Bytes::from(sse_error_frame(&error)), state)));
             }

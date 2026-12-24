@@ -89,11 +89,17 @@ pub(super) async fn resolve_audit_key(
             return Ok(Some(key.to_owned()));
         }
     }
-    Ok(std::env::var("OVLOAD_AUDIT_API_KEY").ok().filter(|key| !key.is_empty()))
+    Ok(std::env::var("OVLOAD_AUDIT_API_KEY")
+        .ok()
+        .filter(|key| !key.is_empty()))
 }
 
-pub(super) async fn audit_client(pool: &PgPool, node: &Value) -> IdentityResult<(reqwest::Client, Url)> {
-    let mut url = validate_public_audit_url(node["baseUrl"].as_str().ok_or(IdentityError::Invalid)?)?;
+pub(super) async fn audit_client(
+    pool: &PgPool,
+    node: &Value,
+) -> IdentityResult<(reqwest::Client, Url)> {
+    let mut url =
+        validate_public_audit_url(node["baseUrl"].as_str().ok_or(IdentityError::Invalid)?)?;
     let path = url.path().trim_end_matches('/');
     let path = if path.ends_with("/systemone") {
         path.to_owned()
@@ -108,22 +114,37 @@ pub(super) async fn audit_client(pool: &PgPool, node: &Value) -> IdentityResult<
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout);
-    if let Some(proxy) = node["proxyId"].as_str().filter(|id| !id.is_empty() && *id != "direct") {
-        let proxy_url: String = sqlx::query_scalar("select proxy_url from outbound_proxies where id=$1 and enabled=true")
-            .bind(proxy).fetch_one(pool).await.map_err(db_error)?;
-        builder = builder.proxy(reqwest::Proxy::all(&proxy_url).map_err(|_| IdentityError::Invalid)?);
+    if let Some(proxy) = node["proxyId"]
+        .as_str()
+        .filter(|id| !id.is_empty() && *id != "direct")
+    {
+        let proxy_url: String = sqlx::query_scalar(
+            "select proxy_url from outbound_proxies where id=$1 and enabled=true",
+        )
+        .bind(proxy)
+        .fetch_one(pool)
+        .await
+        .map_err(db_error)?;
+        builder =
+            builder.proxy(reqwest::Proxy::all(&proxy_url).map_err(|_| IdentityError::Invalid)?);
     } else if let Some(host) = url.domain() {
         let port = url.port_or_known_default().ok_or(IdentityError::Invalid)?;
-        let addresses: Vec<_> = tokio::time::timeout(timeout, tokio::net::lookup_host((host, port)))
-            .await.map_err(|_| IdentityError::Unavailable)?
-            .map_err(|_| IdentityError::Unavailable)?.collect();
+        let addresses: Vec<_> =
+            tokio::time::timeout(timeout, tokio::net::lookup_host((host, port)))
+                .await
+                .map_err(|_| IdentityError::Unavailable)?
+                .map_err(|_| IdentityError::Unavailable)?
+                .collect();
         if addresses.is_empty() || addresses.iter().any(|addr| !is_public_audit_ip(addr.ip())) {
             return Err(IdentityError::Invalid);
         }
         // Keep the checked addresses for the connection rather than resolving the host again.
         builder = builder.resolve_to_addrs(host, &addresses);
     }
-    Ok((builder.build().map_err(|_| IdentityError::Unavailable)?, url))
+    Ok((
+        builder.build().map_err(|_| IdentityError::Unavailable)?,
+        url,
+    ))
 }
 fn unavailable(_: impl std::fmt::Debug) -> GatewayError {
     GatewayError::new(
@@ -217,8 +238,13 @@ impl ContentAudit for PgContentAudit {
             }];
             let shared = &plan.config["shared"];
             let evaluation = async {
-                let _permit = tokio::time::timeout(Duration::from_secs(2), self.limit.clone().acquire_owned())
-                    .await.map_err(|_| ())?.map_err(|_| ())?;
+                let _permit = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    self.limit.clone().acquire_owned(),
+                )
+                .await
+                .map_err(|_| ())?
+                .map_err(|_| ())?;
                 if overflow {
                     return Err(());
                 }
@@ -269,7 +295,10 @@ impl ContentAudit for PgContentAudit {
                     .iter()
                     .filter(|n| n["enabled"] == true)
                     .collect::<Vec<_>>();
-                if rules.is_empty() || nodes.is_empty() || text.chars().count() > AUDIT_STATE_CHAR_LIMIT {
+                if rules.is_empty()
+                    || nodes.is_empty()
+                    || text.chars().count() > AUDIT_STATE_CHAR_LIMIT
+                {
                     return Err(());
                 }
                 let questions=rules.iter().enumerate().map(|(i,r)|(format!("rule_{i}"),json!({"type":"noul","instructions":r["instructions"],"criteria":{"true":r["trueCriteria"],"false":r["falseCriteria"]}}))).collect::<serde_json::Map<_,_>>();
@@ -278,12 +307,16 @@ impl ContentAudit for PgContentAudit {
                     let index = attempt % nodes.len();
                     let node = nodes[index];
                     if prepared[index].is_none() {
-                        prepared[index] = Some(async {
-                            let id = node["id"].as_str().ok_or(IdentityError::Invalid)?;
-                            let (client, url) = audit_client(&self.pool, node).await?;
-                            let key = resolve_audit_key(&self.pool, self.cipher.as_ref(), id).await?;
-                            Ok::<_, IdentityError>((client, url, key))
-                        }.await);
+                        prepared[index] = Some(
+                            async {
+                                let id = node["id"].as_str().ok_or(IdentityError::Invalid)?;
+                                let (client, url) = audit_client(&self.pool, node).await?;
+                                let key =
+                                    resolve_audit_key(&self.pool, self.cipher.as_ref(), id).await?;
+                                Ok::<_, IdentityError>((client, url, key))
+                            }
+                            .await,
+                        );
                     }
                     let Some(Ok((client, url, key))) = &prepared[index] else {
                         continue;
@@ -576,7 +609,11 @@ mod tests {
         assert_eq!(generation, 2);
         let queued:i64=sqlx::query_scalar("select count(*) from content_audit_notifications n join content_audit_records r on r.id=n.record_id where r.user_id=$1").bind(user).fetch_one(&pool).await.unwrap();
         assert_eq!(queued, 1);
-        assert!(port.prepare(context(), "another violation".into()).await.is_err());
+        assert!(
+            port.prepare(context(), "another violation".into())
+                .await
+                .is_err()
+        );
         let bans: i64 = sqlx::query_scalar(
             "select count(*) from identity_audit_events where action='content_audit.auto_banned' and target_id=$1",
         ).bind(user).fetch_one(&pool).await.unwrap();

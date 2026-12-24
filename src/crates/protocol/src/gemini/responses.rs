@@ -432,7 +432,10 @@ mod search_tests {
         })).unwrap();
         let wire = serde_json::to_value(request).unwrap();
         assert_eq!(wire["contents"].as_array().unwrap().len(), 3);
-        assert_eq!(wire["contents"][1]["parts"][0]["functionCall"]["args"], json!({}));
+        assert_eq!(
+            wire["contents"][1]["parts"][0]["functionCall"]["args"],
+            json!({})
+        );
     }
 
     #[test]

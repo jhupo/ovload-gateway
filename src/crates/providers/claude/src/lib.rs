@@ -444,7 +444,9 @@ impl Provider for ClaudeProvider {
     }
 }
 
-fn resolve_profile(configuration: &OpaqueProviderData) -> Result<OpaqueProviderData, ProviderError> {
+fn resolve_profile(
+    configuration: &OpaqueProviderData,
+) -> Result<OpaqueProviderData, ProviderError> {
     profile::parse(configuration).map_err(|_| invalid())?;
     Ok(configuration.clone())
 }
@@ -511,7 +513,9 @@ mod tests {
                 .unwrap()
                 .clone(),
         ).unwrap();
-        let observation = observe_operation(&Operation::Generate(GenerateRequest::from_protocol_payload(payload)));
+        let observation = observe_operation(&Operation::Generate(
+            GenerateRequest::from_protocol_payload(payload),
+        ));
         assert_eq!(observation.request_kind.as_deref(), Some("compaction"));
         assert_eq!(observation.subagent_kind.as_deref(), Some("worker"));
         assert!(observation.compact);

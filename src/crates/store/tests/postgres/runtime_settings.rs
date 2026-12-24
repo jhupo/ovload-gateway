@@ -1143,7 +1143,10 @@ async fn account_affinity_defaults_and_updates_reach_the_snapshot() {
             .unwrap();
         let snapshot_values = serde_json::to_value(&snapshot.settings).unwrap();
         assert_eq!(loaded.values.retryable_http_statuses, vec![502, 529]);
-        assert_eq!(snapshot_values["retryable_http_statuses"], serde_json::json!([502, 529]));
+        assert_eq!(
+            snapshot_values["retryable_http_statuses"],
+            serde_json::json!([502, 529])
+        );
         assert_eq!(
             (
                 serde_json::from_value::<AccountAffinity>(

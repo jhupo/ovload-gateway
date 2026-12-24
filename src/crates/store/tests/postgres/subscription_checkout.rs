@@ -137,7 +137,11 @@ async fn direct_checkout_fulfills_a_signed_provider_order_once_without_wallet_en
     assert_eq!(paid["paid"], 20503);
     assert_eq!(paid["status"], "paid");
     assert!(paid["subscriptionId"].is_string());
-    assert!(paid["subscriptionDisplayId"].as_i64().is_some_and(|id| id > 0));
+    assert!(
+        paid["subscriptionDisplayId"]
+            .as_i64()
+            .is_some_and(|id| id > 0)
+    );
     let counts:(i64,i64,i64,i64)=sqlx::query_as("select (select count(*) from commerce_subscriptions), (select count(*) from wallet_ledger_entries), (select count(*) from confirmed_recharges), (select count(*) from commerce_purchases)").fetch_one(&db.pool).await.unwrap();
     assert_eq!(counts, (1, 0, 0, 0));
     sqlx::query("update application_settings set values='{}' where kind='payment'")

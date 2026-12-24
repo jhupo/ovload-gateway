@@ -218,8 +218,16 @@ pub(crate) struct ParsedCookieBatch {
 fn is_infrastructure_cookie(name: &str) -> bool {
     matches!(
         name,
-        "__cf_bm" | "__cflb" | "__cfruid" | "__cfseq" | "__cfwaitingroom" | "__oailb"
-            | "_cfuvid" | "cf_clearance" | "cf_ob_info" | "cf_use_ob"
+        "__cf_bm"
+            | "__cflb"
+            | "__cfruid"
+            | "__cfseq"
+            | "__cfwaitingroom"
+            | "__oailb"
+            | "_cfuvid"
+            | "cf_clearance"
+            | "cf_ob_info"
+            | "cf_use_ob"
     ) || name.starts_with("cf_chl_")
 }
 

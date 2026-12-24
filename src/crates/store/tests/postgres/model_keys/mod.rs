@@ -34,7 +34,11 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
         .execute(&database.pool)
         .await
         .unwrap();
-    for (id, enabled) in [("key_alpha", true), ("key_beta", false), ("key_gamma", true)] {
+    for (id, enabled) in [
+        ("key_alpha", true),
+        ("key_beta", false),
+        ("key_gamma", true),
+    ] {
         fixture.insert_key(&database.pool, id, id, enabled).await;
     }
     other
@@ -158,8 +162,14 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
         .await
         .unwrap();
     assert_eq!(subscription.total, 2);
-    assert!(matches!(subscription.items[0].billing, ModelKeyBilling::Subscription));
-    assert_eq!(store.list(&fixture.session, query(1)).await.unwrap().total, 0);
+    assert!(matches!(
+        subscription.items[0].billing,
+        ModelKeyBilling::Subscription
+    ));
+    assert_eq!(
+        store.list(&fixture.session, query(1)).await.unwrap().total,
+        0
+    );
     database.close().await;
 }
 
@@ -262,13 +272,12 @@ async fn issuance_replay_is_owner_scoped_and_stores_recoverable_ciphertext() {
             .as_ref()
             .is_some_and(|secret| secret.expose_secret() == "fixture secret")
     );
-    let ciphertext: serde_json::Value = sqlx::query_scalar(
-        "select encrypted_secret from client_api_keys where id=$1",
-    )
-    .bind(first.record.id.as_str())
-    .fetch_one(&database.pool)
-    .await
-    .unwrap();
+    let ciphertext: serde_json::Value =
+        sqlx::query_scalar("select encrypted_secret from client_api_keys where id=$1")
+            .bind(first.record.id.as_str())
+            .fetch_one(&database.pool)
+            .await
+            .unwrap();
     assert!(ciphertext.is_object());
     assert!(!ciphertext.to_string().contains("fixture secret"));
     let plaintext_columns:i64=sqlx::query_scalar("select count(*) from information_schema.columns where table_schema=current_schema() and table_name='client_api_keys' and column_name='key'")

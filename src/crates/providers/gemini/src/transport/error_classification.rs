@@ -15,12 +15,17 @@ pub(crate) fn classify_rest_failure(
         && (relay_has_hard_quota(body)
             || (body.len() <= MAX_RELAY_ERROR_BODY_BYTES
                 && serde_json::from_slice::<Value>(body).is_ok_and(|document| {
-                    document.pointer("/error/details").and_then(Value::as_array)
-                        .is_some_and(|details| details.iter().any(|detail| {
-                            detail.get("@type").and_then(Value::as_str)
-                                == Some("type.googleapis.com/google.rpc.ErrorInfo")
-                                && detail.get("reason").and_then(Value::as_str) == Some("QUOTA_EXCEEDED")
-                        }))
+                    document
+                        .pointer("/error/details")
+                        .and_then(Value::as_array)
+                        .is_some_and(|details| {
+                            details.iter().any(|detail| {
+                                detail.get("@type").and_then(Value::as_str)
+                                    == Some("type.googleapis.com/google.rpc.ErrorInfo")
+                                    && detail.get("reason").and_then(Value::as_str)
+                                        == Some("QUOTA_EXCEEDED")
+                            })
+                        })
                 })));
     ProviderError::from_relay_http_status(status, hard_quota, retry_after)
 }
@@ -48,10 +53,17 @@ fn rest_rejections_keep_http_semantics_and_retry_after() {
     }
     for (header, delay) in [("17", 17), ("Wed, 21 Oct 2015 07:28:00 GMT", 0)] {
         let mut headers = http::HeaderMap::new();
-        headers.insert(http::header::RETRY_AFTER, http::HeaderValue::from_static(header));
+        headers.insert(
+            http::header::RETRY_AFTER,
+            http::HeaderValue::from_static(header),
+        );
         let retry_after = relay_retry_after(&headers);
         let status = http::StatusCode::TOO_MANY_REQUESTS;
-        let rate = classify_rest_failure(status, br#"{"error":{"code":"rate_limit_exceeded"}}"#, retry_after);
+        let rate = classify_rest_failure(
+            status,
+            br#"{"error":{"code":"rate_limit_exceeded"}}"#,
+            retry_after,
+        );
         assert_eq!(rate.retry_after(), Some(Duration::from_secs(delay)));
         assert_eq!(rate.kind(), Kind::RateLimited);
         for body in [

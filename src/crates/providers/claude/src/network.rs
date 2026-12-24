@@ -384,22 +384,44 @@ mod tests {
         for (index, (status, body, retry_after, kind, delay, cooldown)) in [
             (401, "", "", ProviderErrorKind::Unauthorized, None, None),
             (403, "", "", ProviderErrorKind::PermissionDenied, None, None),
-            (429, r#"{"error":{"code":"insufficient_quota"}}"#, "7",
-                ProviderErrorKind::QuotaExhausted, Some(7), Some(3_600)),
-            (429, r#"{"error":{"type":"rate_limit_exceeded"}}"#,
-                "Sun, 06 Nov 1994 08:49:37 GMT", ProviderErrorKind::RateLimited, Some(0), Some(1)),
+            (
+                429,
+                r#"{"error":{"code":"insufficient_quota"}}"#,
+                "7",
+                ProviderErrorKind::QuotaExhausted,
+                Some(7),
+                Some(3_600),
+            ),
+            (
+                429,
+                r#"{"error":{"type":"rate_limit_exceeded"}}"#,
+                "Sun, 06 Nov 1994 08:49:37 GMT",
+                ProviderErrorKind::RateLimited,
+                Some(0),
+                Some(1),
+            ),
             (500, "", "", ProviderErrorKind::Unavailable, None, None),
             (502, "", "", ProviderErrorKind::Unavailable, None, None),
             (503, "", "", ProviderErrorKind::Unavailable, None, None),
             (504, "", "", ProviderErrorKind::Unavailable, None, None),
-        ].into_iter().enumerate() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let route = format!("/{index}");
             let mut template = ResponseTemplate::new(status).set_body_string(body);
             if !retry_after.is_empty() {
                 template = template.insert_header("retry-after", retry_after);
             }
-            Mock::given(path(route.as_str())).respond_with(template).mount(&server).await;
-            let response = client.get(format!("{}{route}", server.uri())).send().await.unwrap();
+            Mock::given(path(route.as_str()))
+                .respond_with(template)
+                .mount(&server)
+                .await;
+            let response = client
+                .get(format!("{}{route}", server.uri()))
+                .send()
+                .await
+                .unwrap();
             let error = status_error(response).await;
             assert_eq!(error.send_state(), UpstreamSendState::Sent);
             assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429));

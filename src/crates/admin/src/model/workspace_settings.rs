@@ -84,14 +84,21 @@ pub fn is_public_audit_ip(ip: IpAddr) -> bool {
 
 pub fn validate_public_audit_url(raw: &str) -> Result<Url, IdentityError> {
     let url = Url::parse(raw).map_err(|_| IdentityError::Invalid)?;
-    require(matches!(url.scheme(), "http" | "https")
-        && url.username().is_empty() && url.password().is_none())?;
+    require(
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none(),
+    )?;
     require(match url.host() {
         Some(Host::Domain(host)) => {
             let host = host.trim_end_matches('.');
-            !host.is_empty() && !["localhost", "local", "internal"].iter().any(|suffix| {
-                host == *suffix || host.strip_suffix(*suffix).is_some_and(|prefix| prefix.ends_with('.'))
-            })
+            !host.is_empty()
+                && !["localhost", "local", "internal"].iter().any(|suffix| {
+                    host == *suffix
+                        || host
+                            .strip_suffix(*suffix)
+                            .is_some_and(|prefix| prefix.ends_with('.'))
+                })
         }
         Some(Host::Ipv4(ip)) => is_public_audit_ip(ip.into()),
         Some(Host::Ipv6(ip)) => is_public_audit_ip(ip.into()),
@@ -101,14 +108,18 @@ pub fn validate_public_audit_url(raw: &str) -> Result<Url, IdentityError> {
 }
 
 fn valid_audit_model(model: &str) -> bool {
-    let Some(version) = model.strip_prefix("jev-") else { return false };
+    let Some(version) = model.strip_prefix("jev-") else {
+        return false;
+    };
     if matches!(version, "latest" | "preview") {
         return true;
     }
     let mut parts = version.split('.');
-    (0..3).all(|_| parts.next().is_some_and(|part| {
-        !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
-    })) && parts.next().is_none()
+    (0..3).all(|_| {
+        parts
+            .next()
+            .is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    }) && parts.next().is_none()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -803,7 +814,12 @@ mod tests {
         for model in ["jev-latest", "jev-preview", "jev-1.2.3", "jev-00.01.02"] {
             assert!(valid_audit_model(model), "{model}");
         }
-        for model in ["jev-1.2", "jev-1.2.3.4", "jev-1.2.3-rc.1", "jev-1.2.3+build"] {
+        for model in [
+            "jev-1.2",
+            "jev-1.2.3.4",
+            "jev-1.2.3-rc.1",
+            "jev-1.2.3+build",
+        ] {
             assert!(!valid_audit_model(model), "{model}");
         }
     }

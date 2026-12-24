@@ -162,8 +162,16 @@ async fn commerce_order_status_filters_match_returned_customer_orders() {
     assert_eq!(rows["total"], 6);
     assert_eq!(rows["orders"][0]["id"], purchase.to_string());
     assert_eq!(rows["orders"][0]["displayId"], 10004);
-    assert_eq!(rows["orders"][0]["subscriptionId"], subscription_id.to_string());
-    assert!(rows["orders"][0]["number"].as_str().unwrap().ends_with("10004"));
+    assert_eq!(
+        rows["orders"][0]["subscriptionId"],
+        subscription_id.to_string()
+    );
+    assert!(
+        rows["orders"][0]["number"]
+            .as_str()
+            .unwrap()
+            .ends_with("10004")
+    );
     let subscriptions = commerce
         .query(
             &session,
@@ -174,7 +182,10 @@ async fn commerce_order_status_filters_match_returned_customer_orders() {
         )
         .await
         .unwrap();
-    assert_eq!(subscriptions["records"][0]["id"], subscription_id.to_string());
+    assert_eq!(
+        subscriptions["records"][0]["id"],
+        subscription_id.to_string()
+    );
     assert!(subscriptions["records"][0]["displayId"].as_i64().unwrap() > 0);
     assert_eq!(
         rows["orders"][0]["subscriptionDisplayId"],
@@ -340,7 +351,12 @@ async fn customer_usage_reports_and_filters_billing_units_for_execution_charges(
     let session = commerce_session(&identity, &owner).await;
     let now = Utc::now();
     for (id, tokens, snapshot, charged) in [
-        ("req_image_tokens", 12_i64, r#"{"image":{"outputTokens":12}}"#, true),
+        (
+            "req_image_tokens",
+            12_i64,
+            r#"{"image":{"outputTokens":12}}"#,
+            true,
+        ),
         ("req_tokens", 12, r#"{"image":null}"#, true),
         ("req_unclassified", 0, "{}", true),
         ("req_not_charged", 12, "{}", false),
@@ -607,9 +623,18 @@ async fn directory_pages_global_facts_and_derives_all_live_scopes_without_balanc
         .expect("global UUID search");
     assert_eq!(by_id.items[0].customer.id, gamma.id);
     assert!(gamma.display_id > beta.display_id);
-    for term in [gamma.display_id.to_string(), format!("#{}", gamma.display_id)] {
+    for term in [
+        gamma.display_id.to_string(),
+        format!("#{}", gamma.display_id),
+    ] {
         let by_display_id = store
-            .customers(admin, CustomerDirectoryQuery { query: term, ..query() })
+            .customers(
+                admin,
+                CustomerDirectoryQuery {
+                    query: term,
+                    ..query()
+                },
+            )
             .await
             .expect("global display ID search");
         assert_eq!(by_display_id.total, 1);

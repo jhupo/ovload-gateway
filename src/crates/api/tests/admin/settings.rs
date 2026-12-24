@@ -1520,7 +1520,11 @@ async fn account_affinity_and_rotation_budget_round_trip_and_reject_invalid_valu
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         ("maxAccountRotations", json!(32), StatusCode::BAD_REQUEST),
-        ("retryableHttpStatuses", json!([529, 502]), StatusCode::BAD_REQUEST),
+        (
+            "retryableHttpStatuses",
+            json!([529, 502]),
+            StatusCode::BAD_REQUEST,
+        ),
         (
             "openaiAffinityConcurrencyWaitSeconds",
             json!(11),

@@ -79,7 +79,10 @@ fn zero_argument_tool_call_translates_through_to_chat() {
         json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":4}}),
         json!({"type":"message_stop"}),
     ] {
-        for event in decoder.push(format!("data: {payload}\n\n").as_bytes()).unwrap() {
+        for event in decoder
+            .push(format!("data: {payload}\n\n").as_bytes())
+            .unwrap()
+        {
             output.extend(chat.push(&responses.push(&event).unwrap()).unwrap());
         }
     }
@@ -102,7 +105,10 @@ fn refusal_translates_to_incomplete_content_filter() {
         json!({"type":"message_delta","delta":{"stop_reason":"refusal"},"usage":{"output_tokens":4}}),
         json!({"type":"message_stop"}),
     ] {
-        for event in decoder.push(format!("data: {payload}\n\n").as_bytes()).unwrap() {
+        for event in decoder
+            .push(format!("data: {payload}\n\n").as_bytes())
+            .unwrap()
+        {
             for frame in sse.push(&responses.push(&event).unwrap()).unwrap() {
                 events.push(serde_json::from_str(&frame.data).unwrap());
             }
@@ -111,5 +117,8 @@ fn refusal_translates_to_incomplete_content_filter() {
     decoder.finish().unwrap();
     let terminal = events.last().unwrap();
     assert_eq!(terminal["type"], "response.incomplete");
-    assert_eq!(terminal["response"]["incomplete_details"]["reason"], "content_filter");
+    assert_eq!(
+        terminal["response"]["incomplete_details"]["reason"],
+        "content_filter"
+    );
 }

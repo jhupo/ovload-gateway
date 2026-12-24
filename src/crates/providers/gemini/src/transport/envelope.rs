@@ -278,7 +278,13 @@ mod tests {
             "turn-3",
         )
         .await;
-        assert!(initial["sessionId"].as_str().unwrap().parse::<i64>().is_ok());
+        assert!(
+            initial["sessionId"]
+                .as_str()
+                .unwrap()
+                .parse::<i64>()
+                .is_ok()
+        );
         assert_eq!(initial["sessionId"], next["sessionId"]);
         assert_ne!(initial["sessionId"], different["sessionId"]);
         assert!(initial.get("labels").is_none());

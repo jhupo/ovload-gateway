@@ -3,7 +3,9 @@
 //! 验证传输头部分类，以及响应中的连接级和身份字段过滤
 
 use ovload_protocol::http::parse_retry_after_seconds;
-use ovload_protocol::openai::{is_transport_managed_request_header, response_header_is_forwardable};
+use ovload_protocol::openai::{
+    is_transport_managed_request_header, response_header_is_forwardable,
+};
 
 #[test]
 fn retry_after_should_accept_nonnegative_seconds_and_http_dates() {

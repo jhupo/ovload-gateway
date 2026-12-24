@@ -126,9 +126,14 @@ where
                 } else {
                     service
                         .start_prepared_provider_endpoint(
-                            prepared, operation,
+                            prepared,
+                            operation,
                             // 原生端点的模型语义由 Provider 从正文提取并检查账号政策
-                            None, client_ip, user_agent, request_host, endpoint,
+                            None,
+                            client_ip,
+                            user_agent,
+                            request_host,
+                            endpoint,
                         )
                         .await
                 };

@@ -317,7 +317,10 @@ impl AuditedSession {
             .await
         {
             let _ = self.inner.discard_pending_delivery();
-            let _ = self.inner.record_client_status(AUDIT_BLOCK_STATUS.as_u16()).await;
+            let _ = self
+                .inner
+                .record_client_status(AUDIT_BLOCK_STATUS.as_u16())
+                .await;
             self.inner.cancel();
             return Err(EngineError::ContentAudit(error));
         }

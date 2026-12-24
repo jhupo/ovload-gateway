@@ -30,9 +30,7 @@ impl Provider for GeminiProvider {
         resolve_profile(configuration)
     }
 
-    fn default_request_profile(
-        &self,
-    ) -> Result<Option<OpaqueProviderData>, ProviderError> {
+    fn default_request_profile(&self) -> Result<Option<OpaqueProviderData>, ProviderError> {
         Ok(Some(crate::profile::defaults()))
     }
 
@@ -76,7 +74,9 @@ impl Provider for GeminiProvider {
                     .published(account.id(), account.revision())
                     .map(|snapshot| snapshot.catalog);
                 let catalog = catalog_with_explicit_models(
-                    account.authentication_kind(), account.model_access(), catalog,
+                    account.authentication_kind(),
+                    account.model_access(),
+                    catalog,
                 )?;
                 Some((
                     account.id().clone(),
@@ -93,7 +93,9 @@ impl Provider for GeminiProvider {
     }
 }
 
-fn resolve_profile(configuration: &OpaqueProviderData) -> Result<OpaqueProviderData, ProviderError> {
+fn resolve_profile(
+    configuration: &OpaqueProviderData,
+) -> Result<OpaqueProviderData, ProviderError> {
     crate::profile::parse(configuration).map_err(|_| {
         ProviderError::new(
             ovload_core::error::ProviderErrorKind::InvalidRequest,
@@ -123,9 +125,8 @@ fn observe_operation(operation: &Operation) -> ProviderRequestObservation {
                 payload.body(),
                 payload.context(),
             );
-            observation.reasoning_effort = semantics
-                .reasoning_effort
-                .or(observation.reasoning_effort);
+            observation.reasoning_effort =
+                semantics.reasoning_effort.or(observation.reasoning_effort);
             observation.request_kind = semantics.request_kind;
             observation.subagent_kind = semantics.subagent_kind;
             observation.compact = semantics.compact;
@@ -147,7 +148,8 @@ fn catalog_with_explicit_models(
     let mut models = catalog.unwrap_or_default().models().to_vec();
     for id in access.models() {
         if !models.iter().any(|entry| entry.id == *id)
-            && let Some(model) = crate::transport::rest::explicit_model(authentication_kind, access, id)
+            && let Some(model) =
+                crate::transport::rest::explicit_model(authentication_kind, access, id)
         {
             models.push(model);
         }
@@ -220,14 +222,20 @@ mod tests {
         let access = AccountModelAccess::new(
             ovload_core::account::AccountModelAccessMode::Allowlist,
             vec!["relay-gemini".into()],
-        ).unwrap();
+        )
+        .unwrap();
         for discovered in [None, Some(GeminiCatalogSnapshot::default())] {
             let catalog = catalog_with_explicit_models("api_key", &access, discovered).unwrap();
-            assert_eq!(catalog.resolve_upstream_model("relay-gemini", None), Some("relay-gemini"));
+            assert_eq!(
+                catalog.resolve_upstream_model("relay-gemini", None),
+                Some("relay-gemini")
+            );
             assert!(catalog.resolve_upstream_model("unlisted", None).is_none());
         }
         assert!(catalog_with_explicit_models("oauth", &access, None).is_none());
-        assert!(catalog_with_explicit_models("api_key", &AccountModelAccess::all(), None).is_none());
+        assert!(
+            catalog_with_explicit_models("api_key", &AccountModelAccess::all(), None).is_none()
+        );
     }
 
     #[test]
@@ -239,7 +247,9 @@ mod tests {
                 .unwrap()
                 .clone(),
         ).unwrap();
-        let observation = observe_operation(&Operation::Generate(GenerateRequest::from_protocol_payload(payload)));
+        let observation = observe_operation(&Operation::Generate(
+            GenerateRequest::from_protocol_payload(payload),
+        ));
         assert_eq!(observation.request_kind.as_deref(), Some("compaction"));
         assert_eq!(observation.subagent_kind.as_deref(), Some("worker"));
         assert!(observation.compact);
@@ -247,9 +257,8 @@ mod tests {
 
     #[test]
     fn resolves_the_selected_profile_instead_of_the_default() {
-        let configuration = OpaqueProviderData::new(
-            json!({"preset":"macos-arm64"}).as_object().unwrap().clone(),
-        );
+        let configuration =
+            OpaqueProviderData::new(json!({"preset":"macos-arm64"}).as_object().unwrap().clone());
         let resolved = resolve_profile(&configuration).unwrap();
         assert_eq!(
             resolved.expose_to_provider(),

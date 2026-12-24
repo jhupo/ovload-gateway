@@ -312,8 +312,8 @@ fn update_client_builder(
     let proxy = config
         .update_proxy_url()
         .map_err(|_| invalid("invalid update proxy"))?;
-    let is_loopback = reqwest::Url::parse(&config.github_api_base)
-        .is_ok_and(|url| url_host_is_loopback(&url));
+    let is_loopback =
+        reqwest::Url::parse(&config.github_api_base).is_ok_and(|url| url_host_is_loopback(&url));
     match proxy {
         Some(url) if !is_loopback => reqwest::Proxy::all(url)
             .map(|proxy| builder.proxy(proxy))

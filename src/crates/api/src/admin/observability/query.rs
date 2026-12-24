@@ -352,7 +352,11 @@ pub(crate) fn usage_command(
     timezone: ovload_core::time::DeploymentTimeZone,
 ) -> Result<domain::UsageQuery, WireValidationError> {
     validate_usage_scope(
-        &query.user_id, &query.tenant_id, &query.billing_mode, &query.user_email, &query.group_id,
+        &query.user_id,
+        &query.tenant_id,
+        &query.billing_mode,
+        &query.user_email,
+        &query.group_id,
     )?;
     let (current_page, page_size) = query.validate_pagination()?;
     let page_size_value =

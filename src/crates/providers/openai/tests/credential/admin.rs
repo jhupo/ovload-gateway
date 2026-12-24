@@ -1160,8 +1160,14 @@ async fn sub2api_api_key_import_preserves_versioned_and_explicit_responses_paths
             "https://example.com/custom",
         ),
         ("https://example.com/v1beta", "https://example.com/v1beta"),
-        ("https://example.com/custom/proxy/", "https://example.com/custom/proxy"),
-        ("https://example.com/v1/chat/completions/", "https://example.com/v1"),
+        (
+            "https://example.com/custom/proxy/",
+            "https://example.com/custom/proxy",
+        ),
+        (
+            "https://example.com/v1/chat/completions/",
+            "https://example.com/v1",
+        ),
         ("https://example.com/models/", "https://example.com/v1"),
     ] {
         let prepared = service.prepare_import_document_with_proxy(serde_json::json!({"platform":"openai","type":"apikey","credentials":{"base_url":base,"api_key":"sk-test","model_mapping":{}}}), None).await.unwrap();

@@ -176,14 +176,17 @@ impl GeminiProvider {
         catalog
             .and_then(|catalog| {
                 if image {
-                    catalog.image_model(model.as_str()).map(|entry| entry.id.as_str())
+                    catalog
+                        .image_model(model.as_str())
+                        .map(|entry| entry.id.as_str())
                 } else {
                     catalog.resolve_upstream_model(model.as_str(), effort)
                 }
             })
             .map(str::to_owned)
             .or_else(|| {
-                explicit_rest_model(account, catalog, model, image).then(|| model.as_str().to_owned())
+                explicit_rest_model(account, catalog, model, image)
+                    .then(|| model.as_str().to_owned())
             })
     }
 
@@ -462,13 +465,17 @@ fn explicit_rest_model(
     model: &UpstreamModelId,
     image: bool,
 ) -> bool {
-    catalog.is_none_or(|catalog| !catalog.models().iter().any(|entry| entry.id == model.as_str()))
-        && crate::transport::rest::explicit_model(
-            account.authentication_kind(),
-            account.model_access(),
-            model.as_str(),
-        )
-        .is_some_and(|entry| !image || entry.image_generation)
+    catalog.is_none_or(|catalog| {
+        !catalog
+            .models()
+            .iter()
+            .any(|entry| entry.id == model.as_str())
+    }) && crate::transport::rest::explicit_model(
+        account.authentication_kind(),
+        account.model_access(),
+        model.as_str(),
+    )
+    .is_some_and(|entry| !image || entry.image_generation)
 }
 
 fn cooldown_scope(

@@ -266,8 +266,9 @@ impl CodexBackendClient {
             && context.installation_id.is_some()
             && request.downstream_websocket_connection_id.is_none();
         if default_http_session {
-            let derived_conversation =
-                is_http_sse.then(|| super::request::derive_stable_conversation_key(request)).flatten();
+            let derived_conversation = is_http_sse
+                .then(|| super::request::derive_stable_conversation_key(request))
+                .flatten();
             let header_anchor = resolve_http_session_anchor(
                 headers,
                 body,
@@ -328,8 +329,8 @@ impl CodexBackendClient {
             && let Some(installation_id) = context.installation_id
             && let Some(session_id) = header_str(headers, "session-id").map(str::to_owned)
         {
-            let thread_id = header_str(headers, "thread-id")
-                .map_or_else(|| session_id.clone(), str::to_owned);
+            let thread_id =
+                header_str(headers, "thread-id").map_or_else(|| session_id.clone(), str::to_owned);
             let window_id = header_str(headers, "x-codex-window-id")
                 .map_or_else(|| format!("{session_id}:0"), str::to_owned);
             let turn_id = context.turn_id.unwrap_or(context.request_id).to_owned();

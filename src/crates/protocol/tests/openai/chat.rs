@@ -82,7 +82,9 @@ fn assistant_text_round_trips_with_replayed_reasoning() {
         0,
         json!({"type":"reasoning","summary":[{"type":"summary_text","text":"Prior reasoning"}]}),
     );
-    let chat = UpstreamProtocol::ChatCompletions.encode_generation(responses).unwrap();
+    let chat = UpstreamProtocol::ChatCompletions
+        .encode_generation(responses)
+        .unwrap();
     assert_eq!(chat["messages"].as_array().unwrap().len(), 2);
     assert_eq!(chat["messages"][0]["content"][0]["text"], "History");
 }
@@ -104,7 +106,11 @@ fn relay_chat_refusal_finishes_with_refusal_done() {
     assert!(events.iter().any(|event| {
         event["type"] == "response.refusal.done" && event["refusal"] == "Not allowed"
     }));
-    assert!(!events.iter().any(|event| event["type"] == "response.output_text.done"));
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["type"] == "response.output_text.done")
+    );
 }
 
 #[test]
@@ -131,25 +137,43 @@ fn relay_chat_stream_waits_for_usage_and_projects_back_to_chat() {
         "prompt_tokens":10, "completion_tokens":3, "total_tokens":13,
         "prompt_tokens_details":{"cached_tokens":2}
     }});
-    let upstream = format!("data: {text}\r\n\r\ndata: {finish}\r\n\r\ndata: {usage}\r\n\r\n{DONE_SSE_FRAME}");
+    let upstream =
+        format!("data: {text}\r\n\r\ndata: {finish}\r\n\r\ndata: {usage}\r\n\r\n{DONE_SSE_FRAME}");
     let mut decoder = ChatResponsesStream::default();
     let mut downstream = ChatStreamConverter::new("public-model".into(), true);
     let mut frames = Vec::new();
     for chunk in upstream.as_bytes().chunks(7) {
         let responses = decoder.convert(Some(chunk)).unwrap();
-        for frame in std::str::from_utf8(&responses).unwrap().split_inclusive("\n\n") {
+        for frame in std::str::from_utf8(&responses)
+            .unwrap()
+            .split_inclusive("\n\n")
+        {
             frames.extend(downstream.push(frame.as_bytes()).unwrap());
         }
     }
     assert!(decoder.convert(None).unwrap().is_empty());
     frames.extend(downstream.push(DONE_SSE_FRAME.as_bytes()).unwrap());
     downstream.finish().unwrap();
-    let payloads: Vec<Value> = frames.iter().flat_map(|frame| {
-        parse_sse_events(std::str::from_utf8(frame).unwrap()).unwrap()
-    }).map(|event| serde_json::from_str(&event.data).unwrap()).collect();
-    assert!(payloads.iter().any(|event| event["choices"][0]["delta"]["content"] == "Hello"));
-    assert!(payloads.iter().any(|event| event["choices"][0]["finish_reason"] == "length"));
-    assert!(payloads.iter().any(|event| event["usage"]["prompt_tokens_details"]["cached_tokens"] == 2));
+    let payloads: Vec<Value> = frames
+        .iter()
+        .flat_map(|frame| parse_sse_events(std::str::from_utf8(frame).unwrap()).unwrap())
+        .map(|event| serde_json::from_str(&event.data).unwrap())
+        .collect();
+    assert!(
+        payloads
+            .iter()
+            .any(|event| event["choices"][0]["delta"]["content"] == "Hello")
+    );
+    assert!(
+        payloads
+            .iter()
+            .any(|event| event["choices"][0]["finish_reason"] == "length")
+    );
+    assert!(
+        payloads
+            .iter()
+            .any(|event| event["usage"]["prompt_tokens_details"]["cached_tokens"] == 2)
+    );
 }
 
 #[test]
@@ -208,7 +232,9 @@ fn chat_request_ignores_unsupported_sdk_options_and_shortens_long_tool_ids() {
     );
     let keys = converted.responses.as_object().unwrap();
     assert_eq!(keys.len(), 3);
-    assert!(keys.contains_key("model") && keys.contains_key("input") && keys.contains_key("stream"));
+    assert!(
+        keys.contains_key("model") && keys.contains_key("input") && keys.contains_key("stream")
+    );
 }
 
 #[test]

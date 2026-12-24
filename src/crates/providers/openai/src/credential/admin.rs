@@ -473,7 +473,10 @@ impl CodexCredentialAdmin {
             rotation.api_key.is_some(),
         )?;
         let preserve_credential_state = same_base
-            && rotation.api_key.as_ref().is_none_or(|key| key == &data.api_key);
+            && rotation
+                .api_key
+                .as_ref()
+                .is_none_or(|key| key == &data.api_key);
         data.base_url = base_url;
         data.transport = rotation.transport;
         if let Some(api_key) = rotation.api_key {
@@ -1581,8 +1584,8 @@ fn api_key_rotation_base_url(
 ) -> Result<(String, bool), CodexCredentialAdminError> {
     use crate::transport::endpoints::parse_responses_api_base_url;
 
-    let base = parse_responses_api_base_url(replacement)
-        .ok_or(CodexCredentialAdminError::InvalidInput)?;
+    let base =
+        parse_responses_api_base_url(replacement).ok_or(CodexCredentialAdminError::InvalidInput)?;
     let existing = parse_responses_api_base_url(current)
         .ok_or(CodexCredentialAdminError::InvalidCredential)?;
     if !has_replacement_key && existing.origin() != base.origin() {
@@ -1601,8 +1604,11 @@ fn api_key_rotation_does_not_reuse_a_key_across_origins() {
             .unwrap(),
         ("https://relay.example/proxy".to_owned(), false),
     );
-    assert!(api_key_rotation_base_url(current, "https://relay.example:443/v1/", false)
-        .unwrap().1);
+    assert!(
+        api_key_rotation_base_url(current, "https://relay.example:443/v1/", false)
+            .unwrap()
+            .1
+    );
     for base in [
         "http://relay.example/v1",
         "https://other.example/v1",

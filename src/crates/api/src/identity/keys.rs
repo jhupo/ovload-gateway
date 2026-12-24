@@ -196,7 +196,9 @@ impl From<ModelKeyRecord> for KeyView {
             billing_source: "wallet",
             name: record.name,
             prefix: record.prefix,
-            secret: record.secret.map(|secret| secret.expose_secret().to_owned()),
+            secret: record
+                .secret
+                .map(|secret| secret.expose_secret().to_owned()),
             enabled: record.enabled,
             limits: record.limits,
             expires_at: record.expires_at,
@@ -314,7 +316,10 @@ pub(super) async fn list<S: SessionState>(
             .items
             .into_iter()
             .map(|item| ListedKeyView {
-                key: KeyView { billing_source: item.billing.as_str(), ..item.record.into() },
+                key: KeyView {
+                    billing_source: item.billing.as_str(),
+                    ..item.record.into()
+                },
                 label: item.label,
                 group_name: item.group_name,
                 group_platform: item.group_platform,
@@ -325,7 +330,8 @@ pub(super) async fn list<S: SessionState>(
             .collect(),
         total: page.total,
         page: page.page,
-    }).into_response())
+    })
+    .into_response())
 }
 
 pub(super) async fn get<S: SessionState>(

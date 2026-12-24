@@ -69,13 +69,22 @@ pub fn relay_has_hard_quota(body: &[u8]) -> bool {
 #[cfg(test)]
 #[test]
 fn relay_quota_requires_a_known_structured_code_in_a_bounded_envelope() {
-    for code in ["insufficient_quota", "billing_hard_limit_reached", "credit_balance_too_low", "quota_exceeded"] {
+    for code in [
+        "insufficient_quota",
+        "billing_hard_limit_reached",
+        "credit_balance_too_low",
+        "quota_exceeded",
+    ] {
         let envelope = format!(r#"{{"error":{{"code":"{code}"}}}}"#);
         assert!(relay_has_hard_quota(envelope.as_bytes()));
         let oversized = format!("{}{}", " ".repeat(MAX_RELAY_ERROR_BODY_BYTES), envelope);
         assert!(!relay_has_hard_quota(oversized.as_bytes()));
     }
-    assert!(!relay_has_hard_quota(br#"{"error":{"message":"quota_exceeded"}}"#));
-    assert!(!relay_has_hard_quota(br#"{"error":{"type":"rate_limit_exceeded"}}"#));
+    assert!(!relay_has_hard_quota(
+        br#"{"error":{"message":"quota_exceeded"}}"#
+    ));
+    assert!(!relay_has_hard_quota(
+        br#"{"error":{"type":"rate_limit_exceeded"}}"#
+    ));
     assert!(!relay_has_hard_quota(b"not JSON"));
 }
