@@ -446,7 +446,7 @@ pub fn stream_attempt(
                 let invalid_key = status == 401 || invalid_api_key(document.as_ref());
                 if invalid_key {
                     failure = ProviderError::new(
-                        ProviderErrorKind::Authentication,
+                        ProviderErrorKind::Unauthorized,
                         UpstreamSendState::Sent,
                     )
                     .with_status(status)
