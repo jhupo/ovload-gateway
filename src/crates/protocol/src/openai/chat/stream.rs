@@ -535,6 +535,20 @@ impl ChatResponsesStream {
     }
 }
 
+fn responses_usage(mut usage: serde_json::Map<String, Value>) -> Value {
+    for (chat, responses) in [
+        ("prompt_tokens", "input_tokens"),
+        ("completion_tokens", "output_tokens"),
+        ("prompt_tokens_details", "input_tokens_details"),
+        ("completion_tokens_details", "output_tokens_details"),
+    ] {
+        if let Some(value) = usage.shift_remove(chat) {
+            usage.insert(responses.into(), value);
+        }
+    }
+    Value::Object(usage)
+}
+
 fn append_text(value: &mut Value, text: &str) {
     if let Value::String(existing) = value {
         existing.push_str(text);
