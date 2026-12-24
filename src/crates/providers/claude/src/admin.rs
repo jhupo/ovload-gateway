@@ -33,7 +33,7 @@ use ovload_core::routing::{ProviderKind, UpstreamModelId};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::network::fetch_models;
+use super::network::{base_url, fetch_models};
 use super::profile;
 use super::{ClaudeCredential, ClaudeProvider, pricing};
 
@@ -91,6 +91,29 @@ struct RotationDoc {
     base_url: String,
     transport: String,
     api_key: Option<String>,
+}
+
+impl RotationDoc {
+    fn apply(self, current: ClaudeCredential) -> Result<(ClaudeCredential, bool), ProviderAdminError> {
+        if self.transport != "http" {
+            return Err(admin_unsupported());
+        }
+        let current_base = base_url(&current.base_url).map_err(|_| admin_invalid())?;
+        let base = base_url(&self.base_url).map_err(|_| admin_invalid())?;
+        let preserve_credential_state = current_base == base
+            && self.api_key.as_ref().is_none_or(|key| key == &current.api_key);
+        if self.api_key.is_none() && current_base.origin() != base.origin() {
+            return Err(admin_invalid());
+        }
+        let credential = ClaudeCredential {
+            schema_version: 1,
+            api_key: self.api_key.unwrap_or(current.api_key),
+            base_url: base.into(),
+            oauth: None,
+        };
+        credential.validate().map_err(|_| admin_invalid())?;
+        Ok((credential, preserve_credential_state))
+    }
 }
 
 struct NoopCommitGuard;
@@ -364,7 +387,7 @@ impl ProviderAdmin for ClaudeProvider {
             let credential = ClaudeCredential {
                 schema_version: imported.schema_version,
                 api_key: imported.api_key,
-                base_url: imported.base_url,
+                base_url: base_url(&imported.base_url).map_err(|_| admin_invalid())?.into(),
                 oauth: imported.oauth,
             };
             credential.validate().map_err(|_| admin_invalid())?;
@@ -417,9 +440,6 @@ impl ProviderAdmin for ClaudeProvider {
                 .clone(),
         ))
         .map_err(|_| admin_invalid())?;
-        if rotation.transport != "http" {
-            return Err(admin_unsupported());
-        }
         let id = ProviderAccountId::new(command.account.id.clone()).map_err(|_| admin_invalid())?;
         let revision = CredentialRevision::new(command.account.credential_revision.get())
             .map_err(|_| admin_invalid())?;
@@ -431,13 +451,7 @@ impl ProviderAdmin for ClaudeProvider {
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Conflict))?;
         let current = ClaudeCredential::decode(loaded.credential.expose_to_provider())
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Internal))?;
-        let credential = ClaudeCredential {
-            schema_version: 1,
-            api_key: rotation.api_key.unwrap_or(current.api_key),
-            base_url: rotation.base_url,
-            oauth: None,
-        };
-        credential.validate().map_err(|_| admin_invalid())?;
+        let (credential, preserve_credential_state) = rotation.apply(current)?;
         Ok(PreparedCredentialRotation::new(
             PreparedCredentialRotationFacts {
                 account_id: id,
@@ -448,7 +462,7 @@ impl ProviderAdmin for ClaudeProvider {
                 email: command.account.email,
                 plan_type: command.account.plan_type,
                 preserve_profile: true,
-                preserve_credential_state: true,
+                preserve_credential_state,
                 provider_material: credential.document()?,
                 has_refresh_token: false,
                 access_token_expires_at: None,
@@ -617,6 +631,30 @@ fn currency_cost(money: Money) -> Result<CurrencyCost, ProviderAdminError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_requires_a_key_for_new_origins_and_resets_changed_credentials() {
+        let rotate = |base: &str, key: Option<&str>| {
+            RotationDoc {
+                base_url: base.into(),
+                api_key: key.map(str::to_owned),
+                transport: "http".into(),
+            }
+            .apply(ClaudeCredential {
+                schema_version: 1,
+                api_key: "test-key".into(),
+                base_url: "https://relay.example/v1".into(),
+                oauth: None,
+            })
+        };
+        assert!(rotate("https://RELAY.example:443/v1/messages/", None).unwrap().1);
+        assert!(!rotate("https://relay.example/proxy", None).unwrap().1);
+        assert!(!rotate("https://relay.example/v1", Some("new-key")).unwrap().1);
+        for base in ["https://other.example/v1", "https://relay.example:8443/v1"] {
+            assert!(matches!(rotate(base, None), Err(error) if error.kind() == ProviderAdminErrorKind::Invalid));
+            assert!(!rotate(base, Some("new-key")).unwrap().1);
+        }
+    }
 
     #[test]
     fn parse_claude_import_accepts_single_and_exported_bundle() {

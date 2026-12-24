@@ -362,6 +362,136 @@ fn content_part(part: &Value, role: &str) -> Result<Value, ConversionError> {
     }
 }
 
+/// Encode the Responses payload used by the gateway as a streaming Chat request.
+pub(super) fn responses_to_chat_request(body: &Map<String, Value>) -> Result<Value, ConversionError> {
+    if ["previous_response_id", "conversation", "prompt"]
+        .iter()
+        .any(|key| body.get(*key).is_some_and(|value| !value.is_null()))
+        || body.get("background").and_then(Value::as_bool) == Some(true)
+    {
+        return Err(ConversionError::InvalidRequest);
+    }
+    let mut messages = Vec::new();
+    if let Some(instructions) = body.get("instructions").and_then(Value::as_str)
+        && !instructions.is_empty()
+    {
+        messages.push(json!({"role":"developer", "content":instructions}));
+    }
+    match body.get("input") {
+        Some(Value::String(text)) => messages.push(json!({"role":"user", "content":text})),
+        Some(Value::Array(items)) => {
+            for item in items {
+                match item.get("type").and_then(Value::as_str) {
+                    Some("message") | None => {
+                        let role = string(item.get("role"))?;
+                        if !matches!(role, "user" | "assistant" | "system" | "developer") {
+                            return Err(ConversionError::InvalidRequest);
+                        }
+                        let content = match item.get("content") {
+                            Some(text @ Value::String(_)) => text.clone(),
+                            Some(Value::Array(parts)) => Value::Array(
+                                parts.iter().map(responses_content_part).collect::<Result<_, _>>()?,
+                            ),
+                            _ => return Err(ConversionError::InvalidRequest),
+                        };
+                        messages.push(json!({"role":role, "content":content}));
+                    }
+                    Some("function_call") => {
+                        if messages.last().and_then(|message| message["role"].as_str()) != Some("assistant") {
+                            messages.push(json!({"role":"assistant", "content":null}));
+                        }
+                        let message = messages.last_mut().ok_or(ConversionError::InvalidRequest)?;
+                        let call = json!({
+                            "type":"function", "id":string(item.get("call_id"))?,
+                            "function":{"name":function_name(item.get("name"))?,
+                                        "arguments":string_allow_empty(item.get("arguments"))?}
+                        });
+                        if let Some(calls) = message["tool_calls"].as_array_mut() {
+                            calls.push(call);
+                        } else {
+                            message["tool_calls"] = json!([call]);
+                        }
+                    }
+                    Some("function_call_output") => messages.push(json!({
+                        "role":"tool", "tool_call_id":string(item.get("call_id"))?,
+                        "content":string_allow_empty(item.get("output"))?
+                    })),
+                    _ => return Err(ConversionError::InvalidRequest),
+                }
+            }
+        }
+        _ => return Err(ConversionError::InvalidRequest),
+    }
+    let mut chat = json!({
+        "model":string(body.get("model"))?, "messages":messages,
+        "stream":true, "stream_options":{"include_usage":true}
+    });
+    for key in ["temperature", "top_p", "parallel_tool_calls", "service_tier", "store",
+        "metadata", "user", "safety_identifier", "prompt_cache_key"] {
+        if let Some(value) = body.get(key) {
+            chat[key] = value.clone();
+        }
+    }
+    for (key, value) in [
+        ("max_completion_tokens", body.get("max_output_tokens")),
+        ("reasoning_effort", body.get("reasoning").and_then(|value| value.get("effort"))),
+    ] {
+        if let Some(value) = value {
+            chat[key] = value.clone();
+        }
+    }
+    if let Some(tools) = body.get("tools").filter(|value| !value.is_null()) {
+        let tools = tools.as_array().ok_or(ConversionError::InvalidRequest)?;
+        let mut converted = Vec::with_capacity(tools.len());
+        for tool in tools {
+            let mut tool = object(tool)?.clone();
+            if tool.shift_remove("type").as_ref().and_then(Value::as_str) != Some("function") {
+                return Err(ConversionError::InvalidRequest);
+            }
+            converted.push(json!({"type":"function", "function":tool}));
+        }
+        chat["tools"] = Value::Array(converted);
+    }
+    if let Some(choice) = body.get("tool_choice").filter(|value| !value.is_null()) {
+        chat["tool_choice"] = match choice.as_str() {
+            Some("none" | "auto" | "required") => choice.clone(),
+            _ if choice["type"] == "function" => json!({
+                "type":"function", "function":{"name":function_name(choice.get("name"))?}
+            }),
+            _ => return Err(ConversionError::InvalidRequest),
+        };
+    }
+    if let Some(format) = body.get("text").and_then(|value| value.get("format")) {
+        chat["response_format"] = match format["type"].as_str() {
+            Some("text" | "json_object") => format.clone(),
+            Some("json_schema") => {
+                let mut schema = object(format)?.clone();
+                schema.shift_remove("type");
+                json!({"type":"json_schema", "json_schema":schema})
+            }
+            _ => return Err(ConversionError::InvalidRequest),
+        };
+    }
+    Ok(chat)
+}
+
+fn responses_content_part(part: &Value) -> Result<Value, ConversionError> {
+    match part.get("type").and_then(Value::as_str) {
+        Some("input_text" | "output_text" | "text") => {
+            Ok(json!({"type":"text", "text":string_allow_empty(part.get("text"))?}))
+        }
+        Some("input_image") => {
+            let mut image = json!({"url":string(part.get("image_url"))?});
+            if let Some(detail) = part.get("detail") {
+                image["detail"] = detail.clone();
+            }
+            Ok(json!({"type":"image_url", "image_url":image}))
+        }
+        Some("input_audio" | "refusal") => Ok(part.clone()),
+        _ => Err(ConversionError::InvalidRequest),
+    }
+}
+
 fn content_is_missing(value: Option<&Value>) -> bool {
     value.is_none_or(Value::is_null)
 }

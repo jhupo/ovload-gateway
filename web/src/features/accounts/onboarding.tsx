@@ -6,6 +6,7 @@ import { ApiError } from '@/api/errors'
 import {
   settingsFor,
   upstreamAccounts,
+  type AccountUpstreamProtocol,
   type AuthorizationFlow,
   type UpstreamAccount,
 } from '@/api/upstream-accounts'
@@ -23,7 +24,12 @@ import { Label } from '@/components/ui/label'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { UpstreamPlatformSelect } from '@/components/upstream-platform-select'
 import { AccountDialog } from './account-dialog'
-import { defaultApiBaseUrl, validApiBaseUrl, validApiKey } from './connection'
+import {
+  defaultApiBaseUrl,
+  supportsUpstreamProtocol,
+  validApiBaseUrl,
+  validApiKey,
+} from './connection'
 import { AccountConnectionFields } from './connection-fields'
 import { defaultSettings, invalidSettings } from './settings'
 import { AccountSettingsFields } from './settings-fields'
@@ -58,6 +64,9 @@ export function AccountOnboarding({
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState(() => defaultApiBaseUrl(provider))
   const keyAccount = method === 'api_key'
+  const selectableProtocol = supportsUpstreamProtocol(provider)
+  const [upstreamProtocol, setUpstreamProtocol] =
+    useState<AccountUpstreamProtocol>('responses')
   const [step, setStep] = useState<'details' | 'authorize' | 'models'>(
     'details'
   )
@@ -83,6 +92,7 @@ export function AccountOnboarding({
     name !== (account?.name ?? '') ||
     !!apiKey ||
     baseUrl !== defaultApiBaseUrl(provider) ||
+    upstreamProtocol !== 'responses' ||
     JSON.stringify(settings) !==
       JSON.stringify(account ? settingsFor(account) : defaultSettings) ||
     proxyId !== (account?.outboundProxyId ?? '')
@@ -170,6 +180,9 @@ export function AccountOnboarding({
               name: name.trim(),
               api_key: apiKey,
               base_url: baseUrl,
+              ...(selectableProtocol
+                ? { upstream_protocol: upstreamProtocol }
+                : {}),
             },
             settings,
             proxyId
@@ -298,6 +311,7 @@ export function AccountOnboarding({
                     }))
                     setApiKey('')
                     setName('')
+                    setUpstreamProtocol('responses')
                     setMethod('oauth')
                     setBaseUrl(defaultApiBaseUrl(value))
                     setCallbackUrl('')
@@ -315,6 +329,7 @@ export function AccountOnboarding({
                       modelAccess: { mode: 'all', models: [] },
                     }))
                     setApiKey('')
+                    setUpstreamProtocol('responses')
                     setBaseUrl(defaultApiBaseUrl(provider))
                     setCallbackUrl('')
                     setInvalid(null)
@@ -371,6 +386,11 @@ export function AccountOnboarding({
                     }}
                     invalid={invalid}
                     validationId='account-onboarding-validation'
+                    upstreamProtocol={
+                      selectableProtocol
+                        ? { value: upstreamProtocol, onChange: setUpstreamProtocol }
+                        : undefined
+                    }
                   />
                 </>
               ) : (

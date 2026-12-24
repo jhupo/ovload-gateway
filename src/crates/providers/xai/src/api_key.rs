@@ -71,6 +71,7 @@ use ovload_core::routing::{
     UpstreamModelId,
 };
 use ovload_core::upstream::{OpaqueUpstreamValue, UpstreamSendState, UpstreamTransport};
+use ovload_protocol::openai::chat::{ChatResponsesStream, UpstreamProtocol};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
@@ -147,6 +148,8 @@ struct ApiKeyCredential {
     schema_version: u32,
     api_key: String,
     base_url: String,
+    #[serde(default)]
+    upstream_protocol: UpstreamProtocol,
 }
 
 impl ApiKeyCredential {
@@ -225,7 +228,7 @@ fn parse_base_url(raw: &str) -> Result<Url, ()> {
     if raw.len() > 2_048 || raw.trim() != raw || raw.chars().any(char::is_control) {
         return Err(());
     }
-    let url = Url::parse(raw).map_err(|_| ())?;
+    let mut url = Url::parse(raw).map_err(|_| ())?;
     if url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
@@ -243,6 +246,11 @@ fn parse_base_url(raw: &str) -> Result<Url, ()> {
     {
         return Err(());
     }
+    ovload_core::upstream::normalize_api_base_path(
+        &mut url,
+        "/v1",
+        &["/responses", "/chat/completions", "/models"],
+    );
     Ok(url)
 }
 
@@ -403,29 +411,22 @@ async fn build_account_transport(
     Ok(client)
 }
 
-fn status_error(status: reqwest::StatusCode) -> ProviderError {
-    let kind = match status.as_u16() {
-        400 | 404 | 409 | 422 => ProviderErrorKind::InvalidRequest,
-        401 => ProviderErrorKind::Unauthorized,
-        403 => ProviderErrorKind::PermissionDenied,
-        413 => ProviderErrorKind::MessageTooBig,
-        429 => ProviderErrorKind::RateLimited,
-        500..=599 => ProviderErrorKind::Unavailable,
-        _ => ProviderErrorKind::Protocol,
+async fn status_error(response: reqwest::Response) -> ProviderError {
+    use ovload_protocol::http::{
+        MAX_RELAY_ERROR_BODY_BYTES, relay_has_hard_quota, relay_retry_after,
+        relay_status_may_report_hard_quota,
     };
-    err(kind, UpstreamSendState::Sent).with_status(status.as_u16())
-}
 
-fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim();
-    value
-        .parse::<u64>()
-        .ok()
-        .map(|secs| Duration::from_secs(secs.clamp(1, 3_600)))
+    let status = response.status();
+    let retry_after = relay_retry_after(response.headers());
+    let hard_quota = relay_status_may_report_hard_quota(status)
+        && tokio::time::timeout(
+            Duration::from_secs(2),
+            bounded_body(response, MAX_RELAY_ERROR_BODY_BYTES),
+        )
+        .await
+        .is_ok_and(|body| body.is_ok_and(|body| relay_has_hard_quota(&body)));
+    ProviderError::from_relay_http_status(status, hard_quota, retry_after)
 }
 
 async fn bounded_body(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, ProviderError> {
@@ -471,11 +472,7 @@ async fn fetch_models(
             )
         })?;
     if !response.status().is_success() {
-        let mut failure = status_error(response.status());
-        if let Some(delay) = retry_after(response.headers()) {
-            failure = failure.with_retry_after(delay);
-        }
-        return Err(failure);
+        return Err(status_error(response).await);
     }
     let body = bounded_body(response, 2 * 1024 * 1024).await?;
     let document: Value = serde_json::from_slice(&body)
@@ -525,7 +522,6 @@ fn encode_xai_api_request(request: &ProviderRequest) -> Result<Map<String, Value
         .upstream_model()
         .ok_or_else(unsupported_req)?;
     body.insert("model".into(), Value::String(model.as_str().to_owned()));
-    body.insert("stream".into(), Value::Bool(true));
     Ok(body)
 }
 
@@ -708,11 +704,10 @@ impl XaiApiProvider {
                     .write_state(account, CredentialState::Invalid, false)
                     .await
                     .map(|_| ()),
-                ProviderErrorKind::RateLimited => {
-                    let delay = failure
-                        .retry_after()
-                        .unwrap_or(Duration::from_secs(1))
-                        .clamp(Duration::from_secs(1), Duration::from_secs(3_600));
+                _ => {
+                    let Some(delay) = failure.relay_cooldown() else {
+                        return Ok(());
+                    };
                     let until = SystemTime::now().checked_add(delay).ok_or(())?;
                     self.ports
                         .cooldowns()
@@ -725,7 +720,6 @@ impl XaiApiProvider {
                         .map_err(|_| ())?;
                     Ok(())
                 }
-                _ => Ok(()),
             }
         };
         let reason = match tokio::time::timeout(Duration::from_secs(2), update).await {
@@ -824,7 +818,7 @@ struct XaiApiScheduler {
 }
 
 enum NativeApiRequest {
-    Responses(Map<String, Value>),
+    Generate(Map<String, Value>),
     Audio(ProviderHttpRequest),
 }
 
@@ -969,7 +963,7 @@ impl AccountScheduler for XaiApiScheduler {
                                 let request = ProviderRequest::new(operation, candidate);
                                 let native = match request.operation() {
                                     Operation::Generate(_) if generate => {
-                                        NativeApiRequest::Responses(encode_xai_api_request(
+                                        NativeApiRequest::Generate(encode_xai_api_request(
                                             &request,
                                         )?)
                                     }
@@ -1265,6 +1259,9 @@ fn run_native_stream(
             err(ProviderErrorKind::AccountCapacityUnavailable, UpstreamSendState::NotSent)
         })?;
         let audio = matches!(&request, NativeApiRequest::Audio(_));
+        let protocol = selected.credential.upstream_protocol;
+        let mut chat_stream = (!audio && protocol == UpstreamProtocol::ChatCompletions)
+            .then(ChatResponsesStream::default);
         let mut outgoing_headers = HeaderMap::new();
         outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("text/event-stream"));
         outgoing_headers.insert(reqwest::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -1278,13 +1275,14 @@ fn run_native_stream(
             outgoing_headers.insert(name, value);
         }
         let (endpoint, method, bytes, requested_service_tier, decoder) = match request {
-            NativeApiRequest::Responses(body) => {
+            NativeApiRequest::Generate(body) => {
                 let model = model.as_ref().ok_or_else(denied_req)?.as_str();
                 let decoder = GrokCanonicalDecoder::for_responses_body(model, &body)
                     .with_pricing(context.model_pricing(&provider.kind, model).cloned());
                 let tier = body.get("service_tier").and_then(Value::as_str).map(str::to_owned);
+                let body = protocol.encode_generation(body).map_err(|_| invalid_req())?;
                 let bytes = serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid_req())?;
-                (endpoint_url(&selected.credential, "responses")?, reqwest::Method::POST, bytes, tier, Some(decoder))
+                (endpoint_url(&selected.credential, protocol.endpoint())?, reqwest::Method::POST, bytes, tier, Some(decoder))
             }
             NativeApiRequest::Audio(http) => {
                 let mut endpoint = endpoint_url(&selected.credential, &xai_audio_path(&http)?)?;
@@ -1363,12 +1361,10 @@ fn run_native_stream(
         }
         yield ProviderEvent::observation(observation.clone());
         if !response.status().is_success() {
-            let mut failure = status_error(response.status());
-            if let Some(delay) = retry_after(response.headers()) {
-                failure = failure.with_retry_after(delay);
-            }
+            let failure = status_error(response).await;
             provider.record_failure(&selected.account, &failure).await;
             Err(failure)?;
+            return;
         }
         if audio {
             let bytes = Bytes::from(tokio::select! {
@@ -1404,12 +1400,15 @@ fn run_native_stream(
                     next.map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::Sent))
                 }
             }?;
-            let projected = match next {
-                Some(chunk) => {
-                    let chunk = chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
-                    decoder.push(&chunk)?
-                }
-                None => decoder.finish()?,
+            let chunk = next.transpose().map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
+            let projected = if let Some(chat_stream) = &mut chat_stream {
+                let frames = chat_stream.convert(chunk.as_deref())
+                    .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
+                decoder.push(&frames)?
+            } else if let Some(chunk) = chunk {
+                decoder.push(&chunk)?
+            } else {
+                decoder.finish()?
             };
             let tier = decoder.response_service_tier();
             let tier_changed = tier.is_some() && tier != observation.service_tier();
@@ -1442,6 +1441,137 @@ mod responses_tests {
     use super::*;
     use ovload_core::event::FinishReason;
     use serde_json::json;
+
+    #[test]
+    fn explicit_chat_protocol_uses_chat_payload_and_canonical_billing() {
+        let mut credential = ApiKeyCredential::decode(
+            json!({"schema_version":1, "api_key":"test-key", "base_url":"https://relay.example/v1"})
+                .as_object().unwrap(),
+        ).unwrap();
+        let body = json!({"model":"grok-4.5", "input":"Hello"});
+        let body = body.as_object().unwrap();
+        for (protocol, path) in [
+            (credential.upstream_protocol, "/v1/responses"),
+            (UpstreamProtocol::ChatCompletions, "/v1/chat/completions"),
+        ] {
+            credential.upstream_protocol = protocol;
+            assert_eq!(endpoint_url(&credential, protocol.endpoint()).unwrap().path(), path);
+            let payload = protocol.encode_generation(body.clone()).unwrap();
+            assert_eq!(payload["stream"], true);
+            if protocol == UpstreamProtocol::ChatCompletions {
+                assert_eq!(payload["messages"][0]["content"], "Hello");
+                assert_eq!(payload["stream_options"]["include_usage"], true);
+            } else {
+                assert_eq!(payload["input"], "Hello");
+                assert!(payload.get("stream_options").is_none());
+            }
+        }
+
+        for (total, reported, calculated) in [(999, None, false), (110, None, true), (110, Some(123), false)] {
+            let mut chat = ChatResponsesStream::default();
+            let mut decoder = GrokCanonicalDecoder::for_responses_body("grok-4.5", body);
+            let mut usage = json!({"prompt_tokens":100,"completion_tokens":10,"total_tokens":total,
+                "prompt_tokens_details":{"cached_tokens":20,"cache_write_tokens":30}});
+            if let Some(ticks) = reported {
+                usage["cost_in_usd_ticks"] = json!(ticks);
+            }
+            let tool = json!({"id":"chatcmpl-test", "created":1, "model":"grok-4.5", "choices":[{
+                "index":0, "delta":{"tool_calls":[{"index":0, "id":"call_lookup", "type":"function",
+                    "function":{"name":"lookup", "arguments":"{}"}}]}, "finish_reason":"tool_calls"
+            }]});
+            let final_usage = json!({"id":"chatcmpl-test", "choices":[], "usage":usage});
+            let frames = format!("data: {tool}\n\ndata: {final_usage}\n\ndata: [DONE]\n\n");
+            let events = decoder.push(&chat.convert(Some(frames.as_bytes())).unwrap()).unwrap();
+            let facts = || events.iter().flat_map(ProviderEvent::canonical_facts);
+            assert!(facts().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+                if usage.input_tokens == Some(100) && usage.output_tokens == Some(10)
+                    && usage.cached_input_tokens == Some(20) && usage.cache_write_input_tokens == Some(30))));
+            assert!(facts().any(|fact| matches!(fact, GatewayEvent::ToolCallDelta(delta)
+                if delta.call_id == "call_lookup" && delta.name.as_deref() == Some("lookup"))));
+            assert!(facts().any(|fact| matches!(fact, GatewayEvent::Completed(meta)
+                if meta.finish_reason() == Some(FinishReason::ToolCall))));
+            assert_eq!(facts().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))), calculated);
+            assert_eq!(facts().any(|fact| matches!(fact, GatewayEvent::ProviderCost(_))), reported.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_http_errors_classify_replay_quota_and_retry_after() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let server = MockServer::start().await;
+        let client = reqwest::Client::new();
+        for (index, (status, body, retry_after, kind, delay, cooldown)) in [
+            (401, "", "", ProviderErrorKind::Unauthorized, None, None),
+            (403, "", "", ProviderErrorKind::PermissionDenied, None, None),
+            (429, r#"{"error":{"code":"insufficient_quota"}}"#, "7",
+                ProviderErrorKind::QuotaExhausted, Some(7), Some(3_600)),
+            (429, r#"{"error":{"type":"rate_limit_exceeded"}}"#,
+                "Sun, 06 Nov 1994 08:49:37 GMT", ProviderErrorKind::RateLimited, Some(0), Some(1)),
+            (500, "", "", ProviderErrorKind::Unavailable, None, None),
+            (502, "", "", ProviderErrorKind::Unavailable, None, None),
+            (503, "", "", ProviderErrorKind::Unavailable, None, None),
+            (504, "", "", ProviderErrorKind::Unavailable, None, None),
+        ].into_iter().enumerate() {
+            let route = format!("/{index}");
+            let mut template = ResponseTemplate::new(status).set_body_string(body);
+            if !retry_after.is_empty() {
+                template = template.insert_header("retry-after", retry_after);
+            }
+            Mock::given(path(route.as_str())).respond_with(template).mount(&server).await;
+            let response = client.get(format!("{}{route}", server.uri())).send().await.unwrap();
+            let error = status_error(response).await;
+            assert_eq!(error.send_state(), UpstreamSendState::Sent);
+            assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429));
+            assert_eq!(error.kind(), kind);
+            assert_eq!(error.retry_after(), delay.map(Duration::from_secs));
+            assert_eq!(error.relay_cooldown(), cooldown.map(Duration::from_secs));
+        }
+    }
+
+    #[test]
+    fn relay_urls_normalize_roots_versions_custom_paths_and_pasted_endpoints() {
+        for (path, expected) in [
+            ("", "/v1"), ("/", "/v1"), ("/v1", "/v1"), ("/v1beta/", "/v1beta"),
+            ("/openai/v1/", "/openai/v1"), ("/custom/proxy///", "/custom/proxy"),
+            ("/responses", "/v1"), ("/v1/responses/", "/v1"),
+            ("/custom/proxy/chat/completions/", "/custom/proxy"), ("/v1beta/models", "/v1beta"),
+        ] {
+            let credential = ApiKeyCredential {
+                schema_version: 1,
+                api_key: "test-key".into(),
+                base_url: format!("https://relay.example{path}"),
+                upstream_protocol: UpstreamProtocol::Responses,
+            };
+            assert_eq!(endpoint_url(&credential, "responses").unwrap().path(),
+                format!("{expected}/responses"));
+        }
+    }
+
+    #[test]
+    fn rotation_requires_a_key_for_new_origins_and_resets_changed_credentials() {
+        let rotate = |base: &str, key: Option<&str>| {
+            RotationDoc {
+                base_url: base.into(),
+                api_key: key.map(str::to_owned),
+                transport: "http".into(),
+                upstream_protocol: None,
+            }
+            .apply(ApiKeyCredential {
+                schema_version: 1,
+                api_key: "test-key".into(),
+                base_url: "https://relay.example/v1".into(),
+                upstream_protocol: UpstreamProtocol::Responses,
+            })
+        };
+        assert!(rotate("https://RELAY.example:443/v1/responses/", None).unwrap().1);
+        assert!(!rotate("https://relay.example/proxy", None).unwrap().1);
+        assert!(!rotate("https://relay.example/v1", Some("new-key")).unwrap().1);
+        for base in ["https://other.example/v1", "https://relay.example:8443/v1"] {
+            assert!(matches!(rotate(base, None), Err(error) if error.kind() == ProviderAdminErrorKind::Invalid));
+            assert!(!rotate(base, Some("new-key")).unwrap().1);
+        }
+    }
 
     #[test]
     fn api_key_stream_only_calculates_cost_from_consistent_usage() {
@@ -1808,6 +1938,8 @@ struct ImportDoc {
     name: String,
     api_key: String,
     base_url: String,
+    #[serde(default)]
+    upstream_protocol: UpstreamProtocol,
 }
 
 #[derive(Deserialize)]
@@ -1816,6 +1948,30 @@ struct RotationDoc {
     base_url: String,
     transport: String,
     api_key: Option<String>,
+    upstream_protocol: Option<UpstreamProtocol>,
+}
+
+impl RotationDoc {
+    fn apply(self, current: ApiKeyCredential) -> Result<(ApiKeyCredential, bool), ProviderAdminError> {
+        if self.transport != "http" {
+            return Err(admin_unsupported());
+        }
+        let current_base = parse_base_url(&current.base_url).map_err(|_| admin_invalid())?;
+        let base = parse_base_url(&self.base_url).map_err(|_| admin_invalid())?;
+        let preserve_credential_state = current_base == base
+            && self.api_key.as_ref().is_none_or(|key| key == &current.api_key);
+        if self.api_key.is_none() && current_base.origin() != base.origin() {
+            return Err(admin_invalid());
+        }
+        let credential = ApiKeyCredential {
+            schema_version: 1,
+            api_key: self.api_key.unwrap_or(current.api_key),
+            base_url: base.into(),
+            upstream_protocol: self.upstream_protocol.unwrap_or(current.upstream_protocol),
+        };
+        credential.validate().map_err(|_| admin_invalid())?;
+        Ok((credential, preserve_credential_state))
+    }
 }
 
 struct NoopCommitGuard;
@@ -2001,7 +2157,10 @@ impl ProviderAdmin for XaiApiProvider {
         let credential = ApiKeyCredential {
             schema_version: imported.schema_version,
             api_key: imported.api_key,
-            base_url: imported.base_url,
+            base_url: parse_base_url(&imported.base_url)
+                .map_err(|_| admin_invalid())?
+                .into(),
+            upstream_protocol: imported.upstream_protocol,
         };
         credential.validate().map_err(|_| admin_invalid())?;
         let id = ProviderAccountId::new(format!("acct_{}", uuid::Uuid::now_v7().simple()))
@@ -2046,9 +2205,6 @@ impl ProviderAdmin for XaiApiProvider {
                 .clone(),
         ))
         .map_err(|_| admin_invalid())?;
-        if rotation.transport != "http" {
-            return Err(admin_unsupported());
-        }
         let id = ProviderAccountId::new(command.account.id.clone()).map_err(|_| admin_invalid())?;
         let revision = CredentialRevision::new(command.account.credential_revision.get())
             .map_err(|_| admin_invalid())?;
@@ -2060,12 +2216,7 @@ impl ProviderAdmin for XaiApiProvider {
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Conflict))?;
         let current = ApiKeyCredential::decode(loaded.credential.expose_to_provider())
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Internal))?;
-        let credential = ApiKeyCredential {
-            schema_version: 1,
-            api_key: rotation.api_key.unwrap_or(current.api_key),
-            base_url: rotation.base_url,
-        };
-        credential.validate().map_err(|_| admin_invalid())?;
+        let (credential, preserve_credential_state) = rotation.apply(current)?;
         Ok(PreparedCredentialRotation::new(
             PreparedCredentialRotationFacts {
                 account_id: id,
@@ -2076,7 +2227,7 @@ impl ProviderAdmin for XaiApiProvider {
                 email: command.account.email,
                 plan_type: command.account.plan_type,
                 preserve_profile: true,
-                preserve_credential_state: true,
+                preserve_credential_state,
                 provider_material: credential.document()?,
                 has_refresh_token: false,
                 access_token_expires_at: None,
@@ -2104,6 +2255,7 @@ impl ProviderAdmin for XaiApiProvider {
         let fields = Map::from_iter([
             ("base_url".into(), Value::String(credential.base_url)),
             ("transport".into(), Value::String("http".into())),
+            ("upstream_protocol".into(), serde_json::json!(credential.upstream_protocol)),
         ]);
         Ok(Some(ProviderDocument::new(OpaqueProviderData::new(fields))))
     }

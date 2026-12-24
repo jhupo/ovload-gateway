@@ -451,7 +451,7 @@ impl CodexCredentialAdmin {
         &self,
         current: LoadedCredential,
         material: Value,
-    ) -> Result<PreparedCodexCredentialRotation, CodexCredentialAdminError> {
+    ) -> Result<(PreparedCodexCredentialRotation, bool), CodexCredentialAdminError> {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Rotation {
@@ -467,7 +467,14 @@ impl CodexCredentialAdmin {
         else {
             return Err(CodexCredentialAdminError::InvalidCredential);
         };
-        data.base_url = rotation.base_url;
+        let (base_url, same_base) = api_key_rotation_base_url(
+            &data.base_url,
+            &rotation.base_url,
+            rotation.api_key.is_some(),
+        )?;
+        let preserve_credential_state = same_base
+            && rotation.api_key.as_ref().is_none_or(|key| key == &data.api_key);
+        data.base_url = base_url;
         data.transport = rotation.transport;
         if let Some(api_key) = rotation.api_key {
             data.api_key = api_key;
@@ -489,14 +496,21 @@ impl CodexCredentialAdmin {
             None,
             None,
         )
-        .map_err(|_| CodexCredentialAdminError::InvalidCredential)?
-        .with_account_state(CredentialState::Ready, SystemTime::now(), None, None);
-        Ok(PreparedCodexCredentialRotation {
-            profile,
-            credential,
-            replacement_identity: None,
-            refresh_guards: None,
-        })
+        .map_err(|_| CodexCredentialAdminError::InvalidCredential)?;
+        let credential = if preserve_credential_state {
+            credential
+        } else {
+            credential.with_account_state(CredentialState::Ready, SystemTime::now(), None, None)
+        };
+        Ok((
+            PreparedCodexCredentialRotation {
+                profile,
+                credential,
+                replacement_identity: None,
+                refresh_guards: None,
+            },
+            preserve_credential_state,
+        ))
     }
 
     pub(crate) fn prepare_transport_update(
@@ -1491,20 +1505,12 @@ fn is_api_key_import(value: &Value) -> bool {
 fn parse_api_key_import(value: &Value) -> Result<ApiKeyCredentialData, CodexCredentialAdminError> {
     let credentials = value.get("credentials").unwrap_or(value);
     let external = value.get("type").and_then(Value::as_str) == Some("apikey");
-    let mut base_url = first_string(credentials, &["base_url"])
+    let base_url = first_string(credentials, &["base_url"])
         .or_else(|| external.then(|| "https://api.openai.com/v1".to_owned()))
         .ok_or(CodexCredentialAdminError::InvalidInput)?;
+    let base_url = crate::transport::endpoints::parse_responses_api_base_url(&base_url)
+        .ok_or(CodexCredentialAdminError::InvalidInput)?;
     if external {
-        if crate::transport::parse_upstream_base_url(&base_url).is_none() {
-            return Err(CodexCredentialAdminError::InvalidInput);
-        }
-        // 外部账号的 base_url 可含服务根、版本前缀或完整 Responses 端点，仅在导入边界归一化
-        base_url = base_url.trim_end_matches('/').to_owned();
-        if let Some(prefix) = base_url.strip_suffix("/responses") {
-            base_url = prefix.to_owned();
-        } else if !sub2api_version_suffix(&base_url) {
-            base_url.push_str("/v1");
-        }
         // 不静默丢失会改变协议、身份请求头或模型映射的外部设置
         for field in [
             "model_mapping",
@@ -1542,7 +1548,7 @@ fn parse_api_key_import(value: &Value) -> Result<ApiKeyCredentialData, CodexCred
     let data = ApiKeyCredentialData {
         schema_version: 1,
         installation_id: uuid::Uuid::new_v4().to_string(),
-        base_url,
+        base_url: base_url.into(),
         api_key: first_string(credentials, &["api_key"])
             .ok_or(CodexCredentialAdminError::InvalidCredential)?,
         transport: credentials
@@ -1568,24 +1574,44 @@ fn external_option_enabled(value: &Value) -> bool {
     }
 }
 
-fn sub2api_version_suffix(base_url: &str) -> bool {
-    let Some(segment) = base_url.rsplit('/').next() else {
-        return false;
-    };
-    let segment = segment.to_ascii_lowercase();
-    let Some(version) = segment.strip_prefix('v') else {
-        return false;
-    };
-    let digits = version.bytes().take_while(u8::is_ascii_digit).count();
-    if digits == 0 {
-        return false;
+fn api_key_rotation_base_url(
+    current: &str,
+    replacement: &str,
+    has_replacement_key: bool,
+) -> Result<(String, bool), CodexCredentialAdminError> {
+    use crate::transport::endpoints::parse_responses_api_base_url;
+
+    let base = parse_responses_api_base_url(replacement)
+        .ok_or(CodexCredentialAdminError::InvalidInput)?;
+    let existing = parse_responses_api_base_url(current)
+        .ok_or(CodexCredentialAdminError::InvalidCredential)?;
+    if !has_replacement_key && existing.origin() != base.origin() {
+        return Err(CodexCredentialAdminError::InvalidInput);
     }
-    let suffix = &version[digits..];
-    suffix.is_empty()
-        || ["alpha", "beta", "preview"]
-            .iter()
-            .any(|prefix| suffix.starts_with(prefix))
-        || suffix.strip_prefix('.').is_some_and(|minor| {
-            !minor.is_empty() && minor.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    let same_base = existing == base;
+    Ok((base.into(), same_base))
+}
+
+#[cfg(test)]
+#[test]
+fn api_key_rotation_does_not_reuse_a_key_across_origins() {
+    let current = "https://relay.example/v1";
+    assert_eq!(
+        api_key_rotation_base_url(current, "https://RELAY.example:443/proxy/models/", false)
+            .unwrap(),
+        ("https://relay.example/proxy".to_owned(), false),
+    );
+    assert!(api_key_rotation_base_url(current, "https://relay.example:443/v1/", false)
+        .unwrap().1);
+    for base in [
+        "http://relay.example/v1",
+        "https://other.example/v1",
+        "https://relay.example:8443/v1",
+    ] {
+        assert!(matches!(
+            api_key_rotation_base_url(current, base, false),
+            Err(CodexCredentialAdminError::InvalidInput),
+        ));
+        assert!(api_key_rotation_base_url(current, base, true).is_ok());
+    }
 }

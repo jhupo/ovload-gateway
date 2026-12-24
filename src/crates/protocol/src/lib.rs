@@ -10,3 +10,6 @@ pub mod gemini;
 
 /// Anthropic Claude Messages pure wire contract and directional converters
 pub mod claude;
+
+/// HTTP response metadata shared by provider protocols.
+pub mod http;

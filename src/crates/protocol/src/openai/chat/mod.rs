@@ -1,4 +1,4 @@
-//! Directional text/function Chat Completions to Responses conversion.
+//! Conversion between Chat Completions and Responses.
 
 mod request;
 mod response;
@@ -7,7 +7,39 @@ mod stream;
 pub(crate) use request::shorten_call_id;
 pub use request::{ChatRequest, convert_request};
 pub use response::convert_response;
-pub use stream::ChatStreamConverter;
+pub use stream::{ChatResponsesStream, ChatStreamConverter};
+
+/// Generation protocol used by an OpenAI-compatible API-key relay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpstreamProtocol {
+    #[default]
+    Responses,
+    ChatCompletions,
+}
+
+impl UpstreamProtocol {
+    #[must_use]
+    pub const fn endpoint(self) -> &'static str {
+        match self {
+            Self::Responses => "responses",
+            Self::ChatCompletions => "chat/completions",
+        }
+    }
+
+    pub fn encode_generation(
+        self,
+        mut body: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, ConversionError> {
+        match self {
+            Self::Responses => {
+                body.insert("stream".into(), serde_json::Value::Bool(true));
+                Ok(serde_json::Value::Object(body))
+            }
+            Self::ChatCompletions => request::responses_to_chat_request(&body),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ConversionError {

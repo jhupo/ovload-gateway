@@ -89,7 +89,7 @@ pub(crate) fn parse_api_base_url(value: &str) -> Result<url::Url, &'static str> 
     if value.len() > 2048 || value.trim() != value || value.chars().any(char::is_control) {
         return Err("invalid Gemini base URL");
     }
-    let url = url::Url::parse(value).map_err(|_| "invalid Gemini base URL")?;
+    let mut url = url::Url::parse(value).map_err(|_| "invalid Gemini base URL")?;
     if url.scheme() != "https"
         || url.host().is_none()
         || url.port_or_known_default() == Some(0)
@@ -112,6 +112,15 @@ pub(crate) fn parse_api_base_url(value: &str) -> Result<url::Url, &'static str> 
     if !public {
         return Err("Gemini base URL must use a public host");
     }
+    let trimmed = url.path().trim_end_matches('/');
+    if let Some((prefix, tail)) = trimmed.rsplit_once("/models/")
+        && !tail.contains('/')
+        && tail.contains(':')
+    {
+        let stripped = prefix.to_owned();
+        url.set_path(&stripped);
+    }
+    ovload_core::upstream::normalize_api_base_path(&mut url, "/v1beta", &["/models"]);
     Ok(url)
 }
 

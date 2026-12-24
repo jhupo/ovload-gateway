@@ -985,7 +985,7 @@ pub(super) fn retry_after_seconds(headers: &HeaderMap, body: Option<&str>) -> Op
     headers
         .get(RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
-        .and_then(ovload_protocol::openai::parse_retry_after_seconds)
+        .and_then(ovload_protocol::http::parse_retry_after_seconds)
         .or_else(|| body.and_then(retry_after_seconds_from_body))
 }
 

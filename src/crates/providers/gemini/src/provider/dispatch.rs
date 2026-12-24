@@ -43,7 +43,9 @@ use crate::transport::envelope::{
     apply_quota_project_header, build_transient_send_headers_with_ua, encode_content,
     rewrite_request,
 };
-use crate::transport::error_classification::{GeminiFailureDisposition, classify_upstream_failure};
+use crate::transport::error_classification::{
+    GeminiFailureDisposition, classify_rest_failure, classify_upstream_failure,
+};
 use crate::transport::http2::{EndpointOrigin, H2PoolKey};
 use crate::transport::rest::{API_KEY_HEADER, REST_USER_AGENT, generation_url};
 use crate::transport::signature::SignatureScope;
@@ -85,15 +87,21 @@ impl UpstreamBodyStream {
         })
     }
 
-    async fn collect_error_bytes(&mut self) -> Vec<u8> {
+    async fn collect_error_bytes(&mut self, limit: usize) -> Result<Vec<u8>, Vec<u8>> {
         let mut buf = Vec::new();
-        while let Some(Ok(chunk)) = self.next_chunk().await {
-            if buf.len().saturating_add(chunk.len()) > 65_536 {
-                break;
+        let read = async {
+            while let Some(Ok(chunk)) = self.next_chunk().await {
+                if buf.len().saturating_add(chunk.len()) > limit {
+                    return Err(());
+                }
+                buf.extend_from_slice(&chunk);
             }
-            buf.extend_from_slice(&chunk);
+            Ok(())
+        };
+        match tokio::time::timeout(Duration::from_secs(5), read).await {
+            Ok(Ok(())) => Ok(buf),
+            Ok(Err(())) | Err(_) => Err(buf),
         }
-        buf
     }
 }
 
@@ -292,7 +300,7 @@ pub fn stream_attempt(
             }
         }
 
-        let (status, http_version, upstream_request_id, mut body_stream) = if let (Some(project_id), Some(endpoint)) = (&project_id, cloud_endpoint) {
+        let (status, http_version, upstream_request_id, retry_after, mut body_stream) = if let (Some(project_id), Some(endpoint)) = (&project_id, cloud_endpoint) {
             let final_body = gzip_body(&final_body).map_err(|_| ProviderError::new(
                 ProviderErrorKind::Transport, UpstreamSendState::NotSent,
             ))?;
@@ -346,7 +354,7 @@ pub fn stream_attempt(
                 }
 
                 if st == 401 && attempt == 0 && active_account.authentication_kind() == "oauth" {
-                    let err_bytes = stream.collect_error_bytes().await;
+                    let err_bytes = stream.collect_error_bytes(65_536).await.unwrap_or_else(|prefix| prefix);
                     let document = serde_json::from_slice(&err_bytes).ok();
                     response_failure("streamGenerateContent", st, document.as_ref())
                         .warn(Some(active_account.id().as_str()));
@@ -381,7 +389,7 @@ pub fn stream_attempt(
                     ))?;
                 }
 
-                break (st, ver, req_id, stream);
+                break (st, ver, req_id, None, stream);
             }
         } else {
             let url = generation_url(&active_envelope, &resolved_model, !json_response)
@@ -403,6 +411,7 @@ pub fn stream_attempt(
                 response.status().as_u16(),
                 map_http_version(response.version()),
                 extract_request_id(response.headers()),
+                ovload_protocol::http::relay_retry_after(response.headers()),
                 UpstreamBodyStream::reqwest(response),
             )
         };
@@ -424,12 +433,26 @@ pub fn stream_attempt(
         yield ProviderEvent::observation(observation.clone());
 
         if !(200..300).contains(&status) {
-            let err_bytes = body_stream.collect_error_bytes().await;
+            let limit = if rest { ovload_protocol::http::MAX_RELAY_ERROR_BODY_BYTES } else { 65_536 };
+            let collected = body_stream.collect_error_bytes(limit).await;
+            let err_bytes = if rest { collected.unwrap_or_default() } else { collected.unwrap_or_else(|prefix| prefix) };
             let document = serde_json::from_slice(&err_bytes).ok();
             response_failure("streamGenerateContent", status, document.as_ref())
                 .warn(Some(active_account.id().as_str()));
-            if rest && (status == 401 || invalid_api_key(document.as_ref())) {
-                if active_account.enabled() {
+            if rest {
+                let http_status = http::StatusCode::from_u16(status)
+                    .map_err(|_| ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
+                let mut failure = classify_rest_failure(http_status, &err_bytes, retry_after);
+                let invalid_key = status == 401 || invalid_api_key(document.as_ref());
+                if invalid_key {
+                    failure = ProviderError::new(
+                        ProviderErrorKind::Authentication,
+                        UpstreamSendState::Sent,
+                    )
+                    .with_status(status)
+                    .with_replay_safe();
+                }
+                if active_account.enabled() && invalid_key {
                     let result = provider.ports().accounts().apply_state_change(AccountStateChange {
                         account_id: active_account.id().clone(),
                         expected_revision: active_account.revision(),
@@ -444,8 +467,16 @@ pub fn stream_attempt(
                             "Gemini API key state write failed");
                     }
                 }
-                Err(ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent)
-                    .with_status(status))?;
+                if let Some(delay) = failure.relay_cooldown() {
+                    let result = provider.ports().cooldowns().put_if_later(ProviderCooldown::new(
+                        active_account.id().clone(), active_account.revision(), SystemTime::now() + delay,
+                    )).await;
+                    if result.is_err() {
+                        tracing::warn!(account_id = %active_account.id(), "Gemini cooldown write failed");
+                    }
+                }
+                Err(failure)?;
+                return;
             }
             if image_request && status >= 500 {
                 Err(ProviderError::new(ProviderErrorKind::Unavailable, UpstreamSendState::Sent)
@@ -484,7 +515,7 @@ pub fn stream_attempt(
                     Err(ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent))?;
                 }
                 GeminiFailureDisposition::AccountActionRequired { verify_url } => {
-                    if !rest && let Some(meta_port) = provider.ports().gemini_metadata()
+                    if let Some(meta_port) = provider.ports().gemini_metadata()
                         && let Err(error) = meta_port
                             .record_action_required(
                                 active_account.id(),

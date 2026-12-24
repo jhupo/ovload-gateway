@@ -1,7 +1,10 @@
 //! Synthetic directional contract fixtures; these contain no customer payloads.
 
 use ovload_protocol::openai::{
-    chat::{ChatStreamConverter, ConversionError, convert_request, convert_response},
+    chat::{
+        ChatResponsesStream, ChatStreamConverter, ConversionError, UpstreamProtocol,
+        convert_request, convert_response,
+    },
     sse::{DONE_SSE_FRAME, encode_sse_event, parse_sse_events},
 };
 use serde_json::{Value, json};
@@ -68,6 +71,51 @@ fn request_fixture_preserves_role_hierarchy_and_function_semantics() {
     assert_eq!(input[5]["role"], "assistant");
     assert_eq!(input[5]["content"][0]["type"], "input_text");
     assert!(converted.responses.get("stream_options").is_none());
+}
+
+#[test]
+fn relay_chat_request_round_trips_tool_history_and_settings() {
+    let original = convert_request(include_bytes!("fixtures/chat-request.json")).unwrap();
+    let chat = UpstreamProtocol::ChatCompletions
+        .encode_generation(original.responses.as_object().unwrap().clone())
+        .unwrap();
+    assert_eq!(chat["max_completion_tokens"], 128);
+    assert_eq!(chat["stream_options"]["include_usage"], true);
+    let request = convert_request(chat.to_string().as_bytes()).unwrap();
+    assert_eq!(request.responses, original.responses);
+}
+
+#[test]
+fn relay_chat_stream_waits_for_usage_and_projects_back_to_chat() {
+    let text = json!({"id":"chatcmpl-fixture", "created":1, "model":"relay", "choices":[{
+        "index":0, "delta":{"content":"Hello"}, "finish_reason":null
+    }]});
+    let finish = json!({"id":"chatcmpl-fixture", "choices":[{
+        "index":0, "delta":{}, "finish_reason":"length"
+    }]});
+    let usage = json!({"id":"chatcmpl-fixture", "choices":[], "usage":{
+        "prompt_tokens":10, "completion_tokens":3, "total_tokens":13,
+        "prompt_tokens_details":{"cached_tokens":2}
+    }});
+    let upstream = format!("data: {text}\r\n\r\ndata: {finish}\r\n\r\ndata: {usage}\r\n\r\n{DONE_SSE_FRAME}");
+    let mut decoder = ChatResponsesStream::default();
+    let mut downstream = ChatStreamConverter::new("public-model".into(), true);
+    let mut frames = Vec::new();
+    for chunk in upstream.as_bytes().chunks(7) {
+        let responses = decoder.convert(Some(chunk)).unwrap();
+        for frame in std::str::from_utf8(&responses).unwrap().split_inclusive("\n\n") {
+            frames.extend(downstream.push(frame.as_bytes()).unwrap());
+        }
+    }
+    assert!(decoder.convert(None).unwrap().is_empty());
+    frames.extend(downstream.push(DONE_SSE_FRAME.as_bytes()).unwrap());
+    downstream.finish().unwrap();
+    let payloads: Vec<Value> = frames.iter().flat_map(|frame| {
+        parse_sse_events(std::str::from_utf8(frame).unwrap()).unwrap()
+    }).map(|event| serde_json::from_str(&event.data).unwrap()).collect();
+    assert!(payloads.iter().any(|event| event["choices"][0]["delta"]["content"] == "Hello"));
+    assert!(payloads.iter().any(|event| event["choices"][0]["finish_reason"] == "length"));
+    assert!(payloads.iter().any(|event| event["usage"]["prompt_tokens_details"]["cached_tokens"] == 2));
 }
 
 #[test]

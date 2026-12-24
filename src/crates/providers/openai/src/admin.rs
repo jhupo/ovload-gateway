@@ -559,13 +559,18 @@ impl ProviderAdmin for OpenAiAdminProvider {
         if current.account.authentication_kind()
             == crate::credential::CODEX_AUTHENTICATION_KIND_API_KEY
         {
-            let prepared = CodexCredentialAdmin
+            let (prepared, preserve_credential_state) = CodexCredentialAdmin
                 .prepare_api_key_rotation(
                     current,
                     Value::Object(command.provider_material.into_provider_data().into_inner()),
                 )
                 .map_err(map_credential_admin_error)?;
-            return prepared_rotation(prepared, command.account.provider_kind);
+            let prepared = prepared_rotation(prepared, command.account.provider_kind)?;
+            return Ok(if preserve_credential_state {
+                prepared.preserving_credential_state()
+            } else {
+                prepared
+            });
         }
         if command
             .provider_material

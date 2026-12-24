@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ovload_core::{
-    account::OutboundProxy,
+    account::{AccountModelAccess, AccountModelAccessMode, OutboundProxy},
     error::{ProviderError, ProviderErrorKind},
     routing::UpstreamModelId,
     upstream::UpstreamSendState,
@@ -19,7 +19,7 @@ use super::http2::GatewayHttp2Transport;
 use super::proxy_connector::{ProxyConnectorError, resolve_public};
 
 pub(crate) const API_KEY_HEADER: &str = "x-goog-api-key";
-pub(crate) const REST_USER_AGENT: &str = concat!("ovload-gateway/", env!("CARGO_PKG_VERSION"));
+pub(crate) const REST_USER_AGENT: &str = "reqwest";
 
 pub(crate) async fn account_client(
     transport: &GatewayHttp2Transport,
@@ -31,21 +31,20 @@ pub(crate) async fn account_client(
     let mut builder = transport
         .rest_client_builder(proxy)
         .map_err(|_| error(ProviderErrorKind::ProviderInfrastructureUnavailable))?;
-    if let Some(url::Host::Domain(host)) = url.host() {
+    if proxy.is_none()
+        && let Some(url::Host::Domain(host)) = url.host()
+    {
         let port = url.port_or_known_default().unwrap_or(443);
-        if proxy.is_none() || host != "generativelanguage.googleapis.com" || port != 443 {
-            let addresses =
-                tokio::time::timeout(Duration::from_secs(10), resolve_public(host, port))
-                    .await
-                    .map_err(|_| error(ProviderErrorKind::Timeout))?
-                    .map_err(|failure| match failure {
-                        ProxyConnectorError::PrivateIpBlocked => {
-                            error(ProviderErrorKind::RequestPolicyDenied).with_retry_prohibited()
-                        }
-                        _ => error(ProviderErrorKind::Transport),
-                    })?;
-            builder = builder.resolve_to_addrs(host, &addresses);
-        }
+        let addresses = tokio::time::timeout(Duration::from_secs(10), resolve_public(host, port))
+            .await
+            .map_err(|_| error(ProviderErrorKind::Timeout))?
+            .map_err(|failure| match failure {
+                ProxyConnectorError::PrivateIpBlocked => {
+                    error(ProviderErrorKind::RequestPolicyDenied).with_retry_prohibited()
+                }
+                _ => error(ProviderErrorKind::Transport),
+            })?;
+        builder = builder.resolve_to_addrs(host, &addresses);
     }
     builder
         .build()
@@ -61,7 +60,6 @@ pub(crate) fn models_url(credential: &GeminiCredentialEnvelope) -> Result<Url, &
     )?;
     url.path_segments_mut()
         .map_err(|_| "invalid Gemini base URL")?
-        .pop_if_empty()
         .push("models");
     Ok(url)
 }
@@ -105,15 +103,13 @@ struct RestModel {
 
 impl RestModel {
     fn into_catalog_model(self) -> Option<GeminiCatalogModel> {
-        let id = self.name.strip_prefix("models/")?;
+        let id = self.name.strip_prefix("models/").unwrap_or(&self.name);
         if !id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
             || UpstreamModelId::new(id).is_err()
-            || !self
-                .supported_generation_methods
-                .iter()
-                .any(|method| method == "generateContent")
+            || (!self.supported_generation_methods.is_empty()
+                && !self.supported_generation_methods.iter().any(|method| method == "generateContent"))
         {
             return None;
         }
@@ -133,6 +129,26 @@ impl RestModel {
     }
 }
 
+pub(crate) fn explicit_model(
+    authentication_kind: &str,
+    access: &AccountModelAccess,
+    id: &str,
+) -> Option<GeminiCatalogModel> {
+    if authentication_kind != "api_key"
+        || access.mode() != AccountModelAccessMode::Allowlist
+        || !access.allows(id)
+        || id.contains('/')
+    {
+        return None;
+    }
+    RestModel {
+        name: id.to_owned(),
+        display_name: None,
+        supported_generation_methods: Vec::new(),
+    }
+    .into_catalog_model()
+}
+
 pub(crate) async fn fetch_catalog(
     client: &reqwest::Client,
     credential: &GeminiCredentialEnvelope,
@@ -149,7 +165,7 @@ pub(crate) async fn fetch_catalog(
         if let Some(token) = &token {
             page_url.query_pairs_mut().append_pair("pageToken", token);
         }
-        let (_, page): (_, ModelsPage) = read_json(
+        let (_, page): (_, ModelsPage) = match read_json(
             RPC,
             client
                 .get(page_url)
@@ -158,7 +174,14 @@ pub(crate) async fn fetch_catalog(
                 .send()
                 .await,
         )
-        .await?;
+        .await
+        {
+            Ok(page) => page,
+            Err(failure) if token.is_none() && failure.decision_status() == Some(404) => {
+                return Ok(GeminiCatalogSnapshot::default());
+            }
+            Err(failure) => return Err(failure),
+        };
         models.extend(
             page.models
                 .into_iter()
@@ -175,6 +198,47 @@ pub(crate) async fn fetch_catalog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn models_endpoint_preserves_normalized_rest_paths() {
+        for (path, expected) in [
+            ("", "/v1beta"),
+            ("/", "/v1beta"),
+            ("/v1", "/v1"),
+            ("/v1beta/", "/v1beta"),
+            ("/custom/proxy///", "/custom/proxy"),
+            ("/models/", "/v1beta"),
+            ("/v1/models/", "/v1"),
+            ("/custom/proxy/models", "/custom/proxy"),
+        ] {
+            let credential = GeminiCredentialEnvelope::for_api_key(
+                "test-key",
+                &format!("https://relay.example{path}"),
+            )
+            .unwrap();
+            assert_eq!(
+                credential.base_url.as_deref().unwrap(),
+                format!("https://relay.example{expected}"),
+            );
+            assert_eq!(
+                models_url(&credential).unwrap().path(),
+                format!("{expected}/models"),
+            );
+        }
+    }
+
+    #[test]
+    fn relay_model_discovery_accepts_abbreviated_records() {
+        for name in ["gemini-example", "models/gemini-example"] {
+            let model: RestModel = serde_json::from_value(serde_json::json!({"name": name})).unwrap();
+            assert_eq!(model.into_catalog_model().unwrap().id, "gemini-example");
+        }
+        let embedding: RestModel = serde_json::from_value(serde_json::json!({
+            "name": "models/embedding", "supportedGenerationMethods": ["embedContent"]
+        })).unwrap();
+        assert!(embedding.into_catalog_model().is_none());
+        assert!(!REST_USER_AGENT.contains("ovload-gateway"));
+    }
 
     #[test]
     fn rest_urls_preserve_base_path_and_keep_key_out_of_query() {

@@ -35,7 +35,7 @@ use ovload_admin::{
     },
 };
 use ovload_core::{
-    account::{CredentialRevision, OpaqueProviderData, ProviderAccountId},
+    account::{AccountModelAccessMode, CredentialRevision, OpaqueProviderData, ProviderAccountId},
     operation::{
         GenerateRequest, ImageRequest, ImageRequestKind, Operation, OperationKind, ProtocolPayload,
         RawJsonPayload,
@@ -54,6 +54,7 @@ use sha2::{Digest, Sha256};
 
 use crate::credential::model::{
     DEFAULT_API_BASE_URL, GeminiChannelKind, GeminiCredentialEnvelope, GeminiQuotaProjectId,
+    parse_api_base_url,
 };
 use crate::credential::oauth::{
     GOOGLE_OAUTH_AUTH_URL, GOOGLE_OAUTH_TOKEN_URL, OAuthTokenResponse, build_refresh_form,
@@ -687,37 +688,84 @@ impl ProviderAdmin for GeminiAdminProvider {
     async fn connection_test_models(
         &self,
         account_id: &ProviderAccountId,
-        _account: &AccountRecord,
+        account: &AccountRecord,
     ) -> Result<Vec<AccountTestModel>, ProviderAdminError> {
-        let observation = self.provider.account_catalog(account_id, false).await?;
-        Ok(observation
-            .catalog
-            .public_models()
-            .into_iter()
-            .map(|model| AccountTestModel {
-                id: model.id,
-                label: model.display_name,
-                kind: probe_model_kind(&model.operations),
-                compact: false,
-            })
-            .collect())
+        let mut models = match self.provider.account_catalog(account_id, false).await {
+            Ok(observation) => observation
+                .catalog
+                .public_models()
+                .into_iter()
+                .map(|model| AccountTestModel {
+                    id: model.id,
+                    label: model.display_name,
+                    kind: probe_model_kind(&model.operations),
+                    compact: false,
+                })
+                .collect::<Vec<_>>(),
+            Err(error) => {
+                if account.authentication_kind == "api_key"
+                    && account.model_access.mode() == AccountModelAccessMode::Allowlist
+                {
+                    Vec::new()
+                } else {
+                    return Err(error);
+                }
+            }
+        };
+        if account.authentication_kind == "api_key"
+            && account.model_access.mode() == AccountModelAccessMode::Allowlist
+        {
+            for id in account.model_access.models() {
+                if models.iter().any(|existing| existing.id == *id) {
+                    continue;
+                }
+                if let Some(entry) = crate::transport::rest::explicit_model(
+                    &account.authentication_kind,
+                    &account.model_access,
+                    id,
+                ) {
+                    models.push(AccountTestModel {
+                        id: entry.id,
+                        label: entry.display_name,
+                        kind: if entry.image_generation {
+                            "image"
+                        } else {
+                            "text"
+                        },
+                        compact: false,
+                    });
+                }
+            }
+        }
+        Ok(models)
     }
 
     async fn resolve_connection_test_kind(
         &self,
         account_id: &ProviderAccountId,
-        _account: &AccountRecord,
+        account: &AccountRecord,
         model: &str,
     ) -> Result<Option<&'static str>, ProviderAdminError> {
-        let observation = self.provider.account_catalog(account_id, false).await?;
-        let catalog = &observation.catalog;
-        Ok(if catalog.image_model(model).is_some() {
-            Some("image")
-        } else if catalog.resolve_upstream_model(model, None).is_some() {
-            Some("text")
-        } else {
-            None
-        })
+        let explicit = crate::transport::rest::explicit_model(
+            &account.authentication_kind, &account.model_access, model,
+        );
+        let observation = self.provider.account_catalog(account_id, false).await;
+        if let Ok(observation) = &observation {
+            let catalog = &observation.catalog;
+            if catalog.image_model(model).is_some() {
+                return Ok(Some("image"));
+            }
+            if catalog.resolve_upstream_model(model, None).is_some() {
+                return Ok(Some("text"));
+            }
+            if catalog.models().iter().any(|entry| entry.id == model) {
+                return Ok(None);
+            }
+        }
+        if let Some(entry) = explicit {
+            return Ok(Some(if entry.image_generation { "image" } else { "text" }));
+        }
+        observation.map(|_| None)
     }
 
     async fn connection_test_operation_for_kind(
@@ -1147,15 +1195,7 @@ impl ProviderAdmin for GeminiAdminProvider {
             .expose_to_provider()
             .expose_to_provider();
         if command.account.authentication_kind == "api_key" {
-            let key = match raw.get("api_key") {
-                Some(value) => value.as_str().ok_or_else(invalid)?,
-                None => envelope.api_key.as_deref().ok_or_else(invalid)?,
-            };
-            let base = match raw.get("base_url") {
-                Some(value) => value.as_str().ok_or_else(invalid)?,
-                None => envelope.base_url.as_deref().unwrap_or(DEFAULT_API_BASE_URL),
-            };
-            envelope = GeminiCredentialEnvelope::for_api_key(key, base).map_err(|_| invalid())?;
+            envelope = rotate_rest_credential(&envelope, raw)?;
         } else {
             if let Some(token) = raw.get("access_token").and_then(Value::as_str)
                 && !token.trim().is_empty()
@@ -1381,6 +1421,29 @@ impl ProviderAdmin for GeminiAdminProvider {
     }
 }
 
+fn rotate_rest_credential(
+    current: &GeminiCredentialEnvelope,
+    raw: &Map<String, Value>,
+) -> Result<GeminiCredentialEnvelope, ProviderAdminError> {
+    let existing_base = current.base_url.as_deref().unwrap_or(DEFAULT_API_BASE_URL);
+    let base = match raw.get("base_url") {
+        Some(value) => value.as_str().ok_or_else(invalid)?,
+        None => existing_base,
+    };
+    let key = match raw.get("api_key") {
+        Some(value) => value.as_str().ok_or_else(invalid)?,
+        None => {
+            let existing = parse_api_base_url(existing_base).map_err(|_| invalid())?;
+            let replacement = parse_api_base_url(base).map_err(|_| invalid())?;
+            if existing.origin() != replacement.origin() {
+                return Err(invalid());
+            }
+            current.api_key.as_deref().ok_or_else(invalid)?
+        }
+    };
+    GeminiCredentialEnvelope::for_api_key(key, base).map_err(|_| invalid())
+}
+
 fn present_catalog(
     catalog: &crate::transport::catalog::GeminiCatalogSnapshot,
     observed_at: chrono::DateTime<Utc>,
@@ -1407,6 +1470,26 @@ fn currency_cost(money: ovload_core::metering::Money) -> Result<CurrencyCost, Pr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rest_rotation_requires_a_replacement_key_for_a_new_origin() {
+        let current = GeminiCredentialEnvelope::for_api_key(
+            "test-key",
+            "https://relay.example/v1beta",
+        )
+        .unwrap();
+        let same = json!({"base_url":"https://RELAY.example:443/proxy/models/"});
+        let rotated = rotate_rest_credential(&current, same.as_object().unwrap()).unwrap();
+        assert_eq!(rotated.base_url.as_deref(), Some("https://relay.example/proxy"));
+        assert!(rotated.api_key == current.api_key);
+        for base in ["https://other.example/v1beta", "https://relay.example:8443/v1beta"] {
+            let change = json!({"base_url":base});
+            let result = rotate_rest_credential(&current, change.as_object().unwrap());
+            assert!(matches!(result, Err(error) if error.kind() == ProviderAdminErrorKind::Invalid));
+            let change = json!({"base_url":base,"api_key":"new-key"});
+            assert!(rotate_rest_credential(&current, change.as_object().unwrap()).is_ok());
+        }
+    }
 
     #[test]
     fn google_userinfo_v2_requires_an_account_id_and_reads_email_verification() {

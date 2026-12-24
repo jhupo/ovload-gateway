@@ -279,6 +279,7 @@ pub struct AccountConnectionUpdateRequest {
     pub base_url: Option<String>,
     pub transport: String,
     pub api_key: Option<String>,
+    pub upstream_protocol: Option<ovload_protocol::openai::chat::UpstreamProtocol>,
     #[serde(default, deserialize_with = "deserialize_quota_project_update")]
     pub quota_project_id: Option<Option<String>>,
 }
@@ -316,6 +317,9 @@ impl AccountConnectionUpdateRequest {
         if let Some(key) = self.api_key {
             material.insert("api_key".to_owned(), Value::String(key));
         }
+        if let Some(protocol) = self.upstream_protocol {
+            material.insert("upstream_protocol".to_owned(), serde_json::json!(protocol));
+        }
         if let Some(project) = self.quota_project_id {
             material.insert(
                 "quota_project_id".to_owned(),
@@ -329,6 +333,20 @@ impl AccountConnectionUpdateRequest {
 #[cfg(test)]
 mod connection_tests {
     use super::*;
+
+    #[test]
+    fn upstream_protocol_is_validated_and_forwarded() {
+        for protocol in ["responses", "chat_completions"] {
+            let update: AccountConnectionUpdateRequest = serde_json::from_value(
+                serde_json::json!({"transport":"http", "upstreamProtocol":protocol}),
+            ).unwrap();
+            let data = provider_document_value(update.into_document());
+            assert_eq!(data["upstream_protocol"], protocol);
+        }
+        assert!(serde_json::from_value::<AccountConnectionUpdateRequest>(
+            serde_json::json!({"transport":"http", "upstreamProtocol":"auto"}),
+        ).is_err());
+    }
 
     #[test]
     fn quota_project_update_distinguishes_omitted_set_and_clear() {

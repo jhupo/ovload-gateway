@@ -622,6 +622,59 @@ impl ProviderError {
         self
     }
 
+    /// Classify a relay's HTTP rejection before consuming a successful response stream.
+    #[must_use]
+    pub fn from_relay_http_status(
+        status: http::StatusCode,
+        hard_quota: bool,
+        retry_after: Option<Duration>,
+    ) -> Self {
+        let status = status.as_u16();
+        let hard_quota = matches!(status, 400 | 402 | 403 | 429) && hard_quota;
+        let mut error = if hard_quota {
+            Self::new(ProviderErrorKind::QuotaExhausted, UpstreamSendState::Sent)
+                .with_status(status)
+        } else {
+            Self::from_relay_status(status)
+        };
+        if matches!(status, 401 | 403 | 429) || hard_quota {
+            error = error.with_replay_safe();
+        }
+        if let Some(delay) = retry_after {
+            error = error.with_retry_after(delay);
+        }
+        error
+    }
+
+    /// Classify a relay status without inferring replay safety for in-band stream errors.
+    #[must_use]
+    pub fn from_relay_status(status: u16) -> Self {
+        let kind = match status {
+            400 | 404 | 409 | 422 => ProviderErrorKind::InvalidRequest,
+            401 => ProviderErrorKind::Unauthorized,
+            403 => ProviderErrorKind::PermissionDenied,
+            413 => ProviderErrorKind::MessageTooBig,
+            429 => ProviderErrorKind::RateLimited,
+            500..=599 => ProviderErrorKind::Unavailable,
+            _ => ProviderErrorKind::Protocol,
+        };
+        Self::new(kind, UpstreamSendState::Sent).with_status(status)
+    }
+
+    /// Return the account cooldown for a relay quota or rate-limit failure.
+    #[must_use]
+    pub fn relay_cooldown(&self) -> Option<Duration> {
+        match self.kind() {
+            ProviderErrorKind::QuotaExhausted => Some(Duration::from_secs(3_600)),
+            ProviderErrorKind::RateLimited => Some(
+                self.retry_after()
+                    .unwrap_or(Duration::from_secs(1))
+                    .clamp(Duration::from_secs(1), Duration::from_secs(3_600)),
+            ),
+            _ => None,
+        }
+    }
+
     /// 标记必须交付客户端的终止拒绝，即使 payload 未发送也不自动重试
     #[must_use]
     pub const fn with_retry_prohibited(mut self) -> Self {

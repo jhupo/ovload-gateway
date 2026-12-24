@@ -43,6 +43,23 @@ pub(crate) fn parse_upstream_base_url(value: &str) -> Option<url::Url> {
     .then_some(url)
 }
 
+pub(crate) fn normalize_responses_api_base_path(url: &mut url::Url) {
+    ovload_core::upstream::normalize_api_base_path(
+        url,
+        "/v1",
+        &["/responses", "/chat/completions", "/models"],
+    );
+}
+
+pub(crate) fn parse_responses_api_base_url(value: &str) -> Option<url::Url> {
+    if value.len() > 2048 || value.chars().any(char::is_control) {
+        return None;
+    }
+    let mut url = parse_upstream_base_url(value)?;
+    normalize_responses_api_base_path(&mut url);
+    Some(url)
+}
+
 /// 返回与 base path 对应的唯一 usage endpoint
 pub fn usage_endpoint_url(base_url: &str) -> String {
     account_endpoint_url(base_url, "usage")

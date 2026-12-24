@@ -71,13 +71,17 @@ impl Provider for GeminiProvider {
                 {
                     return None;
                 }
-                let snapshot = self
+                let catalog = self
                     .account_catalogs
-                    .published(account.id(), account.revision())?;
+                    .published(account.id(), account.revision())
+                    .map(|snapshot| snapshot.catalog);
+                let catalog = catalog_with_explicit_models(
+                    account.authentication_kind(), account.model_access(), catalog,
+                )?;
                 Some((
                     account.id().clone(),
                     account.model_access().clone(),
-                    snapshot.catalog,
+                    catalog,
                 ))
             })
             .collect();
@@ -128,6 +132,27 @@ fn observe_operation(operation: &Operation) -> ProviderRequestObservation {
         }
     }
     observation
+}
+
+fn catalog_with_explicit_models(
+    authentication_kind: &str,
+    access: &AccountModelAccess,
+    catalog: Option<GeminiCatalogSnapshot>,
+) -> Option<GeminiCatalogSnapshot> {
+    if authentication_kind != "api_key"
+        || access.mode() != ovload_core::account::AccountModelAccessMode::Allowlist
+    {
+        return catalog;
+    }
+    let mut models = catalog.unwrap_or_default().models().to_vec();
+    for id in access.models() {
+        if !models.iter().any(|entry| entry.id == *id)
+            && let Some(model) = crate::transport::rest::explicit_model(authentication_kind, access, id)
+        {
+            models.push(model);
+        }
+    }
+    Some(GeminiCatalogSnapshot::from_qualified_models(models))
 }
 
 fn scoped_capabilities(
@@ -189,6 +214,21 @@ mod tests {
         GenerateRequest, ImageRequest, ImageRequestKind, ProtocolPayload, RawJsonPayload,
     };
     use serde_json::json;
+
+    #[test]
+    fn api_key_allowlist_supplies_models_without_discovery() {
+        let access = AccountModelAccess::new(
+            ovload_core::account::AccountModelAccessMode::Allowlist,
+            vec!["relay-gemini".into()],
+        ).unwrap();
+        for discovered in [None, Some(GeminiCatalogSnapshot::default())] {
+            let catalog = catalog_with_explicit_models("api_key", &access, discovered).unwrap();
+            assert_eq!(catalog.resolve_upstream_model("relay-gemini", None), Some("relay-gemini"));
+            assert!(catalog.resolve_upstream_model("unlisted", None).is_none());
+        }
+        assert!(catalog_with_explicit_models("oauth", &access, None).is_none());
+        assert!(catalog_with_explicit_models("api_key", &AccountModelAccess::all(), None).is_none());
+    }
 
     #[test]
     fn observes_openai_compaction_and_subagent() {

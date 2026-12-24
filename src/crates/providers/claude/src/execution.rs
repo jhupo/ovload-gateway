@@ -45,7 +45,7 @@ use serde_json::{Map, Value, json};
 
 use super::network::{
     account_client, apply_claude_request_headers, bounded_body, build_claude_headers, endpoint,
-    normalize_remote_dns_proxy, retry_after, sha256_hex, status_error,
+    normalize_remote_dns_proxy, sha256_hex, status_error,
 };
 use super::scheduler::SelectedClaudeAccount;
 use super::{ClaudeCredential, ClaudeProvider, err, invalid, pricing, protocol_sent};
@@ -99,9 +99,8 @@ fn prepare_claude_generate_body(
     // and reconstruct a complete `message` JSON payload when the downstream caller set `stream: false`.
     native.insert("stream".to_owned(), Value::Bool(true));
 
-    ensure_prompt_cache_breakpoints(&mut native);
-
     if let Some(tokens) = &credential.oauth {
+        ensure_prompt_cache_breakpoints(&mut native);
         let mut system_blocks = match native.get("system") {
             Some(Value::Array(arr)) => arr.clone(),
             Some(Value::String(s)) if !s.is_empty() => vec![json!({ "type": "text", "text": s })],
@@ -280,12 +279,10 @@ pub(crate) fn stream_operation(
         )?;
         yield ProviderEvent::observation(observation.clone());
         if !response.status().is_success() {
-            let mut failure = status_error(response.status());
-            if let Some(delay) = retry_after(response.headers()) {
-                failure = failure.with_retry_after(delay);
-            }
+            let failure = status_error(response).await;
             provider.record_failure(&selected.account, &failure).await;
             Err(failure)?;
+            return;
         }
 
         let explicit_pricing = context
@@ -625,18 +622,18 @@ fn count_tokens_stream(
             build_claude_observation(&response, elapsed_ms(context.timing_started_at()), None)?;
         yield ProviderEvent::observation(observation);
         if !response.status().is_success() {
-            let failure = status_error(response.status());
+            let failure = status_error(response).await;
             provider.record_failure(&selected.account, &failure).await;
             Err(failure)?;
+            return;
         }
         let bytes = bounded_body(response, 512 * 1024).await?;
-        let doc: Value = serde_json::from_slice(&bytes).map_err(|_| protocol_sent())?;
+        let tokens = count_tokens_input_tokens(&bytes)?;
         let wire = ProtocolWireEvent::raw_json("claude", Bytes::from(bytes)).map_err(|_| protocol_sent())?;
-        let input_tokens = doc.get("input_tokens").and_then(Value::as_u64);
         let id = format!("ct_{}", uuid::Uuid::now_v7().simple());
-        let mut facts = vec![GatewayEvent::Started(ResponseMeta::new(&id, model.as_str()))];
-        if let Some(tokens) = input_tokens {
-            facts.push(GatewayEvent::Usage(Usage {
+        let facts = vec![
+            GatewayEvent::Started(ResponseMeta::new(&id, model.as_str())),
+            GatewayEvent::Usage(Usage {
                 input_tokens: Some(tokens),
                 output_tokens: Some(0),
                 cached_input_tokens: Some(0),
@@ -645,17 +642,80 @@ fn count_tokens_stream(
                 image_input_tokens: Some(0),
                 image_output_tokens: Some(0),
                 total_tokens: Some(tokens),
-            }));
-        }
-        facts.push(GatewayEvent::Completed(
-            ResponseMeta::new(&id, model.as_str()).with_finish_reason(FinishReason::Stop),
-        ));
+            }),
+            GatewayEvent::Completed(
+                ResponseMeta::new(&id, model.as_str()).with_finish_reason(FinishReason::Stop),
+            ),
+        ];
         provider
             .record_success(&selected.account, context.is_diagnostic_required_account())
             .await;
         yield ProviderEvent::canonical_with_wire(facts, wire);
     };
     Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
+}
+
+fn count_tokens_input_tokens(bytes: &[u8]) -> Result<u64, ProviderError> {
+    let doc: Value = serde_json::from_slice(bytes).map_err(|_| protocol_sent())?;
+    if doc.get("error").is_some_and(Value::is_object) {
+        return Err(protocol_sent());
+    }
+    doc.get("input_tokens")
+        .and_then(Value::as_u64)
+        .ok_or_else(protocol_sent)
+}
+
+#[cfg(test)]
+#[test]
+fn prompt_cache_breakpoints_are_only_added_for_oauth() {
+    let body = json!({
+        "model": "claude-test", "max_tokens": 32, "system": "Instructions",
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "Test", "cache_control": {"type": "ephemeral"}}
+        ]}]
+    });
+    let body = body.as_object().unwrap();
+    let mut credential = ClaudeCredential {
+        schema_version: 1,
+        api_key: "test-key".into(),
+        base_url: "https://relay.example/v1".into(),
+        oauth: None,
+    };
+    let (_, api_key) = prepare_claude_generate_body("claude", body, "claude-test", &credential).unwrap();
+    assert_eq!(api_key["system"], body["system"]);
+    assert_eq!(api_key["messages"], body["messages"]);
+    credential.oauth = Some(crate::oauth::Tokens {
+        refresh_token: "test-refresh".into(),
+        expires_at: chrono::Utc::now(),
+        project: None,
+        subject: "test-subject".into(),
+        email: None,
+    });
+    let (_, oauth) = prepare_claude_generate_body("claude", body, "claude-test", &credential).unwrap();
+    assert_eq!(oauth["system"][1]["text"], "Instructions");
+    assert_eq!(oauth["system"][1]["cache_control"]["type"], "ephemeral");
+}
+
+#[cfg(test)]
+#[test]
+fn count_tokens_success_requires_a_nonnegative_integer_and_no_error() {
+    assert_eq!(count_tokens_input_tokens(br#"{"input_tokens":42}"#).unwrap(), 42);
+    assert_eq!(count_tokens_input_tokens(br#"{"input_tokens":0}"#).unwrap(), 0);
+    for body in [
+        r#"{"error":{"message":"quota exhausted"}}"#,
+        r#"{"input_tokens":42,"error":{}}"#,
+        r#"{"input_tokens":-1}"#,
+        r#"{"input_tokens":1.5}"#,
+        r#"{"input_tokens":"42"}"#,
+        r#"{"input_tokens":null}"#,
+        r#"{"input_tokens":18446744073709551616}"#,
+        "{}",
+    ] {
+        let error = count_tokens_input_tokens(body.as_bytes()).unwrap_err();
+        assert_eq!(error.kind(), ProviderErrorKind::Protocol);
+        assert_eq!(error.send_state(), UpstreamSendState::Sent);
+        assert!(!error.replay_is_safe());
+    }
 }
 
 struct ManagedClaudeConnection {

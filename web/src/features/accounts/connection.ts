@@ -1,5 +1,9 @@
 export { defaultApiBaseUrl } from '@/lib/upstream-platforms'
 
+export function supportsUpstreamProtocol(provider: string) {
+  return provider === 'openai_api' || provider === 'xai_api'
+}
+
 export function validApiBaseUrl(value: string) {
   try {
     const url = new URL(value)

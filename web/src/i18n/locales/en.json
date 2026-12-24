@@ -1,4 +1,9 @@
 {
+  "relayProtocol": {
+    "label": "Upstream protocol",
+    "responses": "Responses",
+    "chatCompletions": "Chat Completions"
+  },
   "campaign": {
     "unavailable": "Configure the outgoing mail service in Basic settings first.",
     "tooLong": "The message exceeds 100,000 bytes.",

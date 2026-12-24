@@ -75,6 +75,7 @@ use ovload_core::settings::privacy::{
     PrivacyPreviewResult,
 };
 use ovload_core::upstream::{OpaqueUpstreamValue, UpstreamSendState, UpstreamTransport};
+use ovload_protocol::openai::chat::{ChatResponsesStream, UpstreamProtocol};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
@@ -157,6 +158,8 @@ struct OpenAiApiCredential {
     schema_version: u32,
     api_key: String,
     base_url: String,
+    #[serde(default)]
+    upstream_protocol: UpstreamProtocol,
 }
 
 impl OpenAiApiCredential {
@@ -246,7 +249,7 @@ fn parse_base_url(raw: &str) -> Result<Url, ()> {
     if raw.len() > 2_048 || raw.trim() != raw || raw.chars().any(char::is_control) {
         return Err(());
     }
-    let url = Url::parse(raw).map_err(|_| ())?;
+    let mut url = Url::parse(raw).map_err(|_| ())?;
     if url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
@@ -264,6 +267,7 @@ fn parse_base_url(raw: &str) -> Result<Url, ()> {
     {
         return Err(());
     }
+    crate::transport::endpoints::normalize_responses_api_base_path(&mut url);
     Ok(url)
 }
 
@@ -423,29 +427,22 @@ async fn build_account_transport(
     Ok(client)
 }
 
-fn status_error(status: reqwest::StatusCode) -> ProviderError {
-    let kind = match status.as_u16() {
-        400 | 404 | 409 | 422 => ProviderErrorKind::InvalidRequest,
-        401 => ProviderErrorKind::Unauthorized,
-        403 => ProviderErrorKind::PermissionDenied,
-        413 => ProviderErrorKind::MessageTooBig,
-        429 => ProviderErrorKind::RateLimited,
-        500..=599 => ProviderErrorKind::Unavailable,
-        _ => ProviderErrorKind::Protocol,
+async fn status_error(response: reqwest::Response) -> ProviderError {
+    use ovload_protocol::http::{
+        MAX_RELAY_ERROR_BODY_BYTES, relay_has_hard_quota, relay_retry_after,
+        relay_status_may_report_hard_quota,
     };
-    err(kind, UpstreamSendState::Sent).with_status(status.as_u16())
-}
 
-fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim();
-    value
-        .parse::<u64>()
-        .ok()
-        .map(|secs| Duration::from_secs(secs.clamp(1, 3_600)))
+    let status = response.status();
+    let retry_after = relay_retry_after(response.headers());
+    let hard_quota = relay_status_may_report_hard_quota(status)
+        && tokio::time::timeout(
+            Duration::from_secs(2),
+            bounded_body(response, MAX_RELAY_ERROR_BODY_BYTES),
+        )
+        .await
+        .is_ok_and(|body| body.is_ok_and(|body| relay_has_hard_quota(&body)));
+    ProviderError::from_relay_http_status(status, hard_quota, retry_after)
 }
 
 async fn bounded_body(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, ProviderError> {
@@ -491,11 +488,7 @@ async fn fetch_models(
             )
         })?;
     if !response.status().is_success() {
-        let mut failure = status_error(response.status());
-        if let Some(delay) = retry_after(response.headers()) {
-            failure = failure.with_retry_after(delay);
-        }
-        return Err(failure);
+        return Err(status_error(response).await);
     }
     let body = bounded_body(response, 2 * 1024 * 1024).await?;
     let document: Value = serde_json::from_slice(&body)
@@ -552,6 +545,188 @@ fn realtime_credentials_use_public_api_paths() {
     assert_eq!(realtime_credential_path("realtime-calls"), None);
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn explicit_chat_protocol_uses_chat_payload_and_canonical_billing() {
+        let mut credential = OpenAiApiCredential::decode(
+            json!({"schema_version":1, "api_key":"test-key", "base_url":"https://relay.example/proxy/"})
+                .as_object().unwrap(),
+        ).unwrap();
+        let body = json!({"model":"gpt-4o", "input":"Hello", "stream":false});
+        for (protocol, path) in [
+            (credential.upstream_protocol, "/proxy/responses"),
+            (UpstreamProtocol::ChatCompletions, "/proxy/chat/completions"),
+        ] {
+            credential.upstream_protocol = protocol;
+            assert_eq!(endpoint_url(&credential, protocol.endpoint()).unwrap().path(), path);
+            let payload = protocol.encode_generation(body.as_object().unwrap().clone()).unwrap();
+            assert_eq!(payload["stream"], true);
+            if protocol == UpstreamProtocol::ChatCompletions {
+                assert_eq!(payload["messages"][0]["content"], "Hello");
+                assert_eq!(payload["stream_options"]["include_usage"], true);
+                assert!(payload.get("input").is_none());
+            } else {
+                assert_eq!(payload["input"], "Hello");
+                assert!(payload.get("stream_options").is_none());
+            }
+        }
+
+        for total in [110, 999] {
+            let mut chat = ChatResponsesStream::default();
+            let mut decoder = generation_decoder("gpt-4o", &body, None, None);
+            let first = concat!(
+                "data: {\"id\":\"chatcmpl-test\",\"model\":\"gpt-4o\",\"created\":1,",
+                "\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\n",
+            );
+            let (events, error) = map_decoder_outcome(decoder.push(&chat.convert(Some(first.as_bytes())).unwrap()));
+            assert!(error.is_none());
+            assert!(events.iter().flat_map(ProviderEvent::canonical_facts)
+                .any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi")));
+            let usage = json!({"id":"chatcmpl-test", "choices":[], "usage":{
+                "prompt_tokens":100, "completion_tokens":10, "total_tokens":total,
+                "prompt_tokens_details":{"cached_tokens":20}
+            }});
+            let terminal = format!("data: {usage}\n\ndata: [DONE]\n\n");
+            let (events, error) = map_decoder_outcome(decoder.push(&chat.convert(Some(terminal.as_bytes())).unwrap()));
+            assert!(error.is_none());
+            let facts = || events.iter().flat_map(ProviderEvent::canonical_facts);
+            assert!(facts().any(|fact| matches!(fact, GatewayEvent::Completed(_))));
+            assert!(facts().any(|fact| matches!(fact, GatewayEvent::Usage(usage)
+                if usage.input_tokens == Some(100) && usage.output_tokens == Some(10)
+                    && usage.cached_input_tokens == Some(20))));
+            assert_eq!(facts().any(|fact| matches!(fact, GatewayEvent::CalculatedCost(_))), total == 110);
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_http_errors_classify_replay_quota_and_retry_after() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let server = MockServer::start().await;
+        let client = reqwest::Client::new();
+        for (index, (status, body, retry_after, kind, delay, cooldown)) in [
+            (401, "", "", ProviderErrorKind::Unauthorized, None, None),
+            (403, "", "", ProviderErrorKind::PermissionDenied, None, None),
+            (429, r#"{"error":{"code":"insufficient_quota"}}"#, "7",
+                ProviderErrorKind::QuotaExhausted, Some(7), Some(3_600)),
+            (429, r#"{"error":{"type":"rate_limit_exceeded"}}"#,
+                "Sun, 06 Nov 1994 08:49:37 GMT", ProviderErrorKind::RateLimited, Some(0), Some(1)),
+            (500, "", "", ProviderErrorKind::Unavailable, None, None),
+            (502, "", "", ProviderErrorKind::Unavailable, None, None),
+            (503, "", "", ProviderErrorKind::Unavailable, None, None),
+            (504, "", "", ProviderErrorKind::Unavailable, None, None),
+        ].into_iter().enumerate() {
+            let route = format!("/{index}");
+            let mut template = ResponseTemplate::new(status).set_body_string(body);
+            if !retry_after.is_empty() {
+                template = template.insert_header("retry-after", retry_after);
+            }
+            Mock::given(path(route.as_str())).respond_with(template).mount(&server).await;
+            let response = client.get(format!("{}{route}", server.uri())).send().await.unwrap();
+            let error = status_error(response).await;
+            assert_eq!(error.send_state(), UpstreamSendState::Sent);
+            assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429));
+            assert_eq!(error.kind(), kind);
+            assert_eq!(error.retry_after(), delay.map(Duration::from_secs));
+            assert_eq!(error.relay_cooldown(), cooldown.map(Duration::from_secs));
+        }
+    }
+
+    #[test]
+    fn relay_urls_normalize_roots_versions_custom_paths_and_pasted_endpoints() {
+        for (path, expected) in [
+            ("", "/v1"), ("/", "/v1"), ("/v1", "/v1"), ("/v1beta/", "/v1beta"),
+            ("/openai/v1/", "/openai/v1"), ("/custom/proxy///", "/custom/proxy"),
+            ("/responses", "/v1"), ("/v1/responses/", "/v1"),
+            ("/custom/proxy/chat/completions/", "/custom/proxy"), ("/v1beta/models", "/v1beta"),
+        ] {
+            let credential = OpenAiApiCredential {
+                schema_version: 1,
+                api_key: "test-key".into(),
+                base_url: format!("https://relay.example{path}"),
+                upstream_protocol: UpstreamProtocol::Responses,
+            };
+            assert_eq!(endpoint_url(&credential, "responses").unwrap().path(),
+                format!("{expected}/responses"));
+        }
+    }
+
+    #[test]
+    fn rotation_requires_a_key_for_new_origins_and_resets_changed_credentials() {
+        let rotate = |base: &str, key: Option<&str>| {
+            RotationDoc {
+                base_url: base.into(),
+                api_key: key.map(str::to_owned),
+                transport: "http".into(),
+                upstream_protocol: None,
+            }
+            .apply(OpenAiApiCredential {
+                schema_version: 1,
+                api_key: "test-key".into(),
+                base_url: "https://relay.example/v1".into(),
+                upstream_protocol: UpstreamProtocol::Responses,
+            })
+        };
+        assert!(rotate("https://RELAY.example:443/v1/responses/", None).unwrap().1);
+        assert!(!rotate("https://relay.example/proxy", None).unwrap().1);
+        assert!(!rotate("https://relay.example/v1", Some("new-key")).unwrap().1);
+        for base in ["https://other.example/v1", "https://relay.example:8443/v1"] {
+            assert!(matches!(rotate(base, None), Err(error) if error.kind() == ProviderAdminErrorKind::Invalid));
+            assert!(!rotate(base, Some("new-key")).unwrap().1);
+        }
+    }
+
+    #[test]
+    fn in_band_rate_limit_is_not_replay_safe() {
+        let mut decoder = generation_decoder("gpt-4o", &Value::Null, None, None);
+        let frames = concat!(
+            "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_test\"}}\n\n",
+            "data: {\"type\":\"error\",\"status_code\":429,\"error\":{\"code\":\"rate_limit_exceeded\"}}\n\n",
+        );
+        let (events, error) = map_decoder_outcome(decoder.push(frames.as_bytes()));
+        assert!(!events.is_empty());
+        let error = error.unwrap();
+        assert_eq!(error.kind(), ProviderErrorKind::RateLimited);
+        assert_eq!(error.send_state(), UpstreamSendState::Sent);
+        assert!(!error.replay_is_safe());
+    }
+
+    #[test]
+    fn api_key_generation_only_prices_valid_usage_and_keeps_tool_fees() {
+        let body = json!({"tools":[{"type":"web_search_preview"}]});
+        let mut pricing = ModelPriceOverride::deleted();
+        pricing.deleted = false;
+        pricing.multiplier_bps = 20_000;
+        for (usage, cost_ticks) in [
+            (json!({"input_tokens":100,"output_tokens":10,"total_tokens":999}), None),
+            (json!({"input_tokens":100,"total_tokens":100}), None),
+            (json!({"output_tokens":10,"total_tokens":10}), None),
+            (json!({"input_tokens":0,"output_tokens":0,"total_tokens":0}), Some(500_000_000)),
+        ] {
+            let created = json!({"type":"response.created","response":{"id":"resp_test"}});
+            let completed = json!({"type":"response.completed","response":{
+                "id":"resp_test","status":"completed","usage":usage,
+                "output":[{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search"}}]
+            }});
+            let frames = format!("data: {created}\n\ndata: {completed}\n\n");
+            let mut decoder = generation_decoder("gpt-4o", &body, None, Some(&pricing));
+            let (events, error) = map_decoder_outcome(decoder.push(frames.as_bytes()));
+            assert!(error.is_none());
+            let facts = || events.iter().flat_map(ProviderEvent::canonical_facts);
+            assert!(facts().any(|fact| matches!(fact, GatewayEvent::Completed(_))));
+            let cost = facts().find_map(|fact| match fact {
+                GatewayEvent::CalculatedCost(cost) => Some(cost.total().amount().scaled()),
+                _ => None,
+            });
+            assert_eq!(cost, cost_ticks);
+        }
+    }
+}
+
 fn encode_openai_api_request(request: &ProviderRequest) -> Result<NativeApiRequest, ProviderError> {
     let (path, mut body) = match request.operation() {
         Operation::ProviderHttp(http)
@@ -580,7 +755,7 @@ fn encode_openai_api_request(request: &ProviderRequest) -> Result<NativeApiReque
         }
         Operation::Generate(generate) => {
             let payload = generate.protocol_payload();
-            let mut body = match payload.protocol() {
+            let body = match payload.protocol() {
                 "openai" => payload.body().clone(),
                 "claude" => ovload_protocol::claude::to_openai::messages_to_responses_request(
                     payload.body(),
@@ -589,7 +764,6 @@ fn encode_openai_api_request(request: &ProviderRequest) -> Result<NativeApiReque
                 _ => return Err(unsupported_req()),
             };
             validate_openai_api_body(&body)?;
-            body.insert("stream".into(), Value::Bool(true));
             ("responses", body)
         }
         Operation::CountTokens(count) if count.payload().protocol() == "openai" => {
@@ -671,50 +845,17 @@ fn evaluate_pricing(
     )
 }
 
-pub(crate) fn project_cost(
-    mut event: ProviderEvent,
+pub(crate) fn auxiliary_usage_event(
+    usage: Usage,
     model: &str,
-    requested_tier: Option<&str>,
     explicit_pricing: Option<&ModelPriceOverride>,
 ) -> ProviderEvent {
-    let usage = event.canonical_facts().iter().find_map(|f| match f {
-        GatewayEvent::Usage(u) => Some(u.clone()),
-        _ => None,
-    });
-    let Some(usage) = usage else {
-        return event;
-    };
-    let tier = event
-        .wire_event()
-        .and_then(|w| w.data().pointer("/response/service_tier"))
-        .and_then(Value::as_str)
-        .or(requested_tier);
-    let Some(cost) = evaluate_pricing(model, &usage, tier, explicit_pricing) else {
-        return event;
-    };
-    let observation = event.take_observation();
-    let session = event.take_session_update();
-    let (mut facts, wire) = event.into_parts();
-    facts.retain(|f| !matches!(f, GatewayEvent::CalculatedCost(_)));
-    let pos = facts
-        .iter()
-        .position(|f| matches!(f, GatewayEvent::Completed(_)))
-        .unwrap_or(facts.len());
-    facts.insert(pos, GatewayEvent::CalculatedCost(cost.calculated_cost()));
-    let mut rebuilt = if let Some(wire) = wire {
-        ProviderEvent::canonical_with_wire(facts, wire)
-    } else {
-        let mut iter = facts.into_iter();
-        let first = iter.next().expect("usage fact is present");
-        iter.fold(ProviderEvent::canonical(first), ProviderEvent::with_fact)
-    };
-    if let Some(obs) = observation {
-        rebuilt.attach_observation(obs);
+    let cost = evaluate_pricing(model, &usage, None, explicit_pricing);
+    let event = ProviderEvent::canonical(GatewayEvent::Usage(usage));
+    match cost {
+        Some(cost) => event.with_fact(GatewayEvent::CalculatedCost(cost.calculated_cost())),
+        None => event,
     }
-    if let Some(sess) = session {
-        rebuilt.attach_session_update(sess);
-    }
-    rebuilt
 }
 
 fn map_decoder_outcome(
@@ -729,10 +870,10 @@ fn map_decoder_outcome(
                 CodexCanonicalError::Upstream(up) => {
                     let mut mapped = up
                         .explicit_status_code
-                        .and_then(|s| reqwest::StatusCode::from_u16(s).ok())
+                        .filter(|status| reqwest::StatusCode::from_u16(*status).is_ok())
                         .map_or_else(
                             || err(ProviderErrorKind::Unavailable, UpstreamSendState::Sent),
-                            status_error,
+                            ProviderError::from_relay_status,
                         );
                     if let Some(seconds) = up.retry_after_seconds {
                         mapped = mapped.with_retry_after(Duration::from_secs(seconds.min(3_600)));
@@ -851,11 +992,10 @@ impl OpenAiApiProvider {
                     .write_state(account, CredentialState::Invalid, false)
                     .await
                     .map(|_| ()),
-                ProviderErrorKind::RateLimited => {
-                    let delay = failure
-                        .retry_after()
-                        .unwrap_or(Duration::from_secs(1))
-                        .clamp(Duration::from_secs(1), Duration::from_secs(3_600));
+                _ => {
+                    let Some(delay) = failure.relay_cooldown() else {
+                        return Ok(());
+                    };
                     let until = SystemTime::now().checked_add(delay).ok_or(())?;
                     self.ports
                         .cooldowns()
@@ -868,7 +1008,6 @@ impl OpenAiApiProvider {
                         .map_err(|_| ())?;
                     Ok(())
                 }
-                _ => Ok(()),
             }
         };
         let reason = match tokio::time::timeout(Duration::from_secs(2), update).await {
@@ -1332,8 +1471,11 @@ fn run_native_stream(
         let _capacity = provider.network_capacity.clone().try_acquire_owned().map_err(|_| {
             err(ProviderErrorKind::AccountCapacityUnavailable, UpstreamSendState::NotSent)
         })?;
-        let mut endpoint = endpoint_url(&selected.credential, request.path)?;
         let streaming = request.path == "responses";
+        let protocol = selected.credential.upstream_protocol;
+        let mut endpoint = endpoint_url(&selected.credential, if streaming { protocol.endpoint() } else { request.path })?;
+        let mut chat_stream = (streaming && protocol == UpstreamProtocol::ChatCompletions)
+            .then(ChatResponsesStream::default);
         let audio = matches!(&request.body, NativeApiBody::Audio(_));
         let realtime_credential = matches!(&request.body, NativeApiBody::RealtimeCredential(_));
         let mut outgoing_headers = HeaderMap::new();
@@ -1352,7 +1494,7 @@ fn run_native_stream(
             let value = HeaderValue::from_bytes(header.value()).map_err(|_| invalid_req())?;
             outgoing_headers.insert(name, value);
         }
-        let (bytes, requested_service_tier) = match request.body {
+        let (bytes, requested_service_tier, decoder) = match request.body {
             NativeApiBody::Json(body) => {
                 let mut body = Value::Object(body);
                 if let Some(privacy_policy) = context.privacy() {
@@ -1363,7 +1505,24 @@ fn run_native_stream(
                         .map_err(|_| invalid_req())?;
                 }
                 let tier = body.get("service_tier").and_then(Value::as_str).map(str::to_owned);
-                (serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid_req())?, tier)
+                let decoder = if streaming {
+                    let model = model.as_ref().ok_or_else(denied_req)?.as_str();
+                    Some(generation_decoder(
+                        model,
+                        &body,
+                        tier.as_deref(),
+                        context.model_pricing(&provider.kind, model),
+                    ))
+                } else {
+                    None
+                };
+                if streaming {
+                    body = match body {
+                        Value::Object(prompt) => protocol.encode_generation(prompt).map_err(|_| invalid_req()),
+                        _ => Err(invalid_req()),
+                    }?;
+                }
+                (serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid_req())?, tier, decoder)
             }
             NativeApiBody::RealtimeCredential(http) => {
                 let beta = http.headers().iter().find(|header| header.name() == "openai-beta");
@@ -1373,7 +1532,7 @@ fn run_native_stream(
                 } else if request.path == "realtime/sessions" {
                     outgoing_headers.insert("openai-beta", HeaderValue::from_static("realtime=v1"));
                 }
-                (http.payload().body().clone(), None)
+                (http.payload().body().clone(), None, None)
             }
             NativeApiBody::Audio(http) => {
                 endpoint.set_query(http.query());
@@ -1383,7 +1542,7 @@ fn run_native_stream(
                 outgoing_headers.insert(reqwest::header::CONTENT_TYPE,
                     HeaderValue::from_bytes(content_type.value()).map_err(|_| invalid_req())?);
                 outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("*/*"));
-                (http.payload().body().clone(), None)
+                (http.payload().body().clone(), None, None)
             }
         };
         let mut prepared = OutboundRequest {
@@ -1453,12 +1612,10 @@ fn run_native_stream(
         }
         yield ProviderEvent::observation(observation.clone());
         if !response.status().is_success() {
-            let mut failure = status_error(response.status());
-            if let Some(delay) = retry_after(response.headers()) {
-                failure = failure.with_retry_after(delay);
-            }
+            let failure = status_error(response).await;
             provider.record_failure(&selected.account, &failure).await;
             Err(failure)?;
+            return;
         }
         if !streaming {
             let limit = if realtime_credential {
@@ -1496,9 +1653,8 @@ fn run_native_stream(
                 && let Some(usage) = serde_json::from_slice::<Value>(&bytes)
                 .ok().as_ref().and_then(auxiliary_usage)
             {
-                yield project_cost(
-                    ProviderEvent::canonical(GatewayEvent::Usage(usage)),
-                    model.as_str(), None, context.model_pricing(&provider.kind, model.as_str()),
+                yield auxiliary_usage_event(
+                    usage, model.as_str(), context.model_pricing(&provider.kind, model.as_str()),
                 );
             }
             if bytes.is_empty() {
@@ -1534,9 +1690,8 @@ fn run_native_stream(
             if request.path != "responses/input_tokens"
                 && let Some(usage) = auxiliary_usage(&response)
             {
-                yield project_cost(
-                    ProviderEvent::canonical(GatewayEvent::Usage(usage)),
-                    model.as_str(), None, context.model_pricing(&provider.kind, model.as_str()),
+                yield auxiliary_usage_event(
+                    usage, model.as_str(), context.model_pricing(&provider.kind, model.as_str()),
                 );
             }
             let wire = ProtocolWireEvent::raw_json("openai", Bytes::from(bytes))
@@ -1545,11 +1700,8 @@ fn run_native_stream(
             yield ProviderEvent::canonical(GatewayEvent::Completed(meta));
             return;
         }
-        let model = model.ok_or_else(denied_req)?;
-        let mut decoder = CodexCanonicalDecoder::new(model.as_str()).with_raw_sse_passthrough();
+        let mut decoder = decoder.ok_or_else(denied_req)?;
         let mut stream = response.bytes_stream();
-        let explicit_pricing = context
-            .model_pricing(&provider.kind, model.as_str());
         loop {
             let next = tokio::select! {
                 biased;
@@ -1559,14 +1711,17 @@ fn run_native_stream(
                     next.map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::Sent))
                 }
             }?;
-            let eof = next.is_none();
-            let (events, failure) = match next {
-                Some(chunk) => {
-                    let chunk = chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
-                    map_decoder_outcome(decoder.push(&chunk))
-                }
-                None => map_decoder_outcome(decoder.finish()),
-            };
+            let chunk = next.transpose().map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
+            let eof = chunk.is_none();
+            let (events, failure) = map_decoder_outcome(if let Some(chat_stream) = &mut chat_stream {
+                let frames = chat_stream.convert(chunk.as_deref())
+                    .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
+                decoder.push(&frames)
+            } else if let Some(chunk) = chunk {
+                decoder.push(&chunk)
+            } else {
+                decoder.finish()
+            });
             if observe_openai_api_timings(&mut observation, &events, context.timing_started_at()) {
                 yield ProviderEvent::observation(observation.clone());
             }
@@ -1582,12 +1737,7 @@ fn run_native_stream(
                 provider.record_failure(&selected.account, failure).await;
             }
             for event in events {
-                yield project_cost(
-                    event,
-                    model.as_str(),
-                    requested_service_tier.as_deref(),
-                    explicit_pricing,
-                );
+                yield event;
             }
             if let Some(failure) = failure {
                 Err(failure)?;
@@ -1601,6 +1751,22 @@ fn run_native_stream(
         }
     };
     Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
+}
+
+fn generation_decoder(
+    model: &str,
+    body: &Value,
+    service_tier: Option<&str>,
+    pricing: Option<&ModelPriceOverride>,
+) -> CodexCanonicalDecoder {
+    CodexCanonicalDecoder::new(model)
+        .with_raw_sse_passthrough()
+        .with_pricing(pricing.cloned())
+        .with_requested_service_tier(service_tier)
+        .with_request_tool_pricing(
+            model,
+            body.get("tools").and_then(Value::as_array).map(Vec::as_slice),
+        )
 }
 
 pub(crate) fn auxiliary_usage(response: &Value) -> Option<Usage> {
@@ -1963,6 +2129,8 @@ struct ImportDoc {
     name: String,
     api_key: String,
     base_url: String,
+    #[serde(default)]
+    upstream_protocol: UpstreamProtocol,
 }
 
 #[derive(Deserialize)]
@@ -1971,6 +2139,33 @@ struct RotationDoc {
     base_url: String,
     transport: String,
     api_key: Option<String>,
+    upstream_protocol: Option<UpstreamProtocol>,
+}
+
+impl RotationDoc {
+    fn apply(
+        self,
+        current: OpenAiApiCredential,
+    ) -> Result<(OpenAiApiCredential, bool), ProviderAdminError> {
+        if self.transport != "http" {
+            return Err(admin_unsupported());
+        }
+        let current_base = parse_base_url(&current.base_url).map_err(|_| admin_invalid())?;
+        let base = parse_base_url(&self.base_url).map_err(|_| admin_invalid())?;
+        let preserve_credential_state = current_base == base
+            && self.api_key.as_ref().is_none_or(|key| key == &current.api_key);
+        if self.api_key.is_none() && current_base.origin() != base.origin() {
+            return Err(admin_invalid());
+        }
+        let credential = OpenAiApiCredential {
+            schema_version: 1,
+            api_key: self.api_key.unwrap_or(current.api_key),
+            base_url: base.into(),
+            upstream_protocol: self.upstream_protocol.unwrap_or(current.upstream_protocol),
+        };
+        credential.validate().map_err(|_| admin_invalid())?;
+        Ok((credential, preserve_credential_state))
+    }
 }
 
 struct NoopCommitGuard;
@@ -2116,7 +2311,7 @@ impl ProviderAdmin for OpenAiApiProvider {
                         .with_public_message("Failed to connect to compact endpoint")
                 })?;
             if !response.status().is_success() {
-                return Err(admin_request_error(status_error(response.status())));
+                return Err(admin_request_error(status_error(response).await));
             }
             let body = bounded_body(response, 2 * 1024 * 1024)
                 .await
@@ -2238,7 +2433,10 @@ impl ProviderAdmin for OpenAiApiProvider {
         let credential = OpenAiApiCredential {
             schema_version: imported.schema_version,
             api_key: imported.api_key,
-            base_url: imported.base_url,
+            base_url: parse_base_url(&imported.base_url)
+                .map_err(|_| admin_invalid())?
+                .into(),
+            upstream_protocol: imported.upstream_protocol,
         };
         credential.validate().map_err(|_| admin_invalid())?;
         let id = ProviderAccountId::new(format!("acct_{}", uuid::Uuid::now_v7().simple()))
@@ -2283,9 +2481,6 @@ impl ProviderAdmin for OpenAiApiProvider {
                 .clone(),
         ))
         .map_err(|_| admin_invalid())?;
-        if rotation.transport != "http" {
-            return Err(admin_unsupported());
-        }
         let id = ProviderAccountId::new(command.account.id.clone()).map_err(|_| admin_invalid())?;
         let revision = CredentialRevision::new(command.account.credential_revision.get())
             .map_err(|_| admin_invalid())?;
@@ -2297,12 +2492,7 @@ impl ProviderAdmin for OpenAiApiProvider {
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Conflict))?;
         let current = OpenAiApiCredential::decode(loaded.credential.expose_to_provider())
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Internal))?;
-        let credential = OpenAiApiCredential {
-            schema_version: 1,
-            api_key: rotation.api_key.unwrap_or(current.api_key),
-            base_url: rotation.base_url,
-        };
-        credential.validate().map_err(|_| admin_invalid())?;
+        let (credential, preserve_credential_state) = rotation.apply(current)?;
         Ok(PreparedCredentialRotation::new(
             PreparedCredentialRotationFacts {
                 account_id: id,
@@ -2313,7 +2503,7 @@ impl ProviderAdmin for OpenAiApiProvider {
                 email: command.account.email,
                 plan_type: command.account.plan_type,
                 preserve_profile: true,
-                preserve_credential_state: true,
+                preserve_credential_state,
                 provider_material: credential.document()?,
                 has_refresh_token: false,
                 access_token_expires_at: None,
@@ -2341,6 +2531,7 @@ impl ProviderAdmin for OpenAiApiProvider {
         let fields = Map::from_iter([
             ("base_url".into(), Value::String(credential.base_url)),
             ("transport".into(), Value::String("http".into())),
+            ("upstream_protocol".into(), serde_json::json!(credential.upstream_protocol)),
         ]);
         Ok(Some(ProviderDocument::new(OpaqueProviderData::new(fields))))
     }

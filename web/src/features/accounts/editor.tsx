@@ -6,8 +6,9 @@ import { ApiError } from '@/api/errors'
 import {
   settingsFor,
   upstreamAccounts,
-  type UpstreamAccount,
   type AccountConnection,
+  type AccountUpstreamProtocol,
+  type UpstreamAccount,
 } from '@/api/upstream-accounts'
 import { useIdentitySession } from '@/stores/identity-session'
 import { accountPlatform, type UpstreamProvider } from '@/lib/upstream-platforms'
@@ -23,7 +24,11 @@ import {
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { SettingsToggle } from '@/components/settings-toggle'
 import { AccountDialog } from './account-dialog'
-import { validApiBaseUrl, validApiKey } from './connection'
+import {
+  supportsUpstreamProtocol,
+  validApiBaseUrl,
+  validApiKey,
+} from './connection'
 import { AccountConnectionFields } from './connection-fields'
 import { invalidSettings } from './settings'
 import { AccountSettingsFields } from './settings-fields'
@@ -51,6 +56,9 @@ export function AccountEditor({
   const [transport, setTransport] =
     useState<AccountConnection['transport']>('http')
   const [apiKey, setApiKey] = useState('')
+  const [upstreamProtocol, setUpstreamProtocol] =
+    useState<AccountUpstreamProtocol>('responses')
+  const selectableProtocol = supportsUpstreamProtocol(account.provider)
   const configuration = useQuery({
     queryKey: ['upstream-account-detail', owner, account.id],
     queryFn: ({ signal }) => upstreamAccounts.detail(account.id, signal),
@@ -106,6 +114,7 @@ export function AccountEditor({
       }
       connection = {
         transport,
+        ...(selectableProtocol ? { upstreamProtocol } : {}),
         ...(account.authenticationKind === 'api_key'
           ? { baseUrl, ...(apiKey ? { apiKey } : {}) }
           : {}),
@@ -195,6 +204,10 @@ export function AccountEditor({
                         'http')
                 )
                 setApiKey('')
+                setUpstreamProtocol(
+                  configuration.data?.credentialConfiguration?.upstream_protocol ??
+                    'responses'
+                )
               }}
             />
             {configuration.isError && (
@@ -210,6 +223,11 @@ export function AccountEditor({
                     onApiKeyChange={setApiKey}
                     invalid={invalid}
                     validationId='account-editor-validation'
+                    upstreamProtocol={
+                      selectableProtocol
+                        ? { value: upstreamProtocol, onChange: setUpstreamProtocol }
+                        : undefined
+                    }
                     replacement
                   />
                 )}

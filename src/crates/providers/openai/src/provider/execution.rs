@@ -667,9 +667,8 @@ pub(super) fn cold_json_response_stream(request: ColdJsonResponse) -> EventStrea
         if let (Some(model), Some(usage)) = (request.compact_model.as_ref(), compact_usage) {
             let provider = ProviderKind::new(PROVIDER_NAME)
                 .map_err(|_| provider_error(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
-            yield crate::public_api::project_cost(
-                ProviderEvent::canonical(GatewayEvent::Usage(usage)),
-                model.as_str(), None, request.context.model_pricing(&provider, model.as_str()),
+            yield crate::public_api::auxiliary_usage_event(
+                usage, model.as_str(), request.context.model_pricing(&provider, model.as_str()),
             );
         }
         if let Some(cost) = request.search_cost {

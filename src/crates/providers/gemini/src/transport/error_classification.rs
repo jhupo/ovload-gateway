@@ -2,7 +2,70 @@
 
 use std::time::Duration;
 
+use ovload_core::error::ProviderError;
+use ovload_protocol::http::{MAX_RELAY_ERROR_BODY_BYTES, relay_has_hard_quota};
 use serde_json::Value;
+
+pub(crate) fn classify_rest_failure(
+    status: http::StatusCode,
+    body: &[u8],
+    retry_after: Option<Duration>,
+) -> ProviderError {
+    let hard_quota = status == http::StatusCode::TOO_MANY_REQUESTS
+        && (relay_has_hard_quota(body)
+            || (body.len() <= MAX_RELAY_ERROR_BODY_BYTES
+                && serde_json::from_slice::<Value>(body).is_ok_and(|document| {
+                    document.pointer("/error/details").and_then(Value::as_array)
+                        .is_some_and(|details| details.iter().any(|detail| {
+                            detail.get("@type").and_then(Value::as_str)
+                                == Some("type.googleapis.com/google.rpc.ErrorInfo")
+                                && detail.get("reason").and_then(Value::as_str) == Some("QUOTA_EXCEEDED")
+                        }))
+                })));
+    ProviderError::from_relay_http_status(status, hard_quota, retry_after)
+}
+
+#[cfg(test)]
+#[test]
+fn rest_rejections_keep_http_semantics_and_retry_after() {
+    use ovload_core::{error::ProviderErrorKind as Kind, upstream::UpstreamSendState};
+    use ovload_protocol::http::relay_retry_after;
+
+    for (status, kind, replay_safe) in [
+        (400, Kind::InvalidRequest, false),
+        (401, Kind::Unauthorized, true),
+        (403, Kind::PermissionDenied, true),
+        (429, Kind::RateLimited, true),
+        (500, Kind::Unavailable, false),
+        (502, Kind::Unavailable, false),
+        (503, Kind::Unavailable, false),
+        (504, Kind::Unavailable, false),
+    ] {
+        let error = classify_rest_failure(http::StatusCode::from_u16(status).unwrap(), b"{}", None);
+        assert_eq!(error.kind(), kind);
+        assert_eq!(error.send_state(), UpstreamSendState::Sent);
+        assert_eq!(error.replay_is_safe(), replay_safe);
+    }
+    for (header, delay) in [("17", 17), ("Wed, 21 Oct 2015 07:28:00 GMT", 0)] {
+        let mut headers = http::HeaderMap::new();
+        headers.insert(http::header::RETRY_AFTER, http::HeaderValue::from_static(header));
+        let retry_after = relay_retry_after(&headers);
+        let status = http::StatusCode::TOO_MANY_REQUESTS;
+        let rate = classify_rest_failure(status, br#"{"error":{"code":"rate_limit_exceeded"}}"#, retry_after);
+        assert_eq!(rate.retry_after(), Some(Duration::from_secs(delay)));
+        assert_eq!(rate.kind(), Kind::RateLimited);
+        for body in [
+            r#"{"error":{"code":"quota_exceeded"}}"#,
+            r#"{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXCEEDED"}]}}"#,
+        ] {
+            let quota = classify_rest_failure(status, body.as_bytes(), retry_after);
+            assert_eq!(quota.kind(), Kind::QuotaExhausted);
+            assert_eq!(quota.retry_after(), rate.retry_after());
+            assert_eq!(quota.relay_cooldown(), Some(Duration::from_secs(3600)));
+            assert!(quota.replay_is_safe());
+        }
+    }
+}
 
 /// 上游错误的结构化处置决策
 #[derive(Debug, Clone, PartialEq, Eq)]

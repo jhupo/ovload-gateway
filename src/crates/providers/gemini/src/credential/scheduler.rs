@@ -133,7 +133,13 @@ impl GeminiAccountScheduler {
                 {
                     continue;
                 }
-                if is_diagnostic {
+                if is_diagnostic
+                    && crate::transport::rest::explicit_model(
+                        account.authentication_kind(),
+                        account.model_access(),
+                        model.as_str(),
+                    ).is_none()
+                {
                     self.provider
                         .account_catalog(account.id(), false)
                         .await

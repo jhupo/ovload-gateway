@@ -58,7 +58,7 @@ pub(crate) fn base_url(raw: &str) -> Result<Url, ()> {
     if raw.len() > 2_048 || raw.trim() != raw || raw.chars().any(char::is_control) {
         return Err(());
     }
-    let url = Url::parse(raw).map_err(|_| ())?;
+    let mut url = Url::parse(raw).map_err(|_| ())?;
     if url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
@@ -76,6 +76,11 @@ pub(crate) fn base_url(raw: &str) -> Result<Url, ()> {
     {
         return Err(());
     }
+    ovload_core::upstream::normalize_api_base_path(
+        &mut url,
+        "/v1",
+        &["/messages/count_tokens", "/messages", "/models"],
+    );
     Ok(url)
 }
 
@@ -253,29 +258,22 @@ pub(crate) async fn account_client(
     Ok(client)
 }
 
-pub(crate) fn status_error(status: reqwest::StatusCode) -> ProviderError {
-    let kind = match status.as_u16() {
-        400 | 404 | 409 | 422 => ProviderErrorKind::InvalidRequest,
-        401 => ProviderErrorKind::Unauthorized,
-        403 => ProviderErrorKind::PermissionDenied,
-        413 => ProviderErrorKind::MessageTooBig,
-        429 => ProviderErrorKind::RateLimited,
-        500..=599 => ProviderErrorKind::Unavailable,
-        _ => ProviderErrorKind::Protocol,
+pub(crate) async fn status_error(response: reqwest::Response) -> ProviderError {
+    use ovload_protocol::http::{
+        MAX_RELAY_ERROR_BODY_BYTES, relay_has_hard_quota, relay_retry_after,
+        relay_status_may_report_hard_quota,
     };
-    err(kind, UpstreamSendState::Sent).with_status(status.as_u16())
-}
 
-pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim();
-    value
-        .parse::<u64>()
-        .ok()
-        .map(|secs| Duration::from_secs(secs.clamp(1, 3_600)))
+    let status = response.status();
+    let retry_after = relay_retry_after(response.headers());
+    let hard_quota = relay_status_may_report_hard_quota(status)
+        && tokio::time::timeout(
+            Duration::from_secs(2),
+            bounded_body(response, MAX_RELAY_ERROR_BODY_BYTES),
+        )
+        .await
+        .is_ok_and(|body| body.is_ok_and(|body| relay_has_hard_quota(&body)));
+    ProviderError::from_relay_http_status(status, hard_quota, retry_after)
 }
 
 pub(crate) async fn bounded_body(
@@ -377,6 +375,67 @@ pub(crate) fn apply_claude_request_headers(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn relay_http_errors_classify_replay_quota_and_retry_after() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let server = MockServer::start().await;
+        let client = reqwest::Client::new();
+        for (index, (status, body, retry_after, kind, delay, cooldown)) in [
+            (401, "", "", ProviderErrorKind::Unauthorized, None, None),
+            (403, "", "", ProviderErrorKind::PermissionDenied, None, None),
+            (429, r#"{"error":{"code":"insufficient_quota"}}"#, "7",
+                ProviderErrorKind::QuotaExhausted, Some(7), Some(3_600)),
+            (429, r#"{"error":{"type":"rate_limit_exceeded"}}"#,
+                "Sun, 06 Nov 1994 08:49:37 GMT", ProviderErrorKind::RateLimited, Some(0), Some(1)),
+            (500, "", "", ProviderErrorKind::Unavailable, None, None),
+            (502, "", "", ProviderErrorKind::Unavailable, None, None),
+            (503, "", "", ProviderErrorKind::Unavailable, None, None),
+            (504, "", "", ProviderErrorKind::Unavailable, None, None),
+        ].into_iter().enumerate() {
+            let route = format!("/{index}");
+            let mut template = ResponseTemplate::new(status).set_body_string(body);
+            if !retry_after.is_empty() {
+                template = template.insert_header("retry-after", retry_after);
+            }
+            Mock::given(path(route.as_str())).respond_with(template).mount(&server).await;
+            let response = client.get(format!("{}{route}", server.uri())).send().await.unwrap();
+            let error = status_error(response).await;
+            assert_eq!(error.send_state(), UpstreamSendState::Sent);
+            assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429));
+            assert_eq!(error.kind(), kind);
+            assert_eq!(error.retry_after(), delay.map(Duration::from_secs));
+            assert_eq!(error.relay_cooldown(), cooldown.map(Duration::from_secs));
+        }
+    }
+
+    #[test]
+    fn messages_endpoints_preserve_the_normalized_base_path() {
+        for (path, expected) in [
+            ("", "/v1"),
+            ("/", "/v1"),
+            ("/v1", "/v1"),
+            ("/v1beta/", "/v1beta"),
+            ("/custom/proxy///", "/custom/proxy"),
+            ("/messages/", "/v1"),
+            ("/v1/messages/", "/v1"),
+            ("/custom/proxy/messages/count_tokens/", "/custom/proxy"),
+        ] {
+            let credential = ClaudeCredential {
+                schema_version: 1,
+                api_key: "test-key".into(),
+                base_url: format!("https://relay.example{path}"),
+                oauth: None,
+            };
+            for suffix in ["messages", "messages/count_tokens"] {
+                assert_eq!(
+                    endpoint(&credential, suffix).unwrap().path(),
+                    format!("{expected}/{suffix}"),
+                );
+            }
+        }
+    }
+
     #[test]
     fn combines_client_and_middleware_betas_with_provider_defaults() {
         for default in [None, Some("oauth,common")] {
@@ -441,11 +500,7 @@ pub(crate) async fn fetch_models(
                 )
             })?;
         if !response.status().is_success() {
-            let mut failure = status_error(response.status());
-            if let Some(delay) = retry_after(response.headers()) {
-                failure = failure.with_retry_after(delay);
-            }
-            return Err(failure);
+            return Err(status_error(response).await);
         }
         let document: Value =
             serde_json::from_slice(&bounded_body(response, 2 * 1024 * 1024).await?)

@@ -141,13 +141,19 @@ impl GeminiProvider {
     ) -> Option<ProviderCooldownScope> {
         let observation = self
             .account_catalogs
-            .published(account.id(), account.revision())?;
+            .published(account.id(), account.revision());
         let effort = if account.authentication_kind() == "api_key" {
             None
         } else {
             effort
         };
-        cooldown_scope(&observation.catalog, model, effort, image)
+        let catalog = observation.as_ref().map(|observation| &observation.catalog);
+        catalog
+            .and_then(|catalog| cooldown_scope(catalog, model, effort, image))
+            .or_else(|| {
+                explicit_rest_model(account, catalog, model, image)
+                    .then(|| ProviderCooldownScope::upstream_model(model.clone()))
+            })
     }
 
     #[must_use]
@@ -160,19 +166,25 @@ impl GeminiProvider {
     ) -> Option<String> {
         let observation = self
             .account_catalogs
-            .published(account.id(), account.revision())?;
-        let catalog = &observation.catalog;
-        if image {
-            return Some(catalog.image_model(model.as_str())?.id.clone());
-        }
+            .published(account.id(), account.revision());
+        let catalog = observation.as_ref().map(|observation| &observation.catalog);
         let effort = if account.authentication_kind() == "api_key" {
             None
         } else {
             effort
         };
         catalog
-            .resolve_upstream_model(model.as_str(), effort)
+            .and_then(|catalog| {
+                if image {
+                    catalog.image_model(model.as_str()).map(|entry| entry.id.as_str())
+                } else {
+                    catalog.resolve_upstream_model(model.as_str(), effort)
+                }
+            })
             .map(str::to_owned)
+            .or_else(|| {
+                explicit_rest_model(account, catalog, model, image).then(|| model.as_str().to_owned())
+            })
     }
 
     /// Single-flight OAuth access token refresh with CAS persistence and expired-grant quarantine.
@@ -442,6 +454,21 @@ impl GeminiProvider {
             }
         }
     }
+}
+
+fn explicit_rest_model(
+    account: &ProviderAccount,
+    catalog: Option<&GeminiCatalogSnapshot>,
+    model: &UpstreamModelId,
+    image: bool,
+) -> bool {
+    catalog.is_none_or(|catalog| !catalog.models().iter().any(|entry| entry.id == model.as_str()))
+        && crate::transport::rest::explicit_model(
+            account.authentication_kind(),
+            account.model_access(),
+            model.as_str(),
+        )
+        .is_some_and(|entry| !image || entry.image_generation)
 }
 
 fn cooldown_scope(

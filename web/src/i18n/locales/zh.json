@@ -1,4 +1,9 @@
 {
+  "relayProtocol": {
+    "label": "上游协议",
+    "responses": "Responses",
+    "chatCompletions": "Chat Completions"
+  },
   "campaign": {
     "unavailable": "请先在邮件基础设置中配置发件服务。",
     "tooLong": "正文不能超过 100,000 字节。",

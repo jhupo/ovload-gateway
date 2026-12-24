@@ -264,16 +264,19 @@ export type AuthorizationFlow = {
   authorizationUrl: string
   expiresAt: string
 }
+export type AccountUpstreamProtocol = 'responses' | 'chat_completions'
 export type AccountConnection = {
   baseUrl?: string
   transport: 'http' | 'prefer_websocket'
   apiKey?: string
+  upstreamProtocol?: AccountUpstreamProtocol
 }
 type AccountDetail = {
   account: UpstreamAccount
   credentialConfiguration?: {
     base_url?: string
     transport: 'http' | 'prefer_websocket'
+    upstream_protocol?: AccountUpstreamProtocol
   }
 }
 type AccountConcurrencyEntry = {

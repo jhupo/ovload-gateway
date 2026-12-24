@@ -4,6 +4,21 @@ use std::{fmt, num::NonZeroU32};
 
 use crate::validation::{IdentifierError, validate_text};
 
+/// Normalize the path of a validated API base URL without changing its origin.
+pub fn normalize_api_base_path(url: &mut url::Url, default_path: &str, endpoints: &[&str]) {
+    let path = url.path().trim_end_matches('/');
+    let path = endpoints
+        .iter()
+        .find_map(|suffix| path.strip_suffix(*suffix))
+        .unwrap_or(path)
+        .trim_end_matches('/');
+    let path = if path.is_empty() { default_path } else { path };
+    if path != url.path() {
+        let path = path.to_owned();
+        url.set_path(&path);
+    }
+}
+
 /// 上游是否可能已经收到业务 payload
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UpstreamSendState {

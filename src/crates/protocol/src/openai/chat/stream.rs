@@ -7,7 +7,271 @@ use super::{
     ConversionError, MAX_FRAME_BYTES, MAX_ITEMS,
     response::{ReasoningPart, finish_reason, identity, required_text, usage},
 };
-use crate::openai::sse::{DONE_SSE_FRAME, parse_sse_events};
+use crate::openai::sse::{
+    DONE_SSE_FRAME, SseEvent, SseEventDecoder, encode_sse_event_with_metadata, parse_sse_events,
+    sse_frame_is_done,
+};
+
+/// Translate one Chat SSE stream into Responses frames for the canonical decoders.
+#[derive(Default)]
+pub struct ChatResponsesStream {
+    sse: SseEventDecoder,
+    response: Option<Value>,
+    output: Vec<Value>,
+    text_items: BTreeMap<&'static str, usize>,
+    tool_items: BTreeMap<u64, usize>,
+    output_bytes: usize,
+    next_sequence: u64,
+    finish_reason: Option<&'static str>,
+    done: bool,
+}
+
+impl ChatResponsesStream {
+    /// Pass `None` at EOF to flush a terminal response from relays that omit `[DONE]`.
+    pub fn convert(&mut self, chunk: Option<&[u8]>) -> Result<Vec<u8>, ConversionError> {
+        let source = match chunk {
+            Some(bytes) => self.sse.push_frames(bytes),
+            None => self.sse.finish_frames(),
+        };
+        let mut frames = ResponsesFrames {
+            data: Vec::new(),
+            next_sequence: self.next_sequence,
+        };
+        for frame in source {
+            if self.done {
+                break;
+            }
+            if frame.raw().len() > MAX_FRAME_BYTES {
+                return Err(ConversionError::LimitExceeded);
+            }
+            let raw = std::str::from_utf8(frame.raw()).map_err(|_| ConversionError::InvalidResponse)?;
+            if sse_frame_is_done(raw) {
+                self.complete(&mut frames)?;
+            } else {
+                for event in frame.events().iter().filter(|event| !event.data.trim().is_empty()) {
+                    self.project(event, &mut frames)?;
+                }
+            }
+        }
+        if chunk.is_none() && !self.done {
+            self.complete(&mut frames)?;
+        }
+        self.next_sequence = frames.next_sequence;
+        Ok(frames.data)
+    }
+
+    fn project(&mut self, event: &SseEvent, frames: &mut ResponsesFrames) -> Result<(), ConversionError> {
+        let value: Value = serde_json::from_str(&event.data).map_err(|_| ConversionError::InvalidResponse)?;
+        if let Some(error) = value.get("error").filter(|value| value.is_object()) {
+            frames.emit(Some(event), "error", json!({"error":error}));
+            self.done = true;
+            return Ok(());
+        }
+        let id = required_text(&value, "id")?;
+        if let Some(response) = &self.response {
+            if response["id"].as_str() != Some(id) {
+                return Err(ConversionError::InvalidResponse);
+            }
+        } else {
+            if id.is_empty() || id.len() > 256 {
+                return Err(ConversionError::InvalidResponse);
+            }
+            let response = json!({
+                "id":id, "object":"response", "model":required_text(&value, "model")?,
+                "created_at":value["created"].as_u64().ok_or(ConversionError::InvalidResponse)?,
+                "status":"in_progress", "output":[]
+            });
+            frames.emit(Some(event), "response.created", json!({"response":response}));
+            self.response = Some(response);
+        }
+        let response = self.response.as_mut().ok_or(ConversionError::InvalidResponse)?;
+        if let Some(tier) = value.get("service_tier").and_then(Value::as_str) {
+            response["service_tier"] = json!(tier);
+        }
+        if let Some(mut usage) = value.get("usage").and_then(Value::as_object).cloned() {
+            for (chat, responses) in [
+                ("prompt_tokens", "input_tokens"),
+                ("completion_tokens", "output_tokens"),
+                ("prompt_tokens_details", "input_tokens_details"),
+                ("completion_tokens_details", "output_tokens_details"),
+            ] {
+                if let Some(value) = usage.shift_remove(chat) {
+                    usage.insert(responses.into(), value);
+                }
+            }
+            response["usage"] = Value::Object(usage);
+        }
+        let choices = value["choices"].as_array().ok_or(ConversionError::InvalidResponse)?;
+        let choice = match choices.as_slice() {
+            [] => return Ok(()),
+            [choice] if choice["index"].as_u64() == Some(0) && self.finish_reason.is_none() => choice,
+            _ => return Err(ConversionError::InvalidResponse),
+        };
+        let delta = &choice["delta"];
+        for (field, delta_type, part_field, part_type, item_type) in [
+            ("content", "response.output_text.delta", "text", "output_text", "message"),
+            ("refusal", "response.refusal.delta", "refusal", "refusal", "message"),
+            ("reasoning_content", "response.reasoning_summary_text.delta", "text", "summary_text", "reasoning"),
+        ] {
+            let Some(text) = delta[field].as_str().filter(|text| !text.is_empty()) else { continue };
+            self.reserve_output(text.len())?;
+            let index = if let Some(&index) = self.text_items.get(field) {
+                index
+            } else {
+                let index = self.next_output_index()?;
+                let part = json!({ "type":part_type, (part_field):"" });
+                let mut item = if item_type == "reasoning" {
+                    json!({"id":format!("rs_{index}"), "type":"reasoning", "summary":[]})
+                } else {
+                    json!({"id":format!("msg_{index}"), "type":"message", "role":"assistant",
+                        "status":"in_progress", "content":[]})
+                };
+                frames.emit(Some(event), "response.output_item.added", json!({"output_index":index, "item":item}));
+                let (part_key, event_type, index_key) = if item_type == "reasoning" {
+                    ("summary", "response.reasoning_summary_part.added", "summary_index")
+                } else {
+                    ("content", "response.content_part.added", "content_index")
+                };
+                frames.emit(Some(event), event_type, json!({
+                    "output_index":index, "item_id":item["id"], (index_key):0, "part":part
+                }));
+                item[part_key] = json!([part]);
+                self.output.push(item);
+                self.text_items.insert(field, index);
+                index
+            };
+            let item = &mut self.output[index];
+            let (part_key, index_key) = if item_type == "reasoning" { ("summary", "summary_index") } else { ("content", "content_index") };
+            let part = &mut item[part_key][0][part_field];
+            append_text(part, text);
+            frames.emit(Some(event), delta_type, json!({
+                "output_index":index, "item_id":item["id"], (index_key):0, "delta":text
+            }));
+        }
+        if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+            for call in calls {
+                let tool = call["index"].as_u64().ok_or(ConversionError::InvalidResponse)?;
+                let index = if let Some(&index) = self.tool_items.get(&tool) {
+                    index
+                } else {
+                    let id = required_text(call, "id")?;
+                    let name = required_text(&call["function"], "name")?;
+                    if !super::valid_tool_call_id(id) || name.is_empty() || name.len() > 64 {
+                        return Err(ConversionError::InvalidResponse);
+                    }
+                    self.reserve_output(id.len() + name.len())?;
+                    let index = self.next_output_index()?;
+                    let item = json!({"type":"function_call", "id":format!("fc_{index}"),
+                        "call_id":id, "name":name, "arguments":"", "status":"in_progress"});
+                    frames.emit(Some(event), "response.output_item.added", json!({"output_index":index, "item":item}));
+                    self.output.push(item);
+                    self.tool_items.insert(tool, index);
+                    index
+                };
+                if let Some(arguments) = call.pointer("/function/arguments").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                    self.reserve_output(arguments.len())?;
+                    let item = &mut self.output[index];
+                    append_text(&mut item["arguments"], arguments);
+                    frames.emit(Some(event), "response.function_call_arguments.delta", json!({
+                        "output_index":index, "item_id":item["id"], "call_id":item["call_id"], "delta":arguments
+                    }));
+                }
+            }
+        }
+        self.finish_reason = match choice["finish_reason"].as_str() {
+            None if choice["finish_reason"].is_null() => None,
+            Some("stop" | "tool_calls") => Some("completed"),
+            Some("length") => Some("max_output_tokens"),
+            Some("content_filter") => Some("content_filter"),
+            _ => return Err(ConversionError::InvalidResponse),
+        };
+        Ok(())
+    }
+
+    fn reserve_output(&mut self, bytes: usize) -> Result<(), ConversionError> {
+        self.output_bytes = self.output_bytes.saturating_add(bytes);
+        if self.output_bytes > MAX_FRAME_BYTES {
+            return Err(ConversionError::LimitExceeded);
+        }
+        Ok(())
+    }
+
+    fn next_output_index(&self) -> Result<usize, ConversionError> {
+        let index = self.output.len();
+        (index < MAX_ITEMS).then_some(index).ok_or(ConversionError::LimitExceeded)
+    }
+
+    fn complete(&mut self, frames: &mut ResponsesFrames) -> Result<(), ConversionError> {
+        let reason = self.finish_reason.ok_or(ConversionError::InvalidResponse)?;
+        let mut response = self.response.take().ok_or(ConversionError::InvalidResponse)?;
+        let status = if reason == "completed" { "completed" } else { "incomplete" };
+        response["status"] = json!(status);
+        if status == "incomplete" {
+            response["incomplete_details"] = json!({"reason":reason});
+        }
+        for (index, item) in self.output.iter_mut().enumerate() {
+            item["status"] = json!(status);
+            match item["type"].as_str() {
+                Some("message") => {
+                    if let Some(part) = item["content"].get(0) {
+                        let text = part["text"].as_str().unwrap_or("");
+                        frames.emit(None, "response.output_text.done", json!({
+                            "output_index":index, "item_id":item["id"], "content_index":0, "text":text
+                        }));
+                        frames.emit(None, "response.content_part.done", json!({
+                            "output_index":index, "item_id":item["id"], "content_index":0, "part":part
+                        }));
+                    }
+                }
+                Some("reasoning") => {
+                    if let Some(part) = item["summary"].get(0) {
+                        let text = part["text"].as_str().unwrap_or("");
+                        frames.emit(None, "response.reasoning_summary_text.done", json!({
+                            "output_index":index, "item_id":item["id"], "summary_index":0, "text":text
+                        }));
+                        frames.emit(None, "response.reasoning_summary_part.done", json!({
+                            "output_index":index, "item_id":item["id"], "summary_index":0, "part":part
+                        }));
+                    }
+                }
+                Some("function_call") => {
+                    let arguments = item["arguments"].as_str().unwrap_or("");
+                    frames.emit(None, "response.function_call_arguments.done", json!({
+                        "output_index":index, "item_id":item["id"], "call_id":item["call_id"], "arguments":arguments
+                    }));
+                }
+                _ => {}
+            }
+            frames.emit(None, "response.output_item.done", json!({"output_index":index, "item":item}));
+        }
+        response["output"] = Value::Array(std::mem::take(&mut self.output));
+        frames.emit(None, if status == "completed" { "response.completed" } else { "response.incomplete" }, json!({"response":response}));
+        self.done = true;
+        Ok(())
+    }
+}
+
+fn append_text(value: &mut Value, text: &str) {
+    if let Value::String(existing) = value {
+        existing.push_str(text);
+    }
+}
+
+struct ResponsesFrames {
+    data: Vec<u8>,
+    next_sequence: u64,
+}
+
+impl ResponsesFrames {
+    fn emit(&mut self, source: Option<&SseEvent>, kind: &str, mut data: Value) {
+        data["type"] = json!(kind);
+        data["sequence_number"] = json!(self.next_sequence);
+        self.next_sequence += 1;
+        self.data.extend_from_slice(encode_sse_event_with_metadata(
+            kind, &data.to_string(), source.and_then(|event| event.id.as_deref()), source.and_then(|event| event.retry),
+        ).as_bytes());
+    }
+}
 
 /// A bounded projection of one Responses stream; generated text is never retained.
 pub struct ChatStreamConverter {

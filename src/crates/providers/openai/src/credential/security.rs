@@ -2,7 +2,7 @@
 
 //! Codex 明文 credential JSON 的 schema 校验与日志脱敏边界
 
-use super::api_key::ApiKeyAuthentication;
+use super::api_key::{ApiKeyAuthentication, ApiKeyConfiguration};
 use ovload_core::account::PlaintextCredential;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
@@ -192,7 +192,14 @@ impl CodexCredentialCodec {
             match data {
                 CodexCredentialData::ApiKey(data) => (
                     CodexRuntimeAuthentication::ApiKey(ApiKeyAuthentication {
-                        configuration: data.configuration(),
+                        configuration: ApiKeyConfiguration {
+                            base_url: crate::transport::endpoints::parse_responses_api_base_url(
+                                &data.base_url,
+                            )
+                            .ok_or(CodexCredentialDataError::Invalid)?
+                            .into(),
+                            transport: data.transport,
+                        },
                         secret: SecretString::from(data.api_key),
                     }),
                     None,

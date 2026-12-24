@@ -425,7 +425,7 @@ fn websocket_opening_error(
         .headers()
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
-        .and_then(ovload_protocol::openai::parse_retry_after_seconds)
+        .and_then(ovload_protocol::http::parse_retry_after_seconds)
         .or_else(|| events::retry_after_seconds_from_body(&body));
     CodexWebSocketExchangeError::upstream(
         status_code,

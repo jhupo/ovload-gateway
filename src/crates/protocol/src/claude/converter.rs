@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
-use super::codec::ensure_prompt_cache_breakpoints;
 use super::{DEFAULT_MAX_TOKENS, ProtocolClaudeError};
 
 /// 将 OpenAI Responses 请求体无损映射为原生 Anthropic `/v1/messages` 请求体
@@ -360,7 +359,6 @@ pub fn responses_to_messages_request(
         }
     }
 
-    ensure_prompt_cache_breakpoints(&mut native);
     Ok(native)
 }
 

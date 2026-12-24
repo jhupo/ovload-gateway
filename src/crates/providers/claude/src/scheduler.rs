@@ -393,11 +393,10 @@ impl ClaudeProvider {
                     .write_state(account, CredentialState::Invalid, false)
                     .await
                     .map(|_| ()),
-                ProviderErrorKind::RateLimited => {
-                    let delay = failure
-                        .retry_after()
-                        .unwrap_or(Duration::from_secs(1))
-                        .clamp(Duration::from_secs(1), Duration::from_secs(3_600));
+                _ => {
+                    let Some(delay) = failure.relay_cooldown() else {
+                        return Ok(());
+                    };
                     let until = SystemTime::now().checked_add(delay).ok_or(())?;
                     self.ports
                         .cooldowns()
@@ -410,7 +409,6 @@ impl ClaudeProvider {
                         .map_err(|_| ())?;
                     Ok(())
                 }
-                _ => Ok(()),
             }
         };
         let reason = match tokio::time::timeout(Duration::from_secs(2), update).await {
