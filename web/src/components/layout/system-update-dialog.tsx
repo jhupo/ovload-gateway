@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
   Check,
+  Copy,
   Download,
   ExternalLink,
   Loader2,
@@ -76,6 +77,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
   const detailKey = ['system-update', sessionId, 'detail']
   const statusKey = ['system-update', sessionId, 'status']
   const [open, setOpen] = useState(false)
+  const [copiedCommand, setCopiedCommand] = useState(false)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const [acceptedId, setAcceptedId] = useState<string | null>(null)
   const [events, setEvents] = useState<SystemUpdateEvent[]>([])
@@ -121,9 +123,10 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
   const running =
     (awaitingResult && operation?.operationId !== acceptedId) ||
     operation?.status === 'running'
-  const supported =
-    version?.deploymentMode === 'docker' && detail?.updateSupported
+  const isDocker = version?.deploymentMode === 'docker'
+  const supported = !isDocker && Boolean(detail?.updateSupported)
   const restartBlocked = !supported || statusQuery.isError || !status || running
+  const dockerUpgradeCommand = 'docker compose pull && docker compose up -d'
 
   const refresh = useMutation({
     onError: undefined,
@@ -522,11 +525,37 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
 
           {operation?.error && !lastEvent?.terminal && <RequestErrorToast message={operation.error} />}
           {detail?.warning && <RequestErrorToast warning message={detail.warning} />}
-          {detail && !supported && (
+          {detail && isDocker && (
+            <section className='overflow-hidden rounded-xl border border-border'>
+              <div className='flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs'>
+                <span className='font-medium'>{tr('dockerCommand')}</span>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  className='h-6 gap-1 px-2 text-xs'
+                  onClick={() => {
+                    void navigator.clipboard.writeText(dockerUpgradeCommand)
+                    setCopiedCommand(true)
+                    window.setTimeout(() => setCopiedCommand(false), 1_500)
+                  }}
+                >
+                  {copiedCommand ? (
+                    <Check className='size-3 text-emerald-500' aria-hidden='true' />
+                  ) : (
+                    <Copy className='size-3' aria-hidden='true' />
+                  )}
+                  {tr(copiedCommand ? 'copied' : 'copy')}
+                </Button>
+              </div>
+              <pre className='overflow-x-auto px-3.5 py-2.5 font-mono text-xs text-muted-foreground'>
+                <code>{dockerUpgradeCommand}</code>
+              </pre>
+            </section>
+          )}
+          {detail && !isDocker && !supported && detail.unsupportedReason && (
             <p role='status' className='text-xs text-muted-foreground'>
-              {version?.deploymentMode === 'docker'
-                ? detail.unsupportedReason
-                : tr('dockerOnly')}
+              {detail.unsupportedReason}
             </p>
           )}
           {error && <RequestErrorToast message={error.message} />}
@@ -582,47 +611,49 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
           )}
         </div>
 
-        {/* Structured Action Footer */}
-        <div className='flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/40 px-5 py-3.5'>
-          <div className='flex flex-wrap items-center gap-2'>
+        {/* Structured Action Footer (binary deployments only) */}
+        {!isDocker && (
+          <div className='flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/40 px-5 py-3.5'>
+            <div className='flex flex-wrap items-center gap-2'>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                className='h-8 gap-1.5 text-xs'
+                disabled={disabled || !status?.previousVersion}
+                onClick={() => select('rollback')}
+              >
+                <RotateCcw className='size-3.5' aria-hidden='true' />
+                {tr('rollback')}
+              </Button>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                className='h-8 gap-1.5 text-xs'
+                disabled={disabled}
+                onClick={() => select('restart')}
+              >
+                <RotateCw className='size-3.5' aria-hidden='true' />
+                {tr('restart')}
+              </Button>
+            </div>
             <Button
               type='button'
-              variant='outline'
               size='sm'
-              className='h-8 gap-1.5 text-xs'
-              disabled={disabled || !status?.previousVersion}
-              onClick={() => select('rollback')}
+              className='h-8 gap-1.5 px-4 text-xs'
+              disabled={disabled || !detail?.hasUpdate}
+              onClick={() => select('update')}
             >
-              <RotateCcw className='size-3.5' aria-hidden='true' />
-              {tr('rollback')}
-            </Button>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              className='h-8 gap-1.5 text-xs'
-              disabled={disabled}
-              onClick={() => select('restart')}
-            >
-              <RotateCw className='size-3.5' aria-hidden='true' />
-              {tr('restart')}
+              <Download className='size-3.5' aria-hidden='true' />
+              {showPending
+                ? tr('updating')
+                : detail?.hasUpdate
+                  ? tr('updateTo', { version: detail.latestVersion })
+                  : tr('upToDate')}
             </Button>
           </div>
-          <Button
-            type='button'
-            size='sm'
-            className='h-8 gap-1.5 px-4 text-xs'
-            disabled={disabled || !detail?.hasUpdate}
-            onClick={() => select('update')}
-          >
-            <Download className='size-3.5' aria-hidden='true' />
-            {showPending
-              ? tr('updating')
-              : detail?.hasUpdate
-                ? tr('updateTo', { version: detail.latestVersion })
-                : tr('upToDate')}
-          </Button>
-        </div>
+        )}
       </DialogContent>
     </Dialog>
   )

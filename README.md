@@ -7,7 +7,7 @@ Multi-provider AI API gateway built with **Rust** (`src/`) and **React + TypeScr
 - **Multi-Provider Support**: OpenAI (Codex OAuth & API Key), Claude (OAuth & API Key), Gemini (Antigravity OAuth & API Key), and xAI (OAuth & API Key).
 - **Resilient Routing & Failover**: Smart weighted scheduling, account cooldown/rotation, custom `retryable_http_statuses` (`400`–`599`), and bidirectional same-vendor `OAuth <=> API Key` failover before downstream commit.
 - **Native Passthrough & Protocol Conversion**: Same-protocol thin passthrough for API Key relays with side-channel metering, plus cross-protocol translation across OpenAI Responses / Chat Completions, Claude Messages, and Gemini `generateContent`.
-- **Operations & Governance**: Multi-tenant API keys, balance & subscription metering, usage logs, content audit policies, S3-compatible scheduled backups, public legal pages (`/legal/<slug>`), and built-in Docker online updates with proxy & mirror registry support.
+- **Operations & Governance**: Multi-tenant API keys, balance & subscription metering, usage logs, content audit policies, S3-compatible scheduled backups, public legal pages (`/legal/<slug>`), and release update notifications with proxy support.
 
 ## Quick Start (Docker Compose)
 
@@ -27,7 +27,7 @@ cp deploy/.env.example /opt/ovload-gateway/deploy.env
 #   OVLOAD_PUBLIC_ORIGIN=https://gateway.example.com
 #   OVLOAD_CONFIG_DIRECTORY=/opt/ovload-gateway/private
 
-# 3. Start all services (gateway, updater, postgres, redis)
+# 3. Start all services (gateway, postgres, redis)
 docker compose --project-name ovload-gateway \
   --env-file /opt/ovload-gateway/deploy.env \
   -f deploy/compose.yml up -d

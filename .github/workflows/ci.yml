@@ -98,7 +98,6 @@ jobs:
           docker compose -f deploy/compose.yml up -d --wait --wait-timeout 120
           test "$(curl --fail --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:51771/healthz)" = 204
           curl --fail --silent http://127.0.0.1:51771/ | grep -q 'Ovload Gateway'
-          test "$(docker compose -f deploy/compose.yml ps --status running --quiet updater | wc -l)" -eq 1
       - name: Scan the gateway image
         run: |
           docker image save --output "$RUNNER_TEMP/ovload-image.tar" "$OVLOAD_IMAGE"

@@ -20,15 +20,11 @@ services:
       CPR_UPDATE_REPOSITORY: ${OVLOAD_UPDATE_REPOSITORY:-jhupo/ovload-gateway}
       CPR_GITHUB_API_BASE: ${OVLOAD_GITHUB_API_BASE:-https://api.github.com/repos}
       CPR_UPDATE_PROXY: ${OVLOAD_UPDATE_PROXY:-}
-      CPR_DOCKER_IMAGE_REGISTRY: ${OVLOAD_IMAGE_REGISTRY:-ghcr.io}
-      CPR_DOCKER_UPDATER_ENABLED: ${OVLOAD_DOCKER_UPDATER_ENABLED:-true}
-      CPR_DOCKER_UPDATER_DIR: /app/.runtime/updater
       CPR_ENABLE_SELF_RESTART: 'false'
       CPR_IDENTITY_PUBLIC_ORIGIN: ${OVLOAD_PUBLIC_ORIGIN:?Set OVLOAD_PUBLIC_ORIGIN}
       CPR_GEMINI_OAUTH_CLIENT_ID: ${CPR_GEMINI_OAUTH_CLIENT_ID:-}
       CPR_GEMINI_OAUTH_CLIENT_SECRET: ${CPR_GEMINI_OAUTH_CLIENT_SECRET:-}
     depends_on:
-      updater: {condition: service_healthy}
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
     volumes:
@@ -46,30 +42,6 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 60s
-    logging: *logging
-  updater:
-    image: *gateway-image
-    user: "0:0"
-    command: [docker-updater]
-    restart: unless-stopped
-    environment:
-      ALLOWED_IMAGE_PREFIX: ${OVLOAD_IMAGE_REGISTRY:-ghcr.io}/${OVLOAD_UPDATE_REPOSITORY:-jhupo/ovload-gateway}:v
-    volumes:
-      - type: bind
-        source: /var/run/docker.sock
-        target: /var/run/docker.sock
-        bind: {create_host_path: false}
-      - runtime-data:/app/.runtime
-    networks: [edge]
-    read_only: true
-    tmpfs: [/tmp]
-    security_opt: [no-new-privileges:true]
-    healthcheck:
-      test: [CMD-SHELL, 'test -f /app/.runtime/updater/.sidecar/ready']
-      interval: 2s
-      timeout: 2s
-      retries: 30
-      start_period: 5m
     logging: *logging
   postgres:
     image: ${POSTGRES_IMAGE:-postgres:17.9-bookworm}
