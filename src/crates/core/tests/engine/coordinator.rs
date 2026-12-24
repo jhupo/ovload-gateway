@@ -47,10 +47,10 @@ use ovload_core::operation::ClientTurn;
 use ovload_core::operation::{GenerateRequest, Operation, ProtocolPayload, ProviderSessionState};
 use ovload_core::policy::ClientApiKeyId;
 use ovload_core::routing::{
-    AccountRoutingSnapshot, ClientRoutingScope, ConfigRevision, FrozenAccountScope,
+    AccountGroupId, AccountRoutingSnapshot, ClientRoutingScope, ConfigRevision, FrozenAccountScope,
     ModelCapabilities, ProviderCatalogGeneration, ProviderKind, ProviderModel,
-    ProviderModelCapabilities, PublicModelId, RoutingContext, RoutingPlan, RuntimeAccount,
-    RuntimeAccountDirectory, RuntimeSnapshot, UpstreamModelId,
+    ProviderModelCapabilities, PublicModelId, RoutingContext, RoutingGroupSnapshot, RoutingPlan,
+    RuntimeAccount, RuntimeAccountDirectory, RuntimeSnapshot, UpstreamModelId,
 };
 use ovload_core::upstream::{UpstreamSendState, UpstreamTransport};
 use serde_json::{Map, Value, json};
@@ -1248,9 +1248,16 @@ fn plan_with_profiles(
 
 /// 双 Provider 路由计划：候选顺序为 openai、xai，不锁定 required_provider，
 /// 用于验证跨 Provider 候选推进受换号预算约束。
-fn dual_provider_plan(operation: &Operation, max_account_rotations: u32) -> RoutingPlan {
+fn dual_provider_plan(
+    operation: &Operation,
+    max_account_rotations: u32,
+    secondary: &str,
+    retryable_http_statuses: Vec<u16>,
+) -> RoutingPlan {
     let openai = ProviderKind::new("openai").expect("provider");
-    let xai = ProviderKind::new("xai").expect("provider");
+    let secondary_provider = ProviderKind::new(secondary).expect("provider");
+    let secondary_account = format!("acct_{secondary}_first");
+    let group = AccountGroupId::new("grp_00000000000000000000000000000001").unwrap();
     let public_model = PublicModelId::new("gpt-5").expect("public model");
     let capabilities = ModelCapabilities::new(BTreeSet::from([operation.kind()]), Some(32_000))
         .with_upstream_feature_validation();
@@ -1259,22 +1266,32 @@ fn dual_provider_plan(operation: &Operation, max_account_rotations: u32) -> Rout
         (openai.clone(), "acct_openai_second"),
         (openai.clone(), "acct_openai_third"),
         (openai.clone(), "acct_openai_fourth"),
-        (xai.clone(), "acct_xai_first"),
+        (secondary_provider.clone(), secondary_account.as_str()),
     ]
     .into_iter()
     .map(|(provider, id)| {
         (
             ProviderAccountId::new(id).expect("account"),
-            RuntimeAccount::new(provider, BTreeSet::new()),
+            RuntimeAccount::new(provider, BTreeSet::from([group.clone()])),
         )
     })
     .collect();
     let directory = Arc::new(RuntimeAccountDirectory::new(entries));
+    let scope = ClientRoutingScope::restricted(
+        vec![RoutingGroupSnapshot::new(
+            group.clone(),
+            "Test group".to_owned(),
+        )],
+        BTreeSet::from([group]),
+        BTreeSet::from([openai.clone(), secondary_provider.clone()]),
+    )
+    .unwrap();
     let snapshot = RuntimeSnapshot::new(
         ConfigRevision::new(1).expect("config revision"),
         ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None)
-            .with_max_account_rotations(max_account_rotations),
-        vec![openai.clone(), xai.clone()],
+            .with_max_account_rotations(max_account_rotations)
+            .with_retryable_http_statuses(retryable_http_statuses),
+        vec![openai.clone(), secondary_provider.clone()],
         vec![
             ProviderModel::new(
                 openai,
@@ -1282,7 +1299,7 @@ fn dual_provider_plan(operation: &Operation, max_account_rotations: u32) -> Rout
                 capabilities.clone(),
             ),
             ProviderModel::new(
-                xai,
+                secondary_provider,
                 UpstreamModelId::new("gpt-5").expect("upstream model"),
                 capabilities,
             ),
@@ -1295,10 +1312,7 @@ fn dual_provider_plan(operation: &Operation, max_account_rotations: u32) -> Rout
         .plan(
             &public_model,
             operation,
-            Arc::new(FrozenAccountScope::new(
-                directory,
-                ClientRoutingScope::all_accounts(),
-            )),
+            Arc::new(FrozenAccountScope::new(directory, scope)),
             &RoutingContext::default(),
         )
         .expect("routing plan")
@@ -7349,7 +7363,7 @@ fn provider_candidate_advance_stops_at_the_account_rotation_budget() {
     // openai 上第三次换号耗尽预算后，空选路不再推进到 xai
     // 沿用容量失败的原有终态语义，返回最后一个可重试上游错误
     let operation = generate_operation();
-    let route_plan = dual_provider_plan(&operation, 3);
+    let route_plan = dual_provider_plan(&operation, 3, "xai", Vec::new());
     let store = Arc::new(FakeStore::default());
     let openai = Arc::new(ScriptedProvider::new(vec![
         Script::Stream {
@@ -7445,6 +7459,104 @@ fn provider_candidate_advance_stops_at_the_account_rotation_budget() {
 }
 
 #[test]
+fn openai_pools_fail_over_only_for_eligible_uncommitted_retries() {
+    for (reverse, status, configured, prohibited, committed, rotations, succeeds) in [
+        (false, 401, false, false, false, 1, true),
+        (true, 429, false, false, false, 1, true),
+        (false, 502, true, false, false, 1, true),
+        (false, 502, false, false, false, 1, false),
+        (false, 502, true, true, false, 1, false),
+        (false, 502, true, false, true, 1, false),
+        (false, 401, false, false, true, 1, false),
+        (false, 502, true, false, false, 0, false),
+    ] {
+        let operation = generate_operation();
+        let route_plan = dual_provider_plan(
+            &operation,
+            rotations,
+            "openai_api",
+            if configured { vec![502] } else { Vec::new() },
+        );
+        let mut error = ProviderError::from_relay_status(status);
+        if matches!(status, 401 | 429) {
+            error = error.with_replay_safe();
+        }
+        if prohibited {
+            error = error.with_retry_prohibited();
+        }
+        let unavailable = || {
+            Script::Error(ProviderError::new(
+                ProviderErrorKind::NoEligibleAccount,
+                UpstreamSendState::NotSent,
+            ))
+        };
+        let failure = |account_id| if committed {
+            let prelude = ProviderEvent::wire(ProtocolWireEvent::json(
+                "openai",
+                Some("response.created".to_owned()),
+                json!({"type":"response.created","response":{"id":"first","output":[]}}),
+            ).unwrap()).with_replayable_prelude();
+            Script::ObservedStream {
+                account_id,
+                items: vec![Ok(prelude), Err(error)],
+            }
+        } else {
+            Script::Stream { account_id, items: vec![Err(error)] }
+        };
+        let success = |account_id| Script::Stream {
+            account_id,
+            items: complete_stream(None),
+        };
+        let (oauth, api_key) = if reverse {
+            (
+                vec![unavailable(), success("acct_openai_first")],
+                vec![failure("acct_openai_api_first"), unavailable()],
+            )
+        } else {
+            (
+                vec![failure("acct_openai_first"), unavailable()],
+                vec![success("acct_openai_api_first")],
+            )
+        };
+        let mut registry = ProviderRegistry::builder();
+        let oauth = Arc::new(ScriptedProvider::new(oauth));
+        let api_key = Arc::new(ScriptedProvider::named("openai_api", api_key));
+        registry.register(oauth.clone()).unwrap();
+        registry.register(api_key.clone()).unwrap();
+        let coordinator = AttemptCoordinator::new(GatewayEngine::new(
+            Arc::new(FakeStore::default()),
+            registry.build(),
+        ));
+        let mut session = block_on(coordinator.start(
+            ovload_core::engine::coordinator::AuthorizedModelRequest::new(
+                model_request(&operation, SystemTime::now() + Duration::from_secs(30)),
+                crate::model_keys::guard("key_client_1"),
+            )
+            .unwrap(),
+            operation,
+            route_plan,
+            None,
+            None,
+            CancellationToken::new(),
+        ))
+        .unwrap();
+        if committed {
+            let prelude = block_on(session.next_event()).unwrap().unwrap();
+            assert!(prelude.into_provider_events()[0].is_replayable_prelude());
+            block_on(session.commit_downstream(Some(200))).unwrap();
+            assert!(block_on(session.next_event()).is_err());
+        } else {
+            assert_eq!(block_on(session.collect_uncommitted()).is_ok(), succeeds);
+        }
+        if reverse {
+            assert_eq!(oauth.contexts.lock().unwrap().len(), 2);
+        } else {
+            assert_eq!(api_key.contexts.lock().unwrap().len(), usize::from(succeeds));
+        }
+    }
+}
+
+#[test]
 fn prepare_failure_can_forbid_provider_fallback_without_affecting_ordinary_empty_selection() {
     for (kind, prohibited, fallback) in [
         (ProviderErrorKind::NoEligibleAccount, false, true),
@@ -7453,7 +7565,7 @@ fn prepare_failure_can_forbid_provider_fallback_without_affecting_ordinary_empty
         (ProviderErrorKind::SessionPolicyRestricted, true, false),
     ] {
         let operation = generate_operation();
-        let route_plan = dual_provider_plan(&operation, 0);
+        let route_plan = dual_provider_plan(&operation, 0, "xai", Vec::new());
         let mut error = ProviderError::new(kind, UpstreamSendState::NotSent);
         if prohibited {
             error = error.with_retry_prohibited();

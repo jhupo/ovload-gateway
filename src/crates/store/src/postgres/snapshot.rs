@@ -287,6 +287,7 @@ async fn load_settings(
                 .openai_affinity_concurrency_wait_seconds,
         )
         .with_smart_scheduling(row.smart_scheduling_json.0.weights)
+        .with_retryable_http_statuses(row.smart_scheduling_json.0.retryable_http_statuses)
         .with_request_profiles(decode_request_profiles(
             row.provider_request_profiles_json.0,
         )?)

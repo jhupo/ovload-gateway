@@ -9,6 +9,10 @@ import { platformRequest } from './platform-client'
 const uint = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const u32 = uint.max(4_294_967_295)
 export const usageRetentionDaysLimits = { min: 1, max: 365 } as const
+export const retryableHttpStatusesSchema = z
+  .array(z.number().int().min(400).max(599))
+  .max(20)
+  .refine((codes) => codes.every((code, i) => i === 0 || codes[i - 1] < code))
 function safeJsonNumbers(value: unknown): boolean {
   if (typeof value === 'number')
     return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER
@@ -59,6 +63,7 @@ export const gatewaySettingsSchema = z.object({
   openaiAccountAffinity: z.enum(['relaxed', 'preferred', 'strict']),
   openaiAffinityConcurrencyWaitSeconds: u32.max(10).default(3),
   maxAccountRotations: u32.max(31),
+  retryableHttpStatuses: retryableHttpStatusesSchema.default([]),
   openaiSessionAffinityTtlHours: u32.min(1).max(720),
   responsesMaxDecompressedBodyBytes: uint.positive(),
   minCodexDesktopVersion: z.string().nullable(),

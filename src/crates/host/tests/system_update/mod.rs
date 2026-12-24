@@ -268,6 +268,7 @@ impl Fixture {
             build_type: "release".to_owned(),
             update_repository: Some("owner/repository".to_owned()),
             github_api_base: api_base.to_owned(),
+            update_proxy: None,
             executable_path: Some(self.executable()),
             web_dist_dir: Some(self.web()),
             update_state_file: self.state(),

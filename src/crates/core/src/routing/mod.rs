@@ -590,6 +590,7 @@ pub struct RoutingPlan {
     privacy: Option<Arc<dyn crate::settings::privacy::CompiledPrivacyPolicy>>,
     config_revision: ConfigRevision,
     account_selection_policy: AccountSelectionPolicy,
+    retryable_http_statuses: Arc<[u16]>,
     operation: OperationKind,
     max_attempts: NonZeroU32,
     account_scope: Arc<FrozenAccountScope>,
@@ -632,6 +633,10 @@ impl RoutingPlan {
     #[must_use]
     pub const fn account_selection_policy(&self) -> AccountSelectionPolicy {
         self.account_selection_policy
+    }
+
+    pub fn retryable_http_statuses(&self) -> &[u16] {
+        &self.retryable_http_statuses
     }
 
     #[must_use]

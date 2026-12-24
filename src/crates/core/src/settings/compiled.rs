@@ -63,6 +63,8 @@ impl CompiledSettings {
             settings.openai_affinity_concurrency_wait_seconds,
         )
         .map_err(|_| InvalidSettings)?;
+        super::validate_retryable_http_statuses(&settings.retryable_http_statuses)
+            .map_err(|_| InvalidSettings)?;
         let responses_max_decompressed_body_bytes =
             super::response_body_limit(settings.responses_max_decompressed_body_bytes)
                 .map_err(|_| InvalidSettings)?;

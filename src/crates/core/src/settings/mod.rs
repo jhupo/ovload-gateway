@@ -6,6 +6,7 @@ mod values;
 pub use values::{
     SettingsValues, client_min_versions, default_openai_affinity_concurrency_wait_seconds,
     response_body_limit, validate_openai_affinity_concurrency_wait, validate_request_limits,
+    validate_retryable_http_statuses,
 };
 
 #[derive(Debug, thiserror::Error)]

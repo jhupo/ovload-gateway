@@ -56,7 +56,10 @@ fn converts_reasoning_tools_images_and_structured_outputs_to_claude_messages() {
             {
                 "type": "function_call_output",
                 "call_id": "call_1",
-                "output": "{\"temp\":22}"
+                "output": [
+                    { "type": "input_text", "text": "22 degrees" },
+                    { "type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo=" }
+                ]
             }
         ]
     }));
@@ -81,6 +84,48 @@ fn converts_reasoning_tools_images_and_structured_outputs_to_claude_messages() {
     assert_eq!(msgs[1]["content"][1]["type"], "tool_use");
     assert_eq!(msgs[2]["role"], "user");
     assert_eq!(msgs[2]["content"][0]["type"], "tool_result");
+    let result = &msgs[2]["content"][0]["content"];
+    assert_eq!(result[0], json!({"type":"text","text":"22 degrees"}));
+    assert_eq!(result[1]["type"], "image");
+    assert_eq!(result[1]["source"]["type"], "base64");
+}
+
+#[test]
+fn explicit_output_limit_caps_or_disables_thinking() {
+    for max in [32, 1_024, 1_025, 4_096] {
+        let body = responses_to_messages_request(&as_map(json!({
+            "model":"claude", "input":"hello", "reasoning":{"effort":"high"},
+            "max_output_tokens": max
+        }))).unwrap();
+        assert_eq!(body["max_tokens"], max);
+        if max <= 1_024 {
+            assert!(!body.contains_key("thinking"));
+        } else {
+            let budget = body["thinking"]["budget_tokens"].as_u64().unwrap();
+            assert!((1_024..max).contains(&budget));
+        }
+    }
+    let default = responses_to_messages_request(&as_map(json!({
+        "model":"claude", "input":"hello", "reasoning":{"effort":"high"}
+    }))).unwrap();
+    assert_eq!(default["thinking"]["budget_tokens"], 24_576);
+    assert_eq!(default["max_tokens"], 32_768);
+}
+
+#[test]
+fn forced_tool_choices_disable_thinking() {
+    for (choice, mapped) in [
+        (json!("required"), "any"),
+        (json!({"type":"function","name":"lookup"}), "tool"),
+        (json!("auto"), "auto"),
+    ] {
+        let body = responses_to_messages_request(&as_map(json!({
+            "model":"claude", "input":"hello", "reasoning":{"effort":"high"},
+            "tools":[{"type":"function","name":"lookup"}], "tool_choice":choice
+        }))).unwrap();
+        assert_eq!(body["tool_choice"]["type"], mapped);
+        assert_eq!(body.contains_key("thinking"), mapped == "auto");
+    }
 }
 
 #[test]

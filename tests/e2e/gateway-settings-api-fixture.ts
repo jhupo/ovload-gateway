@@ -14,6 +14,7 @@ export async function mockGatewaySettings(page: Page) {
     concurrencyWaitTimeoutSeconds: 30, openaiGuardianReservedConcurrency: 1,
     openaiAccountAffinity: 'strict', openaiAffinityConcurrencyWaitSeconds: 3,
     maxAccountRotations: 3, openaiSessionAffinityTtlHours: 24,
+    retryableHttpStatuses: [],
     responsesMaxDecompressedBodyBytes: 67_108_864,
     minCodexDesktopVersion: null, minCodexCliVersion: null,
     smartScheduling: { loadWeight: 1, quotaWeight: 0.8, healthWeight: 1, latencyWeight: 0.5, resetWeight: 0, queueWeight: 0 },

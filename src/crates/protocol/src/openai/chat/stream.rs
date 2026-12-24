@@ -498,9 +498,14 @@ impl ChatResponsesStream {
             match item["type"].as_str() {
                 Some("message") => {
                     if let Some(part) = item["content"].get(0) {
-                        let text = part["text"].as_str().unwrap_or("");
-                        frames.emit(None, "response.output_text.done", json!({
-                            "output_index":index, "item_id":item["id"], "content_index":0, "text":text
+                        let (kind, field) = if part["type"] == "refusal" {
+                            ("response.refusal.done", "refusal")
+                        } else {
+                            ("response.output_text.done", "text")
+                        };
+                        frames.emit(None, kind, json!({
+                            "output_index":index, "item_id":item["id"], "content_index":0,
+                            (field):part[field],
                         }));
                         frames.emit(None, "response.content_part.done", json!({
                             "output_index":index, "item_id":item["id"], "content_index":0, "part":part

@@ -411,6 +411,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                     draft={draft}
                     update={update}
                     disabled={controlsDisabled}
+                    retryableStatusesError={errors.retryableHttpStatuses}
                   />
                   <AccountProtectionSettings
                     draft={draft}

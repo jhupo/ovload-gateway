@@ -8,6 +8,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use sha2::Digest as _;
 
+use super::config::SystemUpdateConfig;
 use super::events::UpdateEvents;
 use super::release::{download_client, validate_download_url};
 use super::{OperationError, invalid, upstream};
@@ -19,21 +20,21 @@ pub(crate) async fn download_file(
     url: &str,
     destination: &Path,
     expected_size: u64,
-    api_base: &str,
+    config: &SystemUpdateConfig,
     operation_id: &str,
     events: &UpdateEvents,
 ) -> Result<(), OperationError> {
-    validate_download_url(url, api_base)?;
+    validate_download_url(url, &config.github_api_base)?;
     if expected_size == 0 || expected_size > MAX_DOWNLOAD_SIZE {
         return Err(invalid("release archive size is invalid"));
     }
-    let client = download_client(api_base, Duration::from_secs(120))?;
+    let client = download_client(config, Duration::from_secs(120))?;
     let response = client
         .get(url)
         .header(reqwest::header::ACCEPT_ENCODING, "identity")
         .send()
         .await
-        .map_err(|error| upstream(format!("release download failed: {error}")))?;
+        .map_err(|_| upstream("release download failed"))?;
     if !response.status().is_success() {
         return Err(upstream(format!(
             "release download failed with {}",
@@ -86,19 +87,19 @@ pub(crate) async fn verify_checksum(
     file_name: &str,
     checksum_url: &str,
     checksum_size: u64,
-    api_base: &str,
+    config: &SystemUpdateConfig,
 ) -> Result<(), OperationError> {
-    validate_download_url(checksum_url, api_base)?;
+    validate_download_url(checksum_url, &config.github_api_base)?;
     if checksum_size == 0 || checksum_size > MAX_CHECKSUM_SIZE {
         return Err(invalid("release checksum size is invalid"));
     }
-    let client = download_client(api_base, Duration::from_secs(30))?;
+    let client = download_client(config, Duration::from_secs(30))?;
     let response = client
         .get(checksum_url)
         .header(reqwest::header::ACCEPT_ENCODING, "identity")
         .send()
         .await
-        .map_err(|error| upstream(format!("checksum download failed: {error}")))?;
+        .map_err(|_| upstream("checksum download failed"))?;
     if !response.status().is_success() {
         return Err(upstream(format!(
             "checksum download failed with {}",

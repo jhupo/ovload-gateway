@@ -1,7 +1,7 @@
 //! 系统更新的部署配置、编译元数据与本地路径解析
 
 use std::{
-    env, fs,
+    env, fmt, fs,
     path::{Path, PathBuf},
 };
 
@@ -16,7 +16,7 @@ const DEFAULT_UPDATE_REPOSITORY: &str = "jhupo/ovload-gateway";
 const DEFAULT_DOCKER_IMAGE_REGISTRY: &str = "ghcr.io";
 
 /// 系统更新与重启配置；所有字段只由 Host 解释
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct SystemUpdateConfig {
     pub version: String,
@@ -26,6 +26,7 @@ pub struct SystemUpdateConfig {
     pub build_type: String,
     pub update_repository: Option<String>,
     pub github_api_base: String,
+    pub update_proxy: Option<String>,
     pub executable_path: Option<PathBuf>,
     /// 未显式指定时，由组合根传入 API 实际使用的静态资源目录
     pub web_dist_dir: Option<PathBuf>,
@@ -36,6 +37,17 @@ pub struct SystemUpdateConfig {
     pub docker_updater_enabled: bool,
     pub docker_updater_dir: PathBuf,
     pub docker_image_registry: String,
+}
+
+impl fmt::Debug for SystemUpdateConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SystemUpdateConfig")
+            .field("version", &self.version)
+            .field("deployment_mode", &self.deployment_mode)
+            .field("build_type", &self.build_type)
+            .field("update_proxy_configured", &self.update_proxy.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for SystemUpdateConfig {
@@ -73,6 +85,7 @@ impl Default for SystemUpdateConfig {
             ),
             github_api_base: environment_value("CPR_GITHUB_API_BASE")
                 .unwrap_or_else(|| DEFAULT_GITHUB_API_BASE.to_owned()),
+            update_proxy: environment_value("CPR_UPDATE_PROXY"),
             executable_path,
             web_dist_dir: None,
             update_state_file,
@@ -97,6 +110,7 @@ impl SystemUpdateConfig {
         runtime_data_dir: &Path,
         asset_directory: &Path,
     ) -> Result<(), ConfigError> {
+        self.update_proxy_url()?;
         let web_dist_dir = self
             .web_dist_dir
             .get_or_insert_with(|| asset_directory.to_path_buf());
@@ -142,6 +156,21 @@ impl SystemUpdateConfig {
 
     pub(super) fn uses_docker_updater(&self) -> bool {
         self.deployment_mode == "docker" && self.docker_updater_enabled
+    }
+
+    pub(super) fn update_proxy_url(&self) -> Result<Option<reqwest::Url>, ConfigError> {
+        self.update_proxy
+            .as_deref()
+            .map(|raw| {
+                reqwest::Url::parse(raw)
+                    .ok()
+                    .filter(|url| {
+                        matches!(url.scheme(), "http" | "https" | "socks5" | "socks5h")
+                            && url.host_str().is_some_and(|host| !host.is_empty())
+                    })
+                    .ok_or(ConfigError::InvalidField("host.system_update.update_proxy"))
+            })
+            .transpose()
     }
 
     pub(crate) fn executable_path(&self) -> Result<PathBuf, OperationError> {

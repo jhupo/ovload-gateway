@@ -69,8 +69,42 @@ fn request_fixture_preserves_role_hierarchy_and_function_semantics() {
     assert_eq!(input[4]["type"], "function_call_output");
     assert_eq!(input[3]["call_id"], input[4]["call_id"]);
     assert_eq!(input[5]["role"], "assistant");
-    assert_eq!(input[5]["content"][0]["type"], "input_text");
+    assert_eq!(input[5]["content"][0]["type"], "output_text");
     assert!(converted.responses.get("stream_options").is_none());
+}
+
+#[test]
+fn assistant_text_round_trips_with_replayed_reasoning() {
+    let request = convert_request(br#"{"model":"relay","messages":[{"role":"assistant","content":[{"type":"text","text":"History"}]},{"role":"user","content":"Continue"}]}"#).unwrap();
+    let mut responses = request.responses.as_object().unwrap().clone();
+    assert_eq!(responses["input"][0]["content"][0]["type"], "output_text");
+    responses.get_mut("input").unwrap().as_array_mut().unwrap().insert(
+        0,
+        json!({"type":"reasoning","summary":[{"type":"summary_text","text":"Prior reasoning"}]}),
+    );
+    let chat = UpstreamProtocol::ChatCompletions.encode_generation(responses).unwrap();
+    assert_eq!(chat["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(chat["messages"][0]["content"][0]["text"], "History");
+}
+
+#[test]
+fn relay_chat_refusal_finishes_with_refusal_done() {
+    let refusal = json!({"id":"chatcmpl-refusal","created":1,"model":"relay","choices":[{
+        "index":0,"delta":{"refusal":"Not allowed"},"finish_reason":"stop"
+    }]});
+    let sse = format!("data: {refusal}\n\n{DONE_SSE_FRAME}");
+    let mut decoder = ChatResponsesStream::default();
+    let responses = decoder.convert(Some(sse.as_bytes())).unwrap();
+    assert!(decoder.convert(None).unwrap().is_empty());
+    let events: Vec<Value> = parse_sse_events(std::str::from_utf8(&responses).unwrap())
+        .unwrap()
+        .into_iter()
+        .map(|event| serde_json::from_str(&event.data).unwrap())
+        .collect();
+    assert!(events.iter().any(|event| {
+        event["type"] == "response.refusal.done" && event["refusal"] == "Not allowed"
+    }));
+    assert!(!events.iter().any(|event| event["type"] == "response.output_text.done"));
 }
 
 #[test]

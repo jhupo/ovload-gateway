@@ -130,6 +130,12 @@ pub fn responses_to_messages_request(
                     ))?;
                 let _ = seen_tool_names.get(id);
                 let content = match item.get("output") {
+                    Some(Value::Array(parts)) => Value::Array(
+                        parts
+                            .iter()
+                            .map(convert_content_part)
+                            .collect::<Result<Vec<_>, _>>()?,
+                    ),
                     Some(Value::String(s)) => Value::String(s.clone()),
                     Some(other) => other.clone(),
                     None => Value::String(String::new()),
@@ -212,52 +218,19 @@ pub fn responses_to_messages_request(
         ));
     }
 
-    let mut thinking_budget = resolve_thinking_budget(body);
     let requested_max_tokens = body
         .get("max_output_tokens")
         .or_else(|| body.get("max_tokens"))
         .and_then(Value::as_u64)
         .filter(|n| *n > 0);
-    let max_tokens = match (requested_max_tokens, thinking_budget) {
-        (Some(max), Some(budget)) if max <= budget => {
-            if max > 1_024 {
-                thinking_budget = Some(max.saturating_sub(1_024).max(1_024));
-                max
-            } else {
-                budget.saturating_add(1_024)
-            }
-        }
-        (Some(max), _) => max,
-        (None, Some(budget)) => budget.saturating_add(8_192).max(DEFAULT_MAX_TOKENS),
-        (None, None) => DEFAULT_MAX_TOKENS,
-    };
 
     let mut native = Map::new();
     native.insert("model".to_owned(), Value::String(model.to_owned()));
     native.insert("messages".to_owned(), Value::Array(messages));
-    native.insert("max_tokens".to_owned(), json!(max_tokens));
     native.insert("stream".to_owned(), Value::Bool(true));
 
     if !system_blocks.is_empty() {
         native.insert("system".to_owned(), Value::Array(system_blocks));
-    }
-
-    if let Some(budget) = thinking_budget {
-        native.insert(
-            "thinking".to_owned(),
-            json!({
-                "type": "enabled",
-                "budget_tokens": budget,
-            }),
-        );
-    } else {
-        // Anthropic API forbids custom temperature/top_p when extended thinking is enabled
-        if let Some(temp) = body.get("temperature") {
-            native.insert("temperature".to_owned(), temp.clone());
-        }
-        if let Some(top_p) = body.get("top_p") {
-            native.insert("top_p".to_owned(), top_p.clone());
-        }
     }
 
     // Structured output mapping (`text.format: { type: "json_schema", schema }`)
@@ -359,6 +332,34 @@ pub fn responses_to_messages_request(
         }
     }
 
+    let forced_tool = matches!(
+        native.get("tool_choice").and_then(|choice| choice["type"].as_str()),
+        Some("any" | "tool")
+    );
+    let thinking_budget = resolve_thinking_budget(body)
+        .filter(|_| !forced_tool && requested_max_tokens.is_none_or(|max| max > 1_024))
+        .map(|budget| match requested_max_tokens {
+            Some(max) if max <= budget => max.saturating_sub(1_024).max(1_024),
+            _ => budget,
+        });
+    let max_tokens = requested_max_tokens.unwrap_or_else(|| {
+        thinking_budget.map_or(DEFAULT_MAX_TOKENS, |budget| {
+            budget.saturating_add(8_192).max(DEFAULT_MAX_TOKENS)
+        })
+    });
+    native.insert("max_tokens".to_owned(), json!(max_tokens));
+    if let Some(budget) = thinking_budget {
+        native.insert(
+            "thinking".to_owned(),
+            json!({"type":"enabled","budget_tokens":budget}),
+        );
+    } else {
+        for field in ["temperature", "top_p"] {
+            if let Some(value) = body.get(field) {
+                native.insert(field.to_owned(), value.clone());
+            }
+        }
+    }
     Ok(native)
 }
 

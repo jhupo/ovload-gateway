@@ -683,6 +683,7 @@ impl SettingsStore for MemorySettingsStore {
                     .values
                     .openai_affinity_concurrency_wait_seconds,
                 max_account_rotations: command.values.max_account_rotations,
+                retryable_http_statuses: command.values.retryable_http_statuses,
                 openai_session_affinity_ttl_hours: command.values.openai_session_affinity_ttl_hours,
                 responses_max_decompressed_body_bytes: command
                     .values
@@ -1828,6 +1829,7 @@ fn test_runtime_settings() -> RuntimeSettings {
             openai_account_affinity: ovload_core::account::AccountAffinity::Relaxed,
             openai_affinity_concurrency_wait_seconds: 3,
             max_account_rotations: 3,
+            retryable_http_statuses: Vec::new(),
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
             smart_scheduling: ovload_core::account::SmartSchedulingConfig::default(),

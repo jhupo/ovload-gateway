@@ -237,6 +237,8 @@
     "maxWaitingPerAccount": "Queued requests per account · 0 = disabled",
     "concurrencyWaitTimeoutSeconds": "Queue wait timeout · seconds",
     "maxAccountRotations": "Account rotations per request",
+    "retryableHttpStatuses": "Retryable HTTP statuses",
+    "retryableHttpStatusesError": "Enter up to 20 unique codes from 400 to 599, separated by commas.",
     "openaiAffinityConcurrencyWaitSeconds": "Preferred account wait (seconds)",
     "usageRetentionDays": "Request records · days",
     "opsEventRetentionDays": "Operations events · days",

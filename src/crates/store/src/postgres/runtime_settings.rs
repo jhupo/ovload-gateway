@@ -26,6 +26,8 @@ pub(super) struct StoredSchedulingSettings {
     pub(super) weights: ovload_core::account::SmartSchedulingConfig,
     #[serde(default = "ovload_core::settings::default_openai_affinity_concurrency_wait_seconds")]
     pub(super) openai_affinity_concurrency_wait_seconds: u32,
+    #[serde(default)]
+    pub(super) retryable_http_statuses: Vec<u16>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -477,6 +479,7 @@ pub(crate) async fn update_runtime_settings_in_transaction(
     .bind(sqlx::types::Json(StoredSchedulingSettings {
         weights: update.values.smart_scheduling,
         openai_affinity_concurrency_wait_seconds: update.values.openai_affinity_concurrency_wait_seconds,
+        retryable_http_statuses: update.values.retryable_http_statuses.clone(),
     }))
     .bind(i64::from(update.values.openai_guardian_reserved_concurrency))
     .bind(update.values.openai_account_affinity.as_str())
@@ -646,6 +649,7 @@ fn runtime_settings_from_row(row: RuntimeSettingsRow) -> StoreResult<RuntimeSett
                 .0
                 .openai_affinity_concurrency_wait_seconds,
             max_account_rotations: to_u32(row.max_account_rotations)?,
+            retryable_http_statuses: row.smart_scheduling_json.0.retryable_http_statuses,
             openai_session_affinity_ttl_hours: to_u32(row.openai_session_affinity_ttl_hours)?,
             responses_max_decompressed_body_bytes: to_u64(
                 row.responses_max_decompressed_body_bytes,

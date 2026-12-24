@@ -23,6 +23,7 @@ const snapshot: GatewaySettingsSnapshot = {
   openaiAccountAffinity: 'strict',
   openaiAffinityConcurrencyWaitSeconds: 3,
   maxAccountRotations: 3,
+  retryableHttpStatuses: [],
   openaiSessionAffinityTtlHours: 24,
   responsesMaxDecompressedBodyBytes: 67_108_864,
   minCodexDesktopVersion: '26.825.6671',

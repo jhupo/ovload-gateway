@@ -294,7 +294,7 @@ impl ProcessSystemOperations {
             &archive.browser_download_url,
             &archive_path,
             archive.size,
-            &self.config.github_api_base,
+            &self.config,
             operation_id,
             &self.events,
         )
@@ -308,7 +308,7 @@ impl ProcessSystemOperations {
             &archive.name,
             &checksum.browser_download_url,
             checksum.size,
-            &self.config.github_api_base,
+            &self.config,
         )
         .await?;
         self.events

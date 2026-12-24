@@ -880,13 +880,15 @@ impl ClaudeToResponsesTranslator {
             }
         });
         for index in 0..self.outputs.len() {
+            if self.outputs[index]["type"] == "function_call"
+                && self.outputs[index]["arguments"] == ""
+            {
+                self.push_delta(index, "{}", wire)?;
+            }
             let mut item = self.outputs[index].clone();
             item["status"] = json!("completed");
             match item["type"].as_str() {
                 Some("function_call") => {
-                    if item["arguments"] == "" {
-                        item["arguments"] = json!("{}");
-                    }
                     self.emit(
                         json!({
                             "type": "response.function_call_arguments.done",
@@ -965,8 +967,12 @@ impl ClaudeToResponsesTranslator {
                 wire,
             )?;
         }
-        let incomplete = self.stop_reason.as_deref() == Some("max_tokens");
-        let status = if incomplete {
+        let incomplete_reason = match self.stop_reason.as_deref() {
+            Some("max_tokens") => Some("max_output_tokens"),
+            Some("refusal") => Some("content_filter"),
+            _ => None,
+        };
+        let status = if incomplete_reason.is_some() {
             "incomplete"
         } else {
             "completed"
@@ -982,7 +988,7 @@ impl ClaudeToResponsesTranslator {
                     "status": status,
                     "output": self.outputs,
                     "usage": usage,
-                    "incomplete_details": if incomplete { json!({ "reason": "max_output_tokens" }) } else { Value::Null }
+                    "incomplete_details": incomplete_reason.map(|reason| json!({ "reason": reason }))
                 }
             }),
             wire,

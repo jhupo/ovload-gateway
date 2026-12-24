@@ -401,6 +401,7 @@ fn settings_response_should_cover_the_full_runtime_settings_contract() {
             openai_account_affinity: ovload_core::account::AccountAffinity::Relaxed,
             openai_affinity_concurrency_wait_seconds: 3,
             max_account_rotations: 3,
+            retryable_http_statuses: Vec::new(),
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
             smart_scheduling: ovload_core::account::SmartSchedulingConfig::default(),
@@ -450,6 +451,7 @@ fn settings_response_should_cover_the_full_runtime_settings_contract() {
             "openaiAccountAffinity": "relaxed",
             "openaiAffinityConcurrencyWaitSeconds": 3,
             "maxAccountRotations": 3,
+            "retryableHttpStatuses": [],
             "openaiSessionAffinityTtlHours": 24,
             "concurrencyWaitTimeoutSeconds": 30,
             "responsesMaxDecompressedBodyBytes": 67108864,
@@ -1474,6 +1476,7 @@ async fn account_affinity_and_rotation_budget_round_trip_and_reject_invalid_valu
     let fixture = AdminTestFixture::new().await;
     fixture.insert_management_session();
     let mut body = update_body();
+    body["retryableHttpStatuses"] = json!([502, 529]);
     for (mode, rotations, ttl, wait) in [
         ("relaxed", 0, 1, 0),
         ("preferred", 3, 24, 3),
@@ -1495,6 +1498,7 @@ async fn account_affinity_and_rotation_budget_round_trip_and_reject_invalid_valu
         let response = response_json(response).await;
         assert_eq!(response["data"]["openaiAccountAffinity"], mode);
         assert_eq!(response["data"]["maxAccountRotations"], rotations);
+        assert_eq!(response["data"]["retryableHttpStatuses"], json!([502, 529]));
         assert_eq!(response["data"]["openaiSessionAffinityTtlHours"], ttl);
         assert_eq!(
             response["data"]["openaiAffinityConcurrencyWaitSeconds"],
@@ -1516,6 +1520,7 @@ async fn account_affinity_and_rotation_budget_round_trip_and_reject_invalid_valu
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         ("maxAccountRotations", json!(32), StatusCode::BAD_REQUEST),
+        ("retryableHttpStatuses", json!([529, 502]), StatusCode::BAD_REQUEST),
         (
             "openaiAffinityConcurrencyWaitSeconds",
             json!(11),

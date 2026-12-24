@@ -237,6 +237,8 @@
     "maxWaitingPerAccount": "单账号排队数 · 0 为不排队",
     "concurrencyWaitTimeoutSeconds": "排队等待上限 · 秒",
     "maxAccountRotations": "单次请求换号上限",
+    "retryableHttpStatuses": "可重试 HTTP 状态码",
+    "retryableHttpStatusesError": "请输入最多 20 个不重复的 400 至 599 状态码，以逗号分隔。",
     "openaiAffinityConcurrencyWaitSeconds": "首选账号并发等待（秒）",
     "usageRetentionDays": "请求记录保留 · 天",
     "opsEventRetentionDays": "运行事件保留 · 天",

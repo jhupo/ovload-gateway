@@ -425,6 +425,7 @@ where
             last_attempt_account: None,
             account_rotations: 0,
             candidate_index,
+            unavailable_candidates: BTreeSet::new(),
             excluded_accounts: BTreeSet::new(),
             credential_recovery_attempted_accounts: BTreeSet::new(),
             recovery_account: None,
@@ -584,6 +585,7 @@ pub struct ResponseExecutionSession<S: ?Sized> {
     /// 换号深度由请求冻结的调度策略封顶
     account_rotations: u32,
     candidate_index: usize,
+    unavailable_candidates: BTreeSet<usize>,
     excluded_accounts: BTreeSet<crate::account::ProviderAccountId>,
     credential_recovery_attempted_accounts: BTreeSet<crate::account::ProviderAccountId>,
     /// 凭据恢复后的一次性同账号钉选；只约束紧随其后的 replay attempt，
@@ -1376,6 +1378,7 @@ where
                                 | ProviderErrorKind::ConcurrencyQueueTimeout
                         )
                         && error.send_state() == UpstreamSendState::NotSent
+                        && !self.delivery_committed
                         && !self.replay_barrier_reached
                         && !self.delivery_pending
                         && !self.execution_effect_observed()
@@ -1660,12 +1663,30 @@ where
     }
 
     fn advance_provider_candidate(&mut self) -> bool {
-        let Some(next) = self.candidate_index.checked_add(1) else {
+        let candidates = self.plan.candidates();
+        self.unavailable_candidates.insert(self.candidate_index);
+        // A sibling previously skipped for local capacity may now be available.
+        // Recheck only candidates already authorized by the frozen routing plan.
+        let sibling = match candidates[self.candidate_index].provider().as_str() {
+            "openai" => Some("openai_api"),
+            "openai_api" => Some("openai"),
+            _ => None,
+        };
+        let next = sibling
+            .and_then(|sibling| {
+                candidates.iter().enumerate().find_map(|(index, candidate)| {
+                    (candidate.provider().as_str() == sibling
+                        && !self.unavailable_candidates.contains(&index))
+                    .then_some(index)
+                })
+            })
+            .or_else(|| {
+                (self.candidate_index + 1..candidates.len())
+                    .find(|index| !self.unavailable_candidates.contains(index))
+            });
+        let Some(next) = next else {
             return false;
         };
-        if next >= self.plan.candidates().len() {
-            return false;
-        }
         self.candidate_index = next;
         true
     }
@@ -1777,17 +1798,29 @@ where
                 attempt_send_state,
                 provider_proved_replay_safe,
             );
+        let configured_status_retry = !self.delivery_committed
+            && error.upstream_status().is_some_and(|status| {
+                self.plan
+                    .retryable_http_statuses()
+                    .binary_search(&status)
+                    .is_ok()
+            });
         let account_rotation_retry = !execution_effect_observed
             && self.account_selection.required_account().is_none()
             && self.continuation_attempt == ContinuationAttempt::None
             && !self.replay_barrier_reached
             && !self.delivery_pending
             && attempt_send_state != UpstreamSendState::Ambiguous
-            && matches!(
-                error.pre_delivery_retry(),
-                Some(crate::error::PreDeliveryRetry::AccountRotation)
-            )
+            && (configured_status_retry
+                || matches!(
+                    error.pre_delivery_retry(),
+                    Some(crate::error::PreDeliveryRetry::AccountRotation)
+                ))
             && self.routing_attempts < self.plan.max_attempts().get();
+        let configured_rotation = configured_status_retry
+            && account_rotation_retry
+            && self.account_rotations
+                < self.plan.account_selection_policy().max_account_rotations();
         // 只有尚未发送的逻辑请求进入新增策略；已有发送后安全恢复保持原有路由规则
         let connection_retry_requested = self.current_send_state() == UpstreamSendState::NotSent
             && matches!(
@@ -1873,7 +1906,7 @@ where
                 max_delay,
                 jitter,
                 ..
-            }) if ordinary_retry && !suppress_transient_retry => {
+            }) if ordinary_retry && !suppress_transient_retry && !configured_rotation => {
                 // 上游给出的超长 Retry-After（例如 300s+ 容量冷却）不能在当前请求/SSE 内死等，
                 // 跳过同账号退避以便立即轮换其他账号或快速返回上游错误
                 let retry_after_exceeds_budget = error
@@ -1918,7 +1951,7 @@ where
         let rotation_retry = !continuation_retry
             && !same_account_retry
             && transient_retry.is_none()
-            && !is_return_error_retry(&error)
+            && (!is_return_error_retry(&error) || configured_rotation)
             && transport_recovery.is_none()
             && (ordinary_retry || account_rotation_retry)
             && self.account_rotations
@@ -2116,6 +2149,7 @@ where
                 StreamRetry::ExcludeAccount => {
                     self.excluded_accounts
                         .insert(current.metadata.provider_account_id().clone());
+                    self.unavailable_candidates.clear();
                 }
                 StreamRetry::Continuation => {}
             }

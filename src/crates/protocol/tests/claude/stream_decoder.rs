@@ -3,7 +3,9 @@
 use ovload_protocol::claude::stream_decoder::{
     ClaudeNativeSseDecoder, ClaudeToResponsesTranslator,
 };
-use ovload_protocol::openai::sse::SseEventDecoder;
+use ovload_protocol::openai::chat::ChatStreamConverter;
+use ovload_protocol::openai::sse::{DONE_SSE_FRAME, SseEventDecoder};
+use serde_json::{Value, json};
 
 #[test]
 fn decodes_thinking_signature_text_and_tool_use_sse_and_reconstructs_message() {
@@ -62,4 +64,52 @@ fn decodes_thinking_signature_text_and_tool_use_sse_and_reconstructs_message() {
             .any(|t| t == "response.output_text.delta")
     );
     assert!(event_names.iter().any(|t| t == "response.completed"));
+}
+
+#[test]
+fn zero_argument_tool_call_translates_through_to_chat() {
+    let mut decoder = ClaudeNativeSseDecoder::new("claude");
+    let mut responses = ClaudeToResponsesTranslator::new("claude", 1);
+    let mut chat = ChatStreamConverter::new("public-model".to_owned(), false);
+    let mut output = Vec::new();
+    for payload in [
+        json!({"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":10,"output_tokens":0}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":4}}),
+        json!({"type":"message_stop"}),
+    ] {
+        for event in decoder.push(format!("data: {payload}\n\n").as_bytes()).unwrap() {
+            output.extend(chat.push(&responses.push(&event).unwrap()).unwrap());
+        }
+    }
+    decoder.finish().unwrap();
+    output.extend(chat.push(DONE_SSE_FRAME.as_bytes()).unwrap());
+    chat.finish().unwrap();
+    let wire = String::from_utf8(output.concat()).unwrap();
+    assert!(wire.contains(r#""arguments":"{}""#));
+    assert!(wire.contains(r#""finish_reason":"tool_calls""#));
+}
+
+#[test]
+fn refusal_translates_to_incomplete_content_filter() {
+    let mut decoder = ClaudeNativeSseDecoder::new("claude");
+    let mut responses = ClaudeToResponsesTranslator::new("claude", 1);
+    let mut sse = SseEventDecoder::default();
+    let mut events: Vec<Value> = Vec::new();
+    for payload in [
+        json!({"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":10,"output_tokens":0}}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"refusal"},"usage":{"output_tokens":4}}),
+        json!({"type":"message_stop"}),
+    ] {
+        for event in decoder.push(format!("data: {payload}\n\n").as_bytes()).unwrap() {
+            for frame in sse.push(&responses.push(&event).unwrap()).unwrap() {
+                events.push(serde_json::from_str(&frame.data).unwrap());
+            }
+        }
+    }
+    decoder.finish().unwrap();
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal["type"], "response.incomplete");
+    assert_eq!(terminal["response"]["incomplete_details"]["reason"], "content_filter");
 }

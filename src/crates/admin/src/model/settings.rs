@@ -61,6 +61,8 @@ pub struct RuntimeSettingsValues {
     #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
     pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
+    #[serde(default)]
+    pub retryable_http_statuses: Vec<u16>,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
     pub smart_scheduling: ovload_core::account::SmartSchedulingConfig,
@@ -218,6 +220,7 @@ impl RuntimeSettingsValues {
             self.openai_affinity_concurrency_wait_seconds,
         )?;
         ovload_core::settings::response_body_limit(self.responses_max_decompressed_body_bytes)?;
+        ovload_core::settings::validate_retryable_http_statuses(&self.retryable_http_statuses)?;
         ovload_core::settings::client_min_versions(
             self.min_codex_desktop_version.as_deref(),
             self.min_codex_cli_version.as_deref(),

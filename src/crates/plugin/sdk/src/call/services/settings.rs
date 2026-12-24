@@ -112,6 +112,8 @@ pub struct RuntimeSettings {
     #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
     pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
+    #[serde(default)]
+    pub retryable_http_statuses: Vec<u16>,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
     pub smart_scheduling: SmartSchedulingConfig,
@@ -155,6 +157,8 @@ pub struct ReplaceRuntimeSettings {
     #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
     pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
+    #[serde(default)]
+    pub retryable_http_statuses: Vec<u16>,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
     pub smart_scheduling: SmartSchedulingConfig,
@@ -368,6 +372,7 @@ impl From<RuntimeSettings> for ReplaceRuntimeSettings {
             openai_affinity_concurrency_wait_seconds: settings
                 .openai_affinity_concurrency_wait_seconds,
             max_account_rotations: settings.max_account_rotations,
+            retryable_http_statuses: settings.retryable_http_statuses,
             openai_session_affinity_ttl_hours: settings.openai_session_affinity_ttl_hours,
             responses_max_decompressed_body_bytes: settings.responses_max_decompressed_body_bytes,
             smart_scheduling: settings.smart_scheduling,

@@ -123,11 +123,11 @@ pub(crate) async fn fetch_latest(
     let base = api_base.trim_end_matches('/');
     let current = semver::Version::parse(&normalize_version(&config.version))
         .map_err(|_| invalid("current version is invalid"))?;
-    let client = reqwest::Client::builder()
+    let client = update_client_builder(config)?
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|error| upstream(format!("failed to create release client: {error}")))?;
+        .map_err(|_| upstream("failed to create release client"))?;
 
     // 所有发行线先过滤再排序，避免更高大版本或其他实验遮住仍可安装的更新
     let mut latest: Option<(semver::Version, GitHubRelease)> = None;
@@ -184,7 +184,7 @@ async fn fetch_release_json<T: serde::de::DeserializeOwned>(
         .header(reqwest::header::USER_AGENT, APP_BINARY_NAME)
         .send()
         .await
-        .map_err(|error| upstream(format!("GitHub release check failed: {error}")))?;
+        .map_err(|_| upstream("GitHub release check failed"))?;
     if !response.status().is_success() {
         return Err(upstream(format!(
             "GitHub release check failed with {}",
@@ -286,11 +286,11 @@ pub fn validate_download_url(raw: &str, api_base: &str) -> Result<(), OperationE
 }
 
 pub(crate) fn download_client(
-    api_base: &str,
+    config: &SystemUpdateConfig,
     timeout: Duration,
 ) -> Result<reqwest::Client, OperationError> {
-    let api_base = api_base.to_owned();
-    reqwest::Client::builder()
+    let api_base = config.github_api_base.clone();
+    update_client_builder(config)?
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
             if download_url_allowed(attempt.url(), &api_base) {
@@ -302,7 +302,24 @@ pub(crate) fn download_client(
             }
         }))
         .build()
-        .map_err(|error| upstream(format!("failed to create download client: {error}")))
+        .map_err(|_| upstream("failed to create download client"))
+}
+
+fn update_client_builder(
+    config: &SystemUpdateConfig,
+) -> Result<reqwest::ClientBuilder, OperationError> {
+    let builder = reqwest::Client::builder().no_proxy();
+    let proxy = config
+        .update_proxy_url()
+        .map_err(|_| invalid("invalid update proxy"))?;
+    let is_loopback = reqwest::Url::parse(&config.github_api_base)
+        .is_ok_and(|url| url_host_is_loopback(&url));
+    match proxy {
+        Some(url) if !is_loopback => reqwest::Proxy::all(url)
+            .map(|proxy| builder.proxy(proxy))
+            .map_err(|_| invalid("invalid update proxy")),
+        _ => Ok(builder),
+    }
 }
 
 pub(crate) fn validate_repository(repository: &str) -> Result<(), OperationError> {
@@ -329,16 +346,17 @@ pub(crate) fn validate_api_base(raw: &str) -> Result<(), String> {
     {
         return Err("API base must not include credentials, query, or fragment".to_owned());
     }
-    if url.path().trim_end_matches('/') != "/repos" {
-        return Err("API base path must be /repos".to_owned());
+    let trimmed_path = url.path().trim_end_matches('/');
+    if trimmed_path != "/repos" && !trimmed_path.ends_with("/repos") {
+        return Err("API base path must end with /repos".to_owned());
     }
     if url_host_is_loopback(&url) {
         return matches!(url.scheme(), "http" | "https")
             .then_some(())
             .ok_or_else(|| "loopback API base must use HTTP or HTTPS".to_owned());
     }
-    if url.scheme() != "https" || url.host_str() != Some("api.github.com") {
-        return Err("API base must be https://api.github.com/repos".to_owned());
+    if url.scheme() != "https" || url.host_str().is_none_or(str::is_empty) {
+        return Err("API base must use HTTPS with a valid host".to_owned());
     }
     Ok(())
 }
@@ -564,5 +582,48 @@ pub(super) fn base_update_detail(
         update_supported: unsupported_reason.is_none() && warning.is_none(),
         unsupported_reason,
         warning,
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::*;
+
+    #[test]
+    fn update_clients_accept_direct_and_http_or_socks_proxies() {
+        for url in [
+            None,
+            Some("http://proxy.example:8080"),
+            Some("https://proxy.example:8443"),
+            Some("socks5://proxy.example:1080"),
+            Some("socks5h://proxy.example:1080"),
+        ] {
+            let config = SystemUpdateConfig {
+                update_proxy: url.map(str::to_owned),
+                ..SystemUpdateConfig::default()
+            };
+            assert!(config.update_proxy_url().is_ok());
+            assert!(update_client_builder(&config).unwrap().build().is_ok());
+            assert!(download_client(&config, Duration::from_secs(1)).is_ok());
+        }
+    }
+
+    #[test]
+    fn invalid_update_proxy_is_rejected_without_exposing_credentials() {
+        for url in ["ftp://user:example-password@proxy.example", "socks5h://"] {
+            let mut config = SystemUpdateConfig {
+                update_proxy: Some(url.to_owned()),
+                ..SystemUpdateConfig::default()
+            };
+            let path = std::path::Path::new(".");
+            let error = config.resolve_and_validate(path, path, path).unwrap_err();
+            assert!(matches!(
+                error,
+                crate::config::ConfigError::InvalidField("host.system_update.update_proxy")
+            ));
+            assert!(!format!("{config:?}").contains("example-password"));
+            assert!(!error.to_string().contains("example-password"));
+            assert!(update_client_builder(&config).is_err());
+        }
     }
 }

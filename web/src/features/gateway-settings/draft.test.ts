@@ -37,6 +37,7 @@ const snapshot: GatewaySettingsSnapshot = {
   openaiAccountAffinity: 'strict',
   openaiAffinityConcurrencyWaitSeconds: 3,
   maxAccountRotations: 3,
+  retryableHttpStatuses: [],
   openaiSessionAffinityTtlHours: 24,
   responsesMaxDecompressedBodyBytes: 67_108_864,
   minCodexDesktopVersion: '26.825.6671',
@@ -150,6 +151,30 @@ test('probe models validate against the real fields', () => {
   expect(gatewayErrors(draft)).toEqual({
     accountAutoFreezeProbeModel: 'modelError',
   })
+})
+
+test('retry statuses default to empty and save as sorted unique HTTP codes', () => {
+  const draft = gatewayDraft(
+    gatewaySettingsSchema.parse({ ...snapshot, retryableHttpStatuses: undefined })
+  )
+  expect(draft.retryableHttpStatuses).toBe('')
+  expect(gatewayReplacement(draft).retryableHttpStatuses).toEqual([])
+  draft.retryableHttpStatuses = '529, 502, 400'
+  expect(gatewayErrors(draft)).toEqual({})
+  expect(gatewayReplacement(draft).retryableHttpStatuses).toEqual([400, 502, 529])
+  for (const invalid of [
+    '502,502',
+    '399',
+    '600',
+    '502,',
+    '5e2',
+    Array.from({ length: 21 }, (_, index) => 400 + index).join(','),
+  ]) {
+    draft.retryableHttpStatuses = invalid
+    expect(gatewayErrors(draft).retryableHttpStatuses).toBe(
+      'retryableHttpStatusesError'
+    )
+  }
 })
 
 test('runtime API sends an exact replacement with CSRF and distinguishes save outcomes', async () => {

@@ -360,7 +360,7 @@ fn message_content(
     allow_extensions: bool,
 ) -> Result<Vec<Value>, ConversionError> {
     match value {
-        Some(Value::String(text)) => Ok(vec![json!({"type":"input_text","text":text})]),
+        Some(Value::String(text)) => Ok(vec![json!({"type":text_part_type(role),"text":text})]),
         Some(Value::Array(parts)) => {
             if parts.is_empty() || parts.len() > 256 {
                 return Err(ConversionError::LimitExceeded);
@@ -375,6 +375,10 @@ fn message_content(
     }
 }
 
+fn text_part_type(role: &str) -> &'static str {
+    if role == "assistant" { "output_text" } else { "input_text" }
+}
+
 fn content_part(part: &Value, role: &str, allow_extensions: bool) -> Result<Value, ConversionError> {
     let part = object(part)?;
     match string(part.get("type"))? {
@@ -382,7 +386,7 @@ fn content_part(part: &Value, role: &str, allow_extensions: bool) -> Result<Valu
             if !allow_extensions {
                 keys(part, &["type", "text"])?;
             }
-            Ok(json!({"type":"input_text","text":string_allow_empty(part.get("text"))?}))
+            Ok(json!({"type":text_part_type(role),"text":string_allow_empty(part.get("text"))?}))
         }
         "input_audio" if role == "user" => {
             if !allow_extensions {
@@ -463,6 +467,7 @@ pub(super) fn responses_to_chat_request(body: &Map<String, Value>) -> Result<Val
                         };
                         messages.push(json!({"role":role, "content":content}));
                     }
+                    Some("reasoning") => {}
                     Some("function_call") => {
                         if messages.last().and_then(|message| message["role"].as_str()) != Some("assistant") {
                             messages.push(json!({"role":"assistant", "content":null}));

@@ -417,7 +417,10 @@ pub(super) fn valid_prefix(prefix: &str) -> Option<&str> {
     let without_tag = prefix.strip_suffix(":v")?;
     let (registry, repository) = without_tag.split_once('/')?;
     let reference = image_reference(registry, repository, "v0.0.0").ok()?;
-    (reference.trim_end_matches("0.0.0") == prefix).then_some(without_tag)
+    reference
+        .trim_end_matches("0.0.0")
+        .eq_ignore_ascii_case(prefix)
+        .then_some(without_tag)
 }
 
 pub(super) fn image_hash(id: &str) -> Result<&str, Error> {

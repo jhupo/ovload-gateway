@@ -1,4 +1,5 @@
 import {
+  retryableHttpStatusesSchema,
   smartSchedulingSchema,
   usageRetentionDaysLimits,
   type GatewaySettingsSnapshot,
@@ -25,7 +26,7 @@ export const numericFields = {
   accountAutoFreezeDurationSeconds: { min: 300, max: 604800 },
 } as const
 export type NumericField = keyof typeof numericFields
-type TextField = 'accountAutoFreezeProbeModel'
+type TextField = 'accountAutoFreezeProbeModel' | 'retryableHttpStatuses'
 export type GatewayFieldName =
   | NumericField
   | TextField
@@ -44,6 +45,7 @@ export function gatewayDraft(snapshot: GatewaySettingsSnapshot): GatewayDraft {
     refreshMarginSeconds: String(snapshot.refreshMarginSeconds),
     refreshConcurrency: String(snapshot.refreshConcurrency),
     maxAccountRotations: String(snapshot.maxAccountRotations),
+    retryableHttpStatuses: snapshot.retryableHttpStatuses.join(', '),
     openaiAffinityConcurrencyWaitSeconds: String(snapshot.openaiAffinityConcurrencyWaitSeconds),
     usageRetentionDays: String(snapshot.usageRetentionDays),
     opsEventRetentionDays: String(snapshot.opsEventRetentionDays),
@@ -65,6 +67,14 @@ function hasControlCharacters(value: string): boolean {
     if (code <= 0x1f || code === 0x7f) return true
   }
   return false
+}
+
+function retryableStatuses(value: string): number[] {
+  if (!value.trim()) return []
+  return value
+    .split(',')
+    .map((code) => (/^\d{3}$/.test(code.trim()) ? Number(code) : NaN))
+    .sort((a, b) => a - b)
 }
 
 export function gatewayErrors(draft: GatewayDraft): GatewayErrors {
@@ -90,6 +100,12 @@ export function gatewayErrors(draft: GatewayDraft): GatewayErrors {
     errors.accountAutoFreezeProbeModel = 'modelError'
   if (!smartSchedulingSchema.safeParse(draft.smartScheduling).success)
     errors.smartScheduling = 'weightsError'
+  if (
+    !retryableHttpStatusesSchema.safeParse(
+      retryableStatuses(draft.retryableHttpStatuses)
+    ).success
+  )
+    errors.retryableHttpStatuses = 'retryableHttpStatusesError'
   return errors
 }
 
@@ -105,6 +121,7 @@ export function gatewayReplacement(draft: GatewayDraft): GatewaySettingsUpdate {
     refreshConcurrency: Number(draft.refreshConcurrency),
     ...disabledConcurrencySettings,
     maxAccountRotations: Number(draft.maxAccountRotations),
+    retryableHttpStatuses: retryableStatuses(draft.retryableHttpStatuses),
     openaiAffinityConcurrencyWaitSeconds: Number(draft.openaiAffinityConcurrencyWaitSeconds),
     usageRetentionDays: Number(draft.usageRetentionDays),
     opsEventRetentionDays: Number(draft.opsEventRetentionDays),

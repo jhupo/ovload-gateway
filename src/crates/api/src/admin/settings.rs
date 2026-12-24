@@ -52,6 +52,8 @@ pub struct RuntimeSettingsFields {
     #[serde(default = "ovload_core::settings::default_openai_affinity_concurrency_wait_seconds")]
     pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
+    #[serde(default)]
+    pub retryable_http_statuses: Vec<u16>,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
     pub smart_scheduling: ovload_core::account::SmartSchedulingConfig,
@@ -742,6 +744,7 @@ impl RuntimeSettingsFields {
             openai_account_affinity: self.openai_account_affinity,
             openai_affinity_concurrency_wait_seconds: self.openai_affinity_concurrency_wait_seconds,
             max_account_rotations: self.max_account_rotations,
+            retryable_http_statuses: self.retryable_http_statuses,
             openai_session_affinity_ttl_hours: self.openai_session_affinity_ttl_hours,
             responses_max_decompressed_body_bytes: self.responses_max_decompressed_body_bytes,
             smart_scheduling: self.smart_scheduling,
@@ -790,6 +793,7 @@ impl From<ovload_admin::model::settings::RuntimeSettingsValues> for RuntimeSetti
             openai_affinity_concurrency_wait_seconds: settings
                 .openai_affinity_concurrency_wait_seconds,
             max_account_rotations: settings.max_account_rotations,
+            retryable_http_statuses: settings.retryable_http_statuses,
             openai_session_affinity_ttl_hours: settings.openai_session_affinity_ttl_hours,
             responses_max_decompressed_body_bytes: settings.responses_max_decompressed_body_bytes,
             smart_scheduling: settings.smart_scheduling,
@@ -833,6 +837,7 @@ fn settings_validation_error(field: &'static str) -> WireValidationError {
         "audit_retention_days" => "auditRetentionDays",
         "concurrency_wait_timeout_seconds" => "concurrencyWaitTimeoutSeconds",
         "max_account_rotations" => "maxAccountRotations",
+        "retryable_http_statuses" => "retryableHttpStatuses",
         "max_concurrent_per_account" => "maxConcurrentPerAccount",
         "max_waiting_per_account" => "maxWaitingPerAccount",
         "max_waiting_per_key" => "maxWaitingPerKey",

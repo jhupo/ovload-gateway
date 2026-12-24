@@ -66,9 +66,13 @@ pub fn request_to_generate_content(
                             .get("arguments")
                             .and_then(Value::as_str)
                             .unwrap_or("{}");
-                        let args = serde_json::from_str::<Value>(args_raw).map_err(|_| {
-                            ProtocolGeminiError::InvalidRequest("invalid function arguments")
-                        })?;
+                        let args = if args_raw.is_empty() {
+                            json!({})
+                        } else {
+                            serde_json::from_str::<Value>(args_raw).map_err(|_| {
+                                ProtocolGeminiError::InvalidRequest("invalid function arguments")
+                            })?
+                        };
                         if !args.is_object() {
                             return Err(ProtocolGeminiError::InvalidRequest(
                                 "function arguments must be an object",
@@ -127,6 +131,7 @@ pub fn request_to_generate_content(
                             }],
                         });
                     }
+                    "reasoning" => {}
                     "message" => {
                         let role = item
                             .get("role")
@@ -415,6 +420,21 @@ mod search_tests {
         );
         assert!(plain_json.response_json_schema.is_none());
     }
+    #[test]
+    fn replays_reasoning_and_empty_function_arguments() {
+        let request = request_to_generate_content(&json!({
+            "input":[
+                {"role":"user","content":"Lookup"},
+                {"type":"reasoning","summary":[{"type":"summary_text","text":"Decided to call lookup"}]},
+                {"type":"function_call","call_id":"call_1","name":"lookup","arguments":""},
+                {"type":"function_call_output","call_id":"call_1","output":"{}"}
+            ]
+        })).unwrap();
+        let wire = serde_json::to_value(request).unwrap();
+        assert_eq!(wire["contents"].as_array().unwrap().len(), 3);
+        assert_eq!(wire["contents"][1]["parts"][0]["functionCall"]["args"], json!({}));
+    }
+
     #[test]
     fn response_input_preserves_instruction_and_inline_media() {
         let payload = request_to_generate_content(&json!({
