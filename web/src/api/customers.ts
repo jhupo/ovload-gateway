@@ -21,7 +21,7 @@ export type CustomerSummary = CustomerIdentity & {
   last_active_at: string | null
   last_called_at: string | null
 }
-export type CustomerDetail = CustomerProfile & CustomerIdentity & { notes: string }
+type CustomerDetail = CustomerProfile & CustomerIdentity & { notes: string }
 export type CustomerDirectoryQuery = {
   page: number
   page_size: number

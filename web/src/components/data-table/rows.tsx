@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
-export function TableSkeletonRows<T>({
+function TableSkeletonRows<T>({
   table,
   cellClassName,
 }: {

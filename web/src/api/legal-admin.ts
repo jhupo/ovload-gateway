@@ -6,7 +6,7 @@ import { legalLocaleSchema } from './legal'
 const localized = z.object({ zh: z.string(), en: z.string() })
 const revision = z.number().int().nonnegative()
 const slug = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-export const legalCategory = z.enum([
+const legalCategory = z.enum([
   'terms', 'usage-policy', 'supported-regions', 'service-specific',
 ])
 const draft = z.object({
@@ -57,7 +57,7 @@ export type LegalDraft = z.infer<typeof draft>
 export type LegalDraftInput = Omit<LegalDraft, 'revision'> &
   Pick<LegalDocument, 'category' | 'position'>
 export type LegalDocument = z.infer<typeof document>
-export type LegalCatalog = z.infer<typeof catalog>
+type LegalCatalog = z.infer<typeof catalog>
 type PublishInput = { drafts: { slug: string; revision: number }[]; required_slugs: string[] }
 
 async function request<T>(

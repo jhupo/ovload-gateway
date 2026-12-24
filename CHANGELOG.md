@@ -4,22 +4,25 @@ All notable changes are documented here. Versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.3]
+
 ### Added
-- Gemini API Key upstream accounts, referral records under the user sidebar, and standalone public legal pages at `/legal/<slug>` for the configured agreement documents.
+- Bidirectional same-vendor `OAuth <=> API Key` failover across all providers (`openai <=> openai_api`, `xai <=> xai_api`, plus mixed OAuth/API-Key rotation for `claude` and `gemini`) with configurable `retryable_http_statuses` (`400`–`599`).
+- Same-protocol API Key thin passthrough for OpenAI/xAI (`responses` & `chat_completions`), Claude (`/v1/messages`), and Gemini (`:generateContent` & `:streamGenerateContent`) with side-channel metering and terminal delivery barriers.
+- Configurable Docker online update proxy and endpoints: `OVLOAD_UPDATE_PROXY` (HTTP/HTTPS/SOCKS5/SOCKS5H, scoped strictly to `system_update`), `OVLOAD_UPDATE_REPOSITORY`, `OVLOAD_GITHUB_API_BASE`, and `OVLOAD_IMAGE_REGISTRY`.
+- Gemini API Key upstream accounts, referral records under the user sidebar, and standalone public legal pages at `/legal/<slug>`.
 - Outbound client identity documentation: [docs/OUTBOUND_IDENTITY.md](docs/OUTBOUND_IDENTITY.md).
 
 ### Changed
-- Outbound identity is now fixed to the open-source CLI of each provider (OpenAI `codex_cli_rs` `0.174.0`). The Codex Desktop identity and its appcast polling are removed.
-- Latest CLI versions are still polled but only displayed; they no longer change the version or `User-Agent` that is sent.
-- Gateway Settings → 出站信息 is now a read-only view with the pinned version, the official latest version, the full `User-Agent`, and key headers.
-- Codex requests now send `x-codex-exclude` and `x-codex-exclude-stream-fields`, an account-scoped `x-codex-installation-id` on HTTP SSE, and `x-codex-routing-hint` only on the WebSocket handshake. The WebSocket fast-path budget is 2 seconds.
-- Long upstream `Retry-After` values (over 8 seconds) no longer block the request. The account is cooled down and the request rotates to another account or candidate immediately, which prevents client SSE idle timeouts.
-- Redesigned sign-in, sign-up, and password reset pages; USD amounts are rounded up to 3 decimals.
+- Squashed historical PostgreSQL migrations into a single baseline [src/migrations/0001_initial.sql](src/migrations/0001_initial.sql) with synchronized `.frozen-sha256` contract.
+- Outbound identity is pinned to each provider's open-source CLI (`codex_cli_rs`, `claude-cli`, `grok-shell`, Antigravity CLI); latest-version polling is display-only.
+- Streamlined admin settings UI: unified top-right save controls, merged registration/login into General Settings, simplified Legal Settings to direct bilingual Markdown documents without draft versioning, inline audit detection settings, and cleaned default URL query parameters.
+- Release workflow now extracts the versioned section from `CHANGELOG.md` into GitHub Release notes automatically.
 
 ### Fixed
-- Failed streaming requests no longer show a red `200` status in the usage table.
-- OpenAI OAuth re-authorization no longer fails with "settings cannot be changed".
-- Revoked API keys are removed from the key list instead of being hidden.
+- Hardened API Key relay forwarding across all 4 providers: replay-safe `401`/`403`/`429` failover, unified `base_url` normalization, bounded error envelopes with `Retry-After` handling, strict Claude `count_tokens` validation, and cross-protocol converter edge cases.
+- Failed streaming requests no longer display a red `200` status in usage logs; revoked API keys are removed from active key lists; OpenAI OAuth re-authorization no longer fails on settings lock.
+- Removed unused frontend exports/files (`knip`) and obsolete historical refactor documentation.
 
 ## [0.1.2]
 

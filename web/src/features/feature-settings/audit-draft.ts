@@ -98,7 +98,7 @@ const auditRuleSchema = z
         message: 'thresholdOrderError',
       })
   })
-export type AuditRule = z.infer<typeof auditRuleSchema>
+type AuditRule = z.infer<typeof auditRuleSchema>
 const ruleListSchema = z.object({
   rules: z
     .array(auditRuleSchema)

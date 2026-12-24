@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { errorCategories } from '@/api/contracts/channel-errors'
 
-export const thresholdKeys = [
+const thresholdKeys = [
   'samples',
   'errorWarning',
   'errorCritical',
@@ -64,7 +64,7 @@ export const channelMonitoringSchema = z
     order('cacheCritical', 'cacheWarning')
   })
 export type ChannelMonitoringDraft = z.infer<typeof channelMonitoringSchema>
-export type MonitoringErrors = Record<string, string>
+type MonitoringErrors = Record<string, string>
 export const defaultChannelMonitoring = (): ChannelMonitoringDraft => ({
   version: 1,
   thresholds: {

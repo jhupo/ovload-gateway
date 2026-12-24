@@ -23,7 +23,7 @@ function safeJsonNumbers(value: unknown): boolean {
 }
 const preservedJson = z.json().refine(safeJsonNumbers)
 const requestProfileSchema = z.record(z.string(), preservedJson)
-export const schedulingWeightNames = [
+const schedulingWeightNames = [
   'loadWeight',
   'quotaWeight',
   'healthWeight',
