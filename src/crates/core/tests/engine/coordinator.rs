@@ -7604,7 +7604,7 @@ fn xai_pools_fail_over_in_both_directions() {
         };
         let failure = |account_id| Script::Stream {
             account_id,
-            items: vec![Err(error.clone())],
+            items: vec![Err(error)],
         };
         let success = |account_id| Script::Stream {
             account_id,
