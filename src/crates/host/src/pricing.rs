@@ -96,17 +96,10 @@ pub fn decode_catalog(body: &[u8]) -> Result<PricingSyncPreview, AdminError> {
 
 fn model_price(model: &Value) -> Option<ModelPriceOverride> {
     let output = model.pointer("/modalities/output")?.as_array()?;
-    if output.len() != 1 || output[0].as_str()? != "text" {
+    if !output.iter().any(|item| item.as_str() == Some("text")) {
         return None;
     }
     let cost = model.get("cost")?;
-    // 独立 reasoning/audio 价格无法用当前 Token 用量拆分，不能静默吞掉
-    if ["reasoning", "input_audio", "output_audio"]
-        .iter()
-        .any(|key| cost.get(key).is_some())
-    {
-        return None;
-    }
     let bands = BTreeMap::from([("standard".to_owned(), rates(cost)?)]);
     Some(ModelPriceOverride {
         search_call_usd: None,

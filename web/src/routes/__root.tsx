@@ -35,6 +35,33 @@ function SiteIdentityMeta() {
   return null
 }
 
+function isStaleChunkError(error: unknown) {
+  const message =
+    error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  return /Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError|Unable to preload CSS/i.test(
+    message
+  )
+}
+
+function RootErrorComponent({ error }: { error: unknown }) {
+  useEffect(() => {
+    if (!isStaleChunkError(error)) return
+    const key = 'ovload:chunk-reload-at'
+    const now = Date.now()
+    try {
+      const previous = Number(window.sessionStorage.getItem(key) ?? 0)
+      if (Number.isFinite(previous) && now - previous < 30_000) return
+      window.sessionStorage.setItem(key, String(now))
+    } catch {
+      // Ignore storage access errors and still attempt a fresh load.
+    }
+    window.location.reload()
+  }, [error])
+
+  if (error instanceof ApiError && error.status === 403) return <ForbiddenError />
+  return <GeneralError />
+}
+
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient
 }>()({
@@ -60,6 +87,5 @@ export const Route = createRootRouteWithContext<{
     )
   },
   notFoundComponent: NotFoundError,
-  errorComponent: (props) => props.error instanceof ApiError && props.error.status === 403
-    ? <ForbiddenError /> : <GeneralError />,
+  errorComponent: RootErrorComponent,
 })

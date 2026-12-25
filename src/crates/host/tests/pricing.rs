@@ -11,18 +11,34 @@ fn source_selects_supported_providers_and_preserves_free_prices() {
         "openai":{"models":{
             "free":{"modalities":{"output":["text"]},"cost":{"input":0,"output":0}},
             "normal":{"modalities":{"output":["text"]},"cost":{"input":2.5,"output":10,"cache_read":0.25}},
+            "gpt-6.3-astra":{"modalities":{"output":["text"]},"cost":{"input":8,"output":40,"cache_read":0.4,"cache_write":10,"input_audio":8}},
             "image":{"modalities":{"output":["image"]},"cost":{"input":1,"output":2}},
             "invalid":{"modalities":{"output":["text"]},"cost":{"input":-1,"output":2}},
             "tiered":{"modalities":{"output":["text"]},"cost":{"input":1,"output":2,"tiers":[{"tier":{"size":200000},"input":2,"output":4}]}}
         }},
         "xai":{"models":{"grok-example":{"modalities":{"output":["text"]},"cost":{"input":1,"output":2}}}},
-        "google":{"models":{"gemini-example":{"modalities":{"output":["text"]},"cost":{"input":1,"output":2}}}},
+        "google":{"models":{
+            "gemini-example":{"modalities":{"output":["text"]},"cost":{"input":1,"output":2}},
+            "gemini-3-pro-image":{"modalities":{"output":["text","image"]},"cost":{"input":2,"output":12}}
+        }},
         "anthropic":{"models":{"claude-example":{"modalities":{"output":["text"]},"cost":{"input":2,"output":3}}}},
         "unrelated":{"models":{"secret":{}}}
     });
     let result = decode_catalog(&serde_json::to_vec(&catalog).unwrap()).unwrap();
     let models = &result.prices["openai"];
-    assert_eq!(models.len(), 3);
+    assert_eq!(models.len(), 4);
+    assert_eq!(
+        models["gpt-6.3-astra"].bands["standard"]
+            .input
+            .ticks_per_token(),
+        80_000
+    );
+    assert_eq!(
+        models["gpt-6.3-astra"].bands["standard"]
+            .output
+            .ticks_per_token(),
+        400_000
+    );
     assert_eq!(models["tiered"].bands.len(), 1);
     assert_eq!(
         models["tiered"].bands["standard"].input.ticks_per_token(),
@@ -42,6 +58,7 @@ fn source_selects_supported_providers_and_preserves_free_prices() {
     );
     assert!(result.prices["xai"].contains_key("grok-example"));
     assert!(result.prices["gemini"].contains_key("gemini-example"));
+    assert!(result.prices["gemini"].contains_key("gemini-3-pro-image"));
     assert!(result.prices["claude"].contains_key("claude-example"));
     assert!(!result.prices.contains_key("unrelated"));
 }
