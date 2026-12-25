@@ -313,6 +313,11 @@ async fn copying_builtin_prices_keeps_cache_read_and_write_fallback_costs() {
         .await
         .unwrap();
     let prices = bundle.admin_provider().pricing_catalog();
+    assert_eq!(
+        prices["alpha-search"].search_call_usd,
+        Some(ovload_core::metering::OperationFee::try_from("0.01".to_owned()).unwrap())
+    );
+    assert!(prices["alpha-search"].bands.is_empty());
     for model in [
         "gpt-4",
         "gpt-4o",

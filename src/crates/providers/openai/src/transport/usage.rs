@@ -669,7 +669,7 @@ fn effective_rates(
 
 pub(crate) fn pricing_catalog()
 -> std::collections::BTreeMap<String, ovload_core::metering::ModelPriceOverride> {
-    use ovload_core::metering::{ModelPriceOverride, TokenPrice, TokenPriceOverride};
+    use ovload_core::metering::{ModelPriceOverride, OperationFee, TokenPrice, TokenPriceOverride};
     let price = |ticks: u128| -> Option<TokenPrice> {
         Decimal::from_scaled(ticks.checked_mul(1_000_000)?)
             .ok()?
@@ -719,6 +719,19 @@ pub(crate) fn pricing_catalog()
         if let Some(price) = entry(IMAGE_RATES, 0) {
             catalog.insert((*model).to_owned(), price);
         }
+    }
+    // Official OpenAI Web Search tool rate: $10.00 / 1,000 calls ($0.01 per call).
+    if let Ok(search_call_usd) = OperationFee::try_from("0.01".to_owned()) {
+        catalog.insert(
+            "alpha-search".to_owned(),
+            ModelPriceOverride {
+                search_call_usd: Some(search_call_usd),
+                realtime_session_usd: None,
+                deleted: false,
+                multiplier_bps: 10_000,
+                bands: std::collections::BTreeMap::new(),
+            },
+        );
     }
     catalog
 }
