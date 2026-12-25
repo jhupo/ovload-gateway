@@ -78,12 +78,12 @@ pub fn request_to_generate_content(
                                 "function arguments must be an object",
                             ));
                         }
-                        if let Some(id) = &id {
-                            if call_names.insert(id.clone(), name.clone()).is_some() {
-                                return Err(ProtocolGeminiError::InvalidRequest(
-                                    "duplicate function call id",
-                                ));
-                            }
+                        if let Some(id) = &id
+                            && call_names.insert(id.clone(), name.clone()).is_some()
+                        {
+                            return Err(ProtocolGeminiError::InvalidRequest(
+                                "duplicate function call id",
+                            ));
                         }
                         contents.push(GeminiContent {
                             role: Some("model".to_owned()),

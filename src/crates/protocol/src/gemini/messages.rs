@@ -136,44 +136,6 @@ fn valid_cache_hint(block: &Value) -> bool {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn maps_messages_inline_media_and_accepts_valid_cache_hints() {
-        let mut request = json!({
-            "output_config":{"effort":"high"},
-            "system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral","ttl":"1h"}}],
-            "messages":[{"role":"user","content":[
-                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aW1hZ2U="}},
-                {"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"cGRm"}}
-            ]}],
-            "tools":[{"name":"lookup","input_schema":{"type":"object"},"cache_control":{"type":"ephemeral"}}]
-        });
-        let wire = serde_json::to_value(request_to_generate_content(&request).unwrap()).unwrap();
-        assert_eq!(
-            wire["contents"][0]["parts"][0]["inlineData"]["mimeType"],
-            "image/png"
-        );
-        assert_eq!(
-            wire["contents"][0]["parts"][1]["inlineData"]["mimeType"],
-            "application/pdf"
-        );
-        assert_eq!(
-            wire["generationConfig"]["thinkingConfig"]["includeThoughts"],
-            true
-        );
-        assert!(!wire.to_string().contains("cache_control"));
-        request["thinking"] = json!({"type":"disabled"});
-        assert!(request_to_generate_content(&request).is_err());
-        request.as_object_mut().unwrap().remove("thinking");
-        request["messages"][0]["content"][0]["source"] =
-            json!({"type":"url","url":"https://example.com/image.png"});
-        assert!(request_to_generate_content(&request).is_err());
-    }
-}
-
 /// 将 Anthropic `/v1/messages` 请求 JSON 转换为纯 `GenerateContentPayload`
 pub fn request_to_generate_content(
     body: &Value,
@@ -457,4 +419,42 @@ pub fn request_to_generate_content(
         }),
         safety_settings: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_messages_inline_media_and_accepts_valid_cache_hints() {
+        let mut request = json!({
+            "output_config":{"effort":"high"},
+            "system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral","ttl":"1h"}}],
+            "messages":[{"role":"user","content":[
+                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aW1hZ2U="}},
+                {"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"cGRm"}}
+            ]}],
+            "tools":[{"name":"lookup","input_schema":{"type":"object"},"cache_control":{"type":"ephemeral"}}]
+        });
+        let wire = serde_json::to_value(request_to_generate_content(&request).unwrap()).unwrap();
+        assert_eq!(
+            wire["contents"][0]["parts"][0]["inlineData"]["mimeType"],
+            "image/png"
+        );
+        assert_eq!(
+            wire["contents"][0]["parts"][1]["inlineData"]["mimeType"],
+            "application/pdf"
+        );
+        assert_eq!(
+            wire["generationConfig"]["thinkingConfig"]["includeThoughts"],
+            true
+        );
+        assert!(!wire.to_string().contains("cache_control"));
+        request["thinking"] = json!({"type":"disabled"});
+        assert!(request_to_generate_content(&request).is_err());
+        request.as_object_mut().unwrap().remove("thinking");
+        request["messages"][0]["content"][0]["source"] =
+            json!({"type":"url","url":"https://example.com/image.png"});
+        assert!(request_to_generate_content(&request).is_err());
+    }
 }

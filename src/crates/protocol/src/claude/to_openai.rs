@@ -300,11 +300,9 @@ enum BlockKind {
 }
 
 type BlockKey = (u64, BlockKind, u64);
+type OrderedBlock = ((BlockKind, u64), Value);
 
-fn blocks(
-    item: &Value,
-    incomplete: bool,
-) -> Result<Vec<((BlockKind, u64), Value)>, ProtocolClaudeError> {
+fn blocks(item: &Value, incomplete: bool) -> Result<Vec<OrderedBlock>, ProtocolClaudeError> {
     let mut output = Vec::new();
     match item["type"].as_str() {
         Some("message") => {

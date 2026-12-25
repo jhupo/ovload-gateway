@@ -223,7 +223,7 @@ jobs:
           set -euo pipefail
           (cd dist && sha256sum ovload-gateway-*.tar.gz > checksums.txt)
           python3 - <<'PY'
-          import os, re
+          import os, re, textwrap
           from pathlib import Path
 
           version = os.environ["VERSION"]
@@ -234,32 +234,33 @@ jobs:
           match = pattern.search(text)
           changelog = match.group(1).strip() if match and match.group(1).strip() else ""
 
-          install = f"""---
+          install = textwrap.dedent(f"""\
+              ---
 
-## Installation
+              ## Installation
 
-**Docker (`linux/amd64`, `linux/arm64`):**
-```bash
-docker pull ghcr.io/{repo}:{tag}
-```
+              **Docker (`linux/amd64`, `linux/arm64`):**
+              ```bash
+              docker pull ghcr.io/{repo}:{tag}
+              ```
 
-**Upgrade an existing Docker Compose deployment:**
-```bash
-docker compose pull && docker compose up -d --remove-orphans
-```
+              **Upgrade an existing Docker Compose deployment:**
+              ```bash
+              docker compose pull && docker compose up -d --remove-orphans
+              ```
 
-**Manual download (Linux `amd64` / `arm64`):**
-Download the archive for your architecture from the assets below and verify its checksum:
-```bash
-sha256sum -c checksums.txt
-```
+              **Manual download (Linux `amd64` / `arm64`):**
+              Download the archive for your architecture from the assets below and verify its checksum:
+              ```bash
+              sha256sum -c checksums.txt
+              ```
 
-## Documentation
+              ## Documentation
 
-- [GitHub Repository](https://github.com/{repo})
-- [Docker Deployment Guide](https://github.com/{repo}/blob/master/docs/DEPLOYMENT.md)
-- [Database & Recovery](https://github.com/{repo}/blob/master/docs/DATABASE.md)
-"""
+              - [GitHub Repository](https://github.com/{repo})
+              - [Docker Deployment Guide](https://github.com/{repo}/blob/master/docs/DEPLOYMENT.md)
+              - [Database & Recovery](https://github.com/{repo}/blob/master/docs/DATABASE.md)
+          """)
           body = (changelog + "\n\n" + install) if changelog else install
           Path("/tmp/release-notes.md").write_text(body, encoding="utf-8")
           PY
