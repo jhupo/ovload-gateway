@@ -127,7 +127,7 @@ test('shared Save validates legal edits and keeps them after publication fails',
     return route.fulfill({ status: 202, json: { id: job, status: 'pending', error: null } })
   })
   await page.route(`**/api/admin/v1/legal/publications/${job}`, (route) =>
-    route.fulfill({ json: { id: job, status: 'failed', error: 'invalid_markdown' } })
+    route.fulfill({ json: { id: job, status: 'failed', error: 'invalid_draft' } })
   )
 
   await page.goto('/general-settings')
@@ -147,7 +147,7 @@ test('shared Save validates legal edits and keeps them after publication fails',
   await page.getByRole('button', { name: 'EN', exact: true }).click()
   await title.fill('Updated terms')
   await save(page).click()
-  await expect(page.getByText('Invalid Markdown content', { exact: true })).toBeVisible()
+  await expect(page.getByText('Invalid document draft', { exact: true })).toBeVisible()
   await expect.poll(() => draft.revision).toBe(2)
   await expect(title).toHaveValue('Updated terms')
   await expect(save(page)).toBeEnabled()

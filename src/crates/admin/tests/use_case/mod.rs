@@ -277,7 +277,6 @@ impl AdminHarness {
                 Arc::new(crate::identity_stores::UnavailableIdentityStores),
             ),
             ovload_admin::AdminRuntimePorts {
-                legal_renderer: None,
                 timezone: Default::default(),
                 service_middleware: self.service_middleware,
                 plugin_preparation: Arc::new(plugins::TestPluginPorts),

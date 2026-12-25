@@ -23,5 +23,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["vite.config.ts", "vite.legal-renderer.config.ts", "tools/legal-pdf-renderer.tsx"]
+  "include": ["vite.config.ts"]
 }

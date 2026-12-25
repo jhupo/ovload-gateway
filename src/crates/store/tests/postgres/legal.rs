@@ -18,7 +18,7 @@ use super::{
 };
 
 #[tokio::test]
-async fn legal_publications_swap_artifacts_and_consent_together() {
+async fn legal_publications_update_releases_and_consent_together() {
     let Some(db) = TestDatabase::create("legal_pub").await else {
         return;
     };
@@ -79,7 +79,7 @@ async fn legal_publications_swap_artifacts_and_consent_together() {
             .is_empty()
     );
     let job = legal.claim().await.unwrap().expect("frozen first release");
-    legal.publish(&job, vec![artifact(true)]).await.unwrap();
+    legal.publish(&job).await.unwrap();
     assert_eq!(
         legal.publication(actor, job.id).await.unwrap().status,
         "published"
@@ -93,19 +93,21 @@ async fn legal_publications_swap_artifacts_and_consent_together() {
         legal.directory(LegalLocale::Zh).await.unwrap().items[0].release_id,
         release
     );
-    assert_eq!(
-        legal.search(LegalLocale::En).await.unwrap().items[0].release_id,
-        release
-    );
-    let pdf = legal.pdf(slug, release, LegalLocale::En).await.unwrap();
-    assert!(pdf.bytes.starts_with(b"%PDF-"));
-    let summary = legal
-        .release(slug, release, LegalLocale::En)
-        .await
-        .unwrap()
-        .summary;
-    assert_eq!(summary.effective_at, job.effective_at);
-    assert!(summary.published_at >= summary.effective_at);
+    let expected = content("1.0");
+    for locale in [LegalLocale::Zh, LegalLocale::En] {
+        let markdown = expected.sections[0].markdown.get(locale);
+        let search = legal.search(locale).await.unwrap();
+        assert_eq!(search.items[0].release_id, release);
+        let expected_text = match locale {
+            LegalLocale::Zh => markdown.as_str(),
+            LegalLocale::En => "Terms and conditions apply.",
+        };
+        assert_eq!(search.items[0].text, expected_text);
+        let published = legal.release(slug, release, locale).await.unwrap();
+        assert_eq!(&published.sections[0].markdown, markdown);
+        assert_eq!(published.summary.effective_at, job.effective_at);
+        assert!(published.summary.published_at >= published.summary.effective_at);
+    }
 
     catalog = legal.catalog(actor).await.unwrap();
     draft = legal
@@ -123,17 +125,18 @@ async fn legal_publications_swap_artifacts_and_consent_together() {
         .begin_publication(
             actor,
             catalog.revision,
-            "invalid-pdf".into(),
+            "invalid-draft".into(),
             command.clone(),
         )
         .await
         .unwrap();
-    let job = legal.claim().await.unwrap().expect("frozen second release");
+    let mut job = legal.claim().await.unwrap().expect("frozen second release");
+    job.drafts[0].content.sections[0].markdown.en = "## Embedded heading".into();
     assert!(matches!(
-        legal.publish(&job, vec![artifact(false)]).await,
+        legal.publish(&job).await,
         Err(IdentityError::Invalid)
     ));
-    legal.fail(&job, "invalid_artifacts").await.unwrap();
+    legal.fail(&job, "invalid_draft").await.unwrap();
     assert_eq!(
         legal
             .history(slug, LegalLocale::En, None)
@@ -186,7 +189,7 @@ async fn legal_publications_swap_artifacts_and_consent_together() {
         .await
         .unwrap()
         .expect("requeued second release");
-    legal.publish(&job, vec![artifact(true)]).await.unwrap();
+    legal.publish(&job).await.unwrap();
     assert!(matches!(
         identity
             .create_session(session(Some((consent, ConsentChannel::OAuth))))
@@ -227,26 +230,8 @@ fn content(version: &str) -> DraftInput {
             },
             markdown: Localized {
                 zh: "条款范围。".into(),
-                en: "Terms apply.".into(),
+                en: "Terms **and** [conditions](/legal/usage-policy) apply.".into(),
             },
         }],
-    }
-}
-
-fn artifact(valid: bool) -> LegalArtifact {
-    LegalArtifact {
-        slug: "terms".into(),
-        pdfs: Localized {
-            zh: b"%PDF-fixture".to_vec(),
-            en: if valid {
-                b"%PDF-fixture".to_vec()
-            } else {
-                Vec::new()
-            },
-        },
-        search: Localized {
-            zh: vec!["条款范围。".into()],
-            en: vec!["Terms apply.".into()],
-        },
     }
 }

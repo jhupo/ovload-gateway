@@ -119,9 +119,6 @@ async fn run_once(
             config.admin,
             store.admin_ports(),
             ovload_admin::AdminRuntimePorts {
-                legal_renderer: Some(std::sync::Arc::new(
-                    ovload_host::legal_renderer::ChromiumLegalRenderer::from_environment()
-                )),
                 timezone,
                 service_middleware: service_middleware(core.snapshots(), &plugin_runtime),
                 providers: providers.admin,

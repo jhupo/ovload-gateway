@@ -1,6 +1,6 @@
 # Database & Recovery
 
-PostgreSQL migrations in `src/migrations/` run automatically on `ovload-gateway serve` startup and are frozen by SHA-256 in `src/migrations/.frozen-sha256` (enforced by `tests/tooling/test_migrations_contract.py`).
+PostgreSQL migrations in `src/migrations/` run automatically on `ovload-gateway serve` startup. The baseline checksum is recorded in `.frozen-sha256`; new migrations are registered in `.forward-sha256`. Both are enforced by `tests/tooling/test_migrations_contract.py`.
 
 ## Backup & Restore
 

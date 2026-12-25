@@ -1,7 +1,6 @@
-//! Transaction and rendering boundaries for the legal catalog.
+//! Storage boundary for the legal catalog.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::model::{
@@ -24,7 +23,6 @@ pub trait LegalStore: Send + Sync {
         id: Uuid,
         locale: LegalLocale,
     ) -> IdentityResult<LegalRelease>;
-    async fn pdf(&self, slug: &str, id: Uuid, locale: LegalLocale) -> IdentityResult<LegalPdf>;
     async fn search(&self, locale: LegalLocale) -> IdentityResult<LegalSearchIndex>;
     async fn catalog(&self, actor: IdentityManagementActor) -> IdentityResult<ManagedCatalog>;
     async fn save_draft(
@@ -58,25 +56,6 @@ pub trait LegalStore: Send + Sync {
         cursor: Option<Uuid>,
     ) -> IdentityResult<ConsentEvidencePage>;
     async fn claim(&self) -> IdentityResult<Option<LegalPublishJob>>;
-    async fn publish(
-        &self,
-        job: &LegalPublishJob,
-        artifacts: Vec<LegalArtifact>,
-    ) -> IdentityResult<()>;
+    async fn publish(&self, job: &LegalPublishJob) -> IdentityResult<()>;
     async fn fail(&self, job: &LegalPublishJob, reason: &'static str) -> IdentityResult<()>;
-}
-
-pub struct RenderedLegal {
-    pub pdf: Vec<u8>,
-    pub search: Vec<String>,
-}
-
-#[async_trait]
-pub trait LegalRenderer: Send + Sync {
-    async fn render(
-        &self,
-        draft: &FrozenDraft,
-        locale: LegalLocale,
-        effective_at: DateTime<Utc>,
-    ) -> Result<RenderedLegal, &'static str>;
 }

@@ -7,7 +7,6 @@ use uuid::Uuid;
 use super::identity_access::{IdentityError, IdentityResult};
 
 pub const MAX_DOCUMENTS: usize = 10;
-pub const MAX_PDF_BYTES: usize = 5 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -240,12 +239,6 @@ pub struct LegalSearchIndex {
     pub items: Vec<LegalSearchEntry>,
 }
 
-pub struct LegalPdf {
-    pub bytes: Vec<u8>,
-    pub sha256: String,
-    pub version: String,
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DraftInput {
@@ -355,12 +348,6 @@ pub struct LegalPublishJob {
     pub lease: Uuid,
     pub effective_at: DateTime<Utc>,
     pub drafts: Vec<FrozenDraft>,
-}
-
-pub struct LegalArtifact {
-    pub slug: String,
-    pub pdfs: Localized<Vec<u8>>,
-    pub search: Localized<Vec<String>>,
 }
 
 #[derive(Serialize)]

@@ -71,7 +71,6 @@ jobs:
       - run: pnpm --dir web lint
       - run: pnpm --dir web build
       - run: git diff --exit-code -- web/src/routeTree.gen.ts
-      - run: pnpm --dir web exec vite build --config vite.legal-renderer.config.ts
       - run: pnpm --dir web knip
       - run: pnpm --dir web exec playwright install --with-deps chromium
       - run: pnpm --dir web test

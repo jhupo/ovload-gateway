@@ -2,6 +2,7 @@
 
 pub(crate) mod consent;
 mod management;
+mod markdown;
 mod publications;
 mod reader;
 
@@ -51,10 +52,6 @@ impl LegalStore for PgLegalStore {
         locale: LegalLocale,
     ) -> IdentityResult<LegalRelease> {
         reader::release(&self.pool, slug, id, locale).await
-    }
-
-    async fn pdf(&self, slug: &str, id: Uuid, locale: LegalLocale) -> IdentityResult<LegalPdf> {
-        reader::pdf(&self.pool, slug, id, locale).await
     }
 
     async fn search(&self, locale: LegalLocale) -> IdentityResult<LegalSearchIndex> {
@@ -114,12 +111,8 @@ impl LegalStore for PgLegalStore {
         publications::claim(&self.pool).await
     }
 
-    async fn publish(
-        &self,
-        job: &LegalPublishJob,
-        artifacts: Vec<LegalArtifact>,
-    ) -> IdentityResult<()> {
-        publications::publish(&self.pool, job, artifacts).await
+    async fn publish(&self, job: &LegalPublishJob) -> IdentityResult<()> {
+        publications::publish(&self.pool, job).await
     }
 
     async fn fail(&self, job: &LegalPublishJob, reason: &'static str) -> IdentityResult<()> {

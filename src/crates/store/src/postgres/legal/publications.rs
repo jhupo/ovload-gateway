@@ -117,7 +117,7 @@ pub(super) async fn status(
 
 pub(super) async fn claim(pool: &PgPool) -> IdentityResult<Option<LegalPublishJob>> {
     sqlx::query(
-        "update legal_publications set status='failed',error='rendering_interrupted',lease_id=null,lease_until=null
+        "update legal_publications set status='failed',error='publication_interrupted',lease_id=null,lease_until=null
          where status='rendering' and lease_until < clock_timestamp() and attempts=3",
     )
     .execute(pool)
@@ -148,13 +148,25 @@ pub(super) async fn claim(pool: &PgPool) -> IdentityResult<Option<LegalPublishJo
     }))
 }
 
-pub(super) async fn publish(
-    pool: &PgPool,
-    job: &LegalPublishJob,
-    artifacts: Vec<LegalArtifact>,
-) -> IdentityResult<()> {
-    if artifacts.len() != job.drafts.len() {
-        return Err(IdentityError::Invalid);
+pub(super) async fn publish(pool: &PgPool, job: &LegalPublishJob) -> IdentityResult<()> {
+    let mut drafts = Vec::with_capacity(job.drafts.len());
+    for draft in &job.drafts {
+        draft.content.validate()?;
+        let search = |locale| {
+            draft
+                .content
+                .sections
+                .iter()
+                .map(|section| markdown::search_text(section.markdown.get(locale)))
+                .collect::<IdentityResult<Vec<_>>>()
+        };
+        drafts.push((
+            draft,
+            Localized {
+                zh: search(LegalLocale::Zh)?,
+                en: search(LegalLocale::En)?,
+            },
+        ));
     }
     let mut tx = pool.begin().await.map_err(db_error)?;
     let revision = lock_catalog(&mut tx).await?;
@@ -177,13 +189,11 @@ pub(super) async fn publish(
     }
     let principal: Uuid = row.try_get("principal_id").map_err(db_error)?;
     let Json(request): Json<PublishLegal> = row.try_get("request").map_err(db_error)?;
-    for (draft, artifact) in job.drafts.iter().zip(artifacts) {
-        if draft.slug != artifact.slug
-            || current_draft_revision(&mut tx, &draft.slug).await? != draft.revision
-        {
+    for (draft, search) in drafts {
+        if current_draft_revision(&mut tx, &draft.slug).await? != draft.revision {
             return Err(IdentityError::Conflict);
         }
-        store_release(&mut tx, principal, job.effective_at, draft, artifact).await?;
+        store_release(&mut tx, principal, job.effective_at, draft, search).await?;
     }
     let consent = required_releases(&mut tx, &request.required_slugs, &[]).await?;
     if consent != existing_releases(&mut tx).await? {
@@ -226,7 +236,7 @@ async fn store_release(
     principal: Uuid,
     effective_at: DateTime<Utc>,
     draft: &FrozenDraft,
-    artifact: LegalArtifact,
+    search: Localized<Vec<String>>,
 ) -> IdentityResult<()> {
     let release_id = Uuid::now_v7();
     let content = draft.content.clone().into_content();
@@ -242,26 +252,12 @@ async fn store_release(
     .bind(&content.version)
     .bind(Json(&content))
     .bind(Sha256::digest(canonical).as_slice())
-    .bind(Json(artifact.search))
+    .bind(Json(search))
     .bind(principal)
     .bind(effective_at)
     .execute(&mut **tx)
     .await
     .map_err(db_error)?;
-    for locale in [LegalLocale::Zh, LegalLocale::En] {
-        let bytes = artifact.pdfs.get(locale);
-        if bytes.len() > MAX_PDF_BYTES || !bytes.starts_with(b"%PDF-") {
-            return Err(IdentityError::Invalid);
-        }
-        sqlx::query("insert into legal_release_pdfs(release_id,locale,pdf_bytes,sha256) values($1,$2,$3,$4)")
-            .bind(release_id)
-            .bind(locale.as_str())
-            .bind(bytes.as_slice())
-            .bind(Sha256::digest(bytes).as_slice())
-            .execute(&mut **tx)
-            .await
-            .map_err(db_error)?;
-    }
     sqlx::query(
         "update legal_documents set current_release_id=$2,category=$3,position=$4 where slug=$1",
     )

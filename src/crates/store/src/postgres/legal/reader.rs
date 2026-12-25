@@ -147,32 +147,6 @@ pub(super) async fn release(
     })
 }
 
-pub(super) async fn pdf(
-    pool: &PgPool,
-    slug: &str,
-    id: Uuid,
-    locale: LegalLocale,
-) -> IdentityResult<LegalPdf> {
-    let row = sqlx::query(
-        "select p.pdf_bytes,p.sha256,r.version from legal_release_pdfs p
-         join legal_document_releases r on r.id=p.release_id
-         where r.slug=$1 and r.id=$2 and p.locale=$3",
-    )
-    .bind(slug)
-    .bind(id)
-    .bind(locale.as_str())
-    .fetch_optional(pool)
-    .await
-    .map_err(db_error)?
-    .ok_or(IdentityError::NotFound)?;
-    let sha256: Vec<u8> = row.try_get("sha256").map_err(db_error)?;
-    Ok(LegalPdf {
-        bytes: row.try_get("pdf_bytes").map_err(db_error)?,
-        sha256: hex::encode(sha256),
-        version: row.try_get("version").map_err(db_error)?,
-    })
-}
-
 async fn snapshot(pool: &PgPool) -> IdentityResult<Transaction<'_, Postgres>> {
     let mut tx = pool.begin().await.map_err(db_error)?;
     sqlx::query("set transaction isolation level repeatable read, read only")

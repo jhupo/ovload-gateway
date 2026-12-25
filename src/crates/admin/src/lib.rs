@@ -442,7 +442,6 @@ impl AdminBundle {
 
 /// 组合根提供给控制面的运行能力；与配置和存储端口分别传入
 pub struct AdminRuntimePorts {
-    pub legal_renderer: Option<Arc<dyn ports::legal::LegalRenderer>>,
     pub timezone: ovload_core::time::DeploymentTimeZone,
     pub service_middleware: public_service::PlanSource,
     pub plugin_preparation: Arc<dyn ports::plugins::PluginPreparation>,
@@ -494,7 +493,6 @@ async fn initialize_inner(
     plugin_accounts: Option<Arc<dyn PluginAccountAccess>>,
 ) -> Result<AdminBundle, AdminError> {
     let AdminRuntimePorts {
-        legal_renderer,
         timezone,
         service_middleware,
         plugin_preparation,
@@ -754,7 +752,7 @@ async fn initialize_inner(
         )
         .map_err(|_| AdminError::internal("invalid notification worker"))?,
     ));
-    if let (Some(store), Some(renderer)) = (services.legal(), legal_renderer) {
+    if let Some(store) = services.legal() {
         let id = WorkerId::try_new(WorkerKind::LegalPublication, "admin")
             .map_err(|_| AdminError::internal("invalid legal worker ID"))?;
         let schedule = WorkerSchedule::try_new(
@@ -773,7 +771,7 @@ async fn initialize_inner(
                 WorkerRunnable::Scheduled {
                     schedule,
                     lease: Some(lease),
-                    task: Box::new(use_case::legal::PublicationTask { store, renderer }),
+                    task: Box::new(use_case::legal::PublicationTask { store }),
                 },
             )
             .map_err(|_| AdminError::internal("invalid legal worker registration"))?,

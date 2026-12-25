@@ -3809,7 +3809,7 @@
     "saveFailed": "无法保存条款设置",
     "publicationErrors": {
       "default": "无法发布文档",
-      "invalid_markdown": "Markdown 内容无效",
+      "invalid_draft": "文档草稿无效",
       "publication_conflict": "目录或草稿冲突"
     },
     "noAcceptances": "暂无同意记录",

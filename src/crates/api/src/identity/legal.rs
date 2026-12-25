@@ -37,7 +37,6 @@ pub(super) fn router<S: SessionState + Clone + Send + Sync + 'static>(
             .route("/legal/documents", get(directory::<S>))
             .route("/legal/documents/{slug}/versions", get(history::<S>))
             .route("/legal/documents/{slug}/versions/{id}", get(release::<S>))
-            .route("/legal/documents/{slug}/versions/{id}/pdf", get(pdf::<S>))
             .route("/legal/search-index", get(search::<S>)),
         IdentityAudience::Management => Router::new()
             .route("/legal/documents", get(catalog::<S>))
@@ -124,44 +123,6 @@ async fn release<S: SessionState>(
         .await
         .map_err(|error| request.error(error))?;
     cached_json(data, &headers, true, &request)
-}
-
-async fn pdf<S: SessionState>(
-    State(state): State<S>,
-    request: IdentityRequest,
-    headers: HeaderMap,
-    path: Result<Path<(String, Uuid)>, PathRejection>,
-    input: Result<Query<LocaleQuery>, QueryRejection>,
-) -> Result<Response, IdentityHttpError> {
-    let Path((slug, id)) = path.map_err(|_| request.error(IdentityError::NotFound))?;
-    check_slug(&request, &slug)?;
-    let locale = input
-        .map_err(|_| request.error(IdentityError::Invalid))?
-        .lang
-        .unwrap_or(LegalLocale::Zh);
-    let data = store(&state, &request)?
-        .pdf(&slug, id, locale)
-        .await
-        .map_err(|error| request.error(error))?;
-    let attachment = format!(
-        "attachment; filename=\"ovload-{slug}-{}-{}.pdf\"",
-        data.version,
-        locale.as_str()
-    )
-    .parse()
-    .map_err(|_| request.error(IdentityError::Unavailable))?;
-    let mut response = cached_response(
-        data.bytes,
-        data.sha256,
-        &headers,
-        true,
-        "application/pdf",
-        &request,
-    )?;
-    response
-        .headers_mut()
-        .insert(header::CONTENT_DISPOSITION, attachment);
-    Ok(response)
 }
 
 async fn search<S: SessionState>(
@@ -349,24 +310,6 @@ fn cached_json(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    cached_response(
-        bytes,
-        sha256,
-        headers,
-        immutable,
-        "application/json",
-        request,
-    )
-}
-
-fn cached_response(
-    bytes: Vec<u8>,
-    sha256: String,
-    headers: &HeaderMap,
-    immutable: bool,
-    content_type: &'static str,
-    request: &IdentityRequest,
-) -> Result<Response, IdentityHttpError> {
     let etag = format!("\"{sha256}\"");
     let unchanged = headers
         .get_all(header::IF_NONE_MATCH)
@@ -379,9 +322,10 @@ fn cached_response(
         StatusCode::NOT_MODIFIED.into_response()
     } else {
         let mut response = Response::new(Body::from(bytes));
-        response
-            .headers_mut()
-            .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
         response
     };
     let response_headers = response.headers_mut();

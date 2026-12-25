@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "src/migrations"
-FROZEN = MIGRATIONS / ".frozen-sha256"
+CHECKSUM_MANIFESTS = (MIGRATIONS / ".frozen-sha256", MIGRATIONS / ".forward-sha256")
 FILENAME_RE = re.compile(r"^(\d{4})_([a-z0-9]+(?:_[a-z0-9]+)*)\.sql$")
 TBL_PREFIX_RE = re.compile(r"(?i)\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?(?:[a-z0-9_]+\.)?tbl_")
 
@@ -41,22 +41,23 @@ class MigrationsContractTests(unittest.TestCase):
             )
 
     def test_all_migrations_are_registered_and_match_frozen_sha256(self):
-        self.assertTrue(FROZEN.is_file(), "Missing src/migrations/.frozen-sha256")
         entries = {}
-        for raw_line in FROZEN.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            digest, name = line.split(None, 1)
-            name = name.lstrip("*")
-            self.assertNotIn(name, entries, f"Duplicate entry in .frozen-sha256: {name}")
-            entries[name] = digest.lower()
+        for manifest in CHECKSUM_MANIFESTS:
+            self.assertTrue(manifest.is_file(), f"Missing migration manifest: {manifest.name}")
+            for raw_line in manifest.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                digest, name = line.split(None, 1)
+                name = name.lstrip("*")
+                self.assertNotIn(name, entries, f"Duplicate migration checksum: {name}")
+                entries[name] = digest.lower()
 
         sql_names = {p.name for p in MIGRATIONS.glob("*.sql")}
         self.assertEqual(
             set(entries.keys()),
             sql_names,
-            "Every SQL migration must be registered in src/migrations/.frozen-sha256",
+            "Every SQL migration must be registered in a checksum manifest",
         )
         for name, expected in sorted(entries.items()):
             actual = lf_sha256(MIGRATIONS / name)

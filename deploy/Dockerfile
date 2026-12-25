@@ -7,7 +7,7 @@ COPY web/package.json web/pnpm-lock.yaml ./
 RUN --mount=type=cache,id=ovload-pnpm,target=/pnpm/store \
     pnpm install --frozen-lockfile --store-dir /pnpm/store
 COPY web/ ./
-RUN pnpm build && pnpm exec vite build --config vite.legal-renderer.config.ts
+RUN pnpm build
 
 FROM rust:1.99.1-bookworm AS backend-build
 RUN apt-get update && apt-get install --no-install-recommends -y cmake \
@@ -52,7 +52,7 @@ RUN --mount=type=cache,id=ovload-cargo-registry,target=/usr/local/cargo/registry
 
 FROM debian:bookworm-slim AS gateway
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
-    && apt-get install --no-install-recommends -y ca-certificates curl gnupg chromium fonts-noto-cjk \
+    && apt-get install --no-install-recommends -y ca-certificates curl gnupg \
     && curl --fail --silent --show-error https://www.postgresql.org/media/keys/ACCC4CF8.asc \
        | gpg --dearmor -o /usr/share/keyrings/postgresql.gpg \
     && echo 'deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main' > /etc/apt/sources.list.d/pgdg.list \
@@ -64,8 +64,6 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
 WORKDIR /app
 COPY --from=backend-build /output/ovload-gateway /usr/local/bin/ovload-gateway
 COPY --from=web-build /source/web/dist /app/web
-COPY --from=web-build /source/web/legal-renderer-dist /app/legal-renderer
-COPY --from=web-build /usr/local/bin/node /usr/local/bin/node
 COPY LICENSE COPYING THIRD_PARTY_NOTICES.md /app/licenses/
 ARG CPR_GIT_SHA=unknown
 LABEL org.opencontainers.image.revision=$CPR_GIT_SHA

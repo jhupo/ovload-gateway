@@ -5,7 +5,6 @@
 pub mod client_distribution;
 mod command_line;
 pub mod config;
-pub mod legal_renderer;
 mod logging;
 pub mod monitoring;
 pub mod official_plugins;

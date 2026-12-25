@@ -96,7 +96,6 @@ jobs:
           trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
           docker cp "$cid:/usr/local/bin/ovload-gateway" "$stage/ovload-gateway"
           docker cp "$cid:/app/web" "$stage/web"
-          docker cp "$cid:/app/legal-renderer" "$stage/legal-renderer"
           docker cp "$cid:/app/licenses/." "$stage/licenses/"
           cp deploy/compose.yml deploy/.env.example deploy/config.example.yaml "$stage/deploy/"
           cp scripts/initialize_docker.py "$stage/scripts/"
