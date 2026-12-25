@@ -1108,7 +1108,10 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
         .await;
     Mock::given(method("GET"))
         .and(path("/backend-api/wham/settings/user"))
-        .and(header("cache-control", "no-cache, no-store"))
+        .and(wiremock::matchers::headers(
+            "cache-control",
+            vec!["no-cache", "no-store"],
+        ))
         .respond_with(ResponseTemplate::new(200))
         .expect(1)
         .mount(&server)
