@@ -4,6 +4,15 @@ All notable changes are documented here. Versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.5]
+
+### Added
+- Native dual-architecture Linux release pipeline (`linux/amd64` and `linux/arm64`) publishing multi-arch GHCR Docker manifests (`ghcr.io/jhupo/ovload-gateway:v<VERSION>` / `:latest`), dual-arch `.tar.gz` release archives, SHA-256 `checksums.txt`, and formatted installation/documentation notes on every GitHub Release.
+
+### Fixed
+- Made baseline migration [src/migrations/0001_initial.sql](src/migrations/0001_initial.sql) fully schema-agnostic by removing `pg_dump` `search_path` resets and hardcoded `public.` qualifiers so fresh installations and isolated PostgreSQL schema tests migrate cleanly.
+- Updated 18 Rust dependencies in `Cargo.lock` to patch RustSec advisories and yanked crates, added `apt-get upgrade` in `deploy/Dockerfile` for Debian security patches, fixed `cargo fmt` and `ovload-protocol` Clippy errors, and verified historical test fixtures in `.gitleaksignore`.
+
 ## [0.1.4]
 
 ### Added

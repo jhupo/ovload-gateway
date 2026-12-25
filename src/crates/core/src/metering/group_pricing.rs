@@ -60,18 +60,18 @@ impl GroupPricing {
         {
             return Err("invalid group pricing");
         }
-        if let Some(peak) = &self.peak {
-            if peak.start_minute >= 1440
+        if let Some(peak) = &self.peak
+            && (peak.start_minute >= 1440
                 || peak.end_minute >= 1440
                 || peak.start_minute == peak.end_minute
                 || [peak.peak_multiplier_bps, peak.off_peak_multiplier_bps]
                     .into_iter()
                     .any(|rate| {
-                        rate > 1_000_000 || u64::from(rate) * u64::from(multiplier) > 10_000_000_000
-                    })
-            {
-                return Err("invalid peak pricing");
-            }
+                        rate > 1_000_000
+                            || u64::from(rate) * u64::from(multiplier) > 10_000_000_000
+                    }))
+        {
+            return Err("invalid peak pricing");
         }
         Ok(())
     }
