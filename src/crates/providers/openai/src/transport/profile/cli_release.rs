@@ -221,9 +221,9 @@ impl CliReleaseService {
 }
 
 /// 实际出站使用的固定开源 Codex CLI 版本；官方最新版本只做观测展示，升级需人工核验协议后改此常量
-pub(super) const PINNED_CLI_VERSION: &str = "0.179.0";
+pub(super) const PINNED_CLI_VERSION: &str = "0.180.0";
 /// 固定版本的核验时间（对照 npm `@openai/codex` latest 与 openai/codex main 的请求头）
-pub(super) const PINNED_CLI_VERIFIED_AT: &str = "2026-12-21T00:00:00Z";
+pub(super) const PINNED_CLI_VERIFIED_AT: &str = "2026-12-25T00:00:00Z";
 
 pub(super) fn seed_releases(state: &CodexWireProfileState) {
     // 离线启动资料：最新版本观测在首次 npm 检查成功前等于固定版本
