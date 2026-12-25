@@ -165,6 +165,16 @@ impl CodexBackendClient {
             headers.insert("x-codex-turn-state", value);
         }
         self.apply_privacy(&mut upstream_body, &mut headers)?;
+        let mut folded_instructions_digest = if self.protocol == OpenAiUpstreamProtocol::Codex
+            && let Some(body) = upstream_body.as_object_mut()
+        {
+            super::request::finalize_codex_responses_body(
+                body,
+                upstream_request.previous_instructions.as_ref(),
+            )?
+        } else {
+            None
+        };
         let body =
             serde_json::to_vec(&upstream_body).map_err(CodexClientError::RequestBodyEncode)?;
         let endpoint = endpoint_url(&self.base_url, self.protocol.responses_path());
@@ -192,9 +202,17 @@ impl CodexBackendClient {
         } else {
             body
         };
-        let outbound = self
-            .prepare_http_request(endpoint, headers, body.into())
-            .await?;
+        let body = bytes::Bytes::from(body);
+        let original_body =
+            (self.outbound_middleware.is_some() && folded_instructions_digest.is_some())
+                .then(|| body.clone());
+        let outbound = self.prepare_http_request(endpoint, headers, body).await?;
+        // A plugin that rewrites the payload can invalidate the folded instructions.
+        if let Some(original) = original_body
+            && outbound.body().and_then(reqwest::Body::as_bytes) != Some(original.as_ref())
+        {
+            folded_instructions_digest = None;
+        }
         trace.headers(
             "upstream.request.headers",
             serde_json::json!({"method": outbound.method().as_str(), "transport": "http_sse"}),
@@ -307,9 +325,12 @@ impl CodexBackendClient {
                 ..CodexTransportMetrics::default()
             },
             connection_local_continuation: false,
+            folded_instructions_digest,
         })
     }
 
+    /// Direct Codex callers must omit nonblank instructions on continuations or
+    /// replay the full input without a previous response ID.
     pub async fn create_response_stream_with_pool_account(
         &self,
         request: &CodexResponsesRequest,
@@ -365,6 +386,16 @@ impl CodexBackendClient {
         )?;
         let original_headers = self.privacy.as_ref().map(|_| headers.clone());
         self.apply_privacy(&mut body, &mut headers)?;
+        let mut folded_instructions_digest = if self.protocol == OpenAiUpstreamProtocol::Codex
+            && let Some(body) = body.as_object_mut()
+        {
+            super::request::finalize_codex_responses_body(
+                body,
+                request.previous_instructions.as_ref(),
+            )?
+        } else {
+            None
+        };
         if let Some(body) = body.as_object() {
             super::diagnostics::evidence::record_request(
                 &context.trace.cloned().unwrap_or_default(),
@@ -399,8 +430,16 @@ impl CodexBackendClient {
         websocket_create.connection.outbound_proxy = self.outbound_proxy.clone();
         websocket_create.connection.connection_budget = self.connection_budget.clone();
         websocket_create.connection.model_attempt = self.model_attempt.clone();
+        let original_body =
+            (self.outbound_middleware.is_some() && folded_instructions_digest.is_some())
+                .then(|| websocket_create.payload_text().to_owned());
         let (websocket_create, outbound_profile) =
             self.prepare_websocket_request(websocket_create).await?;
+        if let Some(original) = original_body
+            && websocket_create.payload_text() != original.as_str()
+        {
+            folded_instructions_digest = None;
+        }
         context.trace.cloned().unwrap_or_default().headers(
             "upstream.request.headers",
             serde_json::json!({"transport": "websocket", "phase": "prepared_opening"}),
@@ -562,6 +601,7 @@ impl CodexBackendClient {
             route: PreparedResponseRoute::WebSocket(Box::new(PreparedWebSocketRoute {
                 request: websocket_create,
                 prepared,
+                folded_instructions_digest,
             })),
             metrics,
         })
@@ -598,6 +638,7 @@ impl CodexBackendClient {
                 let PreparedWebSocketRoute {
                     request: websocket_request,
                     prepared,
+                    folded_instructions_digest,
                 } = *route;
                 let mut exchange = execute_prepared_response_create_request_stream(
                     &websocket_request,
@@ -651,6 +692,7 @@ impl CodexBackendClient {
                     response_metadata: exchange.response_metadata,
                     transport_metrics: metrics,
                     connection_local_continuation: exchange.connection_local_continuation,
+                    folded_instructions_digest,
                 })
             }
         }

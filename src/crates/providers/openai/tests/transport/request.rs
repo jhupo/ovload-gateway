@@ -31,6 +31,7 @@ fn encoder_should_override_location_while_preserving_environment_dates() {
     let encoded =
         encode_generate_request(&request(body), "gpt-test", Some(&location)).expect("encode");
     let encoded = Value::Object(encoded.body().clone());
+    assert_eq!(encoded["request_country"], "NZ");
     let environment = encoded
         .pointer("/input/0/content/0/text")
         .and_then(Value::as_str)
@@ -474,6 +475,21 @@ fn encoder_should_align_structured_location_fields_without_rewriting_chat_text()
             "x-codex-ws-stream-request-start-ms": "1789293132000"
         }))
     );
+}
+
+#[test]
+fn encoder_serializes_explicit_unknown_country_as_null() {
+    let location = CodexRequestLocation {
+        country: "XX".to_owned(),
+        ..CodexRequestLocation::default()
+    };
+    let body = json!({"input":[], "request_country":"DE"});
+    let encoded = encode_generate_request(
+        &request(body.as_object().unwrap().clone()),
+        "gpt-test",
+        Some(&location),
+    ).expect("encode");
+    assert_eq!(encoded.body().get("request_country"), Some(&Value::Null));
 }
 
 #[test]

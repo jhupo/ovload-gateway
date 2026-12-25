@@ -11,7 +11,7 @@ use ovload_protocol::openai::{
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use roxmltree::Document;
-use serde::Serialize as _;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -131,6 +131,13 @@ pub(crate) fn align_structured_location_fields(
     body: &mut Map<String, Value>,
     location: &CodexRequestLocation,
 ) {
+    // Codex distinguishes an explicitly unknown country from an omitted field.
+    let country = if location.country == "XX" {
+        Value::Null
+    } else {
+        Value::String(location.country.clone())
+    };
+    body.insert("request_country".to_owned(), country);
     if let Some(input) = body.get_mut("input").and_then(Value::as_array_mut) {
         for item in input {
             align_time_context(item, location.timezone.name());
@@ -140,6 +147,106 @@ pub(crate) fn align_structured_location_fields(
         for tool in tools {
             align_web_search_location(tool, location);
         }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct CodexInstructionsFingerprint {
+    pub(crate) response_id: String,
+    pub(crate) digest: String,
+}
+
+/// Fold instructions once per chain. A continuation without matching provider state
+/// must omit nonblank instructions or replay the full input as a new request.
+pub(super) fn finalize_codex_responses_body(
+    body: &mut Map<String, Value>,
+    previous_instructions: Option<&CodexInstructionsFingerprint>,
+) -> Result<Option<String>, super::client::CodexClientError> {
+    let previous_id = body.get("previous_response_id").and_then(Value::as_str);
+    let continuing = previous_id.is_some();
+    let mut digest = previous_instructions
+        .filter(|previous| Some(previous.response_id.as_str()) == previous_id)
+        .map(|previous| previous.digest.clone());
+    if let Some(Value::String(instructions)) = body.shift_remove("instructions")
+        && !instructions.trim().is_empty()
+    {
+        let current = hex::encode(Sha256::digest(instructions.as_bytes()));
+        if continuing {
+            if digest.as_deref() != Some(current.as_str()) {
+                return Err(super::client::CodexClientError::ContinuationInstructionsUnverified);
+            }
+        } else {
+            let input = body.entry("input").or_insert(Value::Null);
+            if !input.is_array() {
+                *input = Value::Array(match std::mem::take(input) {
+                    Value::Null => Vec::new(),
+                    Value::String(text) => vec![text_input_message("user", text)],
+                    item => vec![item],
+                });
+            }
+            if let Value::Array(input) = input {
+                input.insert(0, text_input_message("developer", instructions));
+            }
+            digest = Some(current);
+        }
+    }
+
+    let mut remaining = std::mem::take(body);
+    for key in ["model", "stream", "service_tier"] {
+        if let Some(value) = remaining.shift_remove(key) {
+            body.insert(key.to_owned(), value);
+        }
+    }
+    body.extend(remaining);
+    Ok(digest)
+}
+
+pub(super) fn text_input_message(role: &str, text: String) -> Value {
+    json!({
+        "type": "message",
+        "role": role,
+        "content": [{"type": "input_text", "text": text}],
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn codex_wire_order_preserves_other_keys_and_omits_absent_routing_fields() {
+    let mut body = serde_json::from_str(
+        r#"{"extra":1,"input":[],"stream":true,"model":"gpt-test","tools":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(finalize_codex_responses_body(&mut body, None).unwrap(), None);
+    assert_eq!(
+        serde_json::to_string(&body).unwrap(),
+        r#"{"model":"gpt-test","stream":true,"extra":1,"input":[],"tools":[]}"#
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn codex_continuation_requires_matching_instructions_and_response_id() {
+    let mut initial = Map::from_iter([("instructions".to_owned(), json!("Be brief."))]);
+    let digest = finalize_codex_responses_body(&mut initial, None)
+        .unwrap()
+        .unwrap();
+    let previous = CodexInstructionsFingerprint {
+        response_id: "resp_initial".to_owned(),
+        digest,
+    };
+    for (id, instructions, state) in [
+        ("resp_initial", "Be detailed.", Some(&previous)),
+        ("resp_other", "Be brief.", Some(&previous)),
+        ("resp_initial", "Be brief.", None),
+    ] {
+        let mut delta = Map::from_iter([
+            ("previous_response_id".to_owned(), json!(id)),
+            ("instructions".to_owned(), json!(instructions)),
+        ]);
+        assert!(matches!(
+            finalize_codex_responses_body(&mut delta, state),
+            Err(super::client::CodexClientError::ContinuationInstructionsUnverified)
+        ));
     }
 }
 

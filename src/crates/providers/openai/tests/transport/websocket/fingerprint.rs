@@ -189,6 +189,14 @@ async fn official_websocket_wire_fingerprint_should_remain_aligned() {
     assert_eq!(payload["type"], "response.create");
     assert_eq!(payload["generate"], false);
     assert_eq!(
+        payload["input"],
+        json!([{
+            "type": "message",
+            "role": "developer",
+            "content": [{"type": "input_text", "text": "be brief"}]
+        }])
+    );
+    assert_eq!(
         payload
             .as_object()
             .expect("response.create object")
@@ -198,14 +206,13 @@ async fn official_websocket_wire_fingerprint_should_remain_aligned() {
         vec![
             "type",
             "model",
-            "instructions",
+            "stream",
             "input",
             "tools",
             "tool_choice",
             "parallel_tool_calls",
             "reasoning",
             "store",
-            "stream",
             "include",
             "prompt_cache_key",
             "generate",

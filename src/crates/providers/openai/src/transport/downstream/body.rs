@@ -29,9 +29,6 @@ pub(super) fn normalize_codex_request_body(body: &mut Map<String, Value>) {
             body.shift_remove("stream_options");
         }
     }
-    if body.get("instructions").is_some_and(Value::is_null) {
-        body.shift_remove("instructions");
-    }
     if body.get("truncation").and_then(Value::as_str) == Some("disabled") {
         body.shift_remove("truncation");
     }
@@ -182,11 +179,9 @@ pub(in crate::transport) fn normalize_codex_compatible_body(body: &mut Map<Strin
         let text = std::mem::take(text);
         body.insert(
             "input".to_owned(),
-            json!([{
-                "type": "message",
-                "role": "user",
-                "content": [{"type": "input_text", "text": text}],
-            }]),
+            Value::Array(vec![crate::transport::request::text_input_message(
+                "user", text,
+            )]),
         );
     }
 

@@ -484,7 +484,13 @@ async fn backend_http_should_zstd_compress_codex_responses_request_body() {
         write_completed_sse_response(&mut stream).await;
         request
     });
-    let mut request = codex_request("gpt-test", "compress me", Vec::new());
+    let mut request = CodexResponsesRequest::from_body(
+        json!({
+            "instructions":"compress me", "input":[], "model":"gpt-test",
+            "service_tier":"flex", "client_metadata":{"originator":"downstream", "extra":"keep"}
+        })
+        .as_object().unwrap().clone(),
+    );
     request.force_http_sse = true;
     let client = CodexBackendClient::new(
         reqwest::Client::builder()
@@ -521,7 +527,17 @@ async fn backend_http_should_zstd_compress_codex_responses_request_body() {
     let json: serde_json::Value =
         serde_json::from_slice(&decompressed).expect("decompressed body should be valid JSON");
     assert_eq!(json["model"], "gpt-test");
-    assert_eq!(json["instructions"], "compress me");
+    assert!(json.get("instructions").is_none());
+    assert_eq!(json["input"], json!([{
+        "type":"message", "role":"developer",
+        "content":[{"type":"input_text", "text":"compress me"}]
+    }]));
+    assert!(decompressed.starts_with(
+        br#"{"model":"gpt-test","stream":true,"service_tier":"flex","input":"#
+    ));
+    assert_eq!(json["client_metadata"]["originator"], "codex_cli_rs");
+    assert_eq!(read_header_value(head, "originator"), Some("codex_cli_rs"));
+    assert_eq!(json["client_metadata"]["extra"], "keep");
 }
 
 #[tokio::test]

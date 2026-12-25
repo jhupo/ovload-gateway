@@ -163,7 +163,7 @@ async fn codex_backend_client_should_decode_permessage_deflate_context_takeover_
         test_wire_profile(),
     )
     .with_websocket_pool(pool);
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.set_previous_response_id(Some("resp_previous".to_string()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
 
@@ -250,23 +250,27 @@ async fn backend_websocket_should_stream_upstream_for_non_streaming_client_reque
             .unwrap();
         payload
     });
-    let request = CodexResponsesRequest::from_body(
+    let mut request = CodexResponsesRequest::from_body(
         json!({
             "model": "gpt-test",
             "instructions": "collect this response",
             "input": [],
             "stream": false,
-            "previous_response_id": "resp_previous"
+            "service_tier": "flex",
+            "client_metadata": {"originator":"downstream"}
         })
         .as_object()
         .unwrap()
         .clone(),
     );
+    request.downstream_websocket_connection_id = Some("non-streaming-test".to_owned());
+    request.local_conversation_id = Some("non-streaming-test".to_owned());
     let backend = CodexBackendClient::new(
         reqwest::Client::builder().no_proxy().build().unwrap(),
         format!("http://{address}"),
         test_wire_profile(),
-    );
+    )
+    .with_websocket_pool(Arc::new(CodexWebSocketPool::default()));
     let response = timeout(
         Duration::from_secs(5),
         backend.create_response(
@@ -281,10 +285,54 @@ async fn backend_websocket_should_stream_upstream_for_non_streaming_client_reque
     assert_eq!(response.transport, CodexBackendTransport::WebSocket);
     assert!(response.body.contains("resp_non_streaming"));
     assert_eq!(payload["stream"], true);
-    assert_eq!(payload["previous_response_id"], "resp_previous");
+    assert_eq!(
+        payload.as_object().unwrap().keys().take(5).map(String::as_str).collect::<Vec<_>>(),
+        ["type", "model", "stream", "service_tier", "input"]
+    );
+    assert!(payload.get("instructions").is_none());
+    assert_eq!(payload["input"][0], json!({
+        "type":"message", "role":"developer",
+        "content":[{"type":"input_text", "text":"collect this response"}]
+    }));
+    assert_eq!(payload["client_metadata"]["originator"], "codex_cli_rs");
+    assert!(payload.get("previous_response_id").is_none());
     assert!(
         !request.stream(),
         "downstream delivery remains non-streaming"
+    );
+}
+
+#[tokio::test]
+async fn backend_rejects_unverified_continuation_instructions_before_opening() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let backend = CodexBackendClient::new(
+        reqwest::Client::builder().no_proxy().build().unwrap(),
+        format!("http://{}", listener.local_addr().unwrap()),
+        test_wire_profile(),
+    );
+    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    request.set_previous_response_id(Some("resp_previous".to_owned()));
+    for force_http_sse in [false, true] {
+        request.force_http_sse = force_http_sse;
+        let result = timeout(
+            Duration::from_secs(2),
+            backend.create_response_stream_with_pool_account(
+                &request,
+                request_context("req_unverified_instructions", None),
+                None,
+            ),
+        )
+        .await
+        .expect("reject before opening an upstream connection");
+        assert!(matches!(
+            result,
+            Err(CodexClientError::ContinuationInstructionsUnverified)
+        ));
+    }
+    assert!(
+        timeout(Duration::from_millis(50), listener.accept())
+            .await
+            .is_err()
     );
 }
 
@@ -1471,7 +1519,7 @@ async fn codex_backend_client_should_timeout_when_upstream_is_silent() {
         format!("http://{addr}"),
         test_wire_profile(),
     );
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.set_previous_response_id(Some("resp_previous".to_string()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
 
@@ -1647,7 +1695,7 @@ async fn codex_backend_client_stream_should_reject_binary_websocket_event() {
             .unwrap();
         websocket.close(None).await.unwrap();
     });
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.set_previous_response_id(Some("resp_previous".to_string()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
     request.force_http_sse = false;
@@ -1790,7 +1838,7 @@ async fn codex_backend_client_stream_should_error_when_websocket_closes_before_t
             .unwrap();
         websocket.close(None).await.unwrap();
     });
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.set_previous_response_id(Some("resp_previous".to_string()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
     request.force_http_sse = false;
@@ -2053,7 +2101,7 @@ async fn codex_backend_client_stream_should_wait_for_terminal_after_active_webso
             .unwrap();
         websocket.close(None).await.unwrap();
     });
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.set_previous_response_id(Some("resp_previous".to_string()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
     request.force_http_sse = false;
@@ -2115,7 +2163,7 @@ async fn codex_backend_client_stream_should_timeout_when_active_websocket_stalls
             .unwrap();
         futures::future::pending::<()>().await;
     });
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.set_previous_response_id(Some("resp_previous".to_string()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
     request.force_http_sse = false;
@@ -2210,7 +2258,7 @@ async fn codex_backend_client_should_use_websocket_when_previous_response_id_is_
         websocket.close(None).await.unwrap();
         payload
     });
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.set_previous_response_id(Some("resp_previous".to_string()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
     let pool = Arc::new(CodexWebSocketPool::new(Duration::from_mins(1)));
@@ -2299,7 +2347,7 @@ async fn diagnostics_capture_metadata_and_unknown_events_before_normal_close() {
     });
     let trace = TraceContext::new("req_metadata_close");
     let attempt = trace.attempt(2);
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.set_previous_response_id(Some("resp_previous".to_owned()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
     request.force_http_sse = false;

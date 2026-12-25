@@ -104,7 +104,7 @@ async fn codex_backend_client_should_reuse_pooled_websocket_for_same_account_and
     )
     .with_websocket_pool(Arc::clone(&pool));
     let mut request =
-        codex_request_with_prompt_cache_key("gpt-5.5", "be brief", Vec::new(), "conversation-pool");
+        codex_request_with_prompt_cache_key("gpt-5.5", "", Vec::new(), "conversation-pool");
     request.set_previous_response_id(Some("resp_previous".to_string()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
 
@@ -379,7 +379,7 @@ async fn codex_backend_client_should_open_fresh_socket_when_idle_pooled_websocke
     .with_websocket_pool(Arc::clone(&pool));
     let mut request = codex_request_with_prompt_cache_key(
         "gpt-5.5",
-        "be brief",
+        "",
         Vec::new(),
         "conversation-pool-silent",
     );
@@ -673,7 +673,7 @@ async fn codex_backend_client_should_not_reuse_pooled_websocket_across_local_acc
     )
     .with_websocket_pool(Arc::clone(&pool));
     let mut request =
-        codex_request_with_prompt_cache_key("gpt-5.5", "be brief", Vec::new(), "conversation-pool");
+        codex_request_with_prompt_cache_key("gpt-5.5", "", Vec::new(), "conversation-pool");
     request.set_previous_response_id(Some("resp_previous".to_string()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
 
@@ -1585,7 +1585,7 @@ async fn codex_backend_client_should_keep_idle_pooled_websocket_alive_across_rep
     .with_websocket_pool(Arc::clone(&pool));
     let mut request = codex_request_with_prompt_cache_key(
         "gpt-5.5",
-        "be brief",
+        "",
         Vec::new(),
         "conversation-pool-background",
     );
@@ -1752,7 +1752,7 @@ async fn codex_backend_client_should_close_idle_pooled_websocket_when_account_is
     .with_websocket_pool(Arc::clone(&pool));
     let mut request = codex_request_with_prompt_cache_key(
         "gpt-5.5",
-        "be brief",
+        "",
         Vec::new(),
         "conversation-pool-evict",
     );
@@ -1836,7 +1836,7 @@ async fn codex_backend_client_should_stop_reusing_pooled_websockets_after_shutdo
     .with_websocket_pool(Arc::clone(&pool));
     let mut request = codex_request_with_prompt_cache_key(
         "gpt-5.5",
-        "be brief",
+        "",
         Vec::new(),
         "conversation-pool-shutdown",
     );
@@ -1949,7 +1949,7 @@ async fn codex_backend_client_should_close_idle_pooled_websocket_after_liveness_
     .with_websocket_pool(Arc::clone(&pool));
     let mut request = codex_request_with_prompt_cache_key(
         "gpt-5.5",
-        "be brief",
+        "",
         Vec::new(),
         "conversation-pool-liveness",
     );
@@ -2046,7 +2046,7 @@ async fn codex_backend_client_should_discard_pooled_websocket_after_error_termin
     )
     .with_websocket_pool(pool);
     let mut request =
-        codex_request_with_prompt_cache_key("gpt-5.5", "be brief", Vec::new(), "conversation-pool");
+        codex_request_with_prompt_cache_key("gpt-5.5", "", Vec::new(), "conversation-pool");
     request.set_previous_response_id(Some("resp_previous".to_string()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
 

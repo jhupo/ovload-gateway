@@ -417,6 +417,21 @@ pub(super) fn map_handshake_error(error: CodexClientError) -> MappedProviderFail
     map_client_error(error, UpstreamSendState::Ambiguous, true)
 }
 
+#[cfg(test)]
+#[test]
+fn unverified_continuation_instructions_require_full_replay_before_send() {
+    let error = map_handshake_error(CodexClientError::ContinuationInstructionsUnverified).error;
+    assert_eq!(error.send_state(), UpstreamSendState::NotSent);
+    assert_eq!(
+        error.continuation_recovery_disposition(),
+        Some(ContinuationRecoveryDisposition::ClientReplayRequired)
+    );
+    assert_eq!(
+        error.client_visible_upstream_error().unwrap().code(),
+        Some("previous_response_not_found")
+    );
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WebSocketFailurePolicy {
     Budgeted,
@@ -799,6 +814,9 @@ pub(super) fn map_client_error(
     let connect_retry = !local_connection_capacity
         && matches!(&error, CodexClientError::Http(error) if transient_http_connect(error));
     let mut failure = match &error {
+        CodexClientError::ContinuationInstructionsUnverified => MappedProviderFailure::plain(
+            continuation_replay_required_error("continuation_instructions_unverified"),
+        ),
         CodexClientError::Outbound(_) | CodexClientError::Privacy(_) => {
             MappedProviderFailure::plain(
                 provider_error(
@@ -1033,7 +1051,9 @@ fn client_diagnostic(error: &CodexClientError) -> Option<ProviderDiagnostic> {
             "invalid_sse",
             "OpenAI HTTP returned an invalid Responses event stream".to_owned(),
         ),
-        CodexClientError::Outbound(_) => return None,
+        CodexClientError::Outbound(_) | CodexClientError::ContinuationInstructionsUnverified => {
+            return None;
+        }
         CodexClientError::Privacy(error) => (
             "prepare",
             "privacy_policy_rejected",

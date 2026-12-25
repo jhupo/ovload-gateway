@@ -26,7 +26,7 @@ async fn closed_connection_handoff_rejects_payload_as_not_sent() {
         );
     });
     let trace = TraceContext::new("req_closed_handoff");
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.set_previous_response_id(Some("resp_previous".to_owned()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
     request.local_conversation_id = Some("closed-handoff".to_owned());
@@ -97,7 +97,7 @@ async fn close_observation_preserves_idle_time_since_last_inbound_activity() {
         .unwrap();
     });
     let trace = TraceContext::new("req_idle_close");
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.set_previous_response_id(Some("resp_previous".to_owned()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
     request.force_http_sse = false;
@@ -162,7 +162,11 @@ async fn diagnostics_preserve_abrupt_disconnect_facts_without_response_content()
         });
         let trace = TraceContext::new("req_abrupt_disconnect");
         let attempt = trace.attempt(1);
-        let mut request = codex_request("gpt-5.5", "private-request-body", Vec::new());
+        let mut request = codex_request(
+            "gpt-5.5",
+            "",
+            vec![json!({"role": "user", "content": "private-request-body"})],
+        );
         request.set_previous_response_id(Some("resp_previous".to_owned()));
         request.previous_response_scope = Some(PreviousResponseScope::Persisted);
         request.force_http_sse = false;

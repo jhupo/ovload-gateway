@@ -47,6 +47,11 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
         } else {
             create_account(&store, "acct_provider_contract").await;
         }
+        store.set_egress(
+            "acct_provider_contract",
+            None,
+            Some(global_request_location()),
+        );
         let endpoint = if api_key {
             "/responses"
         } else {
@@ -76,6 +81,8 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
             "stream": true,
             "store": false,
             "instructions": "Keep the original history.",
+            "request_country": "DE",
+            "client_metadata": {"originator":"downstream"},
             "input": [
                 {"type":"reasoning","id":"rs_fixture","summary":[],"encrypted_content":"opaque-offline-fixture"},
                 {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Third-party visible reply"}]},
@@ -100,6 +107,7 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
                     ClientApiKeyId::new("key_openai_contract").unwrap(),
                 ))
                 .with_upstream_adapters(frozen_plan)
+                .with_request_location(Some(global_request_location()))
                 .with_middleware(
                     None,
                     Arc::from([]),
@@ -168,7 +176,25 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
             "body changed: api_key={api_key}"
         );
         let sent = captured_request_body(&requests[1]);
-        for field in ["input", "tools", "future_extension", "instructions"] {
+        if api_key {
+            assert_eq!(sent["instructions"], body["instructions"]);
+            assert_eq!(sent["input"], body["input"]);
+            assert_eq!(sent["request_country"], "DE");
+            assert_eq!(sent["client_metadata"]["originator"], "downstream");
+        } else {
+            assert!(sent.get("instructions").is_none());
+            assert_eq!(sent["input"][0]["content"][0]["text"], body["instructions"]);
+            assert_eq!(
+                &sent["input"].as_array().unwrap()[1..],
+                body["input"].as_array().unwrap().as_slice()
+            );
+            assert_eq!(sent["request_country"], "NZ");
+            assert_eq!(
+                sent["client_metadata"]["originator"],
+                requests[1].headers["originator"].to_str().unwrap()
+            );
+        }
+        for field in ["tools", "future_extension"] {
             assert_eq!(
                 sent[field], body[field],
                 "native field changed: {field}, api_key={api_key}"

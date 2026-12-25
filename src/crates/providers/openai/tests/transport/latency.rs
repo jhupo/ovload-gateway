@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseC
 use super::*;
 
 fn new_chain_request(conversation_id: &str) -> CodexResponsesRequest {
-    let mut request = codex_request("gpt-5.5", "be brief", Vec::new());
+    let mut request = codex_request("gpt-5.5", "", Vec::new());
     request.use_websocket = true;
     request.local_conversation_id = Some(conversation_id.to_string());
     request

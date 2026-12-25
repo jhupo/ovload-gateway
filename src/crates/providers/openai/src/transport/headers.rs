@@ -401,9 +401,6 @@ impl CodexBackendClient {
                     .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
                 if let Some(meta_map) = metadata.as_object_mut() {
                     meta_map
-                        .entry("originator".to_owned())
-                        .or_insert_with(|| serde_json::Value::String(profile.originator.clone()));
-                    meta_map
                         .entry("session_id".to_owned())
                         .or_insert_with(|| serde_json::Value::String(session_id));
                     meta_map
@@ -425,6 +422,16 @@ impl CodexBackendClient {
                     }
                 }
             }
+        }
+        if self.protocol == OpenAiUpstreamProtocol::Codex
+            && let Some(metadata) = body
+                .get_mut("client_metadata")
+                .and_then(serde_json::Value::as_object_mut)
+        {
+            metadata.insert(
+                "originator".to_owned(),
+                serde_json::Value::String(profile.originator.clone()),
+            );
         }
         Ok(())
     }

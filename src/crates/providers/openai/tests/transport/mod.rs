@@ -265,6 +265,7 @@ async fn collect_backend_response(
         response_metadata,
         mut transport_metrics,
         connection_local_continuation,
+        ..
     } = response;
     let mut body_bytes = Vec::new();
     while let Some(chunk) = body.next().await {
@@ -388,7 +389,7 @@ fn prepared_websocket_request(base_url: &str) -> CodexWebSocketRequest {
 
 fn pooled_websocket_request(conversation_id: &str) -> CodexResponsesRequest {
     let mut request =
-        codex_request_with_prompt_cache_key("gpt-test", "be brief", Vec::new(), conversation_id);
+        codex_request_with_prompt_cache_key("gpt-test", "", Vec::new(), conversation_id);
     request.set_previous_response_id(Some("resp_previous".to_owned()));
     request.previous_response_scope = Some(PreviousResponseScope::Persisted);
     request.local_conversation_id = Some(conversation_id.to_owned());

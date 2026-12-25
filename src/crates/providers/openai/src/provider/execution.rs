@@ -6,6 +6,7 @@ use ovload_core::metering::{CalculatedCost, Usage};
 
 use super::*;
 use crate::credential::CodexSelectionModel;
+use crate::transport::request::CodexInstructionsFingerprint;
 use ovload_core::operation::RawJsonPayload;
 
 pub(super) const CODEX_COMPACT_PATH: &str = "/codex/responses/compact";
@@ -365,6 +366,8 @@ pub(super) struct OpenAiSessionState {
     #[serde(default)]
     pub(super) client_turn_id: Option<String>,
     pub(super) continuation_scope: OpenAiContinuationScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) folded_instructions: Option<CodexInstructionsFingerprint>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,6 +386,7 @@ pub(super) struct OpenAiSessionCapture {
     pub(super) client_turn_id: Option<String>,
     pub(super) response_store: bool,
     pub(super) continuation_scope: Option<OpenAiContinuationScope>,
+    pub(super) folded_instructions_digest: Option<String>,
 }
 
 pub(super) fn same_client_turn(previous: Option<&str>, current: Option<&str>) -> bool {
@@ -413,7 +417,8 @@ pub(super) fn encode_openai_session_state(
 }
 
 fn encode_openai_session_capture(
-    capture: &OpenAiSessionCapture,
+    capture: OpenAiSessionCapture,
+    response_id: Option<&str>,
 ) -> Result<ProviderSessionState, ProviderError> {
     let Some(continuation_scope) = capture.continuation_scope else {
         return Err(provider_error(
@@ -422,12 +427,18 @@ fn encode_openai_session_capture(
         ));
     };
     encode_openai_session_state(OpenAiSessionState {
-        account_id: capture.account_id.clone(),
+        account_id: capture.account_id,
         credential_revision: capture.credential_revision,
-        conversation_id: capture.conversation_id.clone(),
-        turn_state: capture.turn_state.clone(),
-        client_turn_id: capture.client_turn_id.clone(),
+        conversation_id: capture.conversation_id,
+        turn_state: capture.turn_state,
+        client_turn_id: capture.client_turn_id,
         continuation_scope,
+        folded_instructions: response_id
+            .zip(capture.folded_instructions_digest)
+            .map(|(response_id, digest)| CodexInstructionsFingerprint {
+                response_id: response_id.to_owned(),
+                digest,
+            }),
     })
 }
 
@@ -444,10 +455,15 @@ pub(super) fn attach_openai_session_update(
     let Some(capture) = capture.take() else {
         return;
     };
-    let Ok(update) = encode_openai_session_capture(&capture) else {
+    let terminal = &mut events[terminal_index];
+    let response_id = terminal
+        .wire_event()
+        .and_then(|wire| wire.data().pointer("/response/id"))
+        .and_then(Value::as_str);
+    let Ok(update) = encode_openai_session_capture(capture, response_id) else {
         return;
     };
-    events[terminal_index].attach_session_update(update);
+    terminal.attach_session_update(update);
 }
 
 pub(super) fn terminal_response_output(event: &ProviderEvent) -> Option<&[Value]> {
@@ -808,7 +824,7 @@ pub(super) fn cold_response_stream(response: ColdResponse) -> EventStream {
             );
         }
         let response = response.map_err(map_handshake_attempt_error);
-        let response = match response {
+        let mut response = match response {
             Ok(response) => response,
             Err(mut failure) => {
                 if let Some(policy) = websocket_failure_policy {
@@ -854,6 +870,7 @@ pub(super) fn cold_response_stream(response: ColdResponse) -> EventStream {
             return;
         }
         if let Some(capture) = session_capture.as_mut() {
+            capture.folded_instructions_digest = response.folded_instructions_digest.take();
             capture.continuation_scope = Some(if capture.response_store {
                 OpenAiContinuationScope::Persisted
             } else if response.transport == CodexBackendTransport::WebSocket

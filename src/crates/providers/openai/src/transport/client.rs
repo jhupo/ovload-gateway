@@ -216,6 +216,8 @@ impl fmt::Debug for CodexClientVisibleUpstreamResponse {
 pub enum CodexClientError {
     #[error("outbound request preparation failed")]
     Outbound(Box<ovload_core::error::ProviderError>),
+    #[error("continuation instructions could not be verified; full input replay is required")]
+    ContinuationInstructionsUnverified,
     #[error("privacy policy rejected the request: {0}")]
     Privacy(#[from] ovload_core::settings::privacy::PrivacyError),
     #[error("connection recovery budget exhausted")]
@@ -299,6 +301,9 @@ impl fmt::Debug for CodexClientError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Outbound(_) => formatter.write_str("CodexClientError::Outbound([REDACTED])"),
+            Self::ContinuationInstructionsUnverified => {
+                formatter.write_str("CodexClientError::ContinuationInstructionsUnverified")
+            }
             Self::ConnectionBudgetExhausted => {
                 formatter.write_str("CodexClientError::ConnectionBudgetExhausted")
             }
@@ -370,6 +375,7 @@ impl CodexClientError {
                 Some(*transport)
             }
             Self::Outbound(_)
+            | Self::ContinuationInstructionsUnverified
             | Self::Privacy(_)
             | Self::ConnectionBudgetExhausted
             | Self::CustomCa(_)
@@ -663,6 +669,7 @@ pub struct CodexBackendStreamingResponse {
     pub transport_metrics: CodexTransportMetrics,
     /// terminal completed 后是否由池中 WebSocket 保留 connection-local continuation
     pub connection_local_continuation: bool,
+    pub(crate) folded_instructions_digest: Option<String>,
 }
 
 /// Codex 上游非流式 JSON 响应
@@ -936,6 +943,7 @@ pub(super) enum PreparedResponseRoute {
 pub(super) struct PreparedWebSocketRoute {
     pub(super) request: CodexWebSocketRequest,
     pub(super) prepared: PreparedWebSocket,
+    pub(super) folded_instructions_digest: Option<String>,
 }
 
 // ---------------------------------------------------------------------------

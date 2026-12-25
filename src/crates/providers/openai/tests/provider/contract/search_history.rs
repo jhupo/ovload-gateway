@@ -26,7 +26,23 @@ fn echo_tool() -> Value {
     json!({"type":"function","name":"echo","parameters":{"type":"object"}})
 }
 
-fn assert_request_fields(actual: &Value, expected: &Value) {
+fn assert_request_fields(actual: &Value, expected: &Value, api_key: bool) {
+    let mut expected = expected.clone();
+    if !api_key
+        && let Some(instructions) = expected.as_object_mut().unwrap().shift_remove("instructions")
+    {
+        let mut input = match expected["input"].take() {
+            Value::Array(items) => items,
+            Value::Null => Vec::new(),
+            item => vec![item],
+        };
+        input.insert(0, json!({
+            "type": "message",
+            "role": "developer",
+            "content": [{"type": "input_text", "text": instructions}]
+        }));
+        expected["input"] = Value::Array(input);
+    }
     for field in [
         "input",
         "tools",
@@ -66,11 +82,11 @@ async fn search_history_without_tools_completes_with_cached_declaration_and_no_e
                     expected["tools"] = json!([cached_search()]);
                 }
                 let actual = capture_downstream_request(original, false, websocket, lite).await;
-                assert_request_fields(&actual, &expected);
+                assert_request_fields(&actual, &expected, false);
                 // 将适配后的正文再次回放，不重复补入声明或改变引用
                 let repeated =
                     capture_downstream_request(expected.clone(), false, websocket, lite).await;
-                assert_request_fields(&repeated, &expected);
+                assert_request_fields(&repeated, &expected, false);
             }
         }
     }
@@ -106,7 +122,7 @@ async fn search_history_preserves_existing_tools_and_explicit_choices() {
                     .push(cached_search());
             }
             let actual = capture_downstream_request(original, false, true, lite).await;
-            assert_request_fields(&actual, &expected);
+            assert_request_fields(&actual, &expected, false);
         }
     }
 }
@@ -128,7 +144,7 @@ async fn search_history_keeps_existing_search_declarations_in_all_supported_loca
                 );
             }
             let actual = capture_downstream_request(original.clone(), false, false, true).await;
-            assert_request_fields(&actual, &original);
+            assert_request_fields(&actual, &original, false);
         }
     }
 }
@@ -139,7 +155,7 @@ async fn search_history_compensation_does_not_apply_to_api_key_accounts() {
         for lite in [false, true] {
             let original = search_request();
             let actual = capture_downstream_request(original.clone(), true, websocket, lite).await;
-            assert_request_fields(&actual, &original);
+            assert_request_fields(&actual, &original, true);
         }
     }
 }
@@ -172,7 +188,7 @@ async fn search_history_keeps_unrecognized_tools_and_unfulfillable_choices_uncha
     }
     for body in cases {
         let actual = capture_downstream_request(body.clone(), false, false, true).await;
-        assert_request_fields(&actual, &body);
+        assert_request_fields(&actual, &body, false);
     }
 }
 
@@ -189,17 +205,18 @@ async fn requests_without_hosted_search_history_do_not_gain_tools() {
         let mut original = search_request();
         original["input"] = input;
         let actual = capture_downstream_request(original.clone(), false, false, true).await;
-        assert_request_fields(&actual, &original);
+        assert_request_fields(&actual, &original, false);
     }
 }
 
 #[tokio::test]
 async fn search_history_does_not_infer_missing_declarations_from_native_continuation() {
     let mut original = search_request();
+    original.as_object_mut().unwrap().shift_remove("instructions");
     original["previous_response_id"] = json!("resp_existing");
     original["store"] = json!(true);
     let actual = capture_downstream_request(original.clone(), false, true, true).await;
-    assert_request_fields(&actual, &original);
+    assert_request_fields(&actual, &original, false);
     assert_eq!(
         actual["previous_response_id"],
         original["previous_response_id"]

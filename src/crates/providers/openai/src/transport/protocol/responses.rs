@@ -13,6 +13,8 @@ use reqwest::header::HeaderMap;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::transport::request::CodexInstructionsFingerprint;
+
 /// 官方 Codex 客户端据此触发完整历史重放的稳定错误码
 pub(crate) const PREVIOUS_RESPONSE_NOT_FOUND_CODE: &str = "previous_response_not_found";
 /// Responses WebSocket 用于回传同一 turn 不透明状态的官方 client metadata 键
@@ -90,6 +92,7 @@ pub struct CodexResponsesRequest {
     pub parent_thread_id: Option<String>,
     /// 已知 previous response 的持久化范围，仅用于本地 transport 校验
     pub previous_response_scope: Option<PreviousResponseScope>,
+    pub(crate) previous_instructions: Option<CodexInstructionsFingerprint>,
 }
 
 impl fmt::Debug for CodexResponsesRequest {
@@ -618,6 +621,7 @@ impl CodexResponsesRequest {
             downstream_websocket_connection_id: None,
             parent_thread_id: None,
             previous_response_scope: None,
+            previous_instructions: None,
         }
     }
 

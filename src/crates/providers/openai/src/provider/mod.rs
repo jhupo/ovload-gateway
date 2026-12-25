@@ -785,6 +785,9 @@ impl CodexProvider {
             crate::credential::CodexRuntimeAuthentication::OAuth(_)
         );
         if codex_oauth {
+            upstream_request.previous_instructions = previous_session
+                .as_ref()
+                .and_then(|session| session.folded_instructions.clone());
             normalize_selected_codex_downstream_body(
                 &mut upstream_request,
                 generate.protocol_payload().context(),
@@ -793,7 +796,7 @@ impl CodexProvider {
             );
         }
         // The switch enables rewriting with the selected account's egress location.
-        if context.request_location().is_some() {
+        if codex_oauth && context.request_location().is_some() {
             let location = if let Some(location) = lease.account().request_location() {
                 Some(location.clone())
             } else if let Some(probe) = &self.proxy_probe {
@@ -924,6 +927,7 @@ impl CodexProvider {
                 client_turn_id: upstream_request.client_turn_id.clone(),
                 response_store,
                 continuation_scope: None,
+                folded_instructions_digest: None,
             });
         let allows_account_state_mutation = lease.allows_account_state_mutation();
         let session_transport_key_hash = session_transport_key

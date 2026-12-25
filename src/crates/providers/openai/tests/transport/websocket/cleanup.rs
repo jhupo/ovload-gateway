@@ -51,7 +51,7 @@ async fn send_timeout_should_abort_stalled_pump_and_allow_next_request() {
     .with_websocket_pool(Arc::clone(&pool));
     let mut request = codex_request_with_prompt_cache_key(
         "gpt-test",
-        "be brief",
+        "",
         vec![json!({"role": "user", "content": "x".repeat(16 * 1024 * 1024)})],
         "stalled-send",
     );

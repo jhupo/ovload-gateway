@@ -918,14 +918,19 @@ async fn replay_compatibility_should_not_apply_codex_rules_to_api_key_accounts()
 }
 
 #[tokio::test]
-async fn replay_compatibility_should_preserve_non_array_input_without_guessing() {
+async fn replay_compatibility_should_keep_non_array_input_items_when_folding_instructions() {
     for input in [
         Value::Null,
         json!({"type":"reasoning","status":"keep"}),
         json!(7),
     ] {
         let actual = capture_replay_compatibility_request(input.clone(), false, false).await;
-        assert_eq!(actual["input"], input);
+        let expected = if input.is_null() {
+            json!([])
+        } else {
+            json!([input])
+        };
+        assert_eq!(actual["input"], expected);
     }
 }
 
@@ -941,8 +946,18 @@ async fn capture_replay_compatibility_request(
         "future_field":{"status":"keep","content":[1]},
         "client_metadata":{"extension":{"status":"keep","content":[1]}}
     });
-    let actual = capture_downstream_request(original.clone(), api_key, websocket, false).await;
-    for field in ["model", "store", "instructions", "tools", "future_field"] {
+    let mut actual = capture_downstream_request(original.clone(), api_key, websocket, false).await;
+    if api_key {
+        assert_eq!(actual["instructions"], original["instructions"]);
+    } else {
+        assert!(actual.get("instructions").is_none());
+        // Check the new prefix separately; callers check the replayed history.
+        assert_eq!(actual["input"].as_array_mut().unwrap().remove(0), json!({
+            "type":"message", "role":"developer",
+            "content":[{"type":"input_text", "text":original["instructions"]}]
+        }));
+    }
+    for field in ["model", "store", "tools", "future_field"] {
         assert_eq!(
             actual[field].to_string(),
             original[field].to_string(),
@@ -5818,7 +5833,10 @@ async fn oversized_websocket_http_response_continues_with_client_tool_history_re
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 2);
     let sent = captured_request_body(&requests[1]);
-    assert_eq!(sent["input"], body["input"]);
+    let sent_input = sent["input"].as_array().unwrap();
+    assert_eq!(sent_input[0]["role"], "developer");
+    assert_eq!(sent_input[0]["content"][0]["text"], body["instructions"]);
+    assert_eq!(&sent_input[1..], body["input"].as_array().unwrap().as_slice());
     assert_eq!(sent["tools"], body["tools"]);
     assert!(sent.get("previous_response_id").is_none());
 }
@@ -6941,18 +6959,22 @@ async fn missing_affinity_full_request_should_clear_unowned_turn_state() {
         .expect("captured full replay request");
 
     assert!(captured_header_values(&requests[0], "x-codex-turn-state").is_empty());
-    assert_eq!(captured_request_body(&requests[0])["input"], input);
+    let sent = captured_request_body(&requests[0]);
+    assert_eq!(sent["input"][0]["content"][0]["text"], "private-instructions");
+    assert_eq!(
+        &sent["input"].as_array().unwrap()[1..],
+        input.as_array().unwrap().as_slice()
+    );
     let snapshot = trace.snapshot().unwrap();
     let events = snapshot["events"].as_array().unwrap();
     let evidence =
         |stage: &str| &events.iter().find(|event| event["stage"] == stage).unwrap()["data"];
     let before = evidence("provider.request.input");
     let outbound = evidence("provider.request.outbound");
-    assert_eq!(before["input"], outbound["input"]);
     assert_eq!(before["input"]["omittedItems"], 8);
-    for field in ["instructions", "tools"] {
-        assert_eq!(before["fields"][field], outbound["fields"][field]);
-    }
+    assert_eq!(outbound["input"]["omittedItems"], 9);
+    assert!(outbound["fields"]["instructions"].is_null());
+    assert_eq!(before["fields"]["tools"], outbound["fields"]["tools"]);
     let scope = evidence("provider.request.account_scope");
     assert_eq!(scope["scope"], "unknown");
     assert!(scope["before"]["turnState"].is_object());
@@ -7154,7 +7176,9 @@ async fn codex_oauth_defaults_stateless_body_and_scopes_missing_http_session() {
     for instructions in [
         None,
         Some(json!(null)),
-        Some(json!("Keep this instruction")),
+        Some(json!("")),
+        Some(json!(" \t\n")),
+        Some(json!(" Keep this instruction ")),
     ] {
         let mut body = json!({"model":"gpt-5.4", "input":"hello", "store":true})
             .as_object()
@@ -7173,10 +7197,21 @@ async fn codex_oauth_defaults_stateless_body_and_scopes_missing_http_session() {
         .await;
         let body = captured_request_body(&request);
         assert_eq!(body["store"], false);
-        assert_eq!(
-            body.get("instructions"),
-            instructions.as_ref().filter(|value| value.is_string())
-        );
+        assert!(body.get("instructions").is_none());
+        if let Some(text) = instructions
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+        {
+            assert_eq!(body["input"][0], json!({
+                "type":"message", "role":"developer",
+                "content":[{"type":"input_text", "text":text}]
+            }));
+            assert_eq!(body["input"][1]["role"], "user");
+        } else {
+            assert_eq!(body["input"].as_array().unwrap().len(), 1);
+            assert_eq!(body["input"][0]["role"], "user");
+        }
         assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
         assert_eq!(body["tool_choice"], "auto");
         assert_eq!(body["parallel_tool_calls"], true);
@@ -7277,12 +7312,14 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
 
     let turn1_body = json!({
         "model": "gpt-5.4",
+        "instructions": "Keep replies brief.",
         "input": [
             {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Remember alpha-42"}]}
         ]
     });
     let turn2_body = json!({
         "model": "gpt-5.4",
+        "instructions": "Keep replies brief.",
         "input": [
             {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Remember alpha-42"}]},
             {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Noted."}]},
@@ -7291,8 +7328,9 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
     });
     let other_body = json!({
         "model": "gpt-5.4",
+        "instructions": "Give detailed replies.",
         "input": [
-            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Different conversation"}]}
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Remember alpha-42"}]}
         ]
     });
 
@@ -7429,8 +7467,9 @@ async fn codex_provider_routes_anthropic_messages_and_projects_the_response() {
     assert_eq!(messages[0]["stop_reason"], "end_turn");
     let requests = server.received_requests().await.unwrap();
     let body = captured_request_body(&requests[0]);
-    assert_eq!(body["instructions"], "instructions");
-    assert_eq!(body["input"][0]["content"][0]["text"], "hi");
+    assert!(body.get("instructions").is_none());
+    assert_eq!(body["input"][0]["content"][0]["text"], "instructions");
+    assert_eq!(body["input"][1]["content"][0]["text"], "hi");
     assert!(!requests[0].headers.contains_key("anthropic-beta"));
 }
 
@@ -12484,6 +12523,14 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
                     .checked_sub(1)
                     .map(|previous| json!(format!("resp_fast_turn_{previous}")))
             );
+            assert!(frame.get("instructions").is_none());
+            let input = frame["input"].as_array().unwrap();
+            assert_eq!(input.len(), if index == 0 { 2 } else { 1 });
+            if index == 0 {
+                assert_eq!(input[0]["role"], "developer");
+                assert_eq!(input[0]["content"][0]["text"], "Keep replies brief.");
+            }
+            assert_eq!(input.last().unwrap()["role"], "user");
             websocket.send(Message::Text(json!({
                 "type":"response.created", "response":{"id":format!("resp_fast_turn_{index}"),"model":"gpt-5.4"}
             }).to_string().into())).await.unwrap();
@@ -12528,6 +12575,9 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
             .map(|index| format!("resp_fast_turn_{index}"));
         let mut body =
             json!({"model":"gpt-5.4","input":"next turn","service_tier":"default","store":false});
+        if index != 2 {
+            body["instructions"] = json!("Keep replies brief.");
+        }
         if let Some(previous) = &previous {
             body["previous_response_id"] = json!(previous);
         }
@@ -13088,8 +13138,9 @@ async fn grok_marked_request_removes_only_exact_leading_instruction_identity() {
         .expect("request object")
         .clone();
         body = capture_grok_request(body, grok_marked_context(), false).await;
-        assert_eq!(body["input"][0]["content"], expected);
-        assert_eq!(body["instructions"], "Keep top-level instructions.");
+        assert_eq!(body["input"][1]["content"], expected);
+        assert_eq!(body["input"][0]["content"][0]["text"], "Keep top-level instructions.");
+        assert!(body.get("instructions").is_none());
         assert_eq!(body["tools"][0]["description"], original);
         let once = body.clone();
         body = capture_grok_request(body, grok_marked_context(), false).await;
@@ -13167,11 +13218,14 @@ async fn grok_downstream_identity_should_only_change_selected_codex_oauth_reques
         )
         .await;
 
-        assert_eq!(sent["input"][0]["content"], expected);
-        if !marked || api_key {
+        if api_key {
             for (key, expected) in original_body.as_object().expect("request object") {
                 assert_eq!(sent.get(key), Some(expected), "client field: {key}");
             }
+        } else {
+            assert!(sent.get("instructions").is_none());
+            assert_eq!(sent["input"][0]["content"][0]["text"], original_body["instructions"]);
+            assert_eq!(sent["input"][1]["content"], expected);
         }
     }
 }
@@ -13541,6 +13595,12 @@ async fn request_location_uses_observed_exit_and_respects_master_switch() {
                 body.pointer("/tools/0/user_location/timezone"),
                 expected.as_ref()
             );
+            let expected_country = match (enabled, saved, fail) {
+                (true, true, _) => Some(json!("NZ")),
+                (true, false, false) => Some(json!("JP")),
+                _ => None,
+            };
+            assert_eq!(body.get("request_country"), expected_country.as_ref());
         }
         assert_eq!(probe.calls.load(Ordering::SeqCst), usize::from(!saved));
     }
