@@ -11,7 +11,6 @@ SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
-SELECT pg_catalog.set_config('search_path', '', false);
 SET check_function_bodies = false;
 SET xmloption = content;
 SET client_min_messages = warning;
@@ -21,7 +20,7 @@ SET row_security = off;
 -- Name: account_platform(text); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.account_platform(kind text) RETURNS text
+CREATE FUNCTION account_platform(kind text) RETURNS text
     LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
     AS $$
  select case kind when 'openai_api' then 'openai' when 'xai_api' then 'xai' else kind end
@@ -32,7 +31,7 @@ $$;
 -- Name: check_identity_challenge_notification(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_identity_challenge_notification() RETURNS trigger
+CREATE FUNCTION check_identity_challenge_notification() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare challenge uuid;
@@ -53,7 +52,7 @@ $$;
 -- Name: check_legal_pdf_publication(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_legal_pdf_publication() RETURNS trigger
+CREATE FUNCTION check_legal_pdf_publication() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -69,7 +68,7 @@ end $$;
 -- Name: check_legal_release_artifacts(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_legal_release_artifacts() RETURNS trigger
+CREATE FUNCTION check_legal_release_artifacts() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -84,7 +83,7 @@ end $$;
 -- Name: check_legal_set_membership(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_legal_set_membership() RETURNS trigger
+CREATE FUNCTION check_legal_set_membership() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -99,7 +98,7 @@ end $$;
 -- Name: check_legal_set_membership_publication(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_legal_set_membership_publication() RETURNS trigger
+CREATE FUNCTION check_legal_set_membership_publication() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -116,7 +115,7 @@ end $$;
 -- Name: check_model_request_observation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_model_request_observation() RETURNS trigger
+CREATE FUNCTION check_model_request_observation() RETURNS trigger
     LANGUAGE plpgsql
     AS $_$
 declare
@@ -380,7 +379,7 @@ $_$;
 -- Name: check_retail_billing_receipt_components(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_retail_billing_receipt_components() RETURNS trigger
+CREATE FUNCTION check_retail_billing_receipt_components() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -441,7 +440,7 @@ $$;
 -- Name: check_retail_billing_reconciliation_consistency(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_retail_billing_reconciliation_consistency() RETURNS trigger
+CREATE FUNCTION check_retail_billing_reconciliation_consistency() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -467,7 +466,7 @@ $$;
 -- Name: check_retail_price_catalog_pointer(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_retail_price_catalog_pointer() RETURNS trigger
+CREATE FUNCTION check_retail_price_catalog_pointer() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -492,7 +491,7 @@ $$;
 -- Name: check_wallet_reservation_funds(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.check_wallet_reservation_funds() RETURNS trigger
+CREATE FUNCTION check_wallet_reservation_funds() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -527,7 +526,7 @@ $$;
 -- Name: commerce_credit_settlement(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.commerce_credit_settlement() RETURNS trigger
+CREATE FUNCTION commerce_credit_settlement() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -540,7 +539,7 @@ end $$;
 -- Name: commerce_execution_admit(text); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.commerce_execution_admit(model_key text) RETURNS boolean
+CREATE FUNCTION commerce_execution_admit(model_key text) RETURNS boolean
     LANGUAGE plpgsql
     AS $$
 declare k client_api_keys; available numeric; subscription uuid;
@@ -560,7 +559,7 @@ end $$;
 -- Name: commerce_order_number(timestamp with time zone, bigint); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.commerce_order_number(created_at timestamp with time zone, display_id bigint) RETURNS text
+CREATE FUNCTION commerce_order_number(created_at timestamp with time zone, display_id bigint) RETURNS text
     LANGUAGE sql STABLE STRICT
     AS $$
     select 'ORD' || to_char(created_at at time zone 'UTC', 'YYYYMMDDHH24MISS')
@@ -576,7 +575,7 @@ SET default_table_access_method = heap;
 -- Name: commerce_subscriptions; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.commerce_subscriptions (
+CREATE TABLE commerce_subscriptions (
     id uuid NOT NULL,
     tenant_id uuid NOT NULL,
     user_id uuid NOT NULL,
@@ -594,10 +593,10 @@ CREATE TABLE public.commerce_subscriptions (
 
 
 --
--- Name: commerce_periods(public.commerce_subscriptions, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+-- Name: commerce_periods(commerce_subscriptions, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.commerce_periods(s public.commerce_subscriptions, at_time timestamp with time zone) RETURNS jsonb
+CREATE FUNCTION commerce_periods(s commerce_subscriptions, at_time timestamp with time zone) RETURNS jsonb
     LANGUAGE plpgsql STABLE
     AS $$
 declare local_now timestamp; local_start timestamp; daily timestamp; weekly timestamp; monthly timestamp; months integer; offset_time interval;
@@ -618,7 +617,7 @@ end $$;
 -- Name: commerce_record_execution(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.commerce_record_execution() RETURNS trigger
+CREATE FUNCTION commerce_record_execution() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare k client_api_keys; s commerce_subscriptions; charge_id uuid;
@@ -649,7 +648,7 @@ end $$;
 -- Name: commerce_select_subscription(uuid, uuid, numeric); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.commerce_select_subscription(tenant uuid, customer uuid, amount numeric) RETURNS uuid
+CREATE FUNCTION commerce_select_subscription(tenant uuid, customer uuid, amount numeric) RETURNS uuid
     LANGUAGE plpgsql
     AS $$
 declare s commerce_subscriptions;
@@ -667,7 +666,7 @@ end $$;
 -- Name: commerce_settle_execution(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.commerce_settle_execution(tenant uuid) RETURNS void
+CREATE FUNCTION commerce_settle_execution(tenant uuid) RETURNS void
     LANGUAGE plpgsql
     AS $$
 declare c commerce_execution_charges; available numeric;
@@ -685,10 +684,10 @@ end $$;
 
 
 --
--- Name: commerce_subscription_available(public.commerce_subscriptions, numeric); Type: FUNCTION; Schema: public; Owner: -
+-- Name: commerce_subscription_available(commerce_subscriptions, numeric); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.commerce_subscription_available(s public.commerce_subscriptions, amount numeric) RETURNS boolean
+CREATE FUNCTION commerce_subscription_available(s commerce_subscriptions, amount numeric) RETURNS boolean
     LANGUAGE plpgsql STABLE
     AS $$
 declare period text; used numeric; held numeric;
@@ -709,7 +708,7 @@ end $$;
 -- Name: commerce_subscription_used(uuid, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.commerce_subscription_used(subscription uuid, period text) RETURNS numeric
+CREATE FUNCTION commerce_subscription_used(subscription uuid, period text) RETURNS numeric
     LANGUAGE sql STABLE
     AS $$
  select coalesce((select sum(r.settled_usd) from billing_reservations r
@@ -726,7 +725,7 @@ $$;
 -- Name: create_referral_account(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.create_referral_account() RETURNS trigger
+CREATE FUNCTION create_referral_account() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin insert into referral_accounts values(new.id,upper(substr(replace(new.id::text,'-',''),1,24))); return new; end $$;
@@ -736,7 +735,7 @@ begin insert into referral_accounts values(new.id,upper(substr(replace(new.id::t
 -- Name: enforce_billing_dispatch_evidence_open(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_billing_dispatch_evidence_open() RETURNS trigger
+CREATE FUNCTION enforce_billing_dispatch_evidence_open() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -758,7 +757,7 @@ $$;
 -- Name: enforce_billing_reconciliation_transition(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_billing_reconciliation_transition() RETURNS trigger
+CREATE FUNCTION enforce_billing_reconciliation_transition() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -786,7 +785,7 @@ $$;
 -- Name: enforce_billing_reservation_final_evidence(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_billing_reservation_final_evidence() RETURNS trigger
+CREATE FUNCTION enforce_billing_reservation_final_evidence() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -863,7 +862,7 @@ $$;
 -- Name: enforce_billing_reservation_price(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_billing_reservation_price() RETURNS trigger
+CREATE FUNCTION enforce_billing_reservation_price() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -919,7 +918,7 @@ $$;
 -- Name: enforce_billing_reservation_transition(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_billing_reservation_transition() RETURNS trigger
+CREATE FUNCTION enforce_billing_reservation_transition() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1004,7 +1003,7 @@ $$;
 -- Name: enforce_billing_usage_evidence_open(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_billing_usage_evidence_open() RETURNS trigger
+CREATE FUNCTION enforce_billing_usage_evidence_open() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1026,7 +1025,7 @@ $$;
 -- Name: enforce_billing_usage_receipt_evidence(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_billing_usage_receipt_evidence() RETURNS trigger
+CREATE FUNCTION enforce_billing_usage_receipt_evidence() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1084,7 +1083,7 @@ $$;
 -- Name: enforce_model_key_bindings(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_model_key_bindings() RETURNS trigger
+CREATE FUNCTION enforce_model_key_bindings() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1111,7 +1110,7 @@ $$;
 -- Name: enforce_retail_price_book_draft(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_retail_price_book_draft() RETURNS trigger
+CREATE FUNCTION enforce_retail_price_book_draft() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1146,7 +1145,7 @@ $$;
 -- Name: enforce_retail_price_revision_transition(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_retail_price_revision_transition() RETURNS trigger
+CREATE FUNCTION enforce_retail_price_revision_transition() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1218,7 +1217,7 @@ $$;
 -- Name: enforce_retail_rate_draft(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_retail_rate_draft() RETURNS trigger
+CREATE FUNCTION enforce_retail_rate_draft() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1255,7 +1254,7 @@ $$;
 -- Name: enforce_wallet_credit_command_session(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_wallet_credit_command_session() RETURNS trigger
+CREATE FUNCTION enforce_wallet_credit_command_session() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1284,7 +1283,7 @@ $$;
 -- Name: enforce_wallet_credit_grant(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_wallet_credit_grant() RETURNS trigger
+CREATE FUNCTION enforce_wallet_credit_grant() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1320,7 +1319,7 @@ $$;
 -- Name: enforce_wallet_ledger_entry(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enforce_wallet_ledger_entry() RETURNS trigger
+CREATE FUNCTION enforce_wallet_ledger_entry() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1376,7 +1375,7 @@ $$;
 -- Name: enqueue_request_analytics(text); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.enqueue_request_analytics(request_ref text) RETURNS void
+CREATE FUNCTION enqueue_request_analytics(request_ref text) RETURNS void
     LANGUAGE sql
     AS $$
     insert into request_analytics_pending_requests(request_id)
@@ -1390,7 +1389,7 @@ $$;
 -- Name: execution_charge_final_evidence(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.execution_charge_final_evidence() RETURNS trigger
+CREATE FUNCTION execution_charge_final_evidence() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1406,7 +1405,7 @@ end $$;
 -- Name: fill_commerce_order_number(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.fill_commerce_order_number() RETURNS trigger
+CREATE FUNCTION fill_commerce_order_number() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1422,7 +1421,7 @@ $$;
 -- Name: finish_model_request_lease(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.finish_model_request_lease() RETURNS trigger
+CREATE FUNCTION finish_model_request_lease() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1443,7 +1442,7 @@ $$;
 -- Name: guard_backup_storage_enabled(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_backup_storage_enabled() RETURNS trigger
+CREATE FUNCTION guard_backup_storage_enabled() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1460,7 +1459,7 @@ end $$;
 -- Name: guard_commerce_ledger(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_commerce_ledger() RETURNS trigger
+CREATE FUNCTION guard_commerce_ledger() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1479,7 +1478,7 @@ end $$;
 -- Name: guard_engagement_credit(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_engagement_credit() RETURNS trigger
+CREATE FUNCTION guard_engagement_credit() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1493,7 +1492,7 @@ end $$;
 -- Name: guard_execution_charge(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_execution_charge() RETURNS trigger
+CREATE FUNCTION guard_execution_charge() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1511,7 +1510,7 @@ end $$;
 -- Name: guard_execution_ledger(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_execution_ledger() RETURNS trigger
+CREATE FUNCTION guard_execution_ledger() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1532,7 +1531,7 @@ end $$;
 -- Name: guard_group_platform(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_group_platform() RETURNS trigger
+CREATE FUNCTION guard_group_platform() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare selected text; provider text;
@@ -1553,7 +1552,7 @@ end $$;
 -- Name: guard_identity_lifecycle_challenge(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_identity_lifecycle_challenge() RETURNS trigger
+CREATE FUNCTION guard_identity_lifecycle_challenge() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1578,7 +1577,7 @@ $$;
 -- Name: guard_identity_lifecycle_challenge_insert(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_identity_lifecycle_challenge_insert() RETURNS trigger
+CREATE FUNCTION guard_identity_lifecycle_challenge_insert() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1596,7 +1595,7 @@ $$;
 -- Name: guard_identity_notification_outbox(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_identity_notification_outbox() RETURNS trigger
+CREATE FUNCTION guard_identity_notification_outbox() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1623,7 +1622,7 @@ $$;
 -- Name: guard_identity_registration_policy(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_identity_registration_policy() RETURNS trigger
+CREATE FUNCTION guard_identity_registration_policy() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1640,7 +1639,7 @@ $$;
 -- Name: guard_identity_user_generation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_identity_user_generation() RETURNS trigger
+CREATE FUNCTION guard_identity_user_generation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare security_changed boolean;
@@ -1668,7 +1667,7 @@ $$;
 -- Name: guard_payment_credit(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_payment_credit() RETURNS trigger
+CREATE FUNCTION guard_payment_credit() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1681,7 +1680,7 @@ end $$;
 -- Name: guard_registration_gift(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_registration_gift() RETURNS trigger
+CREATE FUNCTION guard_registration_gift() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1700,7 +1699,7 @@ end $$;
 -- Name: guard_request_admission_ownership(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_request_admission_ownership() RETURNS trigger
+CREATE FUNCTION guard_request_admission_ownership() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1716,7 +1715,7 @@ $$;
 -- Name: guard_retail_billing_dispatch_evidence(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_retail_billing_dispatch_evidence() RETURNS trigger
+CREATE FUNCTION guard_retail_billing_dispatch_evidence() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1753,7 +1752,7 @@ $$;
 -- Name: guard_retail_billing_dispatch_intent(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_retail_billing_dispatch_intent() RETURNS trigger
+CREATE FUNCTION guard_retail_billing_dispatch_intent() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1789,7 +1788,7 @@ $$;
 -- Name: guard_retail_billing_reservation_contract(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_retail_billing_reservation_contract() RETURNS trigger
+CREATE FUNCTION guard_retail_billing_reservation_contract() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1830,7 +1829,7 @@ $$;
 -- Name: guard_retail_billing_usage_component(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_retail_billing_usage_component() RETURNS trigger
+CREATE FUNCTION guard_retail_billing_usage_component() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -1873,7 +1872,7 @@ $$;
 -- Name: guard_retail_price_catalog(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_retail_price_catalog() RETURNS trigger
+CREATE FUNCTION guard_retail_price_catalog() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1893,7 +1892,7 @@ $$;
 -- Name: guard_retail_price_revision(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_retail_price_revision() RETURNS trigger
+CREATE FUNCTION guard_retail_price_revision() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1931,7 +1930,7 @@ $$;
 -- Name: guard_subscription_charge(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_subscription_charge() RETURNS trigger
+CREATE FUNCTION guard_subscription_charge() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1947,7 +1946,7 @@ end $$;
 -- Name: guard_subscription_funding(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.guard_subscription_funding() RETURNS trigger
+CREATE FUNCTION guard_subscription_funding() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare s commerce_subscriptions;
@@ -1974,7 +1973,7 @@ end $$;
 -- Name: identity_guard_grant_request(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.identity_guard_grant_request() RETURNS trigger
+CREATE FUNCTION identity_guard_grant_request() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -1994,7 +1993,7 @@ $$;
 -- Name: immutable_engagement_money(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.immutable_engagement_money() RETURNS trigger
+CREATE FUNCTION immutable_engagement_money() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin raise exception 'engagement money evidence is append only'; end $$;
@@ -2004,7 +2003,7 @@ begin raise exception 'engagement money evidence is append only'; end $$;
 -- Name: matches_announcement_groups(uuid, uuid, text[]); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.matches_announcement_groups(uid uuid, tenant uuid, groups text[]) RETURNS boolean
+CREATE FUNCTION matches_announcement_groups(uid uuid, tenant uuid, groups text[]) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
     select cardinality(groups) = 0 or exists (
@@ -2020,7 +2019,7 @@ $$;
 -- Name: model_request_observation_valid(jsonb); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.model_request_observation_valid(document jsonb) RETURNS boolean
+CREATE FUNCTION model_request_observation_valid(document jsonb) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
     AS $_$
 declare
@@ -2146,7 +2145,7 @@ $_$;
 -- Name: observe_ops_analytics_change(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.observe_ops_analytics_change() RETURNS trigger
+CREATE FUNCTION observe_ops_analytics_change() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -2166,7 +2165,7 @@ $$;
 -- Name: observe_request_analytics_change(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.observe_request_analytics_change() RETURNS trigger
+CREATE FUNCTION observe_request_analytics_change() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -2184,7 +2183,7 @@ $$;
 -- Name: payment_order_effective_status(text, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.payment_order_effective_status(status text, expires_at timestamp with time zone) RETURNS text
+CREATE FUNCTION payment_order_effective_status(status text, expires_at timestamp with time zone) RETURNS text
     LANGUAGE sql STABLE STRICT PARALLEL SAFE
     AS $$
   select case
@@ -2198,7 +2197,7 @@ $$;
 -- Name: project_group_usage(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.project_group_usage() RETURNS trigger
+CREATE FUNCTION project_group_usage() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare r record; old_document jsonb := '{}'; old_amount numeric := 0; old_time timestamptz;
@@ -2230,7 +2229,7 @@ end; $$;
 -- Name: project_wallet_held_balance(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.project_wallet_held_balance() RETURNS trigger
+CREATE FUNCTION project_wallet_held_balance() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -2261,7 +2260,7 @@ $$;
 -- Name: reject_customer_billing_evidence_mutation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.reject_customer_billing_evidence_mutation() RETURNS trigger
+CREATE FUNCTION reject_customer_billing_evidence_mutation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -2274,7 +2273,7 @@ $$;
 -- Name: reject_identity_audit_mutation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.reject_identity_audit_mutation() RETURNS trigger
+CREATE FUNCTION reject_identity_audit_mutation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -2287,7 +2286,7 @@ $$;
 -- Name: reject_identity_consent_mutation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.reject_identity_consent_mutation() RETURNS trigger
+CREATE FUNCTION reject_identity_consent_mutation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin raise exception 'agreement versions and consent evidence are append only'; end $$;
@@ -2297,7 +2296,7 @@ begin raise exception 'agreement versions and consent evidence are append only';
 -- Name: reject_model_key_evidence_changes(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.reject_model_key_evidence_changes() RETURNS trigger
+CREATE FUNCTION reject_model_key_evidence_changes() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 begin
@@ -2310,7 +2309,7 @@ $$;
 -- Name: require_open_billing_dispatch(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.require_open_billing_dispatch() RETURNS trigger
+CREATE FUNCTION require_open_billing_dispatch() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -2332,7 +2331,7 @@ $$;
 -- Name: settle_confirmed_referral(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.settle_confirmed_referral() RETURNS trigger
+CREATE FUNCTION settle_confirmed_referral() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare paid numeric;
@@ -2347,7 +2346,7 @@ end $$;
 -- Name: settle_recharge_referral(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.settle_recharge_referral() RETURNS trigger
+CREATE FUNCTION settle_recharge_referral() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare settings jsonb; invitation referral_invitations%rowtype; rate numeric; cap numeric; earned numeric; amount numeric; override_row jsonb;
@@ -2374,7 +2373,7 @@ end $$;
 -- Name: sync_request_analytics_1d_counts(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.sync_request_analytics_1d_counts() RETURNS trigger
+CREATE FUNCTION sync_request_analytics_1d_counts() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 declare
@@ -2425,7 +2424,7 @@ $$;
 -- Name: account_group_accounts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.account_group_accounts (
+CREATE TABLE account_group_accounts (
     account_group_id text NOT NULL,
     provider_account_id text NOT NULL,
     created_at timestamp with time zone NOT NULL
@@ -2436,7 +2435,7 @@ CREATE TABLE public.account_group_accounts (
 -- Name: account_group_usage_totals; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.account_group_usage_totals (
+CREATE TABLE account_group_usage_totals (
     group_id text NOT NULL,
     minute timestamp with time zone NOT NULL,
     amount_usd numeric(30,10) NOT NULL
@@ -2447,7 +2446,7 @@ CREATE TABLE public.account_group_usage_totals (
 -- Name: account_groups; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.account_groups (
+CREATE TABLE account_groups (
     id text NOT NULL,
     name text NOT NULL,
     description text,
@@ -2481,7 +2480,7 @@ CREATE TABLE public.account_groups (
 -- Name: admin_audit_events; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.admin_audit_events (
+CREATE TABLE admin_audit_events (
     id text NOT NULL,
     actor_kind text NOT NULL,
     actor_admin_user_id text,
@@ -2505,7 +2504,7 @@ CREATE TABLE public.admin_audit_events (
 -- Name: admin_users; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.admin_users (
+CREATE TABLE admin_users (
     id text NOT NULL,
     password_hash text NOT NULL,
     created_at timestamp with time zone NOT NULL,
@@ -2518,7 +2517,7 @@ CREATE TABLE public.admin_users (
 -- Name: announcement_reads; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.announcement_reads (
+CREATE TABLE announcement_reads (
     announcement_id uuid NOT NULL,
     user_id uuid NOT NULL,
     revision bigint NOT NULL,
@@ -2530,7 +2529,7 @@ CREATE TABLE public.announcement_reads (
 -- Name: announcements; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.announcements (
+CREATE TABLE announcements (
     id uuid NOT NULL,
     title text NOT NULL,
     content text NOT NULL,
@@ -2556,7 +2555,7 @@ CREATE TABLE public.announcements (
 -- Name: application_settings; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.application_settings (
+CREATE TABLE application_settings (
     kind text NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     "values" jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -2571,7 +2570,7 @@ CREATE TABLE public.application_settings (
 -- Name: authentication_failures; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.authentication_failures (
+CREATE TABLE authentication_failures (
     source_digest bytea NOT NULL,
     failures integer DEFAULT 0 NOT NULL,
     window_start timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
@@ -2583,7 +2582,7 @@ CREATE TABLE public.authentication_failures (
 -- Name: authentication_security; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.authentication_security (
+CREATE TABLE authentication_security (
     singleton boolean DEFAULT true NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     policy jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -2598,7 +2597,7 @@ CREATE TABLE public.authentication_security (
 -- Name: backup_records; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.backup_records (
+CREATE TABLE backup_records (
     id text NOT NULL,
     trigger_kind text NOT NULL,
     status text NOT NULL,
@@ -2630,7 +2629,7 @@ CREATE TABLE public.backup_records (
 -- Name: backup_settings; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.backup_settings (
+CREATE TABLE backup_settings (
     id bigint NOT NULL,
     storage_revision bigint DEFAULT 1 NOT NULL,
     endpoint text,
@@ -2662,7 +2661,7 @@ CREATE TABLE public.backup_settings (
 -- Name: billing_dispatch_evidence; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.billing_dispatch_evidence (
+CREATE TABLE billing_dispatch_evidence (
     operation_id text NOT NULL,
     tenant_id uuid NOT NULL,
     attempt_number integer NOT NULL,
@@ -2683,7 +2682,7 @@ CREATE TABLE public.billing_dispatch_evidence (
 -- Name: billing_dispatch_intents; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.billing_dispatch_intents (
+CREATE TABLE billing_dispatch_intents (
     operation_id text NOT NULL,
     tenant_id uuid NOT NULL,
     attempt_number integer NOT NULL,
@@ -2706,7 +2705,7 @@ CREATE TABLE public.billing_dispatch_intents (
 -- Name: billing_reconciliation_cases; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.billing_reconciliation_cases (
+CREATE TABLE billing_reconciliation_cases (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     operation_id text NOT NULL,
     tenant_id uuid NOT NULL,
@@ -2730,7 +2729,7 @@ CREATE TABLE public.billing_reconciliation_cases (
 -- Name: billing_reconciliation_events; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.billing_reconciliation_events (
+CREATE TABLE billing_reconciliation_events (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     case_id uuid NOT NULL,
     event_kind text NOT NULL,
@@ -2749,7 +2748,7 @@ CREATE TABLE public.billing_reconciliation_events (
 -- Name: billing_reservation_events; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.billing_reservation_events (
+CREATE TABLE billing_reservation_events (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     operation_id text NOT NULL,
     tenant_id uuid NOT NULL,
@@ -2771,7 +2770,7 @@ CREATE TABLE public.billing_reservation_events (
 -- Name: billing_reservations; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.billing_reservations (
+CREATE TABLE billing_reservations (
     operation_id text NOT NULL,
     tenant_id uuid NOT NULL,
     user_id uuid NOT NULL,
@@ -2830,7 +2829,7 @@ CREATE TABLE public.billing_reservations (
 -- Name: billing_usage_components; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.billing_usage_components (
+CREATE TABLE billing_usage_components (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     operation_id text NOT NULL,
     tenant_id uuid NOT NULL,
@@ -2853,7 +2852,7 @@ CREATE TABLE public.billing_usage_components (
 -- Name: billing_usage_evidence; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.billing_usage_evidence (
+CREATE TABLE billing_usage_evidence (
     operation_id text NOT NULL,
     tenant_id uuid NOT NULL,
     evidence_sequence integer NOT NULL,
@@ -2873,7 +2872,7 @@ CREATE TABLE public.billing_usage_evidence (
 -- Name: billing_usage_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.billing_usage_receipts (
+CREATE TABLE billing_usage_receipts (
     operation_id text NOT NULL,
     tenant_id uuid NOT NULL,
     usage_evidence_sequence integer NOT NULL,
@@ -2895,7 +2894,7 @@ CREATE TABLE public.billing_usage_receipts (
 -- Name: client_api_key_budget_windows; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.client_api_key_budget_windows (
+CREATE TABLE client_api_key_budget_windows (
     client_api_key_id text NOT NULL,
     daily_start timestamp with time zone NOT NULL,
     daily_end timestamp with time zone NOT NULL,
@@ -2912,7 +2911,7 @@ CREATE TABLE public.client_api_key_budget_windows (
 -- Name: client_api_key_charge_events; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.client_api_key_charge_events (
+CREATE TABLE client_api_key_charge_events (
     request_id text NOT NULL,
     client_api_key_id text NOT NULL,
     completed_at timestamp with time zone NOT NULL,
@@ -2925,7 +2924,7 @@ CREATE TABLE public.client_api_key_charge_events (
 -- Name: client_api_keys; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.client_api_keys (
+CREATE TABLE client_api_keys (
     id text NOT NULL,
     name text NOT NULL,
     label text,
@@ -2971,7 +2970,7 @@ CREATE TABLE public.client_api_keys (
 -- Name: commerce_codes; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.commerce_codes (
+CREATE TABLE commerce_codes (
     id uuid NOT NULL,
     code text NOT NULL,
     kind text NOT NULL,
@@ -3000,7 +2999,7 @@ CREATE TABLE public.commerce_codes (
 -- Name: commerce_commands; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.commerce_commands (
+CREATE TABLE commerce_commands (
     actor_id uuid NOT NULL,
     idempotency_key text NOT NULL,
     request jsonb NOT NULL,
@@ -3013,7 +3012,7 @@ CREATE TABLE public.commerce_commands (
 -- Name: commerce_execution_charges; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.commerce_execution_charges (
+CREATE TABLE commerce_execution_charges (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     request_id text NOT NULL,
     key_id text NOT NULL,
@@ -3036,7 +3035,7 @@ CREATE TABLE public.commerce_execution_charges (
 -- Name: commerce_plans; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.commerce_plans (
+CREATE TABLE commerce_plans (
     id uuid NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     document jsonb NOT NULL,
@@ -3051,7 +3050,7 @@ CREATE TABLE public.commerce_plans (
 -- Name: order_display_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
-CREATE SEQUENCE public.order_display_id_seq
+CREATE SEQUENCE order_display_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -3063,14 +3062,14 @@ CREATE SEQUENCE public.order_display_id_seq
 -- Name: commerce_purchases; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.commerce_purchases (
+CREATE TABLE commerce_purchases (
     id uuid NOT NULL,
     tenant_id uuid NOT NULL,
     user_id uuid NOT NULL,
     subscription_id uuid NOT NULL,
     amount_usd numeric(20,10) NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    display_id bigint DEFAULT nextval('public.order_display_id_seq'::regclass) NOT NULL,
+    display_id bigint DEFAULT nextval('order_display_id_seq'::regclass) NOT NULL,
     order_number text NOT NULL,
     CONSTRAINT commerce_purchases_amount_usd_check CHECK ((amount_usd > (0)::numeric))
 );
@@ -3080,7 +3079,7 @@ CREATE TABLE public.commerce_purchases (
 -- Name: commerce_redemptions; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.commerce_redemptions (
+CREATE TABLE commerce_redemptions (
     id uuid NOT NULL,
     code_id uuid NOT NULL,
     tenant_id uuid NOT NULL,
@@ -3094,14 +3093,14 @@ CREATE TABLE public.commerce_redemptions (
 -- Name: commerce_request_settlements; Type: VIEW; Schema: public; Owner: -
 --
 
-CREATE VIEW public.commerce_request_settlements AS
+CREATE VIEW commerce_request_settlements AS
  SELECT billing_reservations.operation_id,
     billing_reservations.tenant_id,
     billing_reservations.user_id,
     billing_reservations.model_key_id,
     billing_reservations.state,
     billing_reservations.settled_usd
-   FROM public.billing_reservations
+   FROM billing_reservations
 UNION ALL
  SELECT c.request_id AS operation_id,
     c.tenant_id,
@@ -3112,9 +3111,9 @@ UNION ALL
             ELSE 'settled'::text
         END AS state,
     c.amount_usd AS settled_usd
-   FROM public.commerce_execution_charges c
+   FROM commerce_execution_charges c
   WHERE (NOT (EXISTS ( SELECT 1
-           FROM public.billing_reservations r
+           FROM billing_reservations r
           WHERE (r.operation_id = c.request_id))));
 
 
@@ -3122,7 +3121,7 @@ UNION ALL
 -- Name: commerce_subscription_charges; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.commerce_subscription_charges (
+CREATE TABLE commerce_subscription_charges (
     operation_id text NOT NULL,
     subscription_id uuid NOT NULL,
     tenant_id uuid NOT NULL,
@@ -3136,7 +3135,7 @@ CREATE TABLE public.commerce_subscription_charges (
 -- Name: commerce_subscriptions_display_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
-CREATE SEQUENCE public.commerce_subscriptions_display_id_seq
+CREATE SEQUENCE commerce_subscriptions_display_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -3148,14 +3147,14 @@ CREATE SEQUENCE public.commerce_subscriptions_display_id_seq
 -- Name: commerce_subscriptions_display_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
 --
 
-ALTER SEQUENCE public.commerce_subscriptions_display_id_seq OWNED BY public.commerce_subscriptions.display_id;
+ALTER SEQUENCE commerce_subscriptions_display_id_seq OWNED BY commerce_subscriptions.display_id;
 
 
 --
 -- Name: confirmed_recharges; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.confirmed_recharges (
+CREATE TABLE confirmed_recharges (
     id uuid NOT NULL,
     tenant_id uuid NOT NULL,
     amount_usd numeric(20,10) NOT NULL,
@@ -3170,7 +3169,7 @@ CREATE TABLE public.confirmed_recharges (
 -- Name: content_audit_notifications; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.content_audit_notifications (
+CREATE TABLE content_audit_notifications (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     record_id uuid NOT NULL,
     attempts integer DEFAULT 0 NOT NULL,
@@ -3183,7 +3182,7 @@ CREATE TABLE public.content_audit_notifications (
 -- Name: content_audit_records; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.content_audit_records (
+CREATE TABLE content_audit_records (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     request_id text NOT NULL,
     user_id uuid NOT NULL,
@@ -3200,7 +3199,7 @@ CREATE TABLE public.content_audit_records (
 -- Name: content_audit_violations; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.content_audit_violations (
+CREATE TABLE content_audit_violations (
     request_id text NOT NULL,
     stage text NOT NULL,
     user_id uuid NOT NULL,
@@ -3212,7 +3211,7 @@ CREATE TABLE public.content_audit_violations (
 -- Name: gemini_account_metadata; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.gemini_account_metadata (
+CREATE TABLE gemini_account_metadata (
     account_id text NOT NULL,
     channel_kind text NOT NULL,
     cloudaicompanion_project text,
@@ -3232,7 +3231,7 @@ CREATE TABLE public.gemini_account_metadata (
 -- Name: generated_image_jobs; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.generated_image_jobs (
+CREATE TABLE generated_image_jobs (
     id uuid NOT NULL,
     owner_key_id text NOT NULL,
     status text NOT NULL,
@@ -3251,7 +3250,7 @@ CREATE TABLE public.generated_image_jobs (
 -- Name: generated_image_storage; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.generated_image_storage (
+CREATE TABLE generated_image_storage (
     singleton boolean DEFAULT true NOT NULL,
     revision bigint DEFAULT 0 NOT NULL,
     settings jsonb DEFAULT '{"bucket": "", "prefix": "images", "region": "auto", "enabled": false, "endpoint": "", "publicDomain": "", "forcePathStyle": true, "presignedExpiryHours": 24}'::jsonb NOT NULL,
@@ -3266,7 +3265,7 @@ CREATE TABLE public.generated_image_storage (
 -- Name: identity_agreement_acceptances; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_agreement_acceptances (
+CREATE TABLE identity_agreement_acceptances (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     user_id uuid NOT NULL,
     revision bigint NOT NULL,
@@ -3280,7 +3279,7 @@ CREATE TABLE public.identity_agreement_acceptances (
 -- Name: identity_agreement_versions; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_agreement_versions (
+CREATE TABLE identity_agreement_versions (
     revision bigint NOT NULL,
     document jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
@@ -3292,7 +3291,7 @@ CREATE TABLE public.identity_agreement_versions (
 -- Name: identity_audit_events; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_audit_events (
+CREATE TABLE identity_audit_events (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tenant_id uuid,
     actor_kind text NOT NULL,
@@ -3314,7 +3313,7 @@ CREATE TABLE public.identity_audit_events (
 -- Name: identity_auth_budgets; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_auth_budgets (
+CREATE TABLE identity_auth_budgets (
     scope text NOT NULL,
     bucket_digest bytea NOT NULL,
     window_start timestamp with time zone NOT NULL,
@@ -3329,7 +3328,7 @@ CREATE TABLE public.identity_auth_budgets (
 -- Name: identity_external_identities; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_external_identities (
+CREATE TABLE identity_external_identities (
     provider text NOT NULL,
     subject text NOT NULL,
     user_id uuid NOT NULL,
@@ -3342,7 +3341,7 @@ CREATE TABLE public.identity_external_identities (
 -- Name: identity_grant_requests; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_grant_requests (
+CREATE TABLE identity_grant_requests (
     id uuid NOT NULL,
     requester_id uuid NOT NULL,
     principal_id uuid NOT NULL,
@@ -3376,7 +3375,7 @@ CREATE TABLE public.identity_grant_requests (
 -- Name: identity_grants; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_grants (
+CREATE TABLE identity_grants (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     principal_id uuid NOT NULL,
     tenant_id uuid,
@@ -3397,7 +3396,7 @@ CREATE TABLE public.identity_grants (
 -- Name: identity_lifecycle_challenges; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_lifecycle_challenges (
+CREATE TABLE identity_lifecycle_challenges (
     id uuid NOT NULL,
     purpose text NOT NULL,
     token_digest bytea NOT NULL,
@@ -3426,7 +3425,7 @@ END)))),
 -- Name: identity_management_principals; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_management_principals (
+CREATE TABLE identity_management_principals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     username text NOT NULL,
     password_hash text NOT NULL,
@@ -3446,7 +3445,7 @@ CREATE TABLE public.identity_management_principals (
 -- Name: identity_notification_outbox; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_notification_outbox (
+CREATE TABLE identity_notification_outbox (
     id uuid NOT NULL,
     challenge_id uuid NOT NULL,
     encrypted_payload bytea NOT NULL,
@@ -3469,7 +3468,7 @@ CREATE TABLE public.identity_notification_outbox (
 -- Name: identity_oauth_attempts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_oauth_attempts (
+CREATE TABLE identity_oauth_attempts (
     state_digest bytea NOT NULL,
     browser_digest bytea NOT NULL,
     encrypted bytea NOT NULL,
@@ -3484,7 +3483,7 @@ CREATE TABLE public.identity_oauth_attempts (
 -- Name: identity_profile_avatars; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_profile_avatars (
+CREATE TABLE identity_profile_avatars (
     owner_id uuid NOT NULL,
     tenant_id uuid,
     user_id uuid,
@@ -3504,7 +3503,7 @@ CREATE TABLE public.identity_profile_avatars (
 -- Name: identity_registration_policy; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_registration_policy (
+CREATE TABLE identity_registration_policy (
     singleton boolean DEFAULT true NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     registration_enabled boolean DEFAULT false NOT NULL,
@@ -3533,7 +3532,7 @@ CREATE TABLE public.identity_registration_policy (
 -- Name: identity_roles; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_roles (
+CREATE TABLE identity_roles (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     name text NOT NULL,
     scope text NOT NULL,
@@ -3552,7 +3551,7 @@ CREATE TABLE public.identity_roles (
 -- Name: identity_security_mutex; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_security_mutex (
+CREATE TABLE identity_security_mutex (
     id boolean DEFAULT true NOT NULL,
     CONSTRAINT identity_security_mutex_id_check CHECK (id)
 );
@@ -3562,7 +3561,7 @@ CREATE TABLE public.identity_security_mutex (
 -- Name: identity_sessions; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_sessions (
+CREATE TABLE identity_sessions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     access_digest bytea NOT NULL,
     audience text NOT NULL,
@@ -3591,7 +3590,7 @@ CREATE TABLE public.identity_sessions (
 -- Name: identity_tenant_wallets; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_tenant_wallets (
+CREATE TABLE identity_tenant_wallets (
     tenant_id uuid NOT NULL,
     currency text DEFAULT 'USD'::text NOT NULL,
     balance_usd numeric(20,10) DEFAULT 0 NOT NULL,
@@ -3611,7 +3610,7 @@ CREATE TABLE public.identity_tenant_wallets (
 -- Name: identity_tenants; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_tenants (
+CREATE TABLE identity_tenants (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     slug text NOT NULL,
     display_name text NOT NULL,
@@ -3634,7 +3633,7 @@ CREATE TABLE public.identity_tenants (
 -- Name: identity_users; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.identity_users (
+CREATE TABLE identity_users (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tenant_id uuid NOT NULL,
     email text NOT NULL,
@@ -3668,7 +3667,7 @@ CREATE TABLE public.identity_users (
 -- Name: identity_users_display_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
-CREATE SEQUENCE public.identity_users_display_id_seq
+CREATE SEQUENCE identity_users_display_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -3680,14 +3679,14 @@ CREATE SEQUENCE public.identity_users_display_id_seq
 -- Name: identity_users_display_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
 --
 
-ALTER SEQUENCE public.identity_users_display_id_seq OWNED BY public.identity_users.display_id;
+ALTER SEQUENCE identity_users_display_id_seq OWNED BY identity_users.display_id;
 
 
 --
 -- Name: integration_mail_outbox; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.integration_mail_outbox (
+CREATE TABLE integration_mail_outbox (
     id uuid NOT NULL,
     email text NOT NULL,
     purpose text NOT NULL,
@@ -3708,7 +3707,7 @@ CREATE TABLE public.integration_mail_outbox (
 -- Name: legal_catalog_state; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.legal_catalog_state (
+CREATE TABLE legal_catalog_state (
     singleton boolean DEFAULT true NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     consent_set_id uuid,
@@ -3722,7 +3721,7 @@ CREATE TABLE public.legal_catalog_state (
 -- Name: legal_consent_acceptances; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.legal_consent_acceptances (
+CREATE TABLE legal_consent_acceptances (
     attempt_id uuid NOT NULL,
     user_id uuid NOT NULL,
     set_id uuid NOT NULL,
@@ -3738,7 +3737,7 @@ CREATE TABLE public.legal_consent_acceptances (
 -- Name: legal_consent_set_items; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.legal_consent_set_items (
+CREATE TABLE legal_consent_set_items (
     set_id uuid NOT NULL,
     "position" integer NOT NULL,
     slug text NOT NULL,
@@ -3751,7 +3750,7 @@ CREATE TABLE public.legal_consent_set_items (
 -- Name: legal_consent_sets; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.legal_consent_sets (
+CREATE TABLE legal_consent_sets (
     id uuid NOT NULL,
     published_xid xid8 DEFAULT pg_current_xact_id() NOT NULL,
     created_at timestamp with time zone DEFAULT transaction_timestamp() NOT NULL
@@ -3762,7 +3761,7 @@ CREATE TABLE public.legal_consent_sets (
 -- Name: legal_document_drafts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.legal_document_drafts (
+CREATE TABLE legal_document_drafts (
     slug text NOT NULL,
     revision bigint NOT NULL,
     content jsonb NOT NULL,
@@ -3776,7 +3775,7 @@ CREATE TABLE public.legal_document_drafts (
 -- Name: legal_document_releases; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.legal_document_releases (
+CREATE TABLE legal_document_releases (
     id uuid NOT NULL,
     slug text NOT NULL,
     category text NOT NULL,
@@ -3796,7 +3795,7 @@ CREATE TABLE public.legal_document_releases (
 -- Name: legal_documents; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.legal_documents (
+CREATE TABLE legal_documents (
     slug text NOT NULL,
     category text NOT NULL,
     "position" integer NOT NULL,
@@ -3811,7 +3810,7 @@ CREATE TABLE public.legal_documents (
 -- Name: legal_draft_revision; Type: SEQUENCE; Schema: public; Owner: -
 --
 
-CREATE SEQUENCE public.legal_draft_revision
+CREATE SEQUENCE legal_draft_revision
     START WITH 2
     INCREMENT BY 1
     NO MINVALUE
@@ -3823,7 +3822,7 @@ CREATE SEQUENCE public.legal_draft_revision
 -- Name: legal_prior_agreement; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.legal_prior_agreement (
+CREATE TABLE legal_prior_agreement (
     document jsonb NOT NULL,
     revision bigint NOT NULL
 );
@@ -3833,7 +3832,7 @@ CREATE TABLE public.legal_prior_agreement (
 -- Name: legal_publications; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.legal_publications (
+CREATE TABLE legal_publications (
     id uuid NOT NULL,
     principal_id uuid NOT NULL,
     idempotency_key text NOT NULL,
@@ -3856,7 +3855,7 @@ CREATE TABLE public.legal_publications (
 -- Name: legal_release_pdfs; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.legal_release_pdfs (
+CREATE TABLE legal_release_pdfs (
     release_id uuid NOT NULL,
     locale text NOT NULL,
     pdf_bytes bytea NOT NULL,
@@ -3871,7 +3870,7 @@ CREATE TABLE public.legal_release_pdfs (
 -- Name: lottery_challenge_limits; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.lottery_challenge_limits (
+CREATE TABLE lottery_challenge_limits (
     user_id uuid NOT NULL,
     window_start timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     attempts integer NOT NULL
@@ -3882,7 +3881,7 @@ CREATE TABLE public.lottery_challenge_limits (
 -- Name: lottery_challenges; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.lottery_challenges (
+CREATE TABLE lottery_challenges (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     round_id bigint NOT NULL,
     user_id uuid NOT NULL,
@@ -3895,7 +3894,7 @@ CREATE TABLE public.lottery_challenges (
 -- Name: lottery_participants; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.lottery_participants (
+CREATE TABLE lottery_participants (
     round_id bigint NOT NULL,
     user_id uuid NOT NULL,
     tenant_id uuid NOT NULL,
@@ -3907,7 +3906,7 @@ CREATE TABLE public.lottery_participants (
 -- Name: lottery_rounds; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.lottery_rounds (
+CREATE TABLE lottery_rounds (
     id bigint NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     reward_cents bigint NOT NULL,
@@ -3932,7 +3931,7 @@ CREATE TABLE public.lottery_rounds (
 -- Name: lottery_rounds_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
-CREATE SEQUENCE public.lottery_rounds_id_seq
+CREATE SEQUENCE lottery_rounds_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -3944,14 +3943,14 @@ CREATE SEQUENCE public.lottery_rounds_id_seq
 -- Name: lottery_rounds_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
 --
 
-ALTER SEQUENCE public.lottery_rounds_id_seq OWNED BY public.lottery_rounds.id;
+ALTER SEQUENCE lottery_rounds_id_seq OWNED BY lottery_rounds.id;
 
 
 --
 -- Name: lottery_winners; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.lottery_winners (
+CREATE TABLE lottery_winners (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     round_id bigint NOT NULL,
     user_id uuid NOT NULL,
@@ -3965,7 +3964,7 @@ CREATE TABLE public.lottery_winners (
 -- Name: mail_campaigns; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.mail_campaigns (
+CREATE TABLE mail_campaigns (
     id uuid NOT NULL,
     created_by uuid NOT NULL,
     announcement_id uuid,
@@ -3986,7 +3985,7 @@ CREATE TABLE public.mail_campaigns (
 -- Name: mail_delivery_status; Type: VIEW; Schema: public; Owner: -
 --
 
-CREATE VIEW public.mail_delivery_status AS
+CREATE VIEW mail_delivery_status AS
  SELECT o.id,
     o.campaign_id,
     o.email,
@@ -4003,15 +4002,15 @@ CREATE VIEW public.mail_delivery_status AS
             WHEN (o.attempts > 0) THEN 'retrying'::text
             ELSE 'pending'::text
         END AS status
-   FROM (public.integration_mail_outbox o
-     JOIN public.mail_campaigns c ON ((c.id = o.campaign_id)));
+   FROM (integration_mail_outbox o
+     JOIN mail_campaigns c ON ((c.id = o.campaign_id)));
 
 
 --
 -- Name: mail_campaign_status; Type: VIEW; Schema: public; Owner: -
 --
 
-CREATE VIEW public.mail_campaign_status AS
+CREATE VIEW mail_campaign_status AS
  SELECT c.id,
     c.subject,
     c.created_at,
@@ -4028,14 +4027,14 @@ CREATE VIEW public.mail_campaign_status AS
             WHEN (n.failed > 0) THEN 'failed'::text
             ELSE 'completed'::text
         END AS status
-   FROM (public.mail_campaigns c
+   FROM (mail_campaigns c
      JOIN LATERAL ( SELECT count(*) AS total,
             count(*) FILTER (WHERE (mail_delivery_status.status = 'sent'::text)) AS sent,
             count(*) FILTER (WHERE (mail_delivery_status.status = 'failed'::text)) AS failed,
             count(*) FILTER (WHERE (mail_delivery_status.status = 'skipped'::text)) AS skipped,
             count(*) FILTER (WHERE (mail_delivery_status.status = 'cancelled'::text)) AS cancelled,
             count(*) FILTER (WHERE (mail_delivery_status.status = ANY (ARRAY['sending'::text, 'pending'::text, 'retrying'::text]))) AS pending
-           FROM public.mail_delivery_status
+           FROM mail_delivery_status
           WHERE (mail_delivery_status.campaign_id = c.id)) n ON (true));
 
 
@@ -4043,7 +4042,7 @@ CREATE VIEW public.mail_campaign_status AS
 -- Name: mail_opt_outs; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.mail_opt_outs (
+CREATE TABLE mail_opt_outs (
     user_id uuid NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -4053,15 +4052,15 @@ CREATE TABLE public.mail_opt_outs (
 -- Name: mail_subscribers; Type: VIEW; Schema: public; Owner: -
 --
 
-CREATE VIEW public.mail_subscribers AS
+CREATE VIEW mail_subscribers AS
  SELECT u.id,
     u.tenant_id,
     u.display_name,
     u.email
-   FROM (public.identity_users u
-     JOIN public.identity_tenants t ON ((t.id = u.tenant_id)))
+   FROM (identity_users u
+     JOIN identity_tenants t ON ((t.id = u.tenant_id)))
   WHERE ((u.status = 'active'::text) AND (t.status = 'active'::text) AND (u.email ~ '^[^[:space:]@<>]+@[^[:space:]@<>]+[.][^[:space:]@<>]+$'::text) AND (NOT (EXISTS ( SELECT 1
-           FROM public.mail_opt_outs o
+           FROM mail_opt_outs o
           WHERE (o.user_id = u.id)))));
 
 
@@ -4069,7 +4068,7 @@ CREATE VIEW public.mail_subscribers AS
 -- Name: management_test_datasets; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.management_test_datasets (
+CREATE TABLE management_test_datasets (
     id text NOT NULL,
     document jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
@@ -4082,7 +4081,7 @@ CREATE TABLE public.management_test_datasets (
 -- Name: model_key_audit_events; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.model_key_audit_events (
+CREATE TABLE model_key_audit_events (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tenant_id uuid,
     user_id uuid,
@@ -4102,7 +4101,7 @@ CREATE TABLE public.model_key_audit_events (
 -- Name: model_key_command_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.model_key_command_receipts (
+CREATE TABLE model_key_command_receipts (
     actor_kind text NOT NULL,
     actor_id uuid NOT NULL,
     tenant_id uuid NOT NULL,
@@ -4123,7 +4122,7 @@ CREATE TABLE public.model_key_command_receipts (
 -- Name: model_key_group_grants; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.model_key_group_grants (
+CREATE TABLE model_key_group_grants (
     tenant_id uuid NOT NULL,
     user_id uuid NOT NULL,
     account_group_id text NOT NULL,
@@ -4139,7 +4138,7 @@ CREATE TABLE public.model_key_group_grants (
 -- Name: model_key_migration_events; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.model_key_migration_events (
+CREATE TABLE model_key_migration_events (
     key_id text NOT NULL,
     event text NOT NULL,
     former_name text NOT NULL,
@@ -4154,7 +4153,7 @@ CREATE TABLE public.model_key_migration_events (
 -- Name: model_request_leases; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.model_request_leases (
+CREATE TABLE model_request_leases (
     request_id text NOT NULL,
     lease_expires_at timestamp with time zone NOT NULL
 );
@@ -4164,7 +4163,7 @@ CREATE TABLE public.model_request_leases (
 -- Name: model_requests; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.model_requests (
+CREATE TABLE model_requests (
     id text NOT NULL,
     client_api_key_ref text NOT NULL,
     operation text NOT NULL,
@@ -4243,7 +4242,7 @@ CREATE TABLE public.model_requests (
 -- Name: model_request_observations; Type: VIEW; Schema: public; Owner: -
 --
 
-CREATE VIEW public.model_request_observations AS
+CREATE VIEW model_request_observations AS
  SELECT mr.id,
     mr.client_api_key_ref,
     mr.operation,
@@ -4344,8 +4343,8 @@ CREATE VIEW public.model_request_observations AS
     (mr.request_observation_json #>> '{request,clientApiKeyNameSnapshot}'::text[]) AS client_api_key_name_snapshot,
     (mr.request_observation_json #>> '{account,planTypeSnapshot}'::text[]) AS provider_account_plan_type_snapshot,
     (mr.request_observation_json #>> '{account,notesSnapshot}'::text[]) AS provider_account_notes_snapshot
-   FROM ((public.model_requests mr
-     LEFT JOIN public.model_request_leases lease ON ((lease.request_id = mr.id)))
+   FROM ((model_requests mr
+     LEFT JOIN model_request_leases lease ON ((lease.request_id = mr.id)))
      CROSS JOIN LATERAL ( SELECT ((mr.request_observation_json #>> '{timings,local,transportDecisionWaitMs}'::text[]))::bigint AS transport_decision_wait_ms,
             ((mr.request_observation_json #>> '{timings,local,connectMs}'::text[]))::bigint AS connect_ms,
             ((mr.request_observation_json #>> '{timings,local,headersMs}'::text[]))::bigint AS headers_ms,
@@ -4366,7 +4365,7 @@ CREATE VIEW public.model_request_observations AS
 -- Name: ops_events; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.ops_events (
+CREATE TABLE ops_events (
     id text NOT NULL,
     model_request_id text,
     attempt_index integer,
@@ -4402,7 +4401,7 @@ CREATE TABLE public.ops_events (
 -- Name: outbound_proxies; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.outbound_proxies (
+CREATE TABLE outbound_proxies (
     id text NOT NULL,
     name text NOT NULL,
     proxy_url text NOT NULL,
@@ -4438,7 +4437,7 @@ CREATE TABLE public.outbound_proxies (
 -- Name: payment_orders; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.payment_orders (
+CREATE TABLE payment_orders (
     id uuid NOT NULL,
     tenant_id uuid NOT NULL,
     user_id uuid NOT NULL,
@@ -4462,7 +4461,7 @@ CREATE TABLE public.payment_orders (
     notified_at timestamp with time zone,
     plan_snapshot jsonb,
     subscription_id uuid,
-    display_id bigint DEFAULT nextval('public.order_display_id_seq'::regclass) NOT NULL,
+    display_id bigint DEFAULT nextval('order_display_id_seq'::regclass) NOT NULL,
     order_number text NOT NULL,
     CONSTRAINT payment_order_product CHECK ((((plan_snapshot IS NULL) AND (credit_usd > (0)::numeric) AND (subscription_id IS NULL)) OR ((plan_snapshot IS NOT NULL) AND (jsonb_typeof(plan_snapshot) = 'object'::text) AND (plan_snapshot ?& ARRAY['id'::text, 'revision'::text, 'priceCents'::text, 'days'::text, 'name'::text]) AND (credit_usd = (0)::numeric) AND ((status = 'paid'::text) = (subscription_id IS NOT NULL))))),
     CONSTRAINT payment_orders_amount_cny_check CHECK ((amount_cny > (0)::numeric)),
@@ -4475,7 +4474,7 @@ CREATE TABLE public.payment_orders (
 -- Name: plugin_account_group_resources; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_account_group_resources (
+CREATE TABLE plugin_account_group_resources (
     instance_id uuid NOT NULL,
     resource_key text NOT NULL,
     group_id text NOT NULL,
@@ -4487,7 +4486,7 @@ CREATE TABLE public.plugin_account_group_resources (
 -- Name: plugin_artifact_credentials; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_artifact_credentials (
+CREATE TABLE plugin_artifact_credentials (
     artifact_sha256 text NOT NULL,
     credential_id uuid NOT NULL
 );
@@ -4497,7 +4496,7 @@ CREATE TABLE public.plugin_artifact_credentials (
 -- Name: plugin_artifact_platforms; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_artifact_platforms (
+CREATE TABLE plugin_artifact_platforms (
     plugin_id text NOT NULL,
     version text NOT NULL,
     platform text NOT NULL,
@@ -4509,7 +4508,7 @@ CREATE TABLE public.plugin_artifact_platforms (
 -- Name: plugin_artifacts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_artifacts (
+CREATE TABLE plugin_artifacts (
     sha256 text NOT NULL,
     plugin_id text NOT NULL,
     version text NOT NULL,
@@ -4531,7 +4530,7 @@ CREATE TABLE public.plugin_artifacts (
 -- Name: plugin_client_api_key_resources; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_client_api_key_resources (
+CREATE TABLE plugin_client_api_key_resources (
     instance_id uuid NOT NULL,
     resource_key text NOT NULL,
     key_id text NOT NULL,
@@ -4543,7 +4542,7 @@ CREATE TABLE public.plugin_client_api_key_resources (
 -- Name: plugin_instance_secrets; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_instance_secrets (
+CREATE TABLE plugin_instance_secrets (
     instance_id uuid NOT NULL,
     secrets_json jsonb NOT NULL,
     CONSTRAINT plugin_instance_secrets_secrets_json_check CHECK (((jsonb_typeof(secrets_json) = 'object'::text) AND (octet_length((secrets_json)::text) <= 65536)))
@@ -4554,7 +4553,7 @@ CREATE TABLE public.plugin_instance_secrets (
 -- Name: plugin_instances; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_instances (
+CREATE TABLE plugin_instances (
     id uuid NOT NULL,
     artifact_sha256 text NOT NULL,
     name text NOT NULL,
@@ -4573,7 +4572,7 @@ CREATE TABLE public.plugin_instances (
 -- Name: plugin_source_credentials; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_source_credentials (
+CREATE TABLE plugin_source_credentials (
     id uuid NOT NULL,
     info_json jsonb NOT NULL,
     secret_json jsonb NOT NULL,
@@ -4586,7 +4585,7 @@ CREATE TABLE public.plugin_source_credentials (
 -- Name: plugin_state_generations; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_state_generations (
+CREATE TABLE plugin_state_generations (
     id uuid NOT NULL,
     transition_id uuid,
     instance_id uuid NOT NULL,
@@ -4628,7 +4627,7 @@ CREATE TABLE public.plugin_state_generations (
 -- Name: plugin_state_records; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_state_records (
+CREATE TABLE plugin_state_records (
     generation_id uuid NOT NULL,
     state_key text NOT NULL COLLATE pg_catalog."C",
     value_json jsonb NOT NULL,
@@ -4644,7 +4643,7 @@ CREATE TABLE public.plugin_state_records (
 -- Name: plugin_update_sources; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_update_sources (
+CREATE TABLE plugin_update_sources (
     plugin_id text NOT NULL,
     source_json jsonb NOT NULL,
     policy_json jsonb DEFAULT '{"kind": "manual"}'::jsonb NOT NULL,
@@ -4659,7 +4658,7 @@ CREATE TABLE public.plugin_update_sources (
 -- Name: plugin_version_configurations; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.plugin_version_configurations (
+CREATE TABLE plugin_version_configurations (
     instance_id uuid NOT NULL,
     artifact_sha256 text NOT NULL,
     configuration_json jsonb NOT NULL,
@@ -4675,7 +4674,7 @@ CREATE TABLE public.plugin_version_configurations (
 -- Name: provider_accounts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.provider_accounts (
+CREATE TABLE provider_accounts (
     id text NOT NULL,
     provider_kind text NOT NULL,
     name text NOT NULL,
@@ -4744,7 +4743,7 @@ END)),
 -- Name: provider_authorization_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.provider_authorization_receipts (
+CREATE TABLE provider_authorization_receipts (
     provider_kind text NOT NULL,
     flow_digest text NOT NULL,
     owner_digest text NOT NULL,
@@ -4764,7 +4763,7 @@ CREATE TABLE public.provider_authorization_receipts (
 -- Name: referral_accounts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.referral_accounts (
+CREATE TABLE referral_accounts (
     user_id uuid NOT NULL,
     code text NOT NULL,
     CONSTRAINT referral_accounts_code_check CHECK ((code ~ '^[A-Z0-9_-]{4,32}$'::text))
@@ -4775,7 +4774,7 @@ CREATE TABLE public.referral_accounts (
 -- Name: referral_invitations; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.referral_invitations (
+CREATE TABLE referral_invitations (
     invitee_id uuid NOT NULL,
     inviter_id uuid NOT NULL,
     code text NOT NULL,
@@ -4788,7 +4787,7 @@ CREATE TABLE public.referral_invitations (
 -- Name: referral_rebates; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.referral_rebates (
+CREATE TABLE referral_rebates (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     recharge_id uuid NOT NULL,
     inviter_id uuid NOT NULL,
@@ -4806,7 +4805,7 @@ CREATE TABLE public.referral_rebates (
 -- Name: referral_transfers; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.referral_transfers (
+CREATE TABLE referral_transfers (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     user_id uuid NOT NULL,
     tenant_id uuid NOT NULL,
@@ -4825,7 +4824,7 @@ CREATE TABLE public.referral_transfers (
 -- Name: request_analytics_15m; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.request_analytics_15m (
+CREATE TABLE request_analytics_15m (
     bucket_start timestamp with time zone NOT NULL,
     collection text NOT NULL,
     dimensions text[] NOT NULL,
@@ -4844,7 +4843,7 @@ CREATE TABLE public.request_analytics_15m (
 -- Name: request_analytics_1d_counts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.request_analytics_1d_counts (
+CREATE TABLE request_analytics_1d_counts (
     bucket_start timestamp with time zone NOT NULL,
     collection text NOT NULL,
     dimension text NOT NULL,
@@ -4861,7 +4860,7 @@ CREATE TABLE public.request_analytics_1d_counts (
 -- Name: request_analytics_1h; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.request_analytics_1h (
+CREATE TABLE request_analytics_1h (
     bucket_start timestamp with time zone NOT NULL,
     collection text NOT NULL,
     dimensions text[] NOT NULL,
@@ -4880,7 +4879,7 @@ CREATE TABLE public.request_analytics_1h (
 -- Name: request_analytics_build_state; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.request_analytics_build_state (
+CREATE TABLE request_analytics_build_state (
     singleton boolean DEFAULT true NOT NULL,
     schema_version integer DEFAULT 1 NOT NULL,
     histogram_version integer DEFAULT 1 NOT NULL,
@@ -4903,7 +4902,7 @@ CREATE TABLE public.request_analytics_build_state (
 -- Name: request_analytics_change_version; Type: SEQUENCE; Schema: public; Owner: -
 --
 
-CREATE SEQUENCE public.request_analytics_change_version
+CREATE SEQUENCE request_analytics_change_version
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -4915,7 +4914,7 @@ CREATE SEQUENCE public.request_analytics_change_version
 -- Name: request_analytics_facts; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.request_analytics_facts (
+CREATE TABLE request_analytics_facts (
     id text NOT NULL,
     started_at timestamp with time zone,
     completed_at timestamp with time zone,
@@ -4974,9 +4973,9 @@ CREATE TABLE public.request_analytics_facts (
 -- Name: request_analytics_pending_buckets; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.request_analytics_pending_buckets (
+CREATE TABLE request_analytics_pending_buckets (
     bucket_start timestamp with time zone NOT NULL,
-    change_version bigint DEFAULT nextval('public.request_analytics_change_version'::regclass) NOT NULL,
+    change_version bigint DEFAULT nextval('request_analytics_change_version'::regclass) NOT NULL,
     oldest_pending_at timestamp with time zone NOT NULL,
     build_version bigint,
     build_phase smallint DEFAULT 0 NOT NULL,
@@ -4993,9 +4992,9 @@ CREATE TABLE public.request_analytics_pending_buckets (
 -- Name: request_analytics_pending_requests; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.request_analytics_pending_requests (
+CREATE TABLE request_analytics_pending_requests (
     request_id text NOT NULL,
-    change_version bigint DEFAULT nextval('public.request_analytics_change_version'::regclass) NOT NULL,
+    change_version bigint DEFAULT nextval('request_analytics_change_version'::regclass) NOT NULL,
     oldest_pending_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
 );
 
@@ -5004,7 +5003,7 @@ CREATE TABLE public.request_analytics_pending_requests (
 -- Name: retail_billing_commands; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.retail_billing_commands (
+CREATE TABLE retail_billing_commands (
     operation_id text NOT NULL,
     tenant_id uuid NOT NULL,
     command text NOT NULL,
@@ -5021,7 +5020,7 @@ CREATE TABLE public.retail_billing_commands (
 -- Name: retail_price_book_revisions; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.retail_price_book_revisions (
+CREATE TABLE retail_price_book_revisions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     revision_no bigint NOT NULL,
     status text DEFAULT 'draft'::text NOT NULL,
@@ -5047,7 +5046,7 @@ CREATE TABLE public.retail_price_book_revisions (
 -- Name: retail_price_catalog; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.retail_price_catalog (
+CREATE TABLE retail_price_catalog (
     singleton boolean DEFAULT true NOT NULL,
     generation bigint DEFAULT 1 NOT NULL,
     published_revision_id uuid,
@@ -5061,7 +5060,7 @@ CREATE TABLE public.retail_price_catalog (
 -- Name: retail_price_commands; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.retail_price_commands (
+CREATE TABLE retail_price_commands (
     actor_principal_id uuid NOT NULL,
     session_id uuid NOT NULL,
     command text NOT NULL,
@@ -5083,7 +5082,7 @@ CREATE TABLE public.retail_price_commands (
 -- Name: retail_price_revision_no_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
-CREATE SEQUENCE public.retail_price_revision_no_seq
+CREATE SEQUENCE retail_price_revision_no_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -5095,14 +5094,14 @@ CREATE SEQUENCE public.retail_price_revision_no_seq
 -- Name: retail_price_revision_no_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
 --
 
-ALTER SEQUENCE public.retail_price_revision_no_seq OWNED BY public.retail_price_book_revisions.revision_no;
+ALTER SEQUENCE retail_price_revision_no_seq OWNED BY retail_price_book_revisions.revision_no;
 
 
 --
 -- Name: retail_rate_cards; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.retail_rate_cards (
+CREATE TABLE retail_rate_cards (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     revision_id uuid NOT NULL,
     account_group_id text,
@@ -5122,7 +5121,7 @@ CREATE TABLE public.retail_rate_cards (
 -- Name: retail_rates; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.retail_rates (
+CREATE TABLE retail_rates (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     rate_card_id uuid NOT NULL,
     dimension text NOT NULL,
@@ -5139,7 +5138,7 @@ CREATE TABLE public.retail_rates (
 -- Name: retail_time_bands; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.retail_time_bands (
+CREATE TABLE retail_time_bands (
     revision_id uuid NOT NULL,
     id text NOT NULL,
     timezone text NOT NULL,
@@ -5158,7 +5157,7 @@ CREATE TABLE public.retail_time_bands (
 -- Name: runtime_settings; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.runtime_settings (
+CREATE TABLE runtime_settings (
     id bigint NOT NULL,
     config_revision bigint DEFAULT 1 NOT NULL,
     admin_api_key text,
@@ -5239,7 +5238,7 @@ CREATE TABLE public.runtime_settings (
 -- Name: site_settings; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.site_settings (
+CREATE TABLE site_settings (
     singleton boolean DEFAULT true NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     name text DEFAULT 'Ovload Gateway'::text NOT NULL,
@@ -5264,7 +5263,7 @@ CREATE TABLE public.site_settings (
 -- Name: system_log_changes; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.system_log_changes (
+CREATE TABLE system_log_changes (
     id bigint NOT NULL,
     occurred_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     principal_id uuid NOT NULL,
@@ -5277,7 +5276,7 @@ CREATE TABLE public.system_log_changes (
 -- Name: system_log_changes_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
-CREATE SEQUENCE public.system_log_changes_id_seq
+CREATE SEQUENCE system_log_changes_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -5289,14 +5288,14 @@ CREATE SEQUENCE public.system_log_changes_id_seq
 -- Name: system_log_changes_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
 --
 
-ALTER SEQUENCE public.system_log_changes_id_seq OWNED BY public.system_log_changes.id;
+ALTER SEQUENCE system_log_changes_id_seq OWNED BY system_log_changes.id;
 
 
 --
 -- Name: system_log_config; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.system_log_config (
+CREATE TABLE system_log_config (
     singleton boolean DEFAULT true NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
@@ -5313,7 +5312,7 @@ CREATE TABLE public.system_log_config (
 -- Name: system_logs; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.system_logs (
+CREATE TABLE system_logs (
     id text NOT NULL,
     occurred_at timestamp with time zone NOT NULL,
     level text NOT NULL,
@@ -5330,7 +5329,7 @@ CREATE TABLE public.system_logs (
 -- Name: wallet_credit_commands; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.wallet_credit_commands (
+CREATE TABLE wallet_credit_commands (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tenant_id uuid NOT NULL,
     actor_principal_id uuid NOT NULL,
@@ -5349,7 +5348,7 @@ CREATE TABLE public.wallet_credit_commands (
 -- Name: wallet_credit_grants; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.wallet_credit_grants (
+CREATE TABLE wallet_credit_grants (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tenant_id uuid NOT NULL,
     command_id uuid NOT NULL,
@@ -5368,7 +5367,7 @@ CREATE TABLE public.wallet_credit_grants (
 -- Name: wallet_ledger_entries; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.wallet_ledger_entries (
+CREATE TABLE wallet_ledger_entries (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tenant_id uuid NOT NULL,
     direction text NOT NULL,
@@ -5390,7 +5389,7 @@ CREATE TABLE public.wallet_ledger_entries (
 -- Name: workspace_settings; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.workspace_settings (
+CREATE TABLE workspace_settings (
     kind text NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     "values" jsonb NOT NULL,
@@ -5405,42 +5404,42 @@ CREATE TABLE public.workspace_settings (
 -- Name: commerce_subscriptions display_id; Type: DEFAULT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscriptions ALTER COLUMN display_id SET DEFAULT nextval('public.commerce_subscriptions_display_id_seq'::regclass);
+ALTER TABLE ONLY commerce_subscriptions ALTER COLUMN display_id SET DEFAULT nextval('commerce_subscriptions_display_id_seq'::regclass);
 
 
 --
 -- Name: identity_users display_id; Type: DEFAULT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_users ALTER COLUMN display_id SET DEFAULT nextval('public.identity_users_display_id_seq'::regclass);
+ALTER TABLE ONLY identity_users ALTER COLUMN display_id SET DEFAULT nextval('identity_users_display_id_seq'::regclass);
 
 
 --
 -- Name: lottery_rounds id; Type: DEFAULT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_rounds ALTER COLUMN id SET DEFAULT nextval('public.lottery_rounds_id_seq'::regclass);
+ALTER TABLE ONLY lottery_rounds ALTER COLUMN id SET DEFAULT nextval('lottery_rounds_id_seq'::regclass);
 
 
 --
 -- Name: retail_price_book_revisions revision_no; Type: DEFAULT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_book_revisions ALTER COLUMN revision_no SET DEFAULT nextval('public.retail_price_revision_no_seq'::regclass);
+ALTER TABLE ONLY retail_price_book_revisions ALTER COLUMN revision_no SET DEFAULT nextval('retail_price_revision_no_seq'::regclass);
 
 
 --
 -- Name: system_log_changes id; Type: DEFAULT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.system_log_changes ALTER COLUMN id SET DEFAULT nextval('public.system_log_changes_id_seq'::regclass);
+ALTER TABLE ONLY system_log_changes ALTER COLUMN id SET DEFAULT nextval('system_log_changes_id_seq'::regclass);
 
 
 --
 -- Name: account_group_accounts account_group_accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.account_group_accounts
+ALTER TABLE ONLY account_group_accounts
     ADD CONSTRAINT account_group_accounts_pkey PRIMARY KEY (account_group_id, provider_account_id);
 
 
@@ -5448,7 +5447,7 @@ ALTER TABLE ONLY public.account_group_accounts
 -- Name: account_group_usage_totals account_group_usage_totals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.account_group_usage_totals
+ALTER TABLE ONLY account_group_usage_totals
     ADD CONSTRAINT account_group_usage_totals_pkey PRIMARY KEY (group_id, minute);
 
 
@@ -5456,7 +5455,7 @@ ALTER TABLE ONLY public.account_group_usage_totals
 -- Name: account_groups account_groups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.account_groups
+ALTER TABLE ONLY account_groups
     ADD CONSTRAINT account_groups_pkey PRIMARY KEY (id);
 
 
@@ -5464,7 +5463,7 @@ ALTER TABLE ONLY public.account_groups
 -- Name: admin_audit_events admin_audit_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.admin_audit_events
+ALTER TABLE ONLY admin_audit_events
     ADD CONSTRAINT admin_audit_events_pkey PRIMARY KEY (id);
 
 
@@ -5472,7 +5471,7 @@ ALTER TABLE ONLY public.admin_audit_events
 -- Name: admin_users admin_users_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.admin_users
+ALTER TABLE ONLY admin_users
     ADD CONSTRAINT admin_users_pkey PRIMARY KEY (id);
 
 
@@ -5480,7 +5479,7 @@ ALTER TABLE ONLY public.admin_users
 -- Name: announcement_reads announcement_reads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.announcement_reads
+ALTER TABLE ONLY announcement_reads
     ADD CONSTRAINT announcement_reads_pkey PRIMARY KEY (announcement_id, user_id);
 
 
@@ -5488,7 +5487,7 @@ ALTER TABLE ONLY public.announcement_reads
 -- Name: announcements announcements_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.announcements
+ALTER TABLE ONLY announcements
     ADD CONSTRAINT announcements_pkey PRIMARY KEY (id);
 
 
@@ -5496,7 +5495,7 @@ ALTER TABLE ONLY public.announcements
 -- Name: application_settings application_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.application_settings
+ALTER TABLE ONLY application_settings
     ADD CONSTRAINT application_settings_pkey PRIMARY KEY (kind);
 
 
@@ -5504,7 +5503,7 @@ ALTER TABLE ONLY public.application_settings
 -- Name: authentication_failures authentication_failures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.authentication_failures
+ALTER TABLE ONLY authentication_failures
     ADD CONSTRAINT authentication_failures_pkey PRIMARY KEY (source_digest);
 
 
@@ -5512,7 +5511,7 @@ ALTER TABLE ONLY public.authentication_failures
 -- Name: authentication_security authentication_security_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.authentication_security
+ALTER TABLE ONLY authentication_security
     ADD CONSTRAINT authentication_security_pkey PRIMARY KEY (singleton);
 
 
@@ -5520,7 +5519,7 @@ ALTER TABLE ONLY public.authentication_security
 -- Name: backup_records backup_records_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.backup_records
+ALTER TABLE ONLY backup_records
     ADD CONSTRAINT backup_records_pkey PRIMARY KEY (id);
 
 
@@ -5528,7 +5527,7 @@ ALTER TABLE ONLY public.backup_records
 -- Name: backup_settings backup_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.backup_settings
+ALTER TABLE ONLY backup_settings
     ADD CONSTRAINT backup_settings_pkey PRIMARY KEY (id);
 
 
@@ -5536,7 +5535,7 @@ ALTER TABLE ONLY public.backup_settings
 -- Name: billing_dispatch_evidence billing_dispatch_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_dispatch_evidence
+ALTER TABLE ONLY billing_dispatch_evidence
     ADD CONSTRAINT billing_dispatch_evidence_pkey PRIMARY KEY (operation_id, attempt_number, evidence_sequence);
 
 
@@ -5544,7 +5543,7 @@ ALTER TABLE ONLY public.billing_dispatch_evidence
 -- Name: billing_dispatch_intents billing_dispatch_intents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_dispatch_intents
+ALTER TABLE ONLY billing_dispatch_intents
     ADD CONSTRAINT billing_dispatch_intents_pkey PRIMARY KEY (operation_id, attempt_number);
 
 
@@ -5552,7 +5551,7 @@ ALTER TABLE ONLY public.billing_dispatch_intents
 -- Name: billing_reconciliation_cases billing_reconciliation_cases_operation_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reconciliation_cases
+ALTER TABLE ONLY billing_reconciliation_cases
     ADD CONSTRAINT billing_reconciliation_cases_operation_id_key UNIQUE (operation_id);
 
 
@@ -5560,7 +5559,7 @@ ALTER TABLE ONLY public.billing_reconciliation_cases
 -- Name: billing_reconciliation_cases billing_reconciliation_cases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reconciliation_cases
+ALTER TABLE ONLY billing_reconciliation_cases
     ADD CONSTRAINT billing_reconciliation_cases_pkey PRIMARY KEY (id);
 
 
@@ -5568,7 +5567,7 @@ ALTER TABLE ONLY public.billing_reconciliation_cases
 -- Name: billing_reconciliation_events billing_reconciliation_events_idempotency_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reconciliation_events
+ALTER TABLE ONLY billing_reconciliation_events
     ADD CONSTRAINT billing_reconciliation_events_idempotency_uq UNIQUE (case_id, idempotency_key);
 
 
@@ -5576,7 +5575,7 @@ ALTER TABLE ONLY public.billing_reconciliation_events
 -- Name: billing_reconciliation_events billing_reconciliation_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reconciliation_events
+ALTER TABLE ONLY billing_reconciliation_events
     ADD CONSTRAINT billing_reconciliation_events_pkey PRIMARY KEY (id);
 
 
@@ -5584,7 +5583,7 @@ ALTER TABLE ONLY public.billing_reconciliation_events
 -- Name: billing_reservation_events billing_reservation_events_idempotency_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservation_events
+ALTER TABLE ONLY billing_reservation_events
     ADD CONSTRAINT billing_reservation_events_idempotency_uq UNIQUE (operation_id, idempotency_key);
 
 
@@ -5592,7 +5591,7 @@ ALTER TABLE ONLY public.billing_reservation_events
 -- Name: billing_reservation_events billing_reservation_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservation_events
+ALTER TABLE ONLY billing_reservation_events
     ADD CONSTRAINT billing_reservation_events_pkey PRIMARY KEY (id);
 
 
@@ -5600,7 +5599,7 @@ ALTER TABLE ONLY public.billing_reservation_events
 -- Name: billing_reservations billing_reservations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservations
+ALTER TABLE ONLY billing_reservations
     ADD CONSTRAINT billing_reservations_pkey PRIMARY KEY (operation_id);
 
 
@@ -5608,7 +5607,7 @@ ALTER TABLE ONLY public.billing_reservations
 -- Name: billing_usage_components billing_usage_components_operation_dimension_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_components
+ALTER TABLE ONLY billing_usage_components
     ADD CONSTRAINT billing_usage_components_operation_dimension_uq UNIQUE (operation_id, dimension, unit);
 
 
@@ -5616,7 +5615,7 @@ ALTER TABLE ONLY public.billing_usage_components
 -- Name: billing_usage_components billing_usage_components_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_components
+ALTER TABLE ONLY billing_usage_components
     ADD CONSTRAINT billing_usage_components_pkey PRIMARY KEY (id);
 
 
@@ -5624,7 +5623,7 @@ ALTER TABLE ONLY public.billing_usage_components
 -- Name: billing_usage_evidence billing_usage_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_evidence
+ALTER TABLE ONLY billing_usage_evidence
     ADD CONSTRAINT billing_usage_evidence_pkey PRIMARY KEY (operation_id, evidence_sequence);
 
 
@@ -5632,7 +5631,7 @@ ALTER TABLE ONLY public.billing_usage_evidence
 -- Name: billing_usage_evidence billing_usage_evidence_tenant_sequence_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_evidence
+ALTER TABLE ONLY billing_usage_evidence
     ADD CONSTRAINT billing_usage_evidence_tenant_sequence_uq UNIQUE (operation_id, tenant_id, evidence_sequence);
 
 
@@ -5640,7 +5639,7 @@ ALTER TABLE ONLY public.billing_usage_evidence
 -- Name: billing_usage_receipts billing_usage_receipts_operation_tenant_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_receipts
+ALTER TABLE ONLY billing_usage_receipts
     ADD CONSTRAINT billing_usage_receipts_operation_tenant_uq UNIQUE (operation_id, tenant_id);
 
 
@@ -5648,7 +5647,7 @@ ALTER TABLE ONLY public.billing_usage_receipts
 -- Name: billing_usage_receipts billing_usage_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_receipts
+ALTER TABLE ONLY billing_usage_receipts
     ADD CONSTRAINT billing_usage_receipts_pkey PRIMARY KEY (operation_id);
 
 
@@ -5656,7 +5655,7 @@ ALTER TABLE ONLY public.billing_usage_receipts
 -- Name: client_api_key_budget_windows client_api_key_budget_windows_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_key_budget_windows
+ALTER TABLE ONLY client_api_key_budget_windows
     ADD CONSTRAINT client_api_key_budget_windows_pkey PRIMARY KEY (client_api_key_id);
 
 
@@ -5664,7 +5663,7 @@ ALTER TABLE ONLY public.client_api_key_budget_windows
 -- Name: client_api_key_charge_events client_api_key_charge_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_key_charge_events
+ALTER TABLE ONLY client_api_key_charge_events
     ADD CONSTRAINT client_api_key_charge_events_pkey PRIMARY KEY (request_id);
 
 
@@ -5672,7 +5671,7 @@ ALTER TABLE ONLY public.client_api_key_charge_events
 -- Name: client_api_keys client_api_keys_billing_owner_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_keys
+ALTER TABLE ONLY client_api_keys
     ADD CONSTRAINT client_api_keys_billing_owner_uq UNIQUE (id, tenant_id, user_id, wallet_tenant_id, account_group_id);
 
 
@@ -5680,7 +5679,7 @@ ALTER TABLE ONLY public.client_api_keys
 -- Name: client_api_keys client_api_keys_digest_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_keys
+ALTER TABLE ONLY client_api_keys
     ADD CONSTRAINT client_api_keys_digest_uq UNIQUE (key_digest);
 
 
@@ -5688,7 +5687,7 @@ ALTER TABLE ONLY public.client_api_keys
 -- Name: client_api_keys client_api_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_keys
+ALTER TABLE ONLY client_api_keys
     ADD CONSTRAINT client_api_keys_pkey PRIMARY KEY (id);
 
 
@@ -5696,7 +5695,7 @@ ALTER TABLE ONLY public.client_api_keys
 -- Name: commerce_codes commerce_codes_code_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_codes
+ALTER TABLE ONLY commerce_codes
     ADD CONSTRAINT commerce_codes_code_key UNIQUE (code);
 
 
@@ -5704,7 +5703,7 @@ ALTER TABLE ONLY public.commerce_codes
 -- Name: commerce_codes commerce_codes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_codes
+ALTER TABLE ONLY commerce_codes
     ADD CONSTRAINT commerce_codes_pkey PRIMARY KEY (id);
 
 
@@ -5712,7 +5711,7 @@ ALTER TABLE ONLY public.commerce_codes
 -- Name: commerce_commands commerce_commands_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_commands
+ALTER TABLE ONLY commerce_commands
     ADD CONSTRAINT commerce_commands_pkey PRIMARY KEY (actor_id, idempotency_key);
 
 
@@ -5720,7 +5719,7 @@ ALTER TABLE ONLY public.commerce_commands
 -- Name: commerce_execution_charges commerce_execution_charges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_execution_charges
+ALTER TABLE ONLY commerce_execution_charges
     ADD CONSTRAINT commerce_execution_charges_pkey PRIMARY KEY (id);
 
 
@@ -5728,7 +5727,7 @@ ALTER TABLE ONLY public.commerce_execution_charges
 -- Name: commerce_execution_charges commerce_execution_charges_request_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_execution_charges
+ALTER TABLE ONLY commerce_execution_charges
     ADD CONSTRAINT commerce_execution_charges_request_id_key UNIQUE (request_id);
 
 
@@ -5736,7 +5735,7 @@ ALTER TABLE ONLY public.commerce_execution_charges
 -- Name: commerce_plans commerce_plans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_plans
+ALTER TABLE ONLY commerce_plans
     ADD CONSTRAINT commerce_plans_pkey PRIMARY KEY (id);
 
 
@@ -5744,7 +5743,7 @@ ALTER TABLE ONLY public.commerce_plans
 -- Name: commerce_purchases commerce_purchases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_purchases
+ALTER TABLE ONLY commerce_purchases
     ADD CONSTRAINT commerce_purchases_pkey PRIMARY KEY (id);
 
 
@@ -5752,7 +5751,7 @@ ALTER TABLE ONLY public.commerce_purchases
 -- Name: commerce_purchases commerce_purchases_subscription_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_purchases
+ALTER TABLE ONLY commerce_purchases
     ADD CONSTRAINT commerce_purchases_subscription_id_key UNIQUE (subscription_id);
 
 
@@ -5760,7 +5759,7 @@ ALTER TABLE ONLY public.commerce_purchases
 -- Name: commerce_redemptions commerce_redemptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_redemptions
+ALTER TABLE ONLY commerce_redemptions
     ADD CONSTRAINT commerce_redemptions_pkey PRIMARY KEY (id);
 
 
@@ -5768,7 +5767,7 @@ ALTER TABLE ONLY public.commerce_redemptions
 -- Name: commerce_subscription_charges commerce_subscription_charges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscription_charges
+ALTER TABLE ONLY commerce_subscription_charges
     ADD CONSTRAINT commerce_subscription_charges_pkey PRIMARY KEY (operation_id);
 
 
@@ -5776,7 +5775,7 @@ ALTER TABLE ONLY public.commerce_subscription_charges
 -- Name: commerce_subscriptions commerce_subscriptions_display_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscriptions
+ALTER TABLE ONLY commerce_subscriptions
     ADD CONSTRAINT commerce_subscriptions_display_id_key UNIQUE (display_id);
 
 
@@ -5784,7 +5783,7 @@ ALTER TABLE ONLY public.commerce_subscriptions
 -- Name: commerce_subscriptions commerce_subscriptions_id_tenant_id_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscriptions
+ALTER TABLE ONLY commerce_subscriptions
     ADD CONSTRAINT commerce_subscriptions_id_tenant_id_user_id_key UNIQUE (id, tenant_id, user_id);
 
 
@@ -5792,7 +5791,7 @@ ALTER TABLE ONLY public.commerce_subscriptions
 -- Name: commerce_subscriptions commerce_subscriptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscriptions
+ALTER TABLE ONLY commerce_subscriptions
     ADD CONSTRAINT commerce_subscriptions_pkey PRIMARY KEY (id);
 
 
@@ -5800,7 +5799,7 @@ ALTER TABLE ONLY public.commerce_subscriptions
 -- Name: confirmed_recharges confirmed_recharges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.confirmed_recharges
+ALTER TABLE ONLY confirmed_recharges
     ADD CONSTRAINT confirmed_recharges_pkey PRIMARY KEY (id);
 
 
@@ -5808,7 +5807,7 @@ ALTER TABLE ONLY public.confirmed_recharges
 -- Name: content_audit_notifications content_audit_notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.content_audit_notifications
+ALTER TABLE ONLY content_audit_notifications
     ADD CONSTRAINT content_audit_notifications_pkey PRIMARY KEY (id);
 
 
@@ -5816,7 +5815,7 @@ ALTER TABLE ONLY public.content_audit_notifications
 -- Name: content_audit_notifications content_audit_notifications_record_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.content_audit_notifications
+ALTER TABLE ONLY content_audit_notifications
     ADD CONSTRAINT content_audit_notifications_record_id_key UNIQUE (record_id);
 
 
@@ -5824,7 +5823,7 @@ ALTER TABLE ONLY public.content_audit_notifications
 -- Name: content_audit_records content_audit_records_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.content_audit_records
+ALTER TABLE ONLY content_audit_records
     ADD CONSTRAINT content_audit_records_pkey PRIMARY KEY (id);
 
 
@@ -5832,7 +5831,7 @@ ALTER TABLE ONLY public.content_audit_records
 -- Name: content_audit_records content_audit_records_request_id_stage_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.content_audit_records
+ALTER TABLE ONLY content_audit_records
     ADD CONSTRAINT content_audit_records_request_id_stage_key UNIQUE (request_id, stage);
 
 
@@ -5840,7 +5839,7 @@ ALTER TABLE ONLY public.content_audit_records
 -- Name: content_audit_violations content_audit_violations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.content_audit_violations
+ALTER TABLE ONLY content_audit_violations
     ADD CONSTRAINT content_audit_violations_pkey PRIMARY KEY (request_id, stage);
 
 
@@ -5848,7 +5847,7 @@ ALTER TABLE ONLY public.content_audit_violations
 -- Name: gemini_account_metadata gemini_account_metadata_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.gemini_account_metadata
+ALTER TABLE ONLY gemini_account_metadata
     ADD CONSTRAINT gemini_account_metadata_pkey PRIMARY KEY (account_id);
 
 
@@ -5856,7 +5855,7 @@ ALTER TABLE ONLY public.gemini_account_metadata
 -- Name: generated_image_jobs generated_image_jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.generated_image_jobs
+ALTER TABLE ONLY generated_image_jobs
     ADD CONSTRAINT generated_image_jobs_pkey PRIMARY KEY (id);
 
 
@@ -5864,7 +5863,7 @@ ALTER TABLE ONLY public.generated_image_jobs
 -- Name: generated_image_storage generated_image_storage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.generated_image_storage
+ALTER TABLE ONLY generated_image_storage
     ADD CONSTRAINT generated_image_storage_pkey PRIMARY KEY (singleton);
 
 
@@ -5872,7 +5871,7 @@ ALTER TABLE ONLY public.generated_image_storage
 -- Name: identity_agreement_acceptances identity_agreement_acceptances_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_agreement_acceptances
+ALTER TABLE ONLY identity_agreement_acceptances
     ADD CONSTRAINT identity_agreement_acceptances_pkey PRIMARY KEY (id);
 
 
@@ -5880,7 +5879,7 @@ ALTER TABLE ONLY public.identity_agreement_acceptances
 -- Name: identity_agreement_versions identity_agreement_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_agreement_versions
+ALTER TABLE ONLY identity_agreement_versions
     ADD CONSTRAINT identity_agreement_versions_pkey PRIMARY KEY (revision);
 
 
@@ -5888,7 +5887,7 @@ ALTER TABLE ONLY public.identity_agreement_versions
 -- Name: identity_audit_events identity_audit_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_audit_events
+ALTER TABLE ONLY identity_audit_events
     ADD CONSTRAINT identity_audit_events_pkey PRIMARY KEY (id);
 
 
@@ -5896,7 +5895,7 @@ ALTER TABLE ONLY public.identity_audit_events
 -- Name: identity_auth_budgets identity_auth_budgets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_auth_budgets
+ALTER TABLE ONLY identity_auth_budgets
     ADD CONSTRAINT identity_auth_budgets_pkey PRIMARY KEY (scope, bucket_digest);
 
 
@@ -5904,7 +5903,7 @@ ALTER TABLE ONLY public.identity_auth_budgets
 -- Name: identity_external_identities identity_external_identities_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_external_identities
+ALTER TABLE ONLY identity_external_identities
     ADD CONSTRAINT identity_external_identities_pkey PRIMARY KEY (provider, subject);
 
 
@@ -5912,7 +5911,7 @@ ALTER TABLE ONLY public.identity_external_identities
 -- Name: identity_external_identities identity_external_identities_provider_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_external_identities
+ALTER TABLE ONLY identity_external_identities
     ADD CONSTRAINT identity_external_identities_provider_user_id_key UNIQUE (provider, user_id);
 
 
@@ -5920,7 +5919,7 @@ ALTER TABLE ONLY public.identity_external_identities
 -- Name: identity_grant_requests identity_grant_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_grant_requests
+ALTER TABLE ONLY identity_grant_requests
     ADD CONSTRAINT identity_grant_requests_pkey PRIMARY KEY (id);
 
 
@@ -5928,7 +5927,7 @@ ALTER TABLE ONLY public.identity_grant_requests
 -- Name: identity_grants identity_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_grants
+ALTER TABLE ONLY identity_grants
     ADD CONSTRAINT identity_grants_pkey PRIMARY KEY (id);
 
 
@@ -5936,7 +5935,7 @@ ALTER TABLE ONLY public.identity_grants
 -- Name: identity_lifecycle_challenges identity_lifecycle_challenges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_lifecycle_challenges
+ALTER TABLE ONLY identity_lifecycle_challenges
     ADD CONSTRAINT identity_lifecycle_challenges_pkey PRIMARY KEY (id);
 
 
@@ -5944,7 +5943,7 @@ ALTER TABLE ONLY public.identity_lifecycle_challenges
 -- Name: identity_lifecycle_challenges identity_lifecycle_challenges_token_digest_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_lifecycle_challenges
+ALTER TABLE ONLY identity_lifecycle_challenges
     ADD CONSTRAINT identity_lifecycle_challenges_token_digest_key UNIQUE (token_digest);
 
 
@@ -5952,7 +5951,7 @@ ALTER TABLE ONLY public.identity_lifecycle_challenges
 -- Name: identity_management_principals identity_management_principals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_management_principals
+ALTER TABLE ONLY identity_management_principals
     ADD CONSTRAINT identity_management_principals_pkey PRIMARY KEY (id);
 
 
@@ -5960,7 +5959,7 @@ ALTER TABLE ONLY public.identity_management_principals
 -- Name: identity_management_principals identity_management_principals_username_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_management_principals
+ALTER TABLE ONLY identity_management_principals
     ADD CONSTRAINT identity_management_principals_username_key UNIQUE (username);
 
 
@@ -5968,7 +5967,7 @@ ALTER TABLE ONLY public.identity_management_principals
 -- Name: identity_notification_outbox identity_notification_outbox_challenge_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_notification_outbox
+ALTER TABLE ONLY identity_notification_outbox
     ADD CONSTRAINT identity_notification_outbox_challenge_id_key UNIQUE (challenge_id);
 
 
@@ -5976,7 +5975,7 @@ ALTER TABLE ONLY public.identity_notification_outbox
 -- Name: identity_notification_outbox identity_notification_outbox_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_notification_outbox
+ALTER TABLE ONLY identity_notification_outbox
     ADD CONSTRAINT identity_notification_outbox_pkey PRIMARY KEY (id);
 
 
@@ -5984,7 +5983,7 @@ ALTER TABLE ONLY public.identity_notification_outbox
 -- Name: identity_oauth_attempts identity_oauth_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_oauth_attempts
+ALTER TABLE ONLY identity_oauth_attempts
     ADD CONSTRAINT identity_oauth_attempts_pkey PRIMARY KEY (state_digest);
 
 
@@ -5992,7 +5991,7 @@ ALTER TABLE ONLY public.identity_oauth_attempts
 -- Name: identity_profile_avatars identity_profile_avatars_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_profile_avatars
+ALTER TABLE ONLY identity_profile_avatars
     ADD CONSTRAINT identity_profile_avatars_pkey PRIMARY KEY (owner_id);
 
 
@@ -6000,7 +5999,7 @@ ALTER TABLE ONLY public.identity_profile_avatars
 -- Name: identity_registration_policy identity_registration_policy_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_registration_policy
+ALTER TABLE ONLY identity_registration_policy
     ADD CONSTRAINT identity_registration_policy_pkey PRIMARY KEY (singleton);
 
 
@@ -6008,7 +6007,7 @@ ALTER TABLE ONLY public.identity_registration_policy
 -- Name: identity_roles identity_roles_name_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_roles
+ALTER TABLE ONLY identity_roles
     ADD CONSTRAINT identity_roles_name_key UNIQUE (name);
 
 
@@ -6016,7 +6015,7 @@ ALTER TABLE ONLY public.identity_roles
 -- Name: identity_roles identity_roles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_roles
+ALTER TABLE ONLY identity_roles
     ADD CONSTRAINT identity_roles_pkey PRIMARY KEY (id);
 
 
@@ -6024,7 +6023,7 @@ ALTER TABLE ONLY public.identity_roles
 -- Name: identity_security_mutex identity_security_mutex_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_security_mutex
+ALTER TABLE ONLY identity_security_mutex
     ADD CONSTRAINT identity_security_mutex_pkey PRIMARY KEY (id);
 
 
@@ -6032,7 +6031,7 @@ ALTER TABLE ONLY public.identity_security_mutex
 -- Name: identity_sessions identity_sessions_access_digest_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_sessions
+ALTER TABLE ONLY identity_sessions
     ADD CONSTRAINT identity_sessions_access_digest_key UNIQUE (access_digest);
 
 
@@ -6040,7 +6039,7 @@ ALTER TABLE ONLY public.identity_sessions
 -- Name: identity_sessions identity_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_sessions
+ALTER TABLE ONLY identity_sessions
     ADD CONSTRAINT identity_sessions_pkey PRIMARY KEY (id);
 
 
@@ -6048,7 +6047,7 @@ ALTER TABLE ONLY public.identity_sessions
 -- Name: identity_tenant_wallets identity_tenant_wallets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_tenant_wallets
+ALTER TABLE ONLY identity_tenant_wallets
     ADD CONSTRAINT identity_tenant_wallets_pkey PRIMARY KEY (tenant_id);
 
 
@@ -6056,7 +6055,7 @@ ALTER TABLE ONLY public.identity_tenant_wallets
 -- Name: identity_tenants identity_tenants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_tenants
+ALTER TABLE ONLY identity_tenants
     ADD CONSTRAINT identity_tenants_pkey PRIMARY KEY (id);
 
 
@@ -6064,7 +6063,7 @@ ALTER TABLE ONLY public.identity_tenants
 -- Name: identity_tenants identity_tenants_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_tenants
+ALTER TABLE ONLY identity_tenants
     ADD CONSTRAINT identity_tenants_slug_key UNIQUE (slug);
 
 
@@ -6072,7 +6071,7 @@ ALTER TABLE ONLY public.identity_tenants
 -- Name: identity_users identity_users_display_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_users
+ALTER TABLE ONLY identity_users
     ADD CONSTRAINT identity_users_display_id_key UNIQUE (display_id);
 
 
@@ -6080,7 +6079,7 @@ ALTER TABLE ONLY public.identity_users
 -- Name: identity_users identity_users_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_users
+ALTER TABLE ONLY identity_users
     ADD CONSTRAINT identity_users_pkey PRIMARY KEY (id);
 
 
@@ -6088,7 +6087,7 @@ ALTER TABLE ONLY public.identity_users
 -- Name: integration_mail_outbox integration_mail_outbox_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.integration_mail_outbox
+ALTER TABLE ONLY integration_mail_outbox
     ADD CONSTRAINT integration_mail_outbox_pkey PRIMARY KEY (id);
 
 
@@ -6096,7 +6095,7 @@ ALTER TABLE ONLY public.integration_mail_outbox
 -- Name: legal_catalog_state legal_catalog_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_catalog_state
+ALTER TABLE ONLY legal_catalog_state
     ADD CONSTRAINT legal_catalog_state_pkey PRIMARY KEY (singleton);
 
 
@@ -6104,7 +6103,7 @@ ALTER TABLE ONLY public.legal_catalog_state
 -- Name: legal_consent_acceptances legal_consent_acceptances_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_consent_acceptances
+ALTER TABLE ONLY legal_consent_acceptances
     ADD CONSTRAINT legal_consent_acceptances_pkey PRIMARY KEY (attempt_id);
 
 
@@ -6112,7 +6111,7 @@ ALTER TABLE ONLY public.legal_consent_acceptances
 -- Name: legal_consent_set_items legal_consent_set_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_consent_set_items
+ALTER TABLE ONLY legal_consent_set_items
     ADD CONSTRAINT legal_consent_set_items_pkey PRIMARY KEY (set_id, "position");
 
 
@@ -6120,7 +6119,7 @@ ALTER TABLE ONLY public.legal_consent_set_items
 -- Name: legal_consent_set_items legal_consent_set_items_set_id_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_consent_set_items
+ALTER TABLE ONLY legal_consent_set_items
     ADD CONSTRAINT legal_consent_set_items_set_id_slug_key UNIQUE (set_id, slug);
 
 
@@ -6128,7 +6127,7 @@ ALTER TABLE ONLY public.legal_consent_set_items
 -- Name: legal_consent_sets legal_consent_sets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_consent_sets
+ALTER TABLE ONLY legal_consent_sets
     ADD CONSTRAINT legal_consent_sets_pkey PRIMARY KEY (id);
 
 
@@ -6136,7 +6135,7 @@ ALTER TABLE ONLY public.legal_consent_sets
 -- Name: legal_document_drafts legal_document_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_document_drafts
+ALTER TABLE ONLY legal_document_drafts
     ADD CONSTRAINT legal_document_drafts_pkey PRIMARY KEY (slug);
 
 
@@ -6144,7 +6143,7 @@ ALTER TABLE ONLY public.legal_document_drafts
 -- Name: legal_document_releases legal_document_releases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_document_releases
+ALTER TABLE ONLY legal_document_releases
     ADD CONSTRAINT legal_document_releases_pkey PRIMARY KEY (id);
 
 
@@ -6152,7 +6151,7 @@ ALTER TABLE ONLY public.legal_document_releases
 -- Name: legal_document_releases legal_document_releases_slug_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_document_releases
+ALTER TABLE ONLY legal_document_releases
     ADD CONSTRAINT legal_document_releases_slug_id_key UNIQUE (slug, id);
 
 
@@ -6160,7 +6159,7 @@ ALTER TABLE ONLY public.legal_document_releases
 -- Name: legal_document_releases legal_document_releases_slug_version_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_document_releases
+ALTER TABLE ONLY legal_document_releases
     ADD CONSTRAINT legal_document_releases_slug_version_key UNIQUE (slug, version);
 
 
@@ -6168,7 +6167,7 @@ ALTER TABLE ONLY public.legal_document_releases
 -- Name: legal_documents legal_documents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_documents
+ALTER TABLE ONLY legal_documents
     ADD CONSTRAINT legal_documents_pkey PRIMARY KEY (slug);
 
 
@@ -6176,7 +6175,7 @@ ALTER TABLE ONLY public.legal_documents
 -- Name: legal_prior_agreement legal_prior_agreement_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_prior_agreement
+ALTER TABLE ONLY legal_prior_agreement
     ADD CONSTRAINT legal_prior_agreement_pkey PRIMARY KEY (revision);
 
 
@@ -6184,7 +6183,7 @@ ALTER TABLE ONLY public.legal_prior_agreement
 -- Name: legal_publications legal_publications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_publications
+ALTER TABLE ONLY legal_publications
     ADD CONSTRAINT legal_publications_pkey PRIMARY KEY (id);
 
 
@@ -6192,7 +6191,7 @@ ALTER TABLE ONLY public.legal_publications
 -- Name: legal_publications legal_publications_principal_id_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_publications
+ALTER TABLE ONLY legal_publications
     ADD CONSTRAINT legal_publications_principal_id_idempotency_key_key UNIQUE (principal_id, idempotency_key);
 
 
@@ -6200,7 +6199,7 @@ ALTER TABLE ONLY public.legal_publications
 -- Name: legal_release_pdfs legal_release_pdfs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_release_pdfs
+ALTER TABLE ONLY legal_release_pdfs
     ADD CONSTRAINT legal_release_pdfs_pkey PRIMARY KEY (release_id, locale);
 
 
@@ -6208,7 +6207,7 @@ ALTER TABLE ONLY public.legal_release_pdfs
 -- Name: lottery_challenge_limits lottery_challenge_limits_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_challenge_limits
+ALTER TABLE ONLY lottery_challenge_limits
     ADD CONSTRAINT lottery_challenge_limits_pkey PRIMARY KEY (user_id);
 
 
@@ -6216,7 +6215,7 @@ ALTER TABLE ONLY public.lottery_challenge_limits
 -- Name: lottery_challenges lottery_challenges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_challenges
+ALTER TABLE ONLY lottery_challenges
     ADD CONSTRAINT lottery_challenges_pkey PRIMARY KEY (id);
 
 
@@ -6224,7 +6223,7 @@ ALTER TABLE ONLY public.lottery_challenges
 -- Name: lottery_participants lottery_participants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_participants
+ALTER TABLE ONLY lottery_participants
     ADD CONSTRAINT lottery_participants_pkey PRIMARY KEY (round_id, user_id);
 
 
@@ -6232,7 +6231,7 @@ ALTER TABLE ONLY public.lottery_participants
 -- Name: lottery_rounds lottery_rounds_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_rounds
+ALTER TABLE ONLY lottery_rounds
     ADD CONSTRAINT lottery_rounds_idempotency_key_key UNIQUE (idempotency_key);
 
 
@@ -6240,7 +6239,7 @@ ALTER TABLE ONLY public.lottery_rounds
 -- Name: lottery_rounds lottery_rounds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_rounds
+ALTER TABLE ONLY lottery_rounds
     ADD CONSTRAINT lottery_rounds_pkey PRIMARY KEY (id);
 
 
@@ -6248,7 +6247,7 @@ ALTER TABLE ONLY public.lottery_rounds
 -- Name: lottery_winners lottery_winners_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_winners
+ALTER TABLE ONLY lottery_winners
     ADD CONSTRAINT lottery_winners_pkey PRIMARY KEY (id);
 
 
@@ -6256,7 +6255,7 @@ ALTER TABLE ONLY public.lottery_winners
 -- Name: lottery_winners lottery_winners_round_id_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_winners
+ALTER TABLE ONLY lottery_winners
     ADD CONSTRAINT lottery_winners_round_id_user_id_key UNIQUE (round_id, user_id);
 
 
@@ -6264,7 +6263,7 @@ ALTER TABLE ONLY public.lottery_winners
 -- Name: mail_campaigns mail_campaigns_announcement_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.mail_campaigns
+ALTER TABLE ONLY mail_campaigns
     ADD CONSTRAINT mail_campaigns_announcement_id_key UNIQUE (announcement_id);
 
 
@@ -6272,7 +6271,7 @@ ALTER TABLE ONLY public.mail_campaigns
 -- Name: mail_campaigns mail_campaigns_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.mail_campaigns
+ALTER TABLE ONLY mail_campaigns
     ADD CONSTRAINT mail_campaigns_pkey PRIMARY KEY (id);
 
 
@@ -6280,7 +6279,7 @@ ALTER TABLE ONLY public.mail_campaigns
 -- Name: mail_opt_outs mail_opt_outs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.mail_opt_outs
+ALTER TABLE ONLY mail_opt_outs
     ADD CONSTRAINT mail_opt_outs_pkey PRIMARY KEY (user_id);
 
 
@@ -6288,7 +6287,7 @@ ALTER TABLE ONLY public.mail_opt_outs
 -- Name: integration_mail_outbox mail_recipient_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.integration_mail_outbox
+ALTER TABLE ONLY integration_mail_outbox
     ADD CONSTRAINT mail_recipient_uq UNIQUE (campaign_id, user_id);
 
 
@@ -6296,7 +6295,7 @@ ALTER TABLE ONLY public.integration_mail_outbox
 -- Name: management_test_datasets management_test_datasets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.management_test_datasets
+ALTER TABLE ONLY management_test_datasets
     ADD CONSTRAINT management_test_datasets_pkey PRIMARY KEY (id);
 
 
@@ -6304,7 +6303,7 @@ ALTER TABLE ONLY public.management_test_datasets
 -- Name: model_key_audit_events model_key_audit_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_audit_events
+ALTER TABLE ONLY model_key_audit_events
     ADD CONSTRAINT model_key_audit_events_pkey PRIMARY KEY (id);
 
 
@@ -6312,7 +6311,7 @@ ALTER TABLE ONLY public.model_key_audit_events
 -- Name: model_key_command_receipts model_key_command_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_command_receipts
+ALTER TABLE ONLY model_key_command_receipts
     ADD CONSTRAINT model_key_command_receipts_pkey PRIMARY KEY (actor_kind, actor_id, command, idempotency_key);
 
 
@@ -6320,7 +6319,7 @@ ALTER TABLE ONLY public.model_key_command_receipts
 -- Name: model_key_group_grants model_key_group_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_group_grants
+ALTER TABLE ONLY model_key_group_grants
     ADD CONSTRAINT model_key_group_grants_pkey PRIMARY KEY (tenant_id, user_id, account_group_id);
 
 
@@ -6328,7 +6327,7 @@ ALTER TABLE ONLY public.model_key_group_grants
 -- Name: model_key_migration_events model_key_migration_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_migration_events
+ALTER TABLE ONLY model_key_migration_events
     ADD CONSTRAINT model_key_migration_events_pkey PRIMARY KEY (key_id);
 
 
@@ -6336,7 +6335,7 @@ ALTER TABLE ONLY public.model_key_migration_events
 -- Name: model_request_leases model_request_leases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_request_leases
+ALTER TABLE ONLY model_request_leases
     ADD CONSTRAINT model_request_leases_pkey PRIMARY KEY (request_id);
 
 
@@ -6344,7 +6343,7 @@ ALTER TABLE ONLY public.model_request_leases
 -- Name: model_requests model_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_requests
+ALTER TABLE ONLY model_requests
     ADD CONSTRAINT model_requests_pkey PRIMARY KEY (id);
 
 
@@ -6352,7 +6351,7 @@ ALTER TABLE ONLY public.model_requests
 -- Name: ops_events ops_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.ops_events
+ALTER TABLE ONLY ops_events
     ADD CONSTRAINT ops_events_pkey PRIMARY KEY (id);
 
 
@@ -6360,7 +6359,7 @@ ALTER TABLE ONLY public.ops_events
 -- Name: outbound_proxies outbound_proxies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.outbound_proxies
+ALTER TABLE ONLY outbound_proxies
     ADD CONSTRAINT outbound_proxies_pkey PRIMARY KEY (id);
 
 
@@ -6368,7 +6367,7 @@ ALTER TABLE ONLY public.outbound_proxies
 -- Name: payment_orders payment_orders_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.payment_orders
+ALTER TABLE ONLY payment_orders
     ADD CONSTRAINT payment_orders_pkey PRIMARY KEY (id);
 
 
@@ -6376,7 +6375,7 @@ ALTER TABLE ONLY public.payment_orders
 -- Name: payment_orders payment_orders_subscription_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.payment_orders
+ALTER TABLE ONLY payment_orders
     ADD CONSTRAINT payment_orders_subscription_id_key UNIQUE (subscription_id);
 
 
@@ -6384,7 +6383,7 @@ ALTER TABLE ONLY public.payment_orders
 -- Name: payment_orders payment_orders_user_id_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.payment_orders
+ALTER TABLE ONLY payment_orders
     ADD CONSTRAINT payment_orders_user_id_idempotency_key_key UNIQUE (user_id, idempotency_key);
 
 
@@ -6392,7 +6391,7 @@ ALTER TABLE ONLY public.payment_orders
 -- Name: plugin_account_group_resources plugin_account_group_resources_group_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_account_group_resources
+ALTER TABLE ONLY plugin_account_group_resources
     ADD CONSTRAINT plugin_account_group_resources_group_id_key UNIQUE (group_id);
 
 
@@ -6400,7 +6399,7 @@ ALTER TABLE ONLY public.plugin_account_group_resources
 -- Name: plugin_account_group_resources plugin_account_group_resources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_account_group_resources
+ALTER TABLE ONLY plugin_account_group_resources
     ADD CONSTRAINT plugin_account_group_resources_pkey PRIMARY KEY (instance_id, resource_key);
 
 
@@ -6408,7 +6407,7 @@ ALTER TABLE ONLY public.plugin_account_group_resources
 -- Name: plugin_artifact_credentials plugin_artifact_credentials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_artifact_credentials
+ALTER TABLE ONLY plugin_artifact_credentials
     ADD CONSTRAINT plugin_artifact_credentials_pkey PRIMARY KEY (artifact_sha256, credential_id);
 
 
@@ -6416,7 +6415,7 @@ ALTER TABLE ONLY public.plugin_artifact_credentials
 -- Name: plugin_artifact_platforms plugin_artifact_platforms_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_artifact_platforms
+ALTER TABLE ONLY plugin_artifact_platforms
     ADD CONSTRAINT plugin_artifact_platforms_pkey PRIMARY KEY (plugin_id, version, platform);
 
 
@@ -6424,7 +6423,7 @@ ALTER TABLE ONLY public.plugin_artifact_platforms
 -- Name: plugin_artifacts plugin_artifacts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_artifacts
+ALTER TABLE ONLY plugin_artifacts
     ADD CONSTRAINT plugin_artifacts_pkey PRIMARY KEY (sha256);
 
 
@@ -6432,7 +6431,7 @@ ALTER TABLE ONLY public.plugin_artifacts
 -- Name: plugin_client_api_key_resources plugin_client_api_key_resources_key_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_client_api_key_resources
+ALTER TABLE ONLY plugin_client_api_key_resources
     ADD CONSTRAINT plugin_client_api_key_resources_key_id_key UNIQUE (key_id);
 
 
@@ -6440,7 +6439,7 @@ ALTER TABLE ONLY public.plugin_client_api_key_resources
 -- Name: plugin_client_api_key_resources plugin_client_api_key_resources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_client_api_key_resources
+ALTER TABLE ONLY plugin_client_api_key_resources
     ADD CONSTRAINT plugin_client_api_key_resources_pkey PRIMARY KEY (instance_id, resource_key);
 
 
@@ -6448,7 +6447,7 @@ ALTER TABLE ONLY public.plugin_client_api_key_resources
 -- Name: plugin_instance_secrets plugin_instance_secrets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_instance_secrets
+ALTER TABLE ONLY plugin_instance_secrets
     ADD CONSTRAINT plugin_instance_secrets_pkey PRIMARY KEY (instance_id);
 
 
@@ -6456,7 +6455,7 @@ ALTER TABLE ONLY public.plugin_instance_secrets
 -- Name: plugin_instances plugin_instances_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_instances
+ALTER TABLE ONLY plugin_instances
     ADD CONSTRAINT plugin_instances_pkey PRIMARY KEY (id);
 
 
@@ -6464,7 +6463,7 @@ ALTER TABLE ONLY public.plugin_instances
 -- Name: plugin_source_credentials plugin_source_credentials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_source_credentials
+ALTER TABLE ONLY plugin_source_credentials
     ADD CONSTRAINT plugin_source_credentials_pkey PRIMARY KEY (id);
 
 
@@ -6472,7 +6471,7 @@ ALTER TABLE ONLY public.plugin_source_credentials
 -- Name: plugin_state_generations plugin_state_generations_instance_id_namespace_status_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_state_generations
+ALTER TABLE ONLY plugin_state_generations
     ADD CONSTRAINT plugin_state_generations_instance_id_namespace_status_key UNIQUE (instance_id, namespace, status);
 
 
@@ -6480,7 +6479,7 @@ ALTER TABLE ONLY public.plugin_state_generations
 -- Name: plugin_state_generations plugin_state_generations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_state_generations
+ALTER TABLE ONLY plugin_state_generations
     ADD CONSTRAINT plugin_state_generations_pkey PRIMARY KEY (id);
 
 
@@ -6488,7 +6487,7 @@ ALTER TABLE ONLY public.plugin_state_generations
 -- Name: plugin_state_generations plugin_state_generations_transition_id_namespace_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_state_generations
+ALTER TABLE ONLY plugin_state_generations
     ADD CONSTRAINT plugin_state_generations_transition_id_namespace_key UNIQUE (transition_id, namespace);
 
 
@@ -6496,7 +6495,7 @@ ALTER TABLE ONLY public.plugin_state_generations
 -- Name: plugin_state_records plugin_state_records_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_state_records
+ALTER TABLE ONLY plugin_state_records
     ADD CONSTRAINT plugin_state_records_pkey PRIMARY KEY (generation_id, state_key);
 
 
@@ -6504,7 +6503,7 @@ ALTER TABLE ONLY public.plugin_state_records
 -- Name: plugin_update_sources plugin_update_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_update_sources
+ALTER TABLE ONLY plugin_update_sources
     ADD CONSTRAINT plugin_update_sources_pkey PRIMARY KEY (plugin_id);
 
 
@@ -6512,7 +6511,7 @@ ALTER TABLE ONLY public.plugin_update_sources
 -- Name: plugin_version_configurations plugin_version_configurations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_version_configurations
+ALTER TABLE ONLY plugin_version_configurations
     ADD CONSTRAINT plugin_version_configurations_pkey PRIMARY KEY (instance_id, artifact_sha256);
 
 
@@ -6520,7 +6519,7 @@ ALTER TABLE ONLY public.plugin_version_configurations
 -- Name: provider_accounts provider_accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.provider_accounts
+ALTER TABLE ONLY provider_accounts
     ADD CONSTRAINT provider_accounts_pkey PRIMARY KEY (id);
 
 
@@ -6528,7 +6527,7 @@ ALTER TABLE ONLY public.provider_accounts
 -- Name: provider_authorization_receipts provider_authorization_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.provider_authorization_receipts
+ALTER TABLE ONLY provider_authorization_receipts
     ADD CONSTRAINT provider_authorization_receipts_pkey PRIMARY KEY (provider_kind, flow_digest);
 
 
@@ -6536,7 +6535,7 @@ ALTER TABLE ONLY public.provider_authorization_receipts
 -- Name: referral_accounts referral_accounts_code_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_accounts
+ALTER TABLE ONLY referral_accounts
     ADD CONSTRAINT referral_accounts_code_key UNIQUE (code);
 
 
@@ -6544,7 +6543,7 @@ ALTER TABLE ONLY public.referral_accounts
 -- Name: referral_accounts referral_accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_accounts
+ALTER TABLE ONLY referral_accounts
     ADD CONSTRAINT referral_accounts_pkey PRIMARY KEY (user_id);
 
 
@@ -6552,7 +6551,7 @@ ALTER TABLE ONLY public.referral_accounts
 -- Name: referral_invitations referral_invitations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_invitations
+ALTER TABLE ONLY referral_invitations
     ADD CONSTRAINT referral_invitations_pkey PRIMARY KEY (invitee_id);
 
 
@@ -6560,7 +6559,7 @@ ALTER TABLE ONLY public.referral_invitations
 -- Name: referral_rebates referral_rebates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_rebates
+ALTER TABLE ONLY referral_rebates
     ADD CONSTRAINT referral_rebates_pkey PRIMARY KEY (id);
 
 
@@ -6568,7 +6567,7 @@ ALTER TABLE ONLY public.referral_rebates
 -- Name: referral_rebates referral_rebates_recharge_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_rebates
+ALTER TABLE ONLY referral_rebates
     ADD CONSTRAINT referral_rebates_recharge_id_key UNIQUE (recharge_id);
 
 
@@ -6576,7 +6575,7 @@ ALTER TABLE ONLY public.referral_rebates
 -- Name: referral_transfers referral_transfers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_transfers
+ALTER TABLE ONLY referral_transfers
     ADD CONSTRAINT referral_transfers_pkey PRIMARY KEY (id);
 
 
@@ -6584,7 +6583,7 @@ ALTER TABLE ONLY public.referral_transfers
 -- Name: referral_transfers referral_transfers_user_id_idempotency_key_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_transfers
+ALTER TABLE ONLY referral_transfers
     ADD CONSTRAINT referral_transfers_user_id_idempotency_key_key UNIQUE (user_id, idempotency_key);
 
 
@@ -6592,7 +6591,7 @@ ALTER TABLE ONLY public.referral_transfers
 -- Name: request_analytics_15m request_analytics_15m_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.request_analytics_15m
+ALTER TABLE ONLY request_analytics_15m
     ADD CONSTRAINT request_analytics_15m_pkey PRIMARY KEY (bucket_start, collection, dimensions, outcome);
 
 
@@ -6600,7 +6599,7 @@ ALTER TABLE ONLY public.request_analytics_15m
 -- Name: request_analytics_1d_counts request_analytics_1d_counts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.request_analytics_1d_counts
+ALTER TABLE ONLY request_analytics_1d_counts
     ADD CONSTRAINT request_analytics_1d_counts_pkey PRIMARY KEY (collection, bucket_start, dimension, outcome, schema_version, histogram_version);
 
 
@@ -6608,7 +6607,7 @@ ALTER TABLE ONLY public.request_analytics_1d_counts
 -- Name: request_analytics_1h request_analytics_1h_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.request_analytics_1h
+ALTER TABLE ONLY request_analytics_1h
     ADD CONSTRAINT request_analytics_1h_pkey PRIMARY KEY (bucket_start, collection, dimensions, outcome);
 
 
@@ -6616,7 +6615,7 @@ ALTER TABLE ONLY public.request_analytics_1h
 -- Name: request_analytics_build_state request_analytics_build_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.request_analytics_build_state
+ALTER TABLE ONLY request_analytics_build_state
     ADD CONSTRAINT request_analytics_build_state_pkey PRIMARY KEY (singleton);
 
 
@@ -6624,7 +6623,7 @@ ALTER TABLE ONLY public.request_analytics_build_state
 -- Name: request_analytics_facts request_analytics_facts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.request_analytics_facts
+ALTER TABLE ONLY request_analytics_facts
     ADD CONSTRAINT request_analytics_facts_pkey PRIMARY KEY (id);
 
 
@@ -6632,7 +6631,7 @@ ALTER TABLE ONLY public.request_analytics_facts
 -- Name: request_analytics_pending_buckets request_analytics_pending_buckets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.request_analytics_pending_buckets
+ALTER TABLE ONLY request_analytics_pending_buckets
     ADD CONSTRAINT request_analytics_pending_buckets_pkey PRIMARY KEY (bucket_start);
 
 
@@ -6640,7 +6639,7 @@ ALTER TABLE ONLY public.request_analytics_pending_buckets
 -- Name: request_analytics_pending_requests request_analytics_pending_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.request_analytics_pending_requests
+ALTER TABLE ONLY request_analytics_pending_requests
     ADD CONSTRAINT request_analytics_pending_requests_pkey PRIMARY KEY (request_id);
 
 
@@ -6648,7 +6647,7 @@ ALTER TABLE ONLY public.request_analytics_pending_requests
 -- Name: retail_billing_commands retail_billing_commands_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_billing_commands
+ALTER TABLE ONLY retail_billing_commands
     ADD CONSTRAINT retail_billing_commands_pkey PRIMARY KEY (operation_id, command, idempotency_key);
 
 
@@ -6656,7 +6655,7 @@ ALTER TABLE ONLY public.retail_billing_commands
 -- Name: retail_price_book_revisions retail_price_book_revisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_book_revisions
+ALTER TABLE ONLY retail_price_book_revisions
     ADD CONSTRAINT retail_price_book_revisions_pkey PRIMARY KEY (id);
 
 
@@ -6664,7 +6663,7 @@ ALTER TABLE ONLY public.retail_price_book_revisions
 -- Name: retail_price_book_revisions retail_price_book_revisions_revision_no_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_book_revisions
+ALTER TABLE ONLY retail_price_book_revisions
     ADD CONSTRAINT retail_price_book_revisions_revision_no_key UNIQUE (revision_no);
 
 
@@ -6672,7 +6671,7 @@ ALTER TABLE ONLY public.retail_price_book_revisions
 -- Name: retail_price_catalog retail_price_catalog_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_catalog
+ALTER TABLE ONLY retail_price_catalog
     ADD CONSTRAINT retail_price_catalog_pkey PRIMARY KEY (singleton);
 
 
@@ -6680,7 +6679,7 @@ ALTER TABLE ONLY public.retail_price_catalog
 -- Name: retail_price_commands retail_price_commands_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_commands
+ALTER TABLE ONLY retail_price_commands
     ADD CONSTRAINT retail_price_commands_pkey PRIMARY KEY (actor_principal_id, command, idempotency_key);
 
 
@@ -6688,7 +6687,7 @@ ALTER TABLE ONLY public.retail_price_commands
 -- Name: retail_rate_cards retail_rate_cards_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_rate_cards
+ALTER TABLE ONLY retail_rate_cards
     ADD CONSTRAINT retail_rate_cards_pkey PRIMARY KEY (id);
 
 
@@ -6696,7 +6695,7 @@ ALTER TABLE ONLY public.retail_rate_cards
 -- Name: retail_rate_cards retail_rate_cards_revision_id_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_rate_cards
+ALTER TABLE ONLY retail_rate_cards
     ADD CONSTRAINT retail_rate_cards_revision_id_uq UNIQUE (revision_id, id);
 
 
@@ -6704,7 +6703,7 @@ ALTER TABLE ONLY public.retail_rate_cards
 -- Name: retail_rates retail_rates_card_dimension_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_rates
+ALTER TABLE ONLY retail_rates
     ADD CONSTRAINT retail_rates_card_dimension_uq UNIQUE (rate_card_id, dimension);
 
 
@@ -6712,7 +6711,7 @@ ALTER TABLE ONLY public.retail_rates
 -- Name: retail_rates retail_rates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_rates
+ALTER TABLE ONLY retail_rates
     ADD CONSTRAINT retail_rates_pkey PRIMARY KEY (id);
 
 
@@ -6720,7 +6719,7 @@ ALTER TABLE ONLY public.retail_rates
 -- Name: retail_time_bands retail_time_bands_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_time_bands
+ALTER TABLE ONLY retail_time_bands
     ADD CONSTRAINT retail_time_bands_pkey PRIMARY KEY (revision_id, id);
 
 
@@ -6728,7 +6727,7 @@ ALTER TABLE ONLY public.retail_time_bands
 -- Name: runtime_settings runtime_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.runtime_settings
+ALTER TABLE ONLY runtime_settings
     ADD CONSTRAINT runtime_settings_pkey PRIMARY KEY (id);
 
 
@@ -6736,7 +6735,7 @@ ALTER TABLE ONLY public.runtime_settings
 -- Name: site_settings site_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.site_settings
+ALTER TABLE ONLY site_settings
     ADD CONSTRAINT site_settings_pkey PRIMARY KEY (singleton);
 
 
@@ -6744,7 +6743,7 @@ ALTER TABLE ONLY public.site_settings
 -- Name: system_log_changes system_log_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.system_log_changes
+ALTER TABLE ONLY system_log_changes
     ADD CONSTRAINT system_log_changes_pkey PRIMARY KEY (id);
 
 
@@ -6752,7 +6751,7 @@ ALTER TABLE ONLY public.system_log_changes
 -- Name: system_log_config system_log_config_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.system_log_config
+ALTER TABLE ONLY system_log_config
     ADD CONSTRAINT system_log_config_pkey PRIMARY KEY (singleton);
 
 
@@ -6760,7 +6759,7 @@ ALTER TABLE ONLY public.system_log_config
 -- Name: system_logs system_logs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.system_logs
+ALTER TABLE ONLY system_logs
     ADD CONSTRAINT system_logs_pkey PRIMARY KEY (id);
 
 
@@ -6768,7 +6767,7 @@ ALTER TABLE ONLY public.system_logs
 -- Name: wallet_credit_commands wallet_credit_commands_idempotency_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_commands
+ALTER TABLE ONLY wallet_credit_commands
     ADD CONSTRAINT wallet_credit_commands_idempotency_uq UNIQUE (tenant_id, actor_principal_id, idempotency_key);
 
 
@@ -6776,7 +6775,7 @@ ALTER TABLE ONLY public.wallet_credit_commands
 -- Name: wallet_credit_commands wallet_credit_commands_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_commands
+ALTER TABLE ONLY wallet_credit_commands
     ADD CONSTRAINT wallet_credit_commands_pkey PRIMARY KEY (id);
 
 
@@ -6784,7 +6783,7 @@ ALTER TABLE ONLY public.wallet_credit_commands
 -- Name: wallet_credit_commands wallet_credit_commands_tenant_id_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_commands
+ALTER TABLE ONLY wallet_credit_commands
     ADD CONSTRAINT wallet_credit_commands_tenant_id_uq UNIQUE (tenant_id, id);
 
 
@@ -6792,7 +6791,7 @@ ALTER TABLE ONLY public.wallet_credit_commands
 -- Name: wallet_credit_grants wallet_credit_grants_command_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_grants
+ALTER TABLE ONLY wallet_credit_grants
     ADD CONSTRAINT wallet_credit_grants_command_id_key UNIQUE (command_id);
 
 
@@ -6800,7 +6799,7 @@ ALTER TABLE ONLY public.wallet_credit_grants
 -- Name: wallet_credit_grants wallet_credit_grants_ledger_entry_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_grants
+ALTER TABLE ONLY wallet_credit_grants
     ADD CONSTRAINT wallet_credit_grants_ledger_entry_id_key UNIQUE (ledger_entry_id);
 
 
@@ -6808,7 +6807,7 @@ ALTER TABLE ONLY public.wallet_credit_grants
 -- Name: wallet_credit_grants wallet_credit_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_grants
+ALTER TABLE ONLY wallet_credit_grants
     ADD CONSTRAINT wallet_credit_grants_pkey PRIMARY KEY (id);
 
 
@@ -6816,7 +6815,7 @@ ALTER TABLE ONLY public.wallet_credit_grants
 -- Name: wallet_ledger_entries wallet_ledger_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_ledger_entries
+ALTER TABLE ONLY wallet_ledger_entries
     ADD CONSTRAINT wallet_ledger_entries_pkey PRIMARY KEY (id);
 
 
@@ -6824,7 +6823,7 @@ ALTER TABLE ONLY public.wallet_ledger_entries
 -- Name: wallet_ledger_entries wallet_ledger_entries_tenant_id_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_ledger_entries
+ALTER TABLE ONLY wallet_ledger_entries
     ADD CONSTRAINT wallet_ledger_entries_tenant_id_uq UNIQUE (tenant_id, id);
 
 
@@ -6832,7 +6831,7 @@ ALTER TABLE ONLY public.wallet_ledger_entries
 -- Name: workspace_settings workspace_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.workspace_settings
+ALTER TABLE ONLY workspace_settings
     ADD CONSTRAINT workspace_settings_pkey PRIMARY KEY (kind);
 
 
@@ -6840,3043 +6839,3043 @@ ALTER TABLE ONLY public.workspace_settings
 -- Name: account_group_accounts_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX account_group_accounts_account_idx ON public.account_group_accounts USING btree (provider_account_id, account_group_id);
+CREATE INDEX account_group_accounts_account_idx ON account_group_accounts USING btree (provider_account_id, account_group_id);
 
 
 --
 -- Name: account_groups_name_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX account_groups_name_uq ON public.account_groups USING btree (lower(name));
+CREATE UNIQUE INDEX account_groups_name_uq ON account_groups USING btree (lower(name));
 
 
 --
 -- Name: admin_audit_events_actor_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX admin_audit_events_actor_idx ON public.admin_audit_events USING btree (actor_admin_user_id) WHERE (actor_admin_user_id IS NOT NULL);
+CREATE INDEX admin_audit_events_actor_idx ON admin_audit_events USING btree (actor_admin_user_id) WHERE (actor_admin_user_id IS NOT NULL);
 
 
 --
 -- Name: admin_audit_events_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX admin_audit_events_created_idx ON public.admin_audit_events USING btree (created_at DESC, id DESC);
+CREATE INDEX admin_audit_events_created_idx ON admin_audit_events USING btree (created_at DESC, id DESC);
 
 
 --
 -- Name: announcements_active_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX announcements_active_idx ON public.announcements USING btree (status, starts_at, ends_at);
+CREATE INDEX announcements_active_idx ON announcements USING btree (status, starts_at, ends_at);
 
 
 --
 -- Name: backup_records_active_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX backup_records_active_uq ON public.backup_records USING btree ((1)) WHERE (status = ANY (ARRAY['queued'::text, 'dumping'::text, 'uploading'::text]));
+CREATE UNIQUE INDEX backup_records_active_uq ON backup_records USING btree ((1)) WHERE (status = ANY (ARRAY['queued'::text, 'dumping'::text, 'uploading'::text]));
 
 
 --
 -- Name: backup_records_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX backup_records_created_idx ON public.backup_records USING btree (created_at DESC, id DESC);
+CREATE INDEX backup_records_created_idx ON backup_records USING btree (created_at DESC, id DESC);
 
 
 --
 -- Name: backup_records_object_key_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX backup_records_object_key_uq ON public.backup_records USING btree (object_key) WHERE (object_key IS NOT NULL);
+CREATE UNIQUE INDEX backup_records_object_key_uq ON backup_records USING btree (object_key) WHERE (object_key IS NOT NULL);
 
 
 --
 -- Name: backup_records_retention_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX backup_records_retention_idx ON public.backup_records USING btree (expires_at) WHERE ((expires_at IS NOT NULL) AND (status = ANY (ARRAY['completed'::text, 'failed'::text])));
+CREATE INDEX backup_records_retention_idx ON backup_records USING btree (expires_at) WHERE ((expires_at IS NOT NULL) AND (status = ANY (ARRAY['completed'::text, 'failed'::text])));
 
 
 --
 -- Name: backup_records_scheduled_completed_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX backup_records_scheduled_completed_idx ON public.backup_records USING btree (completed_at DESC, id DESC) WHERE ((trigger_kind = 'scheduled'::text) AND (status = 'completed'::text));
+CREATE INDEX backup_records_scheduled_completed_idx ON backup_records USING btree (completed_at DESC, id DESC) WHERE ((trigger_kind = 'scheduled'::text) AND (status = 'completed'::text));
 
 
 --
 -- Name: backup_records_scheduled_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX backup_records_scheduled_uq ON public.backup_records USING btree (scheduled_at) WHERE ((trigger_kind = 'scheduled'::text) AND (scheduled_at IS NOT NULL));
+CREATE UNIQUE INDEX backup_records_scheduled_uq ON backup_records USING btree (scheduled_at) WHERE ((trigger_kind = 'scheduled'::text) AND (scheduled_at IS NOT NULL));
 
 
 --
 -- Name: backup_records_status_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX backup_records_status_idx ON public.backup_records USING btree (status, created_at, id);
+CREATE INDEX backup_records_status_idx ON backup_records USING btree (status, created_at, id);
 
 
 --
 -- Name: billing_reconciliation_open_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX billing_reconciliation_open_idx ON public.billing_reconciliation_cases USING btree (opened_at, operation_id) WHERE (state = 'open'::text);
+CREATE INDEX billing_reconciliation_open_idx ON billing_reconciliation_cases USING btree (opened_at, operation_id) WHERE (state = 'open'::text);
 
 
 --
 -- Name: billing_reservations_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX billing_reservations_expiry_idx ON public.billing_reservations USING btree (expires_at, operation_id) WHERE (state = 'held'::text);
+CREATE INDEX billing_reservations_expiry_idx ON billing_reservations USING btree (expires_at, operation_id) WHERE (state = 'held'::text);
 
 
 --
 -- Name: billing_reservations_history_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX billing_reservations_history_idx ON public.billing_reservations USING btree (tenant_id, model_key_id, wallet_tenant_id, account_group_id, requested_public_model_id, service_tier, settled_at DESC, operation_id DESC) WHERE (state = 'settled'::text);
+CREATE INDEX billing_reservations_history_idx ON billing_reservations USING btree (tenant_id, model_key_id, wallet_tenant_id, account_group_id, requested_public_model_id, service_tier, settled_at DESC, operation_id DESC) WHERE (state = 'settled'::text);
 
 
 --
 -- Name: billing_reservations_operation_tenant_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX billing_reservations_operation_tenant_uq ON public.billing_reservations USING btree (operation_id, tenant_id);
+CREATE UNIQUE INDEX billing_reservations_operation_tenant_uq ON billing_reservations USING btree (operation_id, tenant_id);
 
 
 --
 -- Name: billing_reservations_tenant_history_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX billing_reservations_tenant_history_idx ON public.billing_reservations USING btree (tenant_id, created_at DESC, operation_id DESC);
+CREATE INDEX billing_reservations_tenant_history_idx ON billing_reservations USING btree (tenant_id, created_at DESC, operation_id DESC);
 
 
 --
 -- Name: billing_reservations_wallet_state_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX billing_reservations_wallet_state_idx ON public.billing_reservations USING btree (wallet_tenant_id, state, created_at, operation_id);
+CREATE INDEX billing_reservations_wallet_state_idx ON billing_reservations USING btree (wallet_tenant_id, state, created_at, operation_id);
 
 
 --
 -- Name: billing_subscription_usage; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX billing_subscription_usage ON public.billing_reservations USING btree (subscription_id, subscription_generation);
+CREATE INDEX billing_subscription_usage ON billing_reservations USING btree (subscription_id, subscription_generation);
 
 
 --
 -- Name: client_api_key_charge_events_client_api_key_id; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX client_api_key_charge_events_client_api_key_id ON public.client_api_key_charge_events USING btree (client_api_key_id);
+CREATE INDEX client_api_key_charge_events_client_api_key_id ON client_api_key_charge_events USING btree (client_api_key_id);
 
 
 --
 -- Name: client_api_keys_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX client_api_keys_created_idx ON public.client_api_keys USING btree (created_at DESC, id DESC);
+CREATE INDEX client_api_keys_created_idx ON client_api_keys USING btree (created_at DESC, id DESC);
 
 
 --
 -- Name: client_api_keys_group_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX client_api_keys_group_idx ON public.client_api_keys USING btree (account_group_id, id);
+CREATE INDEX client_api_keys_group_idx ON client_api_keys USING btree (account_group_id, id);
 
 
 --
 -- Name: client_api_keys_owner_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX client_api_keys_owner_idx ON public.client_api_keys USING btree (tenant_id, user_id, id);
+CREATE INDEX client_api_keys_owner_idx ON client_api_keys USING btree (tenant_id, user_id, id);
 
 
 --
 -- Name: client_api_keys_owner_name_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX client_api_keys_owner_name_uq ON public.client_api_keys USING btree (tenant_id, user_id, lower(btrim(name))) WHERE ((tenant_id IS NOT NULL) AND (revoked_at IS NULL));
+CREATE UNIQUE INDEX client_api_keys_owner_name_uq ON client_api_keys USING btree (tenant_id, user_id, lower(btrim(name))) WHERE ((tenant_id IS NOT NULL) AND (revoked_at IS NULL));
 
 
 --
 -- Name: client_api_keys_pending_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX client_api_keys_pending_idx ON public.client_api_keys USING btree (id) WHERE (tenant_id IS NULL);
+CREATE INDEX client_api_keys_pending_idx ON client_api_keys USING btree (id) WHERE (tenant_id IS NULL);
 
 
 --
 -- Name: commerce_execution_owner; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX commerce_execution_owner ON public.commerce_execution_charges USING btree (tenant_id, state, completed_at);
+CREATE INDEX commerce_execution_owner ON commerce_execution_charges USING btree (tenant_id, state, completed_at);
 
 
 --
 -- Name: commerce_execution_subscription; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX commerce_execution_subscription ON public.commerce_execution_charges USING btree (subscription_id, subscription_generation);
+CREATE INDEX commerce_execution_subscription ON commerce_execution_charges USING btree (subscription_id, subscription_generation);
 
 
 --
 -- Name: commerce_purchases_display_id_key; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX commerce_purchases_display_id_key ON public.commerce_purchases USING btree (display_id);
+CREATE UNIQUE INDEX commerce_purchases_display_id_key ON commerce_purchases USING btree (display_id);
 
 
 --
 -- Name: commerce_purchases_order_number_key; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX commerce_purchases_order_number_key ON public.commerce_purchases USING btree (order_number);
+CREATE UNIQUE INDEX commerce_purchases_order_number_key ON commerce_purchases USING btree (order_number);
 
 
 --
 -- Name: commerce_redemptions_code; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX commerce_redemptions_code ON public.commerce_redemptions USING btree (code_id, user_id);
+CREATE INDEX commerce_redemptions_code ON commerce_redemptions USING btree (code_id, user_id);
 
 
 --
 -- Name: commerce_subscriptions_owner; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX commerce_subscriptions_owner ON public.commerce_subscriptions USING btree (tenant_id, user_id, ends_at);
+CREATE INDEX commerce_subscriptions_owner ON commerce_subscriptions USING btree (tenant_id, user_id, ends_at);
 
 
 --
 -- Name: content_audit_hits; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX content_audit_hits ON public.content_audit_records USING btree (user_id, created_at) WHERE hit;
+CREATE INDEX content_audit_hits ON content_audit_records USING btree (user_id, created_at) WHERE hit;
 
 
 --
 -- Name: content_audit_recent; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX content_audit_recent ON public.content_audit_records USING btree (created_at DESC);
+CREATE INDEX content_audit_recent ON content_audit_records USING btree (created_at DESC);
 
 
 --
 -- Name: content_audit_violation_window; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX content_audit_violation_window ON public.content_audit_violations USING btree (user_id, created_at);
+CREATE INDEX content_audit_violation_window ON content_audit_violations USING btree (user_id, created_at);
 
 
 --
 -- Name: generated_image_jobs_active; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX generated_image_jobs_active ON public.generated_image_jobs USING btree (created_at) WHERE (status = 'running'::text);
+CREATE INDEX generated_image_jobs_active ON generated_image_jobs USING btree (created_at) WHERE (status = 'running'::text);
 
 
 --
 -- Name: generated_image_jobs_owner; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX generated_image_jobs_owner ON public.generated_image_jobs USING btree (owner_key_id, created_at DESC);
+CREATE INDEX generated_image_jobs_owner ON generated_image_jobs USING btree (owner_key_id, created_at DESC);
 
 
 --
 -- Name: identity_audit_events_actor_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_audit_events_actor_idx ON public.identity_audit_events USING btree (actor_id, created_at DESC, id DESC);
+CREATE INDEX identity_audit_events_actor_idx ON identity_audit_events USING btree (actor_id, created_at DESC, id DESC);
 
 
 --
 -- Name: identity_audit_events_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_audit_events_tenant_idx ON public.identity_audit_events USING btree (tenant_id, created_at DESC, id DESC);
+CREATE INDEX identity_audit_events_tenant_idx ON identity_audit_events USING btree (tenant_id, created_at DESC, id DESC);
 
 
 --
 -- Name: identity_auth_budgets_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_auth_budgets_expiry_idx ON public.identity_auth_budgets USING btree (window_start, scope, bucket_digest);
+CREATE INDEX identity_auth_budgets_expiry_idx ON identity_auth_budgets USING btree (window_start, scope, bucket_digest);
 
 
 --
 -- Name: identity_grant_requests_scope_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_grant_requests_scope_idx ON public.identity_grant_requests USING btree (tenant_id, id);
+CREATE INDEX identity_grant_requests_scope_idx ON identity_grant_requests USING btree (tenant_id, id);
 
 
 --
 -- Name: identity_grants_lookup_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_grants_lookup_idx ON public.identity_grants USING btree (principal_id, status, expires_at);
+CREATE INDEX identity_grants_lookup_idx ON identity_grants USING btree (principal_id, status, expires_at);
 
 
 --
 -- Name: identity_grants_principal_scope_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_grants_principal_scope_idx ON public.identity_grants USING btree (principal_id, tenant_id);
+CREATE INDEX identity_grants_principal_scope_idx ON identity_grants USING btree (principal_id, tenant_id);
 
 
 --
 -- Name: identity_lifecycle_challenge_active_email_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX identity_lifecycle_challenge_active_email_uq ON public.identity_lifecycle_challenges USING btree (purpose, email_digest) WHERE (consumed_at IS NULL);
+CREATE UNIQUE INDEX identity_lifecycle_challenge_active_email_uq ON identity_lifecycle_challenges USING btree (purpose, email_digest) WHERE (consumed_at IS NULL);
 
 
 --
 -- Name: identity_lifecycle_challenge_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_lifecycle_challenge_expiry_idx ON public.identity_lifecycle_challenges USING btree (expires_at, id) WHERE (consumed_at IS NULL);
+CREATE INDEX identity_lifecycle_challenge_expiry_idx ON identity_lifecycle_challenges USING btree (expires_at, id) WHERE (consumed_at IS NULL);
 
 
 --
 -- Name: identity_notification_outbox_pending_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_notification_outbox_pending_idx ON public.identity_notification_outbox USING btree (created_at, id) WHERE (state = 'pending'::text);
+CREATE INDEX identity_notification_outbox_pending_idx ON identity_notification_outbox USING btree (created_at, id) WHERE (state = 'pending'::text);
 
 
 --
 -- Name: identity_one_admin_key; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX identity_one_admin_key ON public.identity_sessions USING btree (principal_id) WHERE (is_admin_key AND (revoked_at IS NULL));
+CREATE UNIQUE INDEX identity_one_admin_key ON identity_sessions USING btree (principal_id) WHERE (is_admin_key AND (revoked_at IS NULL));
 
 
 --
 -- Name: identity_sessions_customer_activity_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_sessions_customer_activity_idx ON public.identity_sessions USING btree (tenant_id, user_id, created_at DESC) WHERE (audience = 'customer'::text);
+CREATE INDEX identity_sessions_customer_activity_idx ON identity_sessions USING btree (tenant_id, user_id, created_at DESC) WHERE (audience = 'customer'::text);
 
 
 --
 -- Name: identity_sessions_principal_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_sessions_principal_idx ON public.identity_sessions USING btree (principal_id, revoked_at, expires_at);
+CREATE INDEX identity_sessions_principal_idx ON identity_sessions USING btree (principal_id, revoked_at, expires_at);
 
 
 --
 -- Name: identity_sessions_user_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_sessions_user_idx ON public.identity_sessions USING btree (user_id, revoked_at, expires_at);
+CREATE INDEX identity_sessions_user_idx ON identity_sessions USING btree (user_id, revoked_at, expires_at);
 
 
 --
 -- Name: identity_users_email_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX identity_users_email_uq ON public.identity_users USING btree (lower(email));
+CREATE UNIQUE INDEX identity_users_email_uq ON identity_users USING btree (lower(email));
 
 
 --
 -- Name: identity_users_tenant_id_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX identity_users_tenant_id_uq ON public.identity_users USING btree (tenant_id, id);
+CREATE UNIQUE INDEX identity_users_tenant_id_uq ON identity_users USING btree (tenant_id, id);
 
 
 --
 -- Name: identity_users_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX identity_users_tenant_idx ON public.identity_users USING btree (tenant_id, id);
+CREATE INDEX identity_users_tenant_idx ON identity_users USING btree (tenant_id, id);
 
 
 --
 -- Name: idx_gemini_account_metadata_channel_ready; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_gemini_account_metadata_channel_ready ON public.gemini_account_metadata USING btree (channel_kind, onboarding_state, google_one_ai_credits_available);
+CREATE INDEX idx_gemini_account_metadata_channel_ready ON gemini_account_metadata USING btree (channel_kind, onboarding_state, google_one_ai_credits_available);
 
 
 --
 -- Name: legal_consent_acceptance_history; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX legal_consent_acceptance_history ON public.legal_consent_acceptances USING btree (accepted_at DESC, attempt_id DESC);
+CREATE INDEX legal_consent_acceptance_history ON legal_consent_acceptances USING btree (accepted_at DESC, attempt_id DESC);
 
 
 --
 -- Name: legal_prior_acceptance_history; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX legal_prior_acceptance_history ON public.identity_agreement_acceptances USING btree (accepted_at DESC, id DESC);
+CREATE INDEX legal_prior_acceptance_history ON identity_agreement_acceptances USING btree (accepted_at DESC, id DESC);
 
 
 --
 -- Name: legal_publication_queue; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX legal_publication_queue ON public.legal_publications USING btree (created_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'rendering'::text]));
+CREATE INDEX legal_publication_queue ON legal_publications USING btree (created_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'rendering'::text]));
 
 
 --
 -- Name: legal_release_history; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX legal_release_history ON public.legal_document_releases USING btree (slug, published_at DESC, id DESC);
+CREATE INDEX legal_release_history ON legal_document_releases USING btree (slug, published_at DESC, id DESC);
 
 
 --
 -- Name: lottery_one_active; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX lottery_one_active ON public.lottery_rounds USING btree (status) WHERE (status = 'active'::text);
+CREATE UNIQUE INDEX lottery_one_active ON lottery_rounds USING btree (status) WHERE (status = 'active'::text);
 
 
 --
 -- Name: mail_campaigns_created; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX mail_campaigns_created ON public.mail_campaigns USING btree (created_at DESC, id DESC);
+CREATE INDEX mail_campaigns_created ON mail_campaigns USING btree (created_at DESC, id DESC);
 
 
 --
 -- Name: mail_outbox_due; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX mail_outbox_due ON public.integration_mail_outbox USING btree (((campaign_id IS NOT NULL)), next_attempt_at, id) WHERE ((delivered_at IS NULL) AND (NOT skipped) AND (attempts < 12));
+CREATE INDEX mail_outbox_due ON integration_mail_outbox USING btree (((campaign_id IS NOT NULL)), next_attempt_at, id) WHERE ((delivered_at IS NULL) AND (NOT skipped) AND (attempts < 12));
 
 
 --
 -- Name: model_request_leases_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_request_leases_expiry_idx ON public.model_request_leases USING btree (lease_expires_at, request_id);
+CREATE INDEX model_request_leases_expiry_idx ON model_request_leases USING btree (lease_expires_at, request_id);
 
 
 --
 -- Name: model_requests_account_ref_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_account_ref_idx ON public.model_requests USING btree (provider_account_ref, started_at DESC, id DESC) WHERE (provider_account_ref IS NOT NULL);
+CREATE INDEX model_requests_account_ref_idx ON model_requests USING btree (provider_account_ref, started_at DESC, id DESC) WHERE (provider_account_ref IS NOT NULL);
 
 
 --
 -- Name: model_requests_client_ref_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_client_ref_idx ON public.model_requests USING btree (client_api_key_ref, started_at DESC, id DESC);
+CREATE INDEX model_requests_client_ref_idx ON model_requests USING btree (client_api_key_ref, started_at DESC, id DESC);
 
 
 --
 -- Name: model_requests_customer_activity_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_customer_activity_idx ON public.model_requests USING btree (tenant_id, user_id, started_at DESC) WHERE owns_client_admission;
+CREATE INDEX model_requests_customer_activity_idx ON model_requests USING btree (tenant_id, user_id, started_at DESC) WHERE owns_client_admission;
 
 
 --
 -- Name: model_requests_delivered_account; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_delivered_account ON public.model_requests USING btree (provider_account_ref, started_at, id) WHERE ((outcome = 'succeeded'::text) AND (downstream_committed_at IS NOT NULL) AND ((provider_kind IS DISTINCT FROM 'openai'::text) OR (request_kind IS DISTINCT FROM 'prewarm'::text)) AND (((client_transport = 'websocket'::text) AND (client_status_code IS NULL)) OR ((client_status_code >= 200) AND (client_status_code <= 399))) AND ((requested_model_id IS NOT NULL) OR (upstream_model_id IS NOT NULL) OR image_generation_requested OR (input_tokens IS NOT NULL) OR (output_tokens IS NOT NULL) OR (cached_input_tokens IS NOT NULL) OR (cache_write_input_tokens IS NOT NULL) OR (reasoning_output_tokens IS NOT NULL) OR (image_input_tokens IS NOT NULL) OR (image_output_tokens IS NOT NULL) OR (total_tokens IS NOT NULL) OR (cost_amount IS NOT NULL)));
+CREATE INDEX model_requests_delivered_account ON model_requests USING btree (provider_account_ref, started_at, id) WHERE ((outcome = 'succeeded'::text) AND (downstream_committed_at IS NOT NULL) AND ((provider_kind IS DISTINCT FROM 'openai'::text) OR (request_kind IS DISTINCT FROM 'prewarm'::text)) AND (((client_transport = 'websocket'::text) AND (client_status_code IS NULL)) OR ((client_status_code >= 200) AND (client_status_code <= 399))) AND ((requested_model_id IS NOT NULL) OR (upstream_model_id IS NOT NULL) OR image_generation_requested OR (input_tokens IS NOT NULL) OR (output_tokens IS NOT NULL) OR (cached_input_tokens IS NOT NULL) OR (cache_write_input_tokens IS NOT NULL) OR (reasoning_output_tokens IS NOT NULL) OR (image_input_tokens IS NOT NULL) OR (image_output_tokens IS NOT NULL) OR (total_tokens IS NOT NULL) OR (cost_amount IS NOT NULL)));
 
 
 --
 -- Name: model_requests_delivered_account_model; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_delivered_account_model ON public.model_requests USING btree (provider_account_ref, COALESCE(upstream_model_id, requested_model_id, ''::text), started_at DESC, id DESC) WHERE ((outcome = 'succeeded'::text) AND (downstream_committed_at IS NOT NULL) AND ((provider_kind IS DISTINCT FROM 'openai'::text) OR (request_kind IS DISTINCT FROM 'prewarm'::text)) AND (((client_transport = 'websocket'::text) AND (client_status_code IS NULL)) OR ((client_status_code >= 200) AND (client_status_code <= 399))) AND ((requested_model_id IS NOT NULL) OR (upstream_model_id IS NOT NULL) OR image_generation_requested OR (input_tokens IS NOT NULL) OR (output_tokens IS NOT NULL) OR (cached_input_tokens IS NOT NULL) OR (cache_write_input_tokens IS NOT NULL) OR (reasoning_output_tokens IS NOT NULL) OR (image_input_tokens IS NOT NULL) OR (image_output_tokens IS NOT NULL) OR (total_tokens IS NOT NULL) OR (cost_amount IS NOT NULL)));
+CREATE INDEX model_requests_delivered_account_model ON model_requests USING btree (provider_account_ref, COALESCE(upstream_model_id, requested_model_id, ''::text), started_at DESC, id DESC) WHERE ((outcome = 'succeeded'::text) AND (downstream_committed_at IS NOT NULL) AND ((provider_kind IS DISTINCT FROM 'openai'::text) OR (request_kind IS DISTINCT FROM 'prewarm'::text)) AND (((client_transport = 'websocket'::text) AND (client_status_code IS NULL)) OR ((client_status_code >= 200) AND (client_status_code <= 399))) AND ((requested_model_id IS NOT NULL) OR (upstream_model_id IS NOT NULL) OR image_generation_requested OR (input_tokens IS NOT NULL) OR (output_tokens IS NOT NULL) OR (cached_input_tokens IS NOT NULL) OR (cache_write_input_tokens IS NOT NULL) OR (reasoning_output_tokens IS NOT NULL) OR (image_input_tokens IS NOT NULL) OR (image_output_tokens IS NOT NULL) OR (total_tokens IS NOT NULL) OR (cost_amount IS NOT NULL)));
 
 
 --
 -- Name: model_requests_delivered_client; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_delivered_client ON public.model_requests USING btree (client_api_key_ref, started_at, id) WHERE ((outcome = 'succeeded'::text) AND (downstream_committed_at IS NOT NULL) AND ((provider_kind IS DISTINCT FROM 'openai'::text) OR (request_kind IS DISTINCT FROM 'prewarm'::text)) AND (((client_transport = 'websocket'::text) AND (client_status_code IS NULL)) OR ((client_status_code >= 200) AND (client_status_code <= 399))) AND ((requested_model_id IS NOT NULL) OR (upstream_model_id IS NOT NULL) OR image_generation_requested OR (input_tokens IS NOT NULL) OR (output_tokens IS NOT NULL) OR (cached_input_tokens IS NOT NULL) OR (cache_write_input_tokens IS NOT NULL) OR (reasoning_output_tokens IS NOT NULL) OR (image_input_tokens IS NOT NULL) OR (image_output_tokens IS NOT NULL) OR (total_tokens IS NOT NULL) OR (cost_amount IS NOT NULL)));
+CREATE INDEX model_requests_delivered_client ON model_requests USING btree (client_api_key_ref, started_at, id) WHERE ((outcome = 'succeeded'::text) AND (downstream_committed_at IS NOT NULL) AND ((provider_kind IS DISTINCT FROM 'openai'::text) OR (request_kind IS DISTINCT FROM 'prewarm'::text)) AND (((client_transport = 'websocket'::text) AND (client_status_code IS NULL)) OR ((client_status_code >= 200) AND (client_status_code <= 399))) AND ((requested_model_id IS NOT NULL) OR (upstream_model_id IS NOT NULL) OR image_generation_requested OR (input_tokens IS NOT NULL) OR (output_tokens IS NOT NULL) OR (cached_input_tokens IS NOT NULL) OR (cache_write_input_tokens IS NOT NULL) OR (reasoning_output_tokens IS NOT NULL) OR (image_input_tokens IS NOT NULL) OR (image_output_tokens IS NOT NULL) OR (total_tokens IS NOT NULL) OR (cost_amount IS NOT NULL)));
 
 
 --
 -- Name: model_requests_delivered_started; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_delivered_started ON public.model_requests USING btree (started_at, id) WHERE ((outcome = 'succeeded'::text) AND (downstream_committed_at IS NOT NULL) AND ((provider_kind IS DISTINCT FROM 'openai'::text) OR (request_kind IS DISTINCT FROM 'prewarm'::text)) AND (((client_transport = 'websocket'::text) AND (client_status_code IS NULL)) OR ((client_status_code >= 200) AND (client_status_code <= 399))) AND ((requested_model_id IS NOT NULL) OR (upstream_model_id IS NOT NULL) OR image_generation_requested OR (input_tokens IS NOT NULL) OR (output_tokens IS NOT NULL) OR (cached_input_tokens IS NOT NULL) OR (cache_write_input_tokens IS NOT NULL) OR (reasoning_output_tokens IS NOT NULL) OR (image_input_tokens IS NOT NULL) OR (image_output_tokens IS NOT NULL) OR (total_tokens IS NOT NULL) OR (cost_amount IS NOT NULL)));
+CREATE INDEX model_requests_delivered_started ON model_requests USING btree (started_at, id) WHERE ((outcome = 'succeeded'::text) AND (downstream_committed_at IS NOT NULL) AND ((provider_kind IS DISTINCT FROM 'openai'::text) OR (request_kind IS DISTINCT FROM 'prewarm'::text)) AND (((client_transport = 'websocket'::text) AND (client_status_code IS NULL)) OR ((client_status_code >= 200) AND (client_status_code <= 399))) AND ((requested_model_id IS NOT NULL) OR (upstream_model_id IS NOT NULL) OR image_generation_requested OR (input_tokens IS NOT NULL) OR (output_tokens IS NOT NULL) OR (cached_input_tokens IS NOT NULL) OR (cache_write_input_tokens IS NOT NULL) OR (reasoning_output_tokens IS NOT NULL) OR (image_input_tokens IS NOT NULL) OR (image_output_tokens IS NOT NULL) OR (total_tokens IS NOT NULL) OR (cost_amount IS NOT NULL)));
 
 
 --
 -- Name: model_requests_forecast_documents; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_forecast_documents ON public.model_requests USING btree (provider_account_ref, completed_at DESC, id DESC) INCLUDE (started_at) WHERE ((provider_observation_json IS NOT NULL) AND (outcome <> 'running'::text));
+CREATE INDEX model_requests_forecast_documents ON model_requests USING btree (provider_account_ref, completed_at DESC, id DESC) INCLUDE (started_at) WHERE ((provider_observation_json IS NOT NULL) AND (outcome <> 'running'::text));
 
 
 --
 -- Name: model_requests_ops_completed; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_ops_completed ON public.model_requests USING btree (completed_at, id) WHERE ((error_kind IS NOT NULL) AND (error_kind <> 'cancelled'::text));
+CREATE INDEX model_requests_ops_completed ON model_requests USING btree (completed_at, id) WHERE ((error_kind IS NOT NULL) AND (error_kind <> 'cancelled'::text));
 
 
 --
 -- Name: model_requests_outcome_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_outcome_idx ON public.model_requests USING btree (outcome, started_at DESC, id DESC);
+CREATE INDEX model_requests_outcome_idx ON model_requests USING btree (outcome, started_at DESC, id DESC);
 
 
 --
 -- Name: model_requests_owner_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_owner_idx ON public.model_requests USING btree (tenant_id, user_id, started_at, id) WHERE (tenant_id IS NOT NULL);
+CREATE INDEX model_requests_owner_idx ON model_requests USING btree (tenant_id, user_id, started_at, id) WHERE (tenant_id IS NOT NULL);
 
 
 --
 -- Name: model_requests_pending_continuation_recovery_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_pending_continuation_recovery_idx ON public.model_requests USING btree (client_api_key_ref, continuation_affinity_hash, completed_at DESC, id DESC) WHERE ((error_kind = 'continuation_recovery_required'::text) AND (recovered_at IS NULL) AND (continuation_affinity_hash IS NOT NULL));
+CREATE INDEX model_requests_pending_continuation_recovery_idx ON model_requests USING btree (client_api_key_ref, continuation_affinity_hash, completed_at DESC, id DESC) WHERE ((error_kind = 'continuation_recovery_required'::text) AND (recovered_at IS NULL) AND (continuation_affinity_hash IS NOT NULL));
 
 
 --
 -- Name: model_requests_pending_ws_transport_recovery_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_pending_ws_transport_recovery_idx ON public.model_requests USING btree (client_api_key_ref, continuation_affinity_hash, completed_at DESC, id DESC) WHERE ((provider_kind = 'openai'::text) AND (outcome = 'failed'::text) AND (error_kind = 'upstream_unavailable'::text) AND (upstream_transport = 'websocket'::text) AND (upstream_send_state = 'ambiguous'::text) AND (downstream_committed_at IS NULL) AND (recovered_at IS NULL) AND (continuation_affinity_hash IS NOT NULL));
+CREATE INDEX model_requests_pending_ws_transport_recovery_idx ON model_requests USING btree (client_api_key_ref, continuation_affinity_hash, completed_at DESC, id DESC) WHERE ((provider_kind = 'openai'::text) AND (outcome = 'failed'::text) AND (error_kind = 'upstream_unavailable'::text) AND (upstream_transport = 'websocket'::text) AND (upstream_send_state = 'ambiguous'::text) AND (downstream_committed_at IS NULL) AND (recovered_at IS NULL) AND (continuation_affinity_hash IS NOT NULL));
 
 
 --
 -- Name: model_requests_provider_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_provider_idx ON public.model_requests USING btree (provider_kind, started_at DESC, id DESC) WHERE (provider_kind IS NOT NULL);
+CREATE INDEX model_requests_provider_idx ON model_requests USING btree (provider_kind, started_at DESC, id DESC) WHERE (provider_kind IS NOT NULL);
 
 
 --
 -- Name: model_requests_recovery_request_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_recovery_request_idx ON public.model_requests USING btree (recovery_request_id) WHERE (recovery_request_id IS NOT NULL);
+CREATE INDEX model_requests_recovery_request_idx ON model_requests USING btree (recovery_request_id) WHERE (recovery_request_id IS NOT NULL);
 
 
 --
 -- Name: model_requests_requested_model_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_requested_model_idx ON public.model_requests USING btree (requested_model_id, started_at DESC, id DESC);
+CREATE INDEX model_requests_requested_model_idx ON model_requests USING btree (requested_model_id, started_at DESC, id DESC);
 
 
 --
 -- Name: model_requests_retention_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_retention_idx ON public.model_requests USING btree (completed_at) WHERE (outcome <> 'running'::text);
+CREATE INDEX model_requests_retention_idx ON model_requests USING btree (completed_at) WHERE (outcome <> 'running'::text);
 
 
 --
 -- Name: model_requests_started_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_started_idx ON public.model_requests USING btree (started_at DESC, id DESC);
+CREATE INDEX model_requests_started_idx ON model_requests USING btree (started_at DESC, id DESC);
 
 
 --
 -- Name: model_requests_upstream_model_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX model_requests_upstream_model_idx ON public.model_requests USING btree (upstream_model_id, started_at DESC, id DESC) WHERE (upstream_model_id IS NOT NULL);
+CREATE INDEX model_requests_upstream_model_idx ON model_requests USING btree (upstream_model_id, started_at DESC, id DESC) WHERE (upstream_model_id IS NOT NULL);
 
 
 --
 -- Name: ops_events_account_ref_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ops_events_account_ref_idx ON public.ops_events USING btree (provider_account_ref, created_at DESC, id DESC) WHERE (provider_account_ref IS NOT NULL);
+CREATE INDEX ops_events_account_ref_idx ON ops_events USING btree (provider_account_ref, created_at DESC, id DESC) WHERE (provider_account_ref IS NOT NULL);
 
 
 --
 -- Name: ops_events_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ops_events_created_idx ON public.ops_events USING btree (created_at DESC, id DESC);
+CREATE INDEX ops_events_created_idx ON ops_events USING btree (created_at DESC, id DESC);
 
 
 --
 -- Name: ops_events_request_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ops_events_request_idx ON public.ops_events USING btree (model_request_id, attempt_index, id);
+CREATE INDEX ops_events_request_idx ON ops_events USING btree (model_request_id, attempt_index, id);
 
 
 --
 -- Name: ops_events_retention_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ops_events_retention_idx ON public.ops_events USING btree (created_at) WHERE (model_request_id IS NULL);
+CREATE INDEX ops_events_retention_idx ON ops_events USING btree (created_at) WHERE (model_request_id IS NULL);
 
 
 --
 -- Name: payment_orders_display_id_key; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX payment_orders_display_id_key ON public.payment_orders USING btree (display_id);
+CREATE UNIQUE INDEX payment_orders_display_id_key ON payment_orders USING btree (display_id);
 
 
 --
 -- Name: payment_orders_order_number_key; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX payment_orders_order_number_key ON public.payment_orders USING btree (order_number);
+CREATE UNIQUE INDEX payment_orders_order_number_key ON payment_orders USING btree (order_number);
 
 
 --
 -- Name: payment_orders_provider_trade; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX payment_orders_provider_trade ON public.payment_orders USING btree (COALESCE((provider_config ->> 'method'::text), 'alipay'::text), seller_id, trade_no) WHERE (trade_no IS NOT NULL);
+CREATE UNIQUE INDEX payment_orders_provider_trade ON payment_orders USING btree (COALESCE((provider_config ->> 'method'::text), 'alipay'::text), seller_id, trade_no) WHERE (trade_no IS NOT NULL);
 
 
 --
 -- Name: payment_orders_user_time; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX payment_orders_user_time ON public.payment_orders USING btree (user_id, created_at DESC);
+CREATE INDEX payment_orders_user_time ON payment_orders USING btree (user_id, created_at DESC);
 
 
 --
 -- Name: plugin_artifact_credentials_credential_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX plugin_artifact_credentials_credential_id_idx ON public.plugin_artifact_credentials USING btree (credential_id);
+CREATE INDEX plugin_artifact_credentials_credential_id_idx ON plugin_artifact_credentials USING btree (credential_id);
 
 
 --
 -- Name: plugin_artifact_platforms_artifact_sha256_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX plugin_artifact_platforms_artifact_sha256_idx ON public.plugin_artifact_platforms USING btree (artifact_sha256);
+CREATE INDEX plugin_artifact_platforms_artifact_sha256_idx ON plugin_artifact_platforms USING btree (artifact_sha256);
 
 
 --
 -- Name: plugin_artifacts_outbound_proxy_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX plugin_artifacts_outbound_proxy_id_idx ON public.plugin_artifacts USING btree (outbound_proxy_id);
+CREATE INDEX plugin_artifacts_outbound_proxy_id_idx ON plugin_artifacts USING btree (outbound_proxy_id);
 
 
 --
 -- Name: plugin_artifacts_plugin_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX plugin_artifacts_plugin_id_idx ON public.plugin_artifacts USING btree (plugin_id);
+CREATE INDEX plugin_artifacts_plugin_id_idx ON plugin_artifacts USING btree (plugin_id);
 
 
 --
 -- Name: plugin_instances_artifact_sha256_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX plugin_instances_artifact_sha256_idx ON public.plugin_instances USING btree (artifact_sha256);
+CREATE INDEX plugin_instances_artifact_sha256_idx ON plugin_instances USING btree (artifact_sha256);
 
 
 --
 -- Name: plugin_state_generations_artifact_sha256_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX plugin_state_generations_artifact_sha256_idx ON public.plugin_state_generations USING btree (artifact_sha256);
+CREATE INDEX plugin_state_generations_artifact_sha256_idx ON plugin_state_generations USING btree (artifact_sha256);
 
 
 --
 -- Name: plugin_state_generations_source_generation_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX plugin_state_generations_source_generation_id_idx ON public.plugin_state_generations USING btree (source_generation_id);
+CREATE INDEX plugin_state_generations_source_generation_id_idx ON plugin_state_generations USING btree (source_generation_id);
 
 
 --
 -- Name: plugin_update_sources_outbound_proxy_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX plugin_update_sources_outbound_proxy_id_idx ON public.plugin_update_sources USING btree (outbound_proxy_id);
+CREATE INDEX plugin_update_sources_outbound_proxy_id_idx ON plugin_update_sources USING btree (outbound_proxy_id);
 
 
 --
 -- Name: provider_accounts_access_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX provider_accounts_access_expiry_idx ON public.provider_accounts USING btree (access_token_expires_at, id);
+CREATE INDEX provider_accounts_access_expiry_idx ON provider_accounts USING btree (access_token_expires_at, id);
 
 
 --
 -- Name: provider_accounts_credential_state_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX provider_accounts_credential_state_idx ON public.provider_accounts USING btree (credential_state, id);
+CREATE INDEX provider_accounts_credential_state_idx ON provider_accounts USING btree (credential_state, id);
 
 
 --
 -- Name: provider_accounts_email_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX provider_accounts_email_idx ON public.provider_accounts USING btree (provider_kind, lower(email)) WHERE (email IS NOT NULL);
+CREATE INDEX provider_accounts_email_idx ON provider_accounts USING btree (provider_kind, lower(email)) WHERE (email IS NOT NULL);
 
 
 --
 -- Name: provider_accounts_outbound_proxy_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX provider_accounts_outbound_proxy_id_idx ON public.provider_accounts USING btree (outbound_proxy_id);
+CREATE INDEX provider_accounts_outbound_proxy_id_idx ON provider_accounts USING btree (outbound_proxy_id);
 
 
 --
 -- Name: provider_accounts_reset_credit_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX provider_accounts_reset_credit_due_idx ON public.provider_accounts USING btree (reset_credit_next_run_at, id) WHERE (enabled AND ((reset_credit_automation_json ->> 'enabled'::text) = 'true'::text));
+CREATE INDEX provider_accounts_reset_credit_due_idx ON provider_accounts USING btree (reset_credit_next_run_at, id) WHERE (enabled AND ((reset_credit_automation_json ->> 'enabled'::text) = 'true'::text));
 
 
 --
 -- Name: provider_accounts_runtime_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX provider_accounts_runtime_idx ON public.provider_accounts USING btree (provider_kind, enabled, id);
+CREATE INDEX provider_accounts_runtime_idx ON provider_accounts USING btree (provider_kind, enabled, id);
 
 
 --
 -- Name: provider_accounts_upstream_identity_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX provider_accounts_upstream_identity_uq ON public.provider_accounts USING btree (provider_kind, upstream_user_id, COALESCE(upstream_account_id, ''::text));
+CREATE UNIQUE INDEX provider_accounts_upstream_identity_uq ON provider_accounts USING btree (provider_kind, upstream_user_id, COALESCE(upstream_account_id, ''::text));
 
 
 --
 -- Name: provider_authorization_receipts_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX provider_authorization_receipts_expiry_idx ON public.provider_authorization_receipts USING btree (expires_at);
+CREATE INDEX provider_authorization_receipts_expiry_idx ON provider_authorization_receipts USING btree (expires_at);
 
 
 --
 -- Name: referral_invitations_inviter_history; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX referral_invitations_inviter_history ON public.referral_invitations USING btree (inviter_id, created_at DESC, invitee_id DESC);
+CREATE INDEX referral_invitations_inviter_history ON referral_invitations USING btree (inviter_id, created_at DESC, invitee_id DESC);
 
 
 --
 -- Name: referral_rebates_inviter; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX referral_rebates_inviter ON public.referral_rebates USING btree (inviter_id, available_at);
+CREATE INDEX referral_rebates_inviter ON referral_rebates USING btree (inviter_id, available_at);
 
 
 --
 -- Name: referral_rebates_inviter_history; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX referral_rebates_inviter_history ON public.referral_rebates USING btree (inviter_id, created_at DESC, id DESC);
+CREATE INDEX referral_rebates_inviter_history ON referral_rebates USING btree (inviter_id, created_at DESC, id DESC);
 
 
 --
 -- Name: referral_transfers_user_history; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX referral_transfers_user_history ON public.referral_transfers USING btree (user_id, created_at DESC, id DESC);
+CREATE INDEX referral_transfers_user_history ON referral_transfers USING btree (user_id, created_at DESC, id DESC);
 
 
 --
 -- Name: request_analytics_15m_build_cursor; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_15m_build_cursor ON public.request_analytics_15m USING btree (bucket_start, collection COLLATE "C", dimensions COLLATE "C", outcome COLLATE "C");
+CREATE INDEX request_analytics_15m_build_cursor ON request_analytics_15m USING btree (bucket_start, collection COLLATE "C", dimensions COLLATE "C", outcome COLLATE "C");
 
 
 --
 -- Name: request_analytics_15m_collection; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_15m_collection ON public.request_analytics_15m USING btree (collection, bucket_start);
+CREATE INDEX request_analytics_15m_collection ON request_analytics_15m USING btree (collection, bucket_start);
 
 
 --
 -- Name: request_analytics_15m_dimension; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_15m_dimension ON public.request_analytics_15m USING btree (collection, (dimensions[1]), bucket_start);
+CREATE INDEX request_analytics_15m_dimension ON request_analytics_15m USING btree (collection, (dimensions[1]), bucket_start);
 
 
 --
 -- Name: request_analytics_15m_rank; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_15m_rank ON public.request_analytics_15m USING btree (collection, bucket_start) INCLUDE (dimensions, outcome, schema_version, histogram_version, request_count) WHERE (collection = ANY (ARRAY['account'::text, 'key'::text]));
+CREATE INDEX request_analytics_15m_rank ON request_analytics_15m USING btree (collection, bucket_start) INCLUDE (dimensions, outcome, schema_version, histogram_version, request_count) WHERE (collection = ANY (ARRAY['account'::text, 'key'::text]));
 
 
 --
 -- Name: request_analytics_1h_collection; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_1h_collection ON public.request_analytics_1h USING btree (collection, bucket_start);
+CREATE INDEX request_analytics_1h_collection ON request_analytics_1h USING btree (collection, bucket_start);
 
 
 --
 -- Name: request_analytics_1h_dimension; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_1h_dimension ON public.request_analytics_1h USING btree (collection, (dimensions[1]), bucket_start);
+CREATE INDEX request_analytics_1h_dimension ON request_analytics_1h USING btree (collection, (dimensions[1]), bucket_start);
 
 
 --
 -- Name: request_analytics_1h_rank; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_1h_rank ON public.request_analytics_1h USING btree (collection, bucket_start) INCLUDE (dimensions, outcome, schema_version, histogram_version, request_count) WHERE (collection = ANY (ARRAY['account'::text, 'key'::text]));
+CREATE INDEX request_analytics_1h_rank ON request_analytics_1h USING btree (collection, bucket_start) INCLUDE (dimensions, outcome, schema_version, histogram_version, request_count) WHERE (collection = ANY (ARRAY['account'::text, 'key'::text]));
 
 
 --
 -- Name: request_analytics_facts_account; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_facts_account ON public.request_analytics_facts USING btree (provider_account_ref, started_at, id);
+CREATE INDEX request_analytics_facts_account ON request_analytics_facts USING btree (provider_account_ref, started_at, id);
 
 
 --
 -- Name: request_analytics_facts_account_completion; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_facts_account_completion ON public.request_analytics_facts USING btree (provider_account_ref, completed_at, started_at) WHERE ((completed_at IS NOT NULL) AND (outcome <> 'running'::text));
+CREATE INDEX request_analytics_facts_account_completion ON request_analytics_facts USING btree (provider_account_ref, completed_at, started_at) WHERE ((completed_at IS NOT NULL) AND (outcome <> 'running'::text));
 
 
 --
 -- Name: request_analytics_facts_build_cursor; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_facts_build_cursor ON public.request_analytics_facts USING btree (started_at, id COLLATE "C");
+CREATE INDEX request_analytics_facts_build_cursor ON request_analytics_facts USING btree (started_at, id COLLATE "C");
 
 
 --
 -- Name: request_analytics_facts_client_response; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_facts_client_response ON public.request_analytics_facts USING hash (client_response_id) WHERE (client_response_id IS NOT NULL);
+CREATE INDEX request_analytics_facts_client_response ON request_analytics_facts USING hash (client_response_id) WHERE (client_response_id IS NOT NULL);
 
 
 --
 -- Name: request_analytics_facts_delivered_account; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_facts_delivered_account ON public.request_analytics_facts USING btree (provider_account_ref, started_at DESC, id DESC) WHERE ((outcome = 'succeeded'::text) AND (downstream_committed_at IS NOT NULL) AND ((provider_kind IS DISTINCT FROM 'openai'::text) OR (request_kind IS DISTINCT FROM 'prewarm'::text)) AND (((client_transport = 'websocket'::text) AND (client_status_code IS NULL)) OR ((client_status_code >= 200) AND (client_status_code <= 399))) AND ((requested_model_id IS NOT NULL) OR (upstream_model_id IS NOT NULL) OR image_generation_requested OR (input_tokens IS NOT NULL) OR (output_tokens IS NOT NULL) OR (cached_input_tokens IS NOT NULL) OR (cache_write_input_tokens IS NOT NULL) OR (reasoning_output_tokens IS NOT NULL) OR (image_input_tokens IS NOT NULL) OR (image_output_tokens IS NOT NULL) OR (total_tokens IS NOT NULL) OR (cost_amount IS NOT NULL)));
+CREATE INDEX request_analytics_facts_delivered_account ON request_analytics_facts USING btree (provider_account_ref, started_at DESC, id DESC) WHERE ((outcome = 'succeeded'::text) AND (downstream_committed_at IS NOT NULL) AND ((provider_kind IS DISTINCT FROM 'openai'::text) OR (request_kind IS DISTINCT FROM 'prewarm'::text)) AND (((client_transport = 'websocket'::text) AND (client_status_code IS NULL)) OR ((client_status_code >= 200) AND (client_status_code <= 399))) AND ((requested_model_id IS NOT NULL) OR (upstream_model_id IS NOT NULL) OR image_generation_requested OR (input_tokens IS NOT NULL) OR (output_tokens IS NOT NULL) OR (cached_input_tokens IS NOT NULL) OR (cache_write_input_tokens IS NOT NULL) OR (reasoning_output_tokens IS NOT NULL) OR (image_input_tokens IS NOT NULL) OR (image_output_tokens IS NOT NULL) OR (total_tokens IS NOT NULL) OR (cost_amount IS NOT NULL)));
 
 
 --
 -- Name: request_analytics_facts_groups; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_facts_groups ON public.request_analytics_facts USING gin (routing_group_refs);
+CREATE INDEX request_analytics_facts_groups ON request_analytics_facts USING gin (routing_group_refs);
 
 
 --
 -- Name: request_analytics_facts_key; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_facts_key ON public.request_analytics_facts USING btree (client_api_key_ref, started_at, id);
+CREATE INDEX request_analytics_facts_key ON request_analytics_facts USING btree (client_api_key_ref, started_at, id);
 
 
 --
 -- Name: request_analytics_facts_started; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_facts_started ON public.request_analytics_facts USING btree (started_at, id);
+CREATE INDEX request_analytics_facts_started ON request_analytics_facts USING btree (started_at, id);
 
 
 --
 -- Name: request_analytics_facts_upstream_request; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_facts_upstream_request ON public.request_analytics_facts USING hash (upstream_request_id) WHERE (upstream_request_id IS NOT NULL);
+CREATE INDEX request_analytics_facts_upstream_request ON request_analytics_facts USING hash (upstream_request_id) WHERE (upstream_request_id IS NOT NULL);
 
 
 --
 -- Name: request_analytics_facts_upstream_response; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_facts_upstream_response ON public.request_analytics_facts USING hash (upstream_response_id) WHERE (upstream_response_id IS NOT NULL);
+CREATE INDEX request_analytics_facts_upstream_response ON request_analytics_facts USING hash (upstream_response_id) WHERE (upstream_response_id IS NOT NULL);
 
 
 --
 -- Name: request_analytics_pending_buckets_age; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_pending_buckets_age ON public.request_analytics_pending_buckets USING btree (oldest_pending_at, bucket_start);
+CREATE INDEX request_analytics_pending_buckets_age ON request_analytics_pending_buckets USING btree (oldest_pending_at, bucket_start);
 
 
 --
 -- Name: request_analytics_pending_requests_age; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_analytics_pending_requests_age ON public.request_analytics_pending_requests USING btree (oldest_pending_at, request_id);
+CREATE INDEX request_analytics_pending_requests_age ON request_analytics_pending_requests USING btree (oldest_pending_at, request_id);
 
 
 --
 -- Name: retail_price_book_one_published_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX retail_price_book_one_published_uq ON public.retail_price_book_revisions USING btree (status) WHERE (status = 'published'::text);
+CREATE UNIQUE INDEX retail_price_book_one_published_uq ON retail_price_book_revisions USING btree (status) WHERE (status = 'published'::text);
 
 
 --
 -- Name: retail_rate_cards_lookup_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX retail_rate_cards_lookup_idx ON public.retail_rate_cards USING btree (revision_id, public_model_id, service_tier, account_group_id);
+CREATE INDEX retail_rate_cards_lookup_idx ON retail_rate_cards USING btree (revision_id, public_model_id, service_tier, account_group_id);
 
 
 --
 -- Name: retail_rate_cards_selector_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX retail_rate_cards_selector_uq ON public.retail_rate_cards USING btree (revision_id, COALESCE(account_group_id, ''::text), public_model_id, service_tier, time_band_id, context_min_tokens);
+CREATE UNIQUE INDEX retail_rate_cards_selector_uq ON retail_rate_cards USING btree (revision_id, COALESCE(account_group_id, ''::text), public_model_id, service_tier, time_band_id, context_min_tokens);
 
 
 --
 -- Name: system_logs_level_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX system_logs_level_idx ON public.system_logs USING btree (level, occurred_at DESC);
+CREATE INDEX system_logs_level_idx ON system_logs USING btree (level, occurred_at DESC);
 
 
 --
 -- Name: system_logs_request_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX system_logs_request_idx ON public.system_logs USING btree (request_id, occurred_at DESC);
+CREATE INDEX system_logs_request_idx ON system_logs USING btree (request_id, occurred_at DESC);
 
 
 --
 -- Name: system_logs_time_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX system_logs_time_idx ON public.system_logs USING btree (occurred_at DESC, id DESC);
+CREATE INDEX system_logs_time_idx ON system_logs USING btree (occurred_at DESC, id DESC);
 
 
 --
 -- Name: wallet_ledger_entries_idempotency_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX wallet_ledger_entries_idempotency_uq ON public.wallet_ledger_entries USING btree (tenant_id, idempotency_key);
+CREATE UNIQUE INDEX wallet_ledger_entries_idempotency_uq ON wallet_ledger_entries USING btree (tenant_id, idempotency_key);
 
 
 --
 -- Name: wallet_ledger_entries_source_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX wallet_ledger_entries_source_uq ON public.wallet_ledger_entries USING btree (tenant_id, entry_kind, source_id) WHERE (source_id IS NOT NULL);
+CREATE UNIQUE INDEX wallet_ledger_entries_source_uq ON wallet_ledger_entries USING btree (tenant_id, entry_kind, source_id) WHERE (source_id IS NOT NULL);
 
 
 --
 -- Name: wallet_ledger_entries_tenant_history_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX wallet_ledger_entries_tenant_history_idx ON public.wallet_ledger_entries USING btree (tenant_id, created_at DESC, id DESC);
+CREATE INDEX wallet_ledger_entries_tenant_history_idx ON wallet_ledger_entries USING btree (tenant_id, created_at DESC, id DESC);
 
 
 --
 -- Name: wallet_ledger_entries_usage_operation_uq; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX wallet_ledger_entries_usage_operation_uq ON public.wallet_ledger_entries USING btree (tenant_id, operation_id) WHERE (entry_kind = 'customer_usage'::text);
+CREATE UNIQUE INDEX wallet_ledger_entries_usage_operation_uq ON wallet_ledger_entries USING btree (tenant_id, operation_id) WHERE (entry_kind = 'customer_usage'::text);
 
 
 --
 -- Name: billing_reservations aa_subscription_funding; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER aa_subscription_funding BEFORE INSERT OR UPDATE ON public.billing_reservations FOR EACH ROW EXECUTE FUNCTION public.guard_subscription_funding();
+CREATE TRIGGER aa_subscription_funding BEFORE INSERT OR UPDATE ON billing_reservations FOR EACH ROW EXECUTE FUNCTION guard_subscription_funding();
 
 
 --
 -- Name: provider_accounts account_group_platform_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER account_group_platform_guard BEFORE UPDATE OF provider_kind ON public.provider_accounts FOR EACH ROW EXECUTE FUNCTION public.guard_group_platform();
+CREATE TRIGGER account_group_platform_guard BEFORE UPDATE OF provider_kind ON provider_accounts FOR EACH ROW EXECUTE FUNCTION guard_group_platform();
 
 
 --
 -- Name: backup_settings backup_schedule_enable_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER backup_schedule_enable_guard BEFORE UPDATE ON public.backup_settings FOR EACH ROW EXECUTE FUNCTION public.guard_backup_storage_enabled();
+CREATE TRIGGER backup_schedule_enable_guard BEFORE UPDATE ON backup_settings FOR EACH ROW EXECUTE FUNCTION guard_backup_storage_enabled();
 
 
 --
 -- Name: backup_records backup_storage_enable_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER backup_storage_enable_guard BEFORE INSERT ON public.backup_records FOR EACH ROW EXECUTE FUNCTION public.guard_backup_storage_enabled();
+CREATE TRIGGER backup_storage_enable_guard BEFORE INSERT ON backup_records FOR EACH ROW EXECUTE FUNCTION guard_backup_storage_enabled();
 
 
 --
 -- Name: billing_usage_components billing_component_complete_receipt; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER billing_component_complete_receipt AFTER INSERT ON public.billing_usage_components DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_retail_billing_receipt_components();
+CREATE CONSTRAINT TRIGGER billing_component_complete_receipt AFTER INSERT ON billing_usage_components DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_retail_billing_receipt_components();
 
 
 --
 -- Name: billing_dispatch_evidence billing_dispatch_evidence_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_dispatch_evidence_append_only BEFORE DELETE OR UPDATE ON public.billing_dispatch_evidence FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER billing_dispatch_evidence_append_only BEFORE DELETE OR UPDATE ON billing_dispatch_evidence FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: billing_dispatch_evidence billing_dispatch_evidence_open; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_dispatch_evidence_open BEFORE INSERT ON public.billing_dispatch_evidence FOR EACH ROW EXECUTE FUNCTION public.enforce_billing_dispatch_evidence_open();
+CREATE TRIGGER billing_dispatch_evidence_open BEFORE INSERT ON billing_dispatch_evidence FOR EACH ROW EXECUTE FUNCTION enforce_billing_dispatch_evidence_open();
 
 
 --
 -- Name: billing_dispatch_evidence billing_dispatch_evidence_protocol; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_dispatch_evidence_protocol BEFORE INSERT ON public.billing_dispatch_evidence FOR EACH ROW EXECUTE FUNCTION public.guard_retail_billing_dispatch_evidence();
+CREATE TRIGGER billing_dispatch_evidence_protocol BEFORE INSERT ON billing_dispatch_evidence FOR EACH ROW EXECUTE FUNCTION guard_retail_billing_dispatch_evidence();
 
 
 --
 -- Name: billing_dispatch_intents billing_dispatch_intents_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_dispatch_intents_append_only BEFORE DELETE OR UPDATE ON public.billing_dispatch_intents FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER billing_dispatch_intents_append_only BEFORE DELETE OR UPDATE ON billing_dispatch_intents FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: billing_dispatch_intents billing_dispatch_protocol; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_dispatch_protocol BEFORE INSERT ON public.billing_dispatch_intents FOR EACH ROW EXECUTE FUNCTION public.guard_retail_billing_dispatch_intent();
+CREATE TRIGGER billing_dispatch_protocol BEFORE INSERT ON billing_dispatch_intents FOR EACH ROW EXECUTE FUNCTION guard_retail_billing_dispatch_intent();
 
 
 --
 -- Name: billing_dispatch_intents billing_dispatch_requires_hold; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_dispatch_requires_hold BEFORE INSERT ON public.billing_dispatch_intents FOR EACH ROW EXECUTE FUNCTION public.require_open_billing_dispatch();
+CREATE TRIGGER billing_dispatch_requires_hold BEFORE INSERT ON billing_dispatch_intents FOR EACH ROW EXECUTE FUNCTION require_open_billing_dispatch();
 
 
 --
 -- Name: billing_usage_receipts billing_receipt_complete_components; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER billing_receipt_complete_components AFTER INSERT ON public.billing_usage_receipts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_retail_billing_receipt_components();
+CREATE CONSTRAINT TRIGGER billing_receipt_complete_components AFTER INSERT ON billing_usage_receipts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_retail_billing_receipt_components();
 
 
 --
 -- Name: billing_reconciliation_cases billing_reconciliation_case_consistency; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER billing_reconciliation_case_consistency AFTER INSERT OR UPDATE ON public.billing_reconciliation_cases DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_retail_billing_reconciliation_consistency();
+CREATE CONSTRAINT TRIGGER billing_reconciliation_case_consistency AFTER INSERT OR UPDATE ON billing_reconciliation_cases DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_retail_billing_reconciliation_consistency();
 
 
 --
 -- Name: billing_reconciliation_events billing_reconciliation_events_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_reconciliation_events_append_only BEFORE DELETE OR UPDATE ON public.billing_reconciliation_events FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER billing_reconciliation_events_append_only BEFORE DELETE OR UPDATE ON billing_reconciliation_events FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: billing_reservations billing_reconciliation_reservation_consistency; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER billing_reconciliation_reservation_consistency AFTER INSERT OR UPDATE ON public.billing_reservations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_retail_billing_reconciliation_consistency();
+CREATE CONSTRAINT TRIGGER billing_reconciliation_reservation_consistency AFTER INSERT OR UPDATE ON billing_reservations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_retail_billing_reconciliation_consistency();
 
 
 --
 -- Name: billing_reconciliation_cases billing_reconciliation_transition; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_reconciliation_transition BEFORE DELETE OR UPDATE ON public.billing_reconciliation_cases FOR EACH ROW EXECUTE FUNCTION public.enforce_billing_reconciliation_transition();
+CREATE TRIGGER billing_reconciliation_transition BEFORE DELETE OR UPDATE ON billing_reconciliation_cases FOR EACH ROW EXECUTE FUNCTION enforce_billing_reconciliation_transition();
 
 
 --
 -- Name: billing_reservations billing_reservation_effective_price; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_reservation_effective_price BEFORE INSERT ON public.billing_reservations FOR EACH ROW EXECUTE FUNCTION public.enforce_billing_reservation_price();
+CREATE TRIGGER billing_reservation_effective_price BEFORE INSERT ON billing_reservations FOR EACH ROW EXECUTE FUNCTION enforce_billing_reservation_price();
 
 
 --
 -- Name: billing_reservation_events billing_reservation_events_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_reservation_events_append_only BEFORE DELETE OR UPDATE ON public.billing_reservation_events FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER billing_reservation_events_append_only BEFORE DELETE OR UPDATE ON billing_reservation_events FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: billing_reservations billing_reservation_funds; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_reservation_funds BEFORE INSERT OR UPDATE ON public.billing_reservations FOR EACH ROW EXECUTE FUNCTION public.check_wallet_reservation_funds();
+CREATE TRIGGER billing_reservation_funds BEFORE INSERT OR UPDATE ON billing_reservations FOR EACH ROW EXECUTE FUNCTION check_wallet_reservation_funds();
 
 
 --
 -- Name: billing_reservations billing_reservation_terminal_evidence; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER billing_reservation_terminal_evidence AFTER UPDATE ON public.billing_reservations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.enforce_billing_reservation_final_evidence();
+CREATE CONSTRAINT TRIGGER billing_reservation_terminal_evidence AFTER UPDATE ON billing_reservations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION enforce_billing_reservation_final_evidence();
 
 
 --
 -- Name: billing_reservations billing_reservation_transition; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_reservation_transition BEFORE DELETE OR UPDATE ON public.billing_reservations FOR EACH ROW EXECUTE FUNCTION public.enforce_billing_reservation_transition();
+CREATE TRIGGER billing_reservation_transition BEFORE DELETE OR UPDATE ON billing_reservations FOR EACH ROW EXECUTE FUNCTION enforce_billing_reservation_transition();
 
 
 --
 -- Name: billing_reservations billing_reservation_wallet_hold_projection; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_reservation_wallet_hold_projection AFTER INSERT OR UPDATE ON public.billing_reservations FOR EACH ROW EXECUTE FUNCTION public.project_wallet_held_balance();
+CREATE TRIGGER billing_reservation_wallet_hold_projection AFTER INSERT OR UPDATE ON billing_reservations FOR EACH ROW EXECUTE FUNCTION project_wallet_held_balance();
 
 
 --
 -- Name: billing_usage_components billing_usage_component_price; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_usage_component_price BEFORE INSERT ON public.billing_usage_components FOR EACH ROW EXECUTE FUNCTION public.guard_retail_billing_usage_component();
+CREATE TRIGGER billing_usage_component_price BEFORE INSERT ON billing_usage_components FOR EACH ROW EXECUTE FUNCTION guard_retail_billing_usage_component();
 
 
 --
 -- Name: billing_usage_components billing_usage_components_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_usage_components_append_only BEFORE DELETE OR UPDATE ON public.billing_usage_components FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER billing_usage_components_append_only BEFORE DELETE OR UPDATE ON billing_usage_components FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: billing_usage_evidence billing_usage_evidence_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_usage_evidence_append_only BEFORE DELETE OR UPDATE ON public.billing_usage_evidence FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER billing_usage_evidence_append_only BEFORE DELETE OR UPDATE ON billing_usage_evidence FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: billing_usage_evidence billing_usage_evidence_open; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_usage_evidence_open BEFORE INSERT ON public.billing_usage_evidence FOR EACH ROW EXECUTE FUNCTION public.enforce_billing_usage_evidence_open();
+CREATE TRIGGER billing_usage_evidence_open BEFORE INSERT ON billing_usage_evidence FOR EACH ROW EXECUTE FUNCTION enforce_billing_usage_evidence_open();
 
 
 --
 -- Name: billing_usage_receipts billing_usage_receipt_requires_evidence; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_usage_receipt_requires_evidence BEFORE INSERT ON public.billing_usage_receipts FOR EACH ROW EXECUTE FUNCTION public.enforce_billing_usage_receipt_evidence();
+CREATE TRIGGER billing_usage_receipt_requires_evidence BEFORE INSERT ON billing_usage_receipts FOR EACH ROW EXECUTE FUNCTION enforce_billing_usage_receipt_evidence();
 
 
 --
 -- Name: billing_usage_receipts billing_usage_receipts_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER billing_usage_receipts_append_only BEFORE DELETE OR UPDATE ON public.billing_usage_receipts FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER billing_usage_receipts_append_only BEFORE DELETE OR UPDATE ON billing_usage_receipts FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: client_api_key_charge_events client_budget_commerce; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER client_budget_commerce AFTER INSERT ON public.client_api_key_charge_events FOR EACH ROW EXECUTE FUNCTION public.commerce_record_execution();
+CREATE TRIGGER client_budget_commerce AFTER INSERT ON client_api_key_charge_events FOR EACH ROW EXECUTE FUNCTION commerce_record_execution();
 
 
 --
 -- Name: commerce_commands commerce_commands_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER commerce_commands_immutable BEFORE DELETE OR UPDATE ON public.commerce_commands FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER commerce_commands_immutable BEFORE DELETE OR UPDATE ON commerce_commands FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: wallet_ledger_entries commerce_ledger_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER commerce_ledger_guard BEFORE INSERT ON public.wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION public.guard_commerce_ledger();
+CREATE TRIGGER commerce_ledger_guard BEFORE INSERT ON wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION guard_commerce_ledger();
 
 
 --
 -- Name: commerce_purchases commerce_purchases_fill_number; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER commerce_purchases_fill_number BEFORE INSERT ON public.commerce_purchases FOR EACH ROW EXECUTE FUNCTION public.fill_commerce_order_number();
+CREATE TRIGGER commerce_purchases_fill_number BEFORE INSERT ON commerce_purchases FOR EACH ROW EXECUTE FUNCTION fill_commerce_order_number();
 
 
 --
 -- Name: commerce_purchases commerce_purchases_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER commerce_purchases_immutable BEFORE DELETE OR UPDATE ON public.commerce_purchases FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER commerce_purchases_immutable BEFORE DELETE OR UPDATE ON commerce_purchases FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: commerce_redemptions commerce_redemptions_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER commerce_redemptions_immutable BEFORE DELETE OR UPDATE ON public.commerce_redemptions FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER commerce_redemptions_immutable BEFORE DELETE OR UPDATE ON commerce_redemptions FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: confirmed_recharges confirmed_recharges_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER confirmed_recharges_immutable BEFORE DELETE OR UPDATE ON public.confirmed_recharges FOR EACH ROW EXECUTE FUNCTION public.immutable_engagement_money();
+CREATE TRIGGER confirmed_recharges_immutable BEFORE DELETE OR UPDATE ON confirmed_recharges FOR EACH ROW EXECUTE FUNCTION immutable_engagement_money();
 
 
 --
 -- Name: wallet_credit_grants confirmed_referral_settlement; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER confirmed_referral_settlement AFTER INSERT ON public.wallet_credit_grants FOR EACH ROW EXECUTE FUNCTION public.settle_confirmed_referral();
+CREATE TRIGGER confirmed_referral_settlement AFTER INSERT ON wallet_credit_grants FOR EACH ROW EXECUTE FUNCTION settle_confirmed_referral();
 
 
 --
 -- Name: wallet_ledger_entries engagement_credit_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER engagement_credit_guard BEFORE INSERT ON public.wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION public.guard_engagement_credit();
+CREATE TRIGGER engagement_credit_guard BEFORE INSERT ON wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION guard_engagement_credit();
 
 
 --
 -- Name: commerce_execution_charges execution_charge_final_evidence; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER execution_charge_final_evidence AFTER UPDATE ON public.commerce_execution_charges DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.execution_charge_final_evidence();
+CREATE CONSTRAINT TRIGGER execution_charge_final_evidence AFTER UPDATE ON commerce_execution_charges DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION execution_charge_final_evidence();
 
 
 --
 -- Name: commerce_execution_charges execution_charge_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER execution_charge_immutable BEFORE DELETE OR UPDATE ON public.commerce_execution_charges FOR EACH ROW EXECUTE FUNCTION public.guard_execution_charge();
+CREATE TRIGGER execution_charge_immutable BEFORE DELETE OR UPDATE ON commerce_execution_charges FOR EACH ROW EXECUTE FUNCTION guard_execution_charge();
 
 
 --
 -- Name: wallet_ledger_entries execution_ledger_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER execution_ledger_guard BEFORE INSERT ON public.wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION public.guard_execution_ledger();
+CREATE TRIGGER execution_ledger_guard BEFORE INSERT ON wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION guard_execution_ledger();
 
 
 --
 -- Name: account_group_accounts group_member_platform_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER group_member_platform_guard BEFORE INSERT OR UPDATE ON public.account_group_accounts FOR EACH ROW EXECUTE FUNCTION public.guard_group_platform();
+CREATE TRIGGER group_member_platform_guard BEFORE INSERT OR UPDATE ON account_group_accounts FOR EACH ROW EXECUTE FUNCTION guard_group_platform();
 
 
 --
 -- Name: account_groups group_platform_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER group_platform_guard BEFORE UPDATE OF platform ON public.account_groups FOR EACH ROW EXECUTE FUNCTION public.guard_group_platform();
+CREATE TRIGGER group_platform_guard BEFORE UPDATE OF platform ON account_groups FOR EACH ROW EXECUTE FUNCTION guard_group_platform();
 
 
 --
 -- Name: identity_agreement_acceptances identity_agreement_acceptances_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER identity_agreement_acceptances_immutable BEFORE DELETE OR UPDATE ON public.identity_agreement_acceptances FOR EACH ROW EXECUTE FUNCTION public.reject_identity_consent_mutation();
+CREATE TRIGGER identity_agreement_acceptances_immutable BEFORE DELETE OR UPDATE ON identity_agreement_acceptances FOR EACH ROW EXECUTE FUNCTION reject_identity_consent_mutation();
 
 
 --
 -- Name: identity_agreement_versions identity_agreement_versions_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER identity_agreement_versions_immutable BEFORE DELETE OR UPDATE ON public.identity_agreement_versions FOR EACH ROW EXECUTE FUNCTION public.reject_identity_consent_mutation();
+CREATE TRIGGER identity_agreement_versions_immutable BEFORE DELETE OR UPDATE ON identity_agreement_versions FOR EACH ROW EXECUTE FUNCTION reject_identity_consent_mutation();
 
 
 --
 -- Name: identity_audit_events identity_audit_events_no_update; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER identity_audit_events_no_update BEFORE DELETE OR UPDATE ON public.identity_audit_events FOR EACH ROW EXECUTE FUNCTION public.reject_identity_audit_mutation();
+CREATE TRIGGER identity_audit_events_no_update BEFORE DELETE OR UPDATE ON identity_audit_events FOR EACH ROW EXECUTE FUNCTION reject_identity_audit_mutation();
 
 
 --
 -- Name: identity_lifecycle_challenges identity_challenge_notification_check; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER identity_challenge_notification_check AFTER INSERT OR UPDATE ON public.identity_lifecycle_challenges DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_identity_challenge_notification();
+CREATE CONSTRAINT TRIGGER identity_challenge_notification_check AFTER INSERT OR UPDATE ON identity_lifecycle_challenges DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_identity_challenge_notification();
 
 
 --
 -- Name: identity_grant_requests identity_grant_request_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER identity_grant_request_guard BEFORE DELETE OR UPDATE ON public.identity_grant_requests FOR EACH ROW EXECUTE FUNCTION public.identity_guard_grant_request();
+CREATE TRIGGER identity_grant_request_guard BEFORE DELETE OR UPDATE ON identity_grant_requests FOR EACH ROW EXECUTE FUNCTION identity_guard_grant_request();
 
 
 --
 -- Name: identity_lifecycle_challenges identity_lifecycle_challenge_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER identity_lifecycle_challenge_immutable BEFORE DELETE OR UPDATE ON public.identity_lifecycle_challenges FOR EACH ROW EXECUTE FUNCTION public.guard_identity_lifecycle_challenge();
+CREATE TRIGGER identity_lifecycle_challenge_immutable BEFORE DELETE OR UPDATE ON identity_lifecycle_challenges FOR EACH ROW EXECUTE FUNCTION guard_identity_lifecycle_challenge();
 
 
 --
 -- Name: identity_lifecycle_challenges identity_lifecycle_challenge_insert; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER identity_lifecycle_challenge_insert BEFORE INSERT ON public.identity_lifecycle_challenges FOR EACH ROW EXECUTE FUNCTION public.guard_identity_lifecycle_challenge_insert();
+CREATE TRIGGER identity_lifecycle_challenge_insert BEFORE INSERT ON identity_lifecycle_challenges FOR EACH ROW EXECUTE FUNCTION guard_identity_lifecycle_challenge_insert();
 
 
 --
 -- Name: identity_notification_outbox identity_notification_challenge_check; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER identity_notification_challenge_check AFTER INSERT OR UPDATE ON public.identity_notification_outbox DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_identity_challenge_notification();
+CREATE CONSTRAINT TRIGGER identity_notification_challenge_check AFTER INSERT OR UPDATE ON identity_notification_outbox DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_identity_challenge_notification();
 
 
 --
 -- Name: identity_notification_outbox identity_notification_outbox_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER identity_notification_outbox_guard BEFORE INSERT OR DELETE OR UPDATE ON public.identity_notification_outbox FOR EACH ROW EXECUTE FUNCTION public.guard_identity_notification_outbox();
+CREATE TRIGGER identity_notification_outbox_guard BEFORE INSERT OR DELETE OR UPDATE ON identity_notification_outbox FOR EACH ROW EXECUTE FUNCTION guard_identity_notification_outbox();
 
 
 --
 -- Name: identity_users identity_referral_account; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER identity_referral_account AFTER INSERT ON public.identity_users FOR EACH ROW EXECUTE FUNCTION public.create_referral_account();
+CREATE TRIGGER identity_referral_account AFTER INSERT ON identity_users FOR EACH ROW EXECUTE FUNCTION create_referral_account();
 
 
 --
 -- Name: identity_registration_policy identity_registration_policy_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER identity_registration_policy_revision BEFORE DELETE OR UPDATE ON public.identity_registration_policy FOR EACH ROW EXECUTE FUNCTION public.guard_identity_registration_policy();
+CREATE TRIGGER identity_registration_policy_revision BEFORE DELETE OR UPDATE ON identity_registration_policy FOR EACH ROW EXECUTE FUNCTION guard_identity_registration_policy();
 
 
 --
 -- Name: identity_users identity_user_generation; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER identity_user_generation BEFORE UPDATE ON public.identity_users FOR EACH ROW EXECUTE FUNCTION public.guard_identity_user_generation();
+CREATE TRIGGER identity_user_generation BEFORE UPDATE ON identity_users FOR EACH ROW EXECUTE FUNCTION guard_identity_user_generation();
 
 
 --
 -- Name: legal_consent_acceptances legal_consent_acceptance_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER legal_consent_acceptance_immutable BEFORE DELETE OR UPDATE ON public.legal_consent_acceptances FOR EACH ROW EXECUTE FUNCTION public.reject_identity_consent_mutation();
+CREATE TRIGGER legal_consent_acceptance_immutable BEFORE DELETE OR UPDATE ON legal_consent_acceptances FOR EACH ROW EXECUTE FUNCTION reject_identity_consent_mutation();
 
 
 --
 -- Name: legal_consent_set_items legal_consent_membership_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER legal_consent_membership_immutable BEFORE DELETE OR UPDATE ON public.legal_consent_set_items FOR EACH ROW EXECUTE FUNCTION public.reject_identity_consent_mutation();
+CREATE TRIGGER legal_consent_membership_immutable BEFORE DELETE OR UPDATE ON legal_consent_set_items FOR EACH ROW EXECUTE FUNCTION reject_identity_consent_mutation();
 
 
 --
 -- Name: legal_consent_set_items legal_consent_same_publication; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER legal_consent_same_publication BEFORE INSERT ON public.legal_consent_set_items FOR EACH ROW EXECUTE FUNCTION public.check_legal_set_membership_publication();
+CREATE TRIGGER legal_consent_same_publication BEFORE INSERT ON legal_consent_set_items FOR EACH ROW EXECUTE FUNCTION check_legal_set_membership_publication();
 
 
 --
 -- Name: legal_consent_sets legal_consent_set_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER legal_consent_set_immutable BEFORE DELETE OR UPDATE ON public.legal_consent_sets FOR EACH ROW EXECUTE FUNCTION public.reject_identity_consent_mutation();
+CREATE TRIGGER legal_consent_set_immutable BEFORE DELETE OR UPDATE ON legal_consent_sets FOR EACH ROW EXECUTE FUNCTION reject_identity_consent_mutation();
 
 
 --
 -- Name: legal_release_pdfs legal_pdf_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER legal_pdf_immutable BEFORE DELETE OR UPDATE ON public.legal_release_pdfs FOR EACH ROW EXECUTE FUNCTION public.reject_identity_consent_mutation();
+CREATE TRIGGER legal_pdf_immutable BEFORE DELETE OR UPDATE ON legal_release_pdfs FOR EACH ROW EXECUTE FUNCTION reject_identity_consent_mutation();
 
 
 --
 -- Name: legal_release_pdfs legal_pdf_same_publication; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER legal_pdf_same_publication BEFORE INSERT ON public.legal_release_pdfs FOR EACH ROW EXECUTE FUNCTION public.check_legal_pdf_publication();
+CREATE TRIGGER legal_pdf_same_publication BEFORE INSERT ON legal_release_pdfs FOR EACH ROW EXECUTE FUNCTION check_legal_pdf_publication();
 
 
 --
 -- Name: legal_prior_agreement legal_prior_agreement_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER legal_prior_agreement_immutable BEFORE DELETE OR UPDATE ON public.legal_prior_agreement FOR EACH ROW EXECUTE FUNCTION public.reject_identity_consent_mutation();
+CREATE TRIGGER legal_prior_agreement_immutable BEFORE DELETE OR UPDATE ON legal_prior_agreement FOR EACH ROW EXECUTE FUNCTION reject_identity_consent_mutation();
 
 
 --
 -- Name: legal_document_releases legal_release_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER legal_release_immutable BEFORE DELETE OR UPDATE ON public.legal_document_releases FOR EACH ROW EXECUTE FUNCTION public.reject_identity_consent_mutation();
+CREATE TRIGGER legal_release_immutable BEFORE DELETE OR UPDATE ON legal_document_releases FOR EACH ROW EXECUTE FUNCTION reject_identity_consent_mutation();
 
 
 --
 -- Name: legal_document_releases legal_release_requires_pdfs; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER legal_release_requires_pdfs AFTER INSERT ON public.legal_document_releases DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_legal_release_artifacts();
+CREATE CONSTRAINT TRIGGER legal_release_requires_pdfs AFTER INSERT ON legal_document_releases DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_legal_release_artifacts();
 
 
 --
 -- Name: legal_consent_sets legal_set_requires_membership; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER legal_set_requires_membership AFTER INSERT ON public.legal_consent_sets DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_legal_set_membership();
+CREATE CONSTRAINT TRIGGER legal_set_requires_membership AFTER INSERT ON legal_consent_sets DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_legal_set_membership();
 
 
 --
 -- Name: lottery_winners lottery_winners_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER lottery_winners_immutable BEFORE DELETE OR UPDATE ON public.lottery_winners FOR EACH ROW EXECUTE FUNCTION public.immutable_engagement_money();
+CREATE TRIGGER lottery_winners_immutable BEFORE DELETE OR UPDATE ON lottery_winners FOR EACH ROW EXECUTE FUNCTION immutable_engagement_money();
 
 
 --
 -- Name: model_key_audit_events model_key_audit_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER model_key_audit_append_only BEFORE DELETE OR UPDATE ON public.model_key_audit_events FOR EACH ROW EXECUTE FUNCTION public.reject_model_key_evidence_changes();
+CREATE TRIGGER model_key_audit_append_only BEFORE DELETE OR UPDATE ON model_key_audit_events FOR EACH ROW EXECUTE FUNCTION reject_model_key_evidence_changes();
 
 
 --
 -- Name: client_api_keys model_key_bindings; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER model_key_bindings BEFORE DELETE OR UPDATE ON public.client_api_keys FOR EACH ROW EXECUTE FUNCTION public.enforce_model_key_bindings();
+CREATE TRIGGER model_key_bindings BEFORE DELETE OR UPDATE ON client_api_keys FOR EACH ROW EXECUTE FUNCTION enforce_model_key_bindings();
 
 
 --
 -- Name: model_key_migration_events model_key_migration_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER model_key_migration_append_only BEFORE DELETE OR UPDATE ON public.model_key_migration_events FOR EACH ROW EXECUTE FUNCTION public.reject_model_key_evidence_changes();
+CREATE TRIGGER model_key_migration_append_only BEFORE DELETE OR UPDATE ON model_key_migration_events FOR EACH ROW EXECUTE FUNCTION reject_model_key_evidence_changes();
 
 
 --
 -- Name: model_key_command_receipts model_key_receipts_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER model_key_receipts_append_only BEFORE DELETE OR UPDATE ON public.model_key_command_receipts FOR EACH ROW EXECUTE FUNCTION public.reject_model_key_evidence_changes();
+CREATE TRIGGER model_key_receipts_append_only BEFORE DELETE OR UPDATE ON model_key_command_receipts FOR EACH ROW EXECUTE FUNCTION reject_model_key_evidence_changes();
 
 
 --
 -- Name: model_requests model_requests_finish_lease; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER model_requests_finish_lease BEFORE UPDATE ON public.model_requests FOR EACH ROW WHEN (((old.outcome = 'running'::text) AND (new.outcome <> 'running'::text))) EXECUTE FUNCTION public.finish_model_request_lease();
+CREATE TRIGGER model_requests_finish_lease BEFORE UPDATE ON model_requests FOR EACH ROW WHEN (((old.outcome = 'running'::text) AND (new.outcome <> 'running'::text))) EXECUTE FUNCTION finish_model_request_lease();
 
 
 --
 -- Name: model_requests model_requests_group_usage; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER model_requests_group_usage AFTER INSERT OR UPDATE OF cost_amount, cost_currency, outcome, downstream_committed_at, client_status_code, request_observation_json ON public.model_requests FOR EACH ROW EXECUTE FUNCTION public.project_group_usage();
+CREATE TRIGGER model_requests_group_usage AFTER INSERT OR UPDATE OF cost_amount, cost_currency, outcome, downstream_committed_at, client_status_code, request_observation_json ON model_requests FOR EACH ROW EXECUTE FUNCTION project_group_usage();
 
 
 --
 -- Name: model_requests model_requests_observation_insert; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER model_requests_observation_insert AFTER INSERT ON public.model_requests FOR EACH ROW EXECUTE FUNCTION public.check_model_request_observation();
+CREATE TRIGGER model_requests_observation_insert AFTER INSERT ON model_requests FOR EACH ROW EXECUTE FUNCTION check_model_request_observation();
 
 
 --
 -- Name: model_requests model_requests_observation_update; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER model_requests_observation_update AFTER UPDATE ON public.model_requests FOR EACH ROW WHEN (((old.request_observation_json IS DISTINCT FROM new.request_observation_json) OR (old.completed_at IS DISTINCT FROM new.completed_at) OR (old.continuation_requested IS DISTINCT FROM new.continuation_requested) OR (old.recovered_at IS DISTINCT FROM new.recovered_at) OR (old.recovery_attempt_count IS DISTINCT FROM new.recovery_attempt_count) OR (old.recovery_request_id IS DISTINCT FROM new.recovery_request_id))) EXECUTE FUNCTION public.check_model_request_observation();
+CREATE TRIGGER model_requests_observation_update AFTER UPDATE ON model_requests FOR EACH ROW WHEN (((old.request_observation_json IS DISTINCT FROM new.request_observation_json) OR (old.completed_at IS DISTINCT FROM new.completed_at) OR (old.continuation_requested IS DISTINCT FROM new.continuation_requested) OR (old.recovered_at IS DISTINCT FROM new.recovered_at) OR (old.recovery_attempt_count IS DISTINCT FROM new.recovery_attempt_count) OR (old.recovery_request_id IS DISTINCT FROM new.recovery_request_id))) EXECUTE FUNCTION check_model_request_observation();
 
 
 --
 -- Name: wallet_ledger_entries payment_credit_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER payment_credit_guard BEFORE INSERT ON public.wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION public.guard_payment_credit();
+CREATE TRIGGER payment_credit_guard BEFORE INSERT ON wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION guard_payment_credit();
 
 
 --
 -- Name: payment_orders payment_orders_fill_number; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER payment_orders_fill_number BEFORE INSERT ON public.payment_orders FOR EACH ROW EXECUTE FUNCTION public.fill_commerce_order_number();
+CREATE TRIGGER payment_orders_fill_number BEFORE INSERT ON payment_orders FOR EACH ROW EXECUTE FUNCTION fill_commerce_order_number();
 
 
 --
 -- Name: confirmed_recharges payment_referral_settlement; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER payment_referral_settlement AFTER INSERT ON public.confirmed_recharges FOR EACH ROW EXECUTE FUNCTION public.settle_recharge_referral();
+CREATE TRIGGER payment_referral_settlement AFTER INSERT ON confirmed_recharges FOR EACH ROW EXECUTE FUNCTION settle_recharge_referral();
 
 
 --
 -- Name: referral_invitations referral_invitations_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER referral_invitations_immutable BEFORE DELETE OR UPDATE ON public.referral_invitations FOR EACH ROW EXECUTE FUNCTION public.immutable_engagement_money();
+CREATE TRIGGER referral_invitations_immutable BEFORE DELETE OR UPDATE ON referral_invitations FOR EACH ROW EXECUTE FUNCTION immutable_engagement_money();
 
 
 --
 -- Name: referral_rebates referral_rebates_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER referral_rebates_immutable BEFORE DELETE OR UPDATE ON public.referral_rebates FOR EACH ROW EXECUTE FUNCTION public.immutable_engagement_money();
+CREATE TRIGGER referral_rebates_immutable BEFORE DELETE OR UPDATE ON referral_rebates FOR EACH ROW EXECUTE FUNCTION immutable_engagement_money();
 
 
 --
 -- Name: referral_transfers referral_transfers_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER referral_transfers_immutable BEFORE DELETE OR UPDATE ON public.referral_transfers FOR EACH ROW EXECUTE FUNCTION public.immutable_engagement_money();
+CREATE TRIGGER referral_transfers_immutable BEFORE DELETE OR UPDATE ON referral_transfers FOR EACH ROW EXECUTE FUNCTION immutable_engagement_money();
 
 
 --
 -- Name: model_requests request_admission_ownership; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER request_admission_ownership BEFORE UPDATE ON public.model_requests FOR EACH ROW EXECUTE FUNCTION public.guard_request_admission_ownership();
+CREATE TRIGGER request_admission_ownership BEFORE UPDATE ON model_requests FOR EACH ROW EXECUTE FUNCTION guard_request_admission_ownership();
 
 
 --
 -- Name: request_analytics_1h request_analytics_1h_1d_counts; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER request_analytics_1h_1d_counts AFTER INSERT OR DELETE OR UPDATE ON public.request_analytics_1h FOR EACH ROW EXECUTE FUNCTION public.sync_request_analytics_1d_counts();
+CREATE TRIGGER request_analytics_1h_1d_counts AFTER INSERT OR DELETE OR UPDATE ON request_analytics_1h FOR EACH ROW EXECUTE FUNCTION sync_request_analytics_1d_counts();
 
 
 --
 -- Name: model_requests request_analytics_delete; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER request_analytics_delete AFTER DELETE ON public.model_requests FOR EACH ROW EXECUTE FUNCTION public.observe_request_analytics_change();
+CREATE TRIGGER request_analytics_delete AFTER DELETE ON model_requests FOR EACH ROW EXECUTE FUNCTION observe_request_analytics_change();
 
 
 --
 -- Name: model_requests request_analytics_insert; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER request_analytics_insert AFTER INSERT ON public.model_requests FOR EACH ROW EXECUTE FUNCTION public.observe_request_analytics_change();
+CREATE TRIGGER request_analytics_insert AFTER INSERT ON model_requests FOR EACH ROW EXECUTE FUNCTION observe_request_analytics_change();
 
 
 --
 -- Name: ops_events request_analytics_ops_delete; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER request_analytics_ops_delete AFTER DELETE ON public.ops_events FOR EACH ROW EXECUTE FUNCTION public.observe_ops_analytics_change();
+CREATE TRIGGER request_analytics_ops_delete AFTER DELETE ON ops_events FOR EACH ROW EXECUTE FUNCTION observe_ops_analytics_change();
 
 
 --
 -- Name: ops_events request_analytics_ops_insert; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER request_analytics_ops_insert AFTER INSERT ON public.ops_events FOR EACH ROW EXECUTE FUNCTION public.observe_ops_analytics_change();
+CREATE TRIGGER request_analytics_ops_insert AFTER INSERT ON ops_events FOR EACH ROW EXECUTE FUNCTION observe_ops_analytics_change();
 
 
 --
 -- Name: ops_events request_analytics_ops_update; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER request_analytics_ops_update AFTER UPDATE ON public.ops_events FOR EACH ROW WHEN (((old.model_request_id IS DISTINCT FROM new.model_request_id) OR (old.failure_kind IS DISTINCT FROM new.failure_kind) OR (old.status_code IS DISTINCT FROM new.status_code) OR (old.attempt_index IS DISTINCT FROM new.attempt_index))) EXECUTE FUNCTION public.observe_ops_analytics_change();
+CREATE TRIGGER request_analytics_ops_update AFTER UPDATE ON ops_events FOR EACH ROW WHEN (((old.model_request_id IS DISTINCT FROM new.model_request_id) OR (old.failure_kind IS DISTINCT FROM new.failure_kind) OR (old.status_code IS DISTINCT FROM new.status_code) OR (old.attempt_index IS DISTINCT FROM new.attempt_index))) EXECUTE FUNCTION observe_ops_analytics_change();
 
 
 --
 -- Name: model_requests request_analytics_update; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER request_analytics_update AFTER UPDATE ON public.model_requests FOR EACH ROW WHEN (((old.id IS DISTINCT FROM new.id) OR (old.started_at IS DISTINCT FROM new.started_at) OR (old.completed_at IS DISTINCT FROM new.completed_at) OR (old.client_api_key_ref IS DISTINCT FROM new.client_api_key_ref) OR (old.provider_account_ref IS DISTINCT FROM new.provider_account_ref) OR (old.operation IS DISTINCT FROM new.operation) OR (old.provider_kind IS DISTINCT FROM new.provider_kind) OR (old.requested_model_id IS DISTINCT FROM new.requested_model_id) OR (old.upstream_model_id IS DISTINCT FROM new.upstream_model_id) OR (old.outcome IS DISTINCT FROM new.outcome) OR (old.client_status_code IS DISTINCT FROM new.client_status_code) OR (old.upstream_status_code IS DISTINCT FROM new.upstream_status_code) OR (old.client_transport IS DISTINCT FROM new.client_transport) OR (old.upstream_transport IS DISTINCT FROM new.upstream_transport) OR (old.attempt_count IS DISTINCT FROM new.attempt_count) OR (old.client_response_id IS DISTINCT FROM new.client_response_id) OR (old.upstream_response_id IS DISTINCT FROM new.upstream_response_id) OR (old.upstream_request_id IS DISTINCT FROM new.upstream_request_id) OR (old.recovered_at IS DISTINCT FROM new.recovered_at) OR (old.downstream_committed_at IS DISTINCT FROM new.downstream_committed_at) OR (old.request_kind IS DISTINCT FROM new.request_kind) OR (old.image_generation_requested IS DISTINCT FROM new.image_generation_requested) OR (old.image_generation_succeeded IS DISTINCT FROM new.image_generation_succeeded) OR (old.error_kind IS DISTINCT FROM new.error_kind) OR (old.input_tokens IS DISTINCT FROM new.input_tokens) OR (old.output_tokens IS DISTINCT FROM new.output_tokens) OR (old.cached_input_tokens IS DISTINCT FROM new.cached_input_tokens) OR (old.cache_write_input_tokens IS DISTINCT FROM new.cache_write_input_tokens) OR (old.reasoning_output_tokens IS DISTINCT FROM new.reasoning_output_tokens) OR (old.image_input_tokens IS DISTINCT FROM new.image_input_tokens) OR (old.image_output_tokens IS DISTINCT FROM new.image_output_tokens) OR (old.total_tokens IS DISTINCT FROM new.total_tokens) OR (old.cost_source IS DISTINCT FROM new.cost_source) OR (old.cost_currency IS DISTINCT FROM new.cost_currency) OR (old.cost_amount IS DISTINCT FROM new.cost_amount) OR (old.billing_snapshot_json IS DISTINCT FROM new.billing_snapshot_json) OR (old.service_tier IS DISTINCT FROM new.service_tier) OR ((old.request_observation_json -> 'timings'::text) IS DISTINCT FROM (new.request_observation_json -> 'timings'::text)) OR ((old.request_observation_json -> 'scheduling'::text) IS DISTINCT FROM (new.request_observation_json -> 'scheduling'::text)) OR ((old.request_observation_json -> 'routing'::text) IS DISTINCT FROM (new.request_observation_json -> 'routing'::text)))) EXECUTE FUNCTION public.observe_request_analytics_change();
+CREATE TRIGGER request_analytics_update AFTER UPDATE ON model_requests FOR EACH ROW WHEN (((old.id IS DISTINCT FROM new.id) OR (old.started_at IS DISTINCT FROM new.started_at) OR (old.completed_at IS DISTINCT FROM new.completed_at) OR (old.client_api_key_ref IS DISTINCT FROM new.client_api_key_ref) OR (old.provider_account_ref IS DISTINCT FROM new.provider_account_ref) OR (old.operation IS DISTINCT FROM new.operation) OR (old.provider_kind IS DISTINCT FROM new.provider_kind) OR (old.requested_model_id IS DISTINCT FROM new.requested_model_id) OR (old.upstream_model_id IS DISTINCT FROM new.upstream_model_id) OR (old.outcome IS DISTINCT FROM new.outcome) OR (old.client_status_code IS DISTINCT FROM new.client_status_code) OR (old.upstream_status_code IS DISTINCT FROM new.upstream_status_code) OR (old.client_transport IS DISTINCT FROM new.client_transport) OR (old.upstream_transport IS DISTINCT FROM new.upstream_transport) OR (old.attempt_count IS DISTINCT FROM new.attempt_count) OR (old.client_response_id IS DISTINCT FROM new.client_response_id) OR (old.upstream_response_id IS DISTINCT FROM new.upstream_response_id) OR (old.upstream_request_id IS DISTINCT FROM new.upstream_request_id) OR (old.recovered_at IS DISTINCT FROM new.recovered_at) OR (old.downstream_committed_at IS DISTINCT FROM new.downstream_committed_at) OR (old.request_kind IS DISTINCT FROM new.request_kind) OR (old.image_generation_requested IS DISTINCT FROM new.image_generation_requested) OR (old.image_generation_succeeded IS DISTINCT FROM new.image_generation_succeeded) OR (old.error_kind IS DISTINCT FROM new.error_kind) OR (old.input_tokens IS DISTINCT FROM new.input_tokens) OR (old.output_tokens IS DISTINCT FROM new.output_tokens) OR (old.cached_input_tokens IS DISTINCT FROM new.cached_input_tokens) OR (old.cache_write_input_tokens IS DISTINCT FROM new.cache_write_input_tokens) OR (old.reasoning_output_tokens IS DISTINCT FROM new.reasoning_output_tokens) OR (old.image_input_tokens IS DISTINCT FROM new.image_input_tokens) OR (old.image_output_tokens IS DISTINCT FROM new.image_output_tokens) OR (old.total_tokens IS DISTINCT FROM new.total_tokens) OR (old.cost_source IS DISTINCT FROM new.cost_source) OR (old.cost_currency IS DISTINCT FROM new.cost_currency) OR (old.cost_amount IS DISTINCT FROM new.cost_amount) OR (old.billing_snapshot_json IS DISTINCT FROM new.billing_snapshot_json) OR (old.service_tier IS DISTINCT FROM new.service_tier) OR ((old.request_observation_json -> 'timings'::text) IS DISTINCT FROM (new.request_observation_json -> 'timings'::text)) OR ((old.request_observation_json -> 'scheduling'::text) IS DISTINCT FROM (new.request_observation_json -> 'scheduling'::text)) OR ((old.request_observation_json -> 'routing'::text) IS DISTINCT FROM (new.request_observation_json -> 'routing'::text)))) EXECUTE FUNCTION observe_request_analytics_change();
 
 
 --
 -- Name: retail_billing_commands retail_billing_commands_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER retail_billing_commands_append_only BEFORE DELETE OR UPDATE ON public.retail_billing_commands FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER retail_billing_commands_append_only BEFORE DELETE OR UPDATE ON retail_billing_commands FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: retail_price_catalog retail_catalog_publication_consistency; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER retail_catalog_publication_consistency AFTER INSERT OR UPDATE ON public.retail_price_catalog DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_retail_price_catalog_pointer();
+CREATE CONSTRAINT TRIGGER retail_catalog_publication_consistency AFTER INSERT OR UPDATE ON retail_price_catalog DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_retail_price_catalog_pointer();
 
 
 --
 -- Name: retail_price_book_revisions retail_price_book_revision_transition; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER retail_price_book_revision_transition BEFORE DELETE OR UPDATE ON public.retail_price_book_revisions FOR EACH ROW EXECUTE FUNCTION public.enforce_retail_price_revision_transition();
+CREATE TRIGGER retail_price_book_revision_transition BEFORE DELETE OR UPDATE ON retail_price_book_revisions FOR EACH ROW EXECUTE FUNCTION enforce_retail_price_revision_transition();
 
 
 --
 -- Name: retail_price_catalog retail_price_catalog_version; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER retail_price_catalog_version BEFORE DELETE OR UPDATE ON public.retail_price_catalog FOR EACH ROW EXECUTE FUNCTION public.guard_retail_price_catalog();
+CREATE TRIGGER retail_price_catalog_version BEFORE DELETE OR UPDATE ON retail_price_catalog FOR EACH ROW EXECUTE FUNCTION guard_retail_price_catalog();
 
 
 --
 -- Name: retail_price_commands retail_price_commands_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER retail_price_commands_append_only BEFORE DELETE OR UPDATE ON public.retail_price_commands FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER retail_price_commands_append_only BEFORE DELETE OR UPDATE ON retail_price_commands FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: retail_price_book_revisions retail_price_revision_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER retail_price_revision_guard BEFORE INSERT OR UPDATE ON public.retail_price_book_revisions FOR EACH ROW EXECUTE FUNCTION public.guard_retail_price_revision();
+CREATE TRIGGER retail_price_revision_guard BEFORE INSERT OR UPDATE ON retail_price_book_revisions FOR EACH ROW EXECUTE FUNCTION guard_retail_price_revision();
 
 
 --
 -- Name: retail_rate_cards retail_rate_card_draft_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER retail_rate_card_draft_only BEFORE INSERT OR DELETE OR UPDATE ON public.retail_rate_cards FOR EACH ROW EXECUTE FUNCTION public.enforce_retail_price_book_draft();
+CREATE TRIGGER retail_rate_card_draft_only BEFORE INSERT OR DELETE OR UPDATE ON retail_rate_cards FOR EACH ROW EXECUTE FUNCTION enforce_retail_price_book_draft();
 
 
 --
 -- Name: retail_rates retail_rate_draft_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER retail_rate_draft_only BEFORE INSERT OR DELETE OR UPDATE ON public.retail_rates FOR EACH ROW EXECUTE FUNCTION public.enforce_retail_rate_draft();
+CREATE TRIGGER retail_rate_draft_only BEFORE INSERT OR DELETE OR UPDATE ON retail_rates FOR EACH ROW EXECUTE FUNCTION enforce_retail_rate_draft();
 
 
 --
 -- Name: retail_price_book_revisions retail_revision_publication_consistency; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER retail_revision_publication_consistency AFTER INSERT OR UPDATE ON public.retail_price_book_revisions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.check_retail_price_catalog_pointer();
+CREATE CONSTRAINT TRIGGER retail_revision_publication_consistency AFTER INSERT OR UPDATE ON retail_price_book_revisions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_retail_price_catalog_pointer();
 
 
 --
 -- Name: retail_time_bands retail_time_band_draft_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER retail_time_band_draft_only BEFORE INSERT OR DELETE OR UPDATE ON public.retail_time_bands FOR EACH ROW EXECUTE FUNCTION public.enforce_retail_price_book_draft();
+CREATE TRIGGER retail_time_band_draft_only BEFORE INSERT OR DELETE OR UPDATE ON retail_time_bands FOR EACH ROW EXECUTE FUNCTION enforce_retail_price_book_draft();
 
 
 --
 -- Name: commerce_subscription_charges subscription_charge_evidence; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER subscription_charge_evidence BEFORE INSERT ON public.commerce_subscription_charges FOR EACH ROW EXECUTE FUNCTION public.guard_subscription_charge();
+CREATE TRIGGER subscription_charge_evidence BEFORE INSERT ON commerce_subscription_charges FOR EACH ROW EXECUTE FUNCTION guard_subscription_charge();
 
 
 --
 -- Name: commerce_subscription_charges subscription_charges_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER subscription_charges_immutable BEFORE DELETE OR UPDATE ON public.commerce_subscription_charges FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER subscription_charges_immutable BEFORE DELETE OR UPDATE ON commerce_subscription_charges FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: wallet_credit_commands wallet_credit_command_active_session; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER wallet_credit_command_active_session BEFORE INSERT ON public.wallet_credit_commands FOR EACH ROW EXECUTE FUNCTION public.enforce_wallet_credit_command_session();
+CREATE TRIGGER wallet_credit_command_active_session BEFORE INSERT ON wallet_credit_commands FOR EACH ROW EXECUTE FUNCTION enforce_wallet_credit_command_session();
 
 
 --
 -- Name: wallet_credit_commands wallet_credit_commands_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER wallet_credit_commands_append_only BEFORE DELETE OR UPDATE ON public.wallet_credit_commands FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER wallet_credit_commands_append_only BEFORE DELETE OR UPDATE ON wallet_credit_commands FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: wallet_credit_grants wallet_credit_grant_matches_ledger; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER wallet_credit_grant_matches_ledger BEFORE INSERT ON public.wallet_credit_grants FOR EACH ROW EXECUTE FUNCTION public.enforce_wallet_credit_grant();
+CREATE TRIGGER wallet_credit_grant_matches_ledger BEFORE INSERT ON wallet_credit_grants FOR EACH ROW EXECUTE FUNCTION enforce_wallet_credit_grant();
 
 
 --
 -- Name: wallet_credit_grants wallet_credit_grants_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER wallet_credit_grants_append_only BEFORE DELETE OR UPDATE ON public.wallet_credit_grants FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER wallet_credit_grants_append_only BEFORE DELETE OR UPDATE ON wallet_credit_grants FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: wallet_ledger_entries wallet_ledger_entries_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER wallet_ledger_entries_append_only BEFORE DELETE OR UPDATE ON public.wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION public.reject_customer_billing_evidence_mutation();
+CREATE TRIGGER wallet_ledger_entries_append_only BEFORE DELETE OR UPDATE ON wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION reject_customer_billing_evidence_mutation();
 
 
 --
 -- Name: wallet_ledger_entries wallet_ledger_projects_balance; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER wallet_ledger_projects_balance AFTER INSERT ON public.wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION public.enforce_wallet_ledger_entry();
+CREATE TRIGGER wallet_ledger_projects_balance AFTER INSERT ON wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION enforce_wallet_ledger_entry();
 
 
 --
 -- Name: wallet_ledger_entries wallet_registration_gift_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER wallet_registration_gift_guard BEFORE INSERT ON public.wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION public.guard_registration_gift();
+CREATE TRIGGER wallet_registration_gift_guard BEFORE INSERT ON wallet_ledger_entries FOR EACH ROW EXECUTE FUNCTION guard_registration_gift();
 
 
 --
 -- Name: billing_reservations zz_billing_reservation_contract; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER zz_billing_reservation_contract BEFORE INSERT OR UPDATE ON public.billing_reservations FOR EACH ROW EXECUTE FUNCTION public.guard_retail_billing_reservation_contract();
+CREATE TRIGGER zz_billing_reservation_contract BEFORE INSERT OR UPDATE ON billing_reservations FOR EACH ROW EXECUTE FUNCTION guard_retail_billing_reservation_contract();
 
 
 --
 -- Name: wallet_ledger_entries zz_commerce_credit_settlement; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER zz_commerce_credit_settlement AFTER INSERT ON public.wallet_ledger_entries DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.commerce_credit_settlement();
+CREATE CONSTRAINT TRIGGER zz_commerce_credit_settlement AFTER INSERT ON wallet_ledger_entries DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION commerce_credit_settlement();
 
 
 --
 -- Name: account_group_accounts account_group_accounts_account_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.account_group_accounts
-    ADD CONSTRAINT account_group_accounts_account_fk FOREIGN KEY (provider_account_id) REFERENCES public.provider_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
+ALTER TABLE ONLY account_group_accounts
+    ADD CONSTRAINT account_group_accounts_account_fk FOREIGN KEY (provider_account_id) REFERENCES provider_accounts(id) ON UPDATE RESTRICT ON DELETE CASCADE;
 
 
 --
 -- Name: account_group_accounts account_group_accounts_group_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.account_group_accounts
-    ADD CONSTRAINT account_group_accounts_group_fk FOREIGN KEY (account_group_id) REFERENCES public.account_groups(id) ON UPDATE RESTRICT ON DELETE CASCADE;
+ALTER TABLE ONLY account_group_accounts
+    ADD CONSTRAINT account_group_accounts_group_fk FOREIGN KEY (account_group_id) REFERENCES account_groups(id) ON UPDATE RESTRICT ON DELETE CASCADE;
 
 
 --
 -- Name: admin_audit_events admin_audit_events_actor_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.admin_audit_events
-    ADD CONSTRAINT admin_audit_events_actor_fk FOREIGN KEY (actor_admin_user_id) REFERENCES public.admin_users(id) ON UPDATE RESTRICT ON DELETE SET NULL;
+ALTER TABLE ONLY admin_audit_events
+    ADD CONSTRAINT admin_audit_events_actor_fk FOREIGN KEY (actor_admin_user_id) REFERENCES admin_users(id) ON UPDATE RESTRICT ON DELETE SET NULL;
 
 
 --
 -- Name: announcement_reads announcement_reads_announcement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.announcement_reads
-    ADD CONSTRAINT announcement_reads_announcement_id_fkey FOREIGN KEY (announcement_id) REFERENCES public.announcements(id) ON DELETE CASCADE;
+ALTER TABLE ONLY announcement_reads
+    ADD CONSTRAINT announcement_reads_announcement_id_fkey FOREIGN KEY (announcement_id) REFERENCES announcements(id) ON DELETE CASCADE;
 
 
 --
 -- Name: announcement_reads announcement_reads_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.announcement_reads
-    ADD CONSTRAINT announcement_reads_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id) ON DELETE CASCADE;
+ALTER TABLE ONLY announcement_reads
+    ADD CONSTRAINT announcement_reads_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id) ON DELETE CASCADE;
 
 
 --
 -- Name: announcements announcements_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.announcements
-    ADD CONSTRAINT announcements_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.identity_management_principals(id);
+ALTER TABLE ONLY announcements
+    ADD CONSTRAINT announcements_created_by_fkey FOREIGN KEY (created_by) REFERENCES identity_management_principals(id);
 
 
 --
 -- Name: billing_dispatch_evidence billing_dispatch_evidence_intent_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_dispatch_evidence
-    ADD CONSTRAINT billing_dispatch_evidence_intent_fk FOREIGN KEY (operation_id, attempt_number) REFERENCES public.billing_dispatch_intents(operation_id, attempt_number) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_dispatch_evidence
+    ADD CONSTRAINT billing_dispatch_evidence_intent_fk FOREIGN KEY (operation_id, attempt_number) REFERENCES billing_dispatch_intents(operation_id, attempt_number) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_dispatch_evidence billing_dispatch_evidence_operation_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_dispatch_evidence
-    ADD CONSTRAINT billing_dispatch_evidence_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES public.billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_dispatch_evidence
+    ADD CONSTRAINT billing_dispatch_evidence_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_dispatch_intents billing_dispatch_intents_operation_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_dispatch_intents
-    ADD CONSTRAINT billing_dispatch_intents_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES public.billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_dispatch_intents
+    ADD CONSTRAINT billing_dispatch_intents_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reconciliation_cases billing_reconciliation_cases_operation_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reconciliation_cases
-    ADD CONSTRAINT billing_reconciliation_cases_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES public.billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reconciliation_cases
+    ADD CONSTRAINT billing_reconciliation_cases_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reconciliation_cases billing_reconciliation_cases_resolved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reconciliation_cases
-    ADD CONSTRAINT billing_reconciliation_cases_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reconciliation_cases
+    ADD CONSTRAINT billing_reconciliation_cases_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reconciliation_events billing_reconciliation_events_case_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reconciliation_events
-    ADD CONSTRAINT billing_reconciliation_events_case_id_fkey FOREIGN KEY (case_id) REFERENCES public.billing_reconciliation_cases(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reconciliation_events
+    ADD CONSTRAINT billing_reconciliation_events_case_id_fkey FOREIGN KEY (case_id) REFERENCES billing_reconciliation_cases(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reservation_events billing_reservation_events_operation_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservation_events
-    ADD CONSTRAINT billing_reservation_events_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES public.billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reservation_events
+    ADD CONSTRAINT billing_reservation_events_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reservations billing_reservations_account_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservations
-    ADD CONSTRAINT billing_reservations_account_group_id_fkey FOREIGN KEY (account_group_id) REFERENCES public.account_groups(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reservations
+    ADD CONSTRAINT billing_reservations_account_group_id_fkey FOREIGN KEY (account_group_id) REFERENCES account_groups(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reservations billing_reservations_model_key_owner_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservations
-    ADD CONSTRAINT billing_reservations_model_key_owner_fk FOREIGN KEY (model_key_id, tenant_id, user_id, wallet_tenant_id, account_group_id) REFERENCES public.client_api_keys(id, tenant_id, user_id, wallet_tenant_id, account_group_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reservations
+    ADD CONSTRAINT billing_reservations_model_key_owner_fk FOREIGN KEY (model_key_id, tenant_id, user_id, wallet_tenant_id, account_group_id) REFERENCES client_api_keys(id, tenant_id, user_id, wallet_tenant_id, account_group_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reservations billing_reservations_owner_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservations
-    ADD CONSTRAINT billing_reservations_owner_fk FOREIGN KEY (tenant_id, user_id) REFERENCES public.identity_users(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reservations
+    ADD CONSTRAINT billing_reservations_owner_fk FOREIGN KEY (tenant_id, user_id) REFERENCES identity_users(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reservations billing_reservations_price_card_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservations
-    ADD CONSTRAINT billing_reservations_price_card_fk FOREIGN KEY (price_revision_id, rate_card_id) REFERENCES public.retail_rate_cards(revision_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reservations
+    ADD CONSTRAINT billing_reservations_price_card_fk FOREIGN KEY (price_revision_id, rate_card_id) REFERENCES retail_rate_cards(revision_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reservations billing_reservations_price_revision_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservations
-    ADD CONSTRAINT billing_reservations_price_revision_id_fkey FOREIGN KEY (price_revision_id) REFERENCES public.retail_price_book_revisions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reservations
+    ADD CONSTRAINT billing_reservations_price_revision_id_fkey FOREIGN KEY (price_revision_id) REFERENCES retail_price_book_revisions(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reservations billing_reservations_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservations
-    ADD CONSTRAINT billing_reservations_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reservations
+    ADD CONSTRAINT billing_reservations_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reservations billing_reservations_wallet_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservations
-    ADD CONSTRAINT billing_reservations_wallet_tenant_id_fkey FOREIGN KEY (wallet_tenant_id) REFERENCES public.identity_tenant_wallets(tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_reservations
+    ADD CONSTRAINT billing_reservations_wallet_tenant_id_fkey FOREIGN KEY (wallet_tenant_id) REFERENCES identity_tenant_wallets(tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_reservations billing_subscription_owner_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_reservations
-    ADD CONSTRAINT billing_subscription_owner_fk FOREIGN KEY (subscription_id, tenant_id, user_id) REFERENCES public.commerce_subscriptions(id, tenant_id, user_id);
+ALTER TABLE ONLY billing_reservations
+    ADD CONSTRAINT billing_subscription_owner_fk FOREIGN KEY (subscription_id, tenant_id, user_id) REFERENCES commerce_subscriptions(id, tenant_id, user_id);
 
 
 --
 -- Name: billing_usage_components billing_usage_components_rate_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_components
-    ADD CONSTRAINT billing_usage_components_rate_id_fkey FOREIGN KEY (rate_id) REFERENCES public.retail_rates(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_usage_components
+    ADD CONSTRAINT billing_usage_components_rate_id_fkey FOREIGN KEY (rate_id) REFERENCES retail_rates(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_usage_components billing_usage_components_receipt_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_components
-    ADD CONSTRAINT billing_usage_components_receipt_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES public.billing_usage_receipts(operation_id, tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_usage_components
+    ADD CONSTRAINT billing_usage_components_receipt_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES billing_usage_receipts(operation_id, tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_usage_evidence billing_usage_evidence_operation_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_evidence
-    ADD CONSTRAINT billing_usage_evidence_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES public.billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_usage_evidence
+    ADD CONSTRAINT billing_usage_evidence_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_usage_receipts billing_usage_receipts_evidence_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_receipts
-    ADD CONSTRAINT billing_usage_receipts_evidence_fk FOREIGN KEY (operation_id, tenant_id, usage_evidence_sequence) REFERENCES public.billing_usage_evidence(operation_id, tenant_id, evidence_sequence) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_usage_receipts
+    ADD CONSTRAINT billing_usage_receipts_evidence_fk FOREIGN KEY (operation_id, tenant_id, usage_evidence_sequence) REFERENCES billing_usage_evidence(operation_id, tenant_id, evidence_sequence) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_usage_receipts billing_usage_receipts_operation_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_receipts
-    ADD CONSTRAINT billing_usage_receipts_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES public.billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_usage_receipts
+    ADD CONSTRAINT billing_usage_receipts_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: billing_usage_receipts billing_usage_receipts_price_revision_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.billing_usage_receipts
-    ADD CONSTRAINT billing_usage_receipts_price_revision_id_fkey FOREIGN KEY (price_revision_id) REFERENCES public.retail_price_book_revisions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY billing_usage_receipts
+    ADD CONSTRAINT billing_usage_receipts_price_revision_id_fkey FOREIGN KEY (price_revision_id) REFERENCES retail_price_book_revisions(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: client_api_key_budget_windows client_api_key_budget_windows_client_api_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_key_budget_windows
-    ADD CONSTRAINT client_api_key_budget_windows_client_api_key_id_fkey FOREIGN KEY (client_api_key_id) REFERENCES public.client_api_keys(id) ON DELETE CASCADE;
+ALTER TABLE ONLY client_api_key_budget_windows
+    ADD CONSTRAINT client_api_key_budget_windows_client_api_key_id_fkey FOREIGN KEY (client_api_key_id) REFERENCES client_api_keys(id) ON DELETE CASCADE;
 
 
 --
 -- Name: client_api_key_charge_events client_api_key_charge_events_client_api_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_key_charge_events
-    ADD CONSTRAINT client_api_key_charge_events_client_api_key_id_fkey FOREIGN KEY (client_api_key_id) REFERENCES public.client_api_keys(id) ON DELETE CASCADE;
+ALTER TABLE ONLY client_api_key_charge_events
+    ADD CONSTRAINT client_api_key_charge_events_client_api_key_id_fkey FOREIGN KEY (client_api_key_id) REFERENCES client_api_keys(id) ON DELETE CASCADE;
 
 
 --
 -- Name: client_api_keys client_api_keys_account_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_keys
-    ADD CONSTRAINT client_api_keys_account_group_id_fkey FOREIGN KEY (account_group_id) REFERENCES public.account_groups(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY client_api_keys
+    ADD CONSTRAINT client_api_keys_account_group_id_fkey FOREIGN KEY (account_group_id) REFERENCES account_groups(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: client_api_keys client_api_keys_owner_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_keys
-    ADD CONSTRAINT client_api_keys_owner_fk FOREIGN KEY (tenant_id, user_id) REFERENCES public.identity_users(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY client_api_keys
+    ADD CONSTRAINT client_api_keys_owner_fk FOREIGN KEY (tenant_id, user_id) REFERENCES identity_users(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: client_api_keys client_api_keys_supersedes_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_keys
-    ADD CONSTRAINT client_api_keys_supersedes_key_id_fkey FOREIGN KEY (supersedes_key_id) REFERENCES public.client_api_keys(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY client_api_keys
+    ADD CONSTRAINT client_api_keys_supersedes_key_id_fkey FOREIGN KEY (supersedes_key_id) REFERENCES client_api_keys(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: client_api_keys client_api_keys_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_keys
-    ADD CONSTRAINT client_api_keys_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY client_api_keys
+    ADD CONSTRAINT client_api_keys_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: client_api_keys client_api_keys_wallet_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.client_api_keys
-    ADD CONSTRAINT client_api_keys_wallet_tenant_id_fkey FOREIGN KEY (wallet_tenant_id) REFERENCES public.identity_tenant_wallets(tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY client_api_keys
+    ADD CONSTRAINT client_api_keys_wallet_tenant_id_fkey FOREIGN KEY (wallet_tenant_id) REFERENCES identity_tenant_wallets(tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: commerce_codes commerce_codes_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_codes
-    ADD CONSTRAINT commerce_codes_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.commerce_plans(id);
+ALTER TABLE ONLY commerce_codes
+    ADD CONSTRAINT commerce_codes_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES commerce_plans(id);
 
 
 --
 -- Name: commerce_execution_charges commerce_execution_charges_subscription_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_execution_charges
-    ADD CONSTRAINT commerce_execution_charges_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES public.commerce_subscriptions(id);
+ALTER TABLE ONLY commerce_execution_charges
+    ADD CONSTRAINT commerce_execution_charges_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES commerce_subscriptions(id);
 
 
 --
 -- Name: commerce_execution_charges commerce_execution_charges_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_execution_charges
-    ADD CONSTRAINT commerce_execution_charges_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id);
+ALTER TABLE ONLY commerce_execution_charges
+    ADD CONSTRAINT commerce_execution_charges_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id);
 
 
 --
 -- Name: commerce_execution_charges commerce_execution_charges_tenant_id_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_execution_charges
-    ADD CONSTRAINT commerce_execution_charges_tenant_id_user_id_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.identity_users(tenant_id, id);
+ALTER TABLE ONLY commerce_execution_charges
+    ADD CONSTRAINT commerce_execution_charges_tenant_id_user_id_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES identity_users(tenant_id, id);
 
 
 --
 -- Name: commerce_purchases commerce_purchases_subscription_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_purchases
-    ADD CONSTRAINT commerce_purchases_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES public.commerce_subscriptions(id);
+ALTER TABLE ONLY commerce_purchases
+    ADD CONSTRAINT commerce_purchases_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES commerce_subscriptions(id);
 
 
 --
 -- Name: commerce_purchases commerce_purchases_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_purchases
-    ADD CONSTRAINT commerce_purchases_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id);
+ALTER TABLE ONLY commerce_purchases
+    ADD CONSTRAINT commerce_purchases_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id);
 
 
 --
 -- Name: commerce_purchases commerce_purchases_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_purchases
-    ADD CONSTRAINT commerce_purchases_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY commerce_purchases
+    ADD CONSTRAINT commerce_purchases_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: commerce_redemptions commerce_redemptions_code_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_redemptions
-    ADD CONSTRAINT commerce_redemptions_code_id_fkey FOREIGN KEY (code_id) REFERENCES public.commerce_codes(id);
+ALTER TABLE ONLY commerce_redemptions
+    ADD CONSTRAINT commerce_redemptions_code_id_fkey FOREIGN KEY (code_id) REFERENCES commerce_codes(id);
 
 
 --
 -- Name: commerce_redemptions commerce_redemptions_subscription_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_redemptions
-    ADD CONSTRAINT commerce_redemptions_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES public.commerce_subscriptions(id);
+ALTER TABLE ONLY commerce_redemptions
+    ADD CONSTRAINT commerce_redemptions_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES commerce_subscriptions(id);
 
 
 --
 -- Name: commerce_redemptions commerce_redemptions_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_redemptions
-    ADD CONSTRAINT commerce_redemptions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id);
+ALTER TABLE ONLY commerce_redemptions
+    ADD CONSTRAINT commerce_redemptions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id);
 
 
 --
 -- Name: commerce_redemptions commerce_redemptions_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_redemptions
-    ADD CONSTRAINT commerce_redemptions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY commerce_redemptions
+    ADD CONSTRAINT commerce_redemptions_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: commerce_subscription_charges commerce_subscription_charges_operation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscription_charges
-    ADD CONSTRAINT commerce_subscription_charges_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES public.billing_reservations(operation_id);
+ALTER TABLE ONLY commerce_subscription_charges
+    ADD CONSTRAINT commerce_subscription_charges_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES billing_reservations(operation_id);
 
 
 --
 -- Name: commerce_subscription_charges commerce_subscription_charges_subscription_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscription_charges
-    ADD CONSTRAINT commerce_subscription_charges_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES public.commerce_subscriptions(id);
+ALTER TABLE ONLY commerce_subscription_charges
+    ADD CONSTRAINT commerce_subscription_charges_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES commerce_subscriptions(id);
 
 
 --
 -- Name: commerce_subscription_charges commerce_subscription_charges_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscription_charges
-    ADD CONSTRAINT commerce_subscription_charges_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id);
+ALTER TABLE ONLY commerce_subscription_charges
+    ADD CONSTRAINT commerce_subscription_charges_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id);
 
 
 --
 -- Name: commerce_subscriptions commerce_subscriptions_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscriptions
-    ADD CONSTRAINT commerce_subscriptions_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.commerce_plans(id);
+ALTER TABLE ONLY commerce_subscriptions
+    ADD CONSTRAINT commerce_subscriptions_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES commerce_plans(id);
 
 
 --
 -- Name: commerce_subscriptions commerce_subscriptions_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscriptions
-    ADD CONSTRAINT commerce_subscriptions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id);
+ALTER TABLE ONLY commerce_subscriptions
+    ADD CONSTRAINT commerce_subscriptions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id);
 
 
 --
 -- Name: commerce_subscriptions commerce_subscriptions_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.commerce_subscriptions
-    ADD CONSTRAINT commerce_subscriptions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY commerce_subscriptions
+    ADD CONSTRAINT commerce_subscriptions_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: confirmed_recharges confirmed_recharges_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.confirmed_recharges
-    ADD CONSTRAINT confirmed_recharges_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id);
+ALTER TABLE ONLY confirmed_recharges
+    ADD CONSTRAINT confirmed_recharges_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id);
 
 
 --
 -- Name: content_audit_notifications content_audit_notifications_record_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.content_audit_notifications
-    ADD CONSTRAINT content_audit_notifications_record_id_fkey FOREIGN KEY (record_id) REFERENCES public.content_audit_records(id) ON DELETE CASCADE;
+ALTER TABLE ONLY content_audit_notifications
+    ADD CONSTRAINT content_audit_notifications_record_id_fkey FOREIGN KEY (record_id) REFERENCES content_audit_records(id) ON DELETE CASCADE;
 
 
 --
 -- Name: content_audit_records content_audit_records_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.content_audit_records
-    ADD CONSTRAINT content_audit_records_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY content_audit_records
+    ADD CONSTRAINT content_audit_records_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: content_audit_violations content_audit_violations_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.content_audit_violations
-    ADD CONSTRAINT content_audit_violations_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY content_audit_violations
+    ADD CONSTRAINT content_audit_violations_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: gemini_account_metadata gemini_account_metadata_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.gemini_account_metadata
-    ADD CONSTRAINT gemini_account_metadata_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.provider_accounts(id) ON DELETE CASCADE;
+ALTER TABLE ONLY gemini_account_metadata
+    ADD CONSTRAINT gemini_account_metadata_account_id_fkey FOREIGN KEY (account_id) REFERENCES provider_accounts(id) ON DELETE CASCADE;
 
 
 --
 -- Name: identity_agreement_acceptances identity_agreement_acceptances_revision_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_agreement_acceptances
-    ADD CONSTRAINT identity_agreement_acceptances_revision_fkey FOREIGN KEY (revision) REFERENCES public.identity_agreement_versions(revision);
+ALTER TABLE ONLY identity_agreement_acceptances
+    ADD CONSTRAINT identity_agreement_acceptances_revision_fkey FOREIGN KEY (revision) REFERENCES identity_agreement_versions(revision);
 
 
 --
 -- Name: identity_agreement_acceptances identity_agreement_acceptances_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_agreement_acceptances
-    ADD CONSTRAINT identity_agreement_acceptances_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY identity_agreement_acceptances
+    ADD CONSTRAINT identity_agreement_acceptances_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: identity_audit_events identity_audit_events_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_audit_events
-    ADD CONSTRAINT identity_audit_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_audit_events
+    ADD CONSTRAINT identity_audit_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_external_identities identity_external_identities_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_external_identities
-    ADD CONSTRAINT identity_external_identities_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY identity_external_identities
+    ADD CONSTRAINT identity_external_identities_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: identity_grant_requests identity_grant_requests_decision_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_grant_requests
-    ADD CONSTRAINT identity_grant_requests_decision_by_fkey FOREIGN KEY (decision_by) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_grant_requests
+    ADD CONSTRAINT identity_grant_requests_decision_by_fkey FOREIGN KEY (decision_by) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_grant_requests identity_grant_requests_grant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_grant_requests
-    ADD CONSTRAINT identity_grant_requests_grant_id_fkey FOREIGN KEY (grant_id) REFERENCES public.identity_grants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_grant_requests
+    ADD CONSTRAINT identity_grant_requests_grant_id_fkey FOREIGN KEY (grant_id) REFERENCES identity_grants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_grant_requests identity_grant_requests_principal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_grant_requests
-    ADD CONSTRAINT identity_grant_requests_principal_id_fkey FOREIGN KEY (principal_id) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_grant_requests
+    ADD CONSTRAINT identity_grant_requests_principal_id_fkey FOREIGN KEY (principal_id) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_grant_requests identity_grant_requests_requester_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_grant_requests
-    ADD CONSTRAINT identity_grant_requests_requester_id_fkey FOREIGN KEY (requester_id) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_grant_requests
+    ADD CONSTRAINT identity_grant_requests_requester_id_fkey FOREIGN KEY (requester_id) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_grant_requests identity_grant_requests_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_grant_requests
-    ADD CONSTRAINT identity_grant_requests_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.identity_roles(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_grant_requests
+    ADD CONSTRAINT identity_grant_requests_role_id_fkey FOREIGN KEY (role_id) REFERENCES identity_roles(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_grant_requests identity_grant_requests_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_grant_requests
-    ADD CONSTRAINT identity_grant_requests_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_grant_requests
+    ADD CONSTRAINT identity_grant_requests_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_grants identity_grants_principal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_grants
-    ADD CONSTRAINT identity_grants_principal_id_fkey FOREIGN KEY (principal_id) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_grants
+    ADD CONSTRAINT identity_grants_principal_id_fkey FOREIGN KEY (principal_id) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_grants identity_grants_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_grants
-    ADD CONSTRAINT identity_grants_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_grants
+    ADD CONSTRAINT identity_grants_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_lifecycle_challenges identity_lifecycle_challenge_owner_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_lifecycle_challenges
-    ADD CONSTRAINT identity_lifecycle_challenge_owner_fk FOREIGN KEY (tenant_id, user_id) REFERENCES public.identity_users(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_lifecycle_challenges
+    ADD CONSTRAINT identity_lifecycle_challenge_owner_fk FOREIGN KEY (tenant_id, user_id) REFERENCES identity_users(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_notification_outbox identity_notification_outbox_challenge_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_notification_outbox
-    ADD CONSTRAINT identity_notification_outbox_challenge_id_fkey FOREIGN KEY (challenge_id) REFERENCES public.identity_lifecycle_challenges(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_notification_outbox
+    ADD CONSTRAINT identity_notification_outbox_challenge_id_fkey FOREIGN KEY (challenge_id) REFERENCES identity_lifecycle_challenges(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_profile_avatars identity_profile_avatars_customer_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_profile_avatars
-    ADD CONSTRAINT identity_profile_avatars_customer_fk FOREIGN KEY (tenant_id, user_id) REFERENCES public.identity_users(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_profile_avatars
+    ADD CONSTRAINT identity_profile_avatars_customer_fk FOREIGN KEY (tenant_id, user_id) REFERENCES identity_users(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_profile_avatars identity_profile_avatars_principal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_profile_avatars
-    ADD CONSTRAINT identity_profile_avatars_principal_id_fkey FOREIGN KEY (principal_id) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_profile_avatars
+    ADD CONSTRAINT identity_profile_avatars_principal_id_fkey FOREIGN KEY (principal_id) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_sessions identity_sessions_customer_user_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_sessions
-    ADD CONSTRAINT identity_sessions_customer_user_fk FOREIGN KEY (tenant_id, user_id) REFERENCES public.identity_users(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_sessions
+    ADD CONSTRAINT identity_sessions_customer_user_fk FOREIGN KEY (tenant_id, user_id) REFERENCES identity_users(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_sessions identity_sessions_principal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_sessions
-    ADD CONSTRAINT identity_sessions_principal_id_fkey FOREIGN KEY (principal_id) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_sessions
+    ADD CONSTRAINT identity_sessions_principal_id_fkey FOREIGN KEY (principal_id) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_sessions identity_sessions_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_sessions
-    ADD CONSTRAINT identity_sessions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_sessions
+    ADD CONSTRAINT identity_sessions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_tenant_wallets identity_tenant_wallets_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_tenant_wallets
-    ADD CONSTRAINT identity_tenant_wallets_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_tenant_wallets
+    ADD CONSTRAINT identity_tenant_wallets_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: identity_users identity_users_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.identity_users
-    ADD CONSTRAINT identity_users_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY identity_users
+    ADD CONSTRAINT identity_users_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: integration_mail_outbox integration_mail_outbox_campaign_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.integration_mail_outbox
-    ADD CONSTRAINT integration_mail_outbox_campaign_id_fkey FOREIGN KEY (campaign_id) REFERENCES public.mail_campaigns(id);
+ALTER TABLE ONLY integration_mail_outbox
+    ADD CONSTRAINT integration_mail_outbox_campaign_id_fkey FOREIGN KEY (campaign_id) REFERENCES mail_campaigns(id);
 
 
 --
 -- Name: integration_mail_outbox integration_mail_outbox_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.integration_mail_outbox
-    ADD CONSTRAINT integration_mail_outbox_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY integration_mail_outbox
+    ADD CONSTRAINT integration_mail_outbox_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: legal_catalog_state legal_catalog_state_consent_set_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_catalog_state
-    ADD CONSTRAINT legal_catalog_state_consent_set_id_fkey FOREIGN KEY (consent_set_id) REFERENCES public.legal_consent_sets(id);
+ALTER TABLE ONLY legal_catalog_state
+    ADD CONSTRAINT legal_catalog_state_consent_set_id_fkey FOREIGN KEY (consent_set_id) REFERENCES legal_consent_sets(id);
 
 
 --
 -- Name: legal_consent_acceptances legal_consent_acceptances_set_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_consent_acceptances
-    ADD CONSTRAINT legal_consent_acceptances_set_id_fkey FOREIGN KEY (set_id) REFERENCES public.legal_consent_sets(id);
+ALTER TABLE ONLY legal_consent_acceptances
+    ADD CONSTRAINT legal_consent_acceptances_set_id_fkey FOREIGN KEY (set_id) REFERENCES legal_consent_sets(id);
 
 
 --
 -- Name: legal_consent_acceptances legal_consent_acceptances_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_consent_acceptances
-    ADD CONSTRAINT legal_consent_acceptances_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY legal_consent_acceptances
+    ADD CONSTRAINT legal_consent_acceptances_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: legal_consent_set_items legal_consent_set_items_set_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_consent_set_items
-    ADD CONSTRAINT legal_consent_set_items_set_id_fkey FOREIGN KEY (set_id) REFERENCES public.legal_consent_sets(id);
+ALTER TABLE ONLY legal_consent_set_items
+    ADD CONSTRAINT legal_consent_set_items_set_id_fkey FOREIGN KEY (set_id) REFERENCES legal_consent_sets(id);
 
 
 --
 -- Name: legal_consent_set_items legal_consent_set_items_slug_release_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_consent_set_items
-    ADD CONSTRAINT legal_consent_set_items_slug_release_id_fkey FOREIGN KEY (slug, release_id) REFERENCES public.legal_document_releases(slug, id);
+ALTER TABLE ONLY legal_consent_set_items
+    ADD CONSTRAINT legal_consent_set_items_slug_release_id_fkey FOREIGN KEY (slug, release_id) REFERENCES legal_document_releases(slug, id);
 
 
 --
 -- Name: legal_document_drafts legal_document_drafts_slug_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_document_drafts
-    ADD CONSTRAINT legal_document_drafts_slug_fkey FOREIGN KEY (slug) REFERENCES public.legal_documents(slug);
+ALTER TABLE ONLY legal_document_drafts
+    ADD CONSTRAINT legal_document_drafts_slug_fkey FOREIGN KEY (slug) REFERENCES legal_documents(slug);
 
 
 --
 -- Name: legal_document_drafts legal_document_drafts_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_document_drafts
-    ADD CONSTRAINT legal_document_drafts_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.identity_management_principals(id);
+ALTER TABLE ONLY legal_document_drafts
+    ADD CONSTRAINT legal_document_drafts_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES identity_management_principals(id);
 
 
 --
 -- Name: legal_document_releases legal_document_releases_published_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_document_releases
-    ADD CONSTRAINT legal_document_releases_published_by_fkey FOREIGN KEY (published_by) REFERENCES public.identity_management_principals(id);
+ALTER TABLE ONLY legal_document_releases
+    ADD CONSTRAINT legal_document_releases_published_by_fkey FOREIGN KEY (published_by) REFERENCES identity_management_principals(id);
 
 
 --
 -- Name: legal_document_releases legal_document_releases_slug_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_document_releases
-    ADD CONSTRAINT legal_document_releases_slug_fkey FOREIGN KEY (slug) REFERENCES public.legal_documents(slug);
+ALTER TABLE ONLY legal_document_releases
+    ADD CONSTRAINT legal_document_releases_slug_fkey FOREIGN KEY (slug) REFERENCES legal_documents(slug);
 
 
 --
 -- Name: legal_documents legal_documents_slug_current_release_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_documents
-    ADD CONSTRAINT legal_documents_slug_current_release_id_fkey FOREIGN KEY (slug, current_release_id) REFERENCES public.legal_document_releases(slug, id);
+ALTER TABLE ONLY legal_documents
+    ADD CONSTRAINT legal_documents_slug_current_release_id_fkey FOREIGN KEY (slug, current_release_id) REFERENCES legal_document_releases(slug, id);
 
 
 --
 -- Name: legal_publications legal_publications_principal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_publications
-    ADD CONSTRAINT legal_publications_principal_id_fkey FOREIGN KEY (principal_id) REFERENCES public.identity_management_principals(id);
+ALTER TABLE ONLY legal_publications
+    ADD CONSTRAINT legal_publications_principal_id_fkey FOREIGN KEY (principal_id) REFERENCES identity_management_principals(id);
 
 
 --
 -- Name: legal_release_pdfs legal_release_pdfs_release_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.legal_release_pdfs
-    ADD CONSTRAINT legal_release_pdfs_release_id_fkey FOREIGN KEY (release_id) REFERENCES public.legal_document_releases(id);
+ALTER TABLE ONLY legal_release_pdfs
+    ADD CONSTRAINT legal_release_pdfs_release_id_fkey FOREIGN KEY (release_id) REFERENCES legal_document_releases(id);
 
 
 --
 -- Name: lottery_challenge_limits lottery_challenge_limits_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_challenge_limits
-    ADD CONSTRAINT lottery_challenge_limits_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY lottery_challenge_limits
+    ADD CONSTRAINT lottery_challenge_limits_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: lottery_challenges lottery_challenges_round_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_challenges
-    ADD CONSTRAINT lottery_challenges_round_id_fkey FOREIGN KEY (round_id) REFERENCES public.lottery_rounds(id);
+ALTER TABLE ONLY lottery_challenges
+    ADD CONSTRAINT lottery_challenges_round_id_fkey FOREIGN KEY (round_id) REFERENCES lottery_rounds(id);
 
 
 --
 -- Name: lottery_challenges lottery_challenges_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_challenges
-    ADD CONSTRAINT lottery_challenges_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY lottery_challenges
+    ADD CONSTRAINT lottery_challenges_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: lottery_participants lottery_participants_round_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_participants
-    ADD CONSTRAINT lottery_participants_round_id_fkey FOREIGN KEY (round_id) REFERENCES public.lottery_rounds(id);
+ALTER TABLE ONLY lottery_participants
+    ADD CONSTRAINT lottery_participants_round_id_fkey FOREIGN KEY (round_id) REFERENCES lottery_rounds(id);
 
 
 --
 -- Name: lottery_participants lottery_participants_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_participants
-    ADD CONSTRAINT lottery_participants_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id);
+ALTER TABLE ONLY lottery_participants
+    ADD CONSTRAINT lottery_participants_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id);
 
 
 --
 -- Name: lottery_participants lottery_participants_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_participants
-    ADD CONSTRAINT lottery_participants_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY lottery_participants
+    ADD CONSTRAINT lottery_participants_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: lottery_rounds lottery_rounds_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_rounds
-    ADD CONSTRAINT lottery_rounds_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.identity_management_principals(id);
+ALTER TABLE ONLY lottery_rounds
+    ADD CONSTRAINT lottery_rounds_created_by_fkey FOREIGN KEY (created_by) REFERENCES identity_management_principals(id);
 
 
 --
 -- Name: lottery_winners lottery_winners_round_id_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_winners
-    ADD CONSTRAINT lottery_winners_round_id_user_id_fkey FOREIGN KEY (round_id, user_id) REFERENCES public.lottery_participants(round_id, user_id);
+ALTER TABLE ONLY lottery_winners
+    ADD CONSTRAINT lottery_winners_round_id_user_id_fkey FOREIGN KEY (round_id, user_id) REFERENCES lottery_participants(round_id, user_id);
 
 
 --
 -- Name: lottery_winners lottery_winners_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.lottery_winners
-    ADD CONSTRAINT lottery_winners_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id);
+ALTER TABLE ONLY lottery_winners
+    ADD CONSTRAINT lottery_winners_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id);
 
 
 --
 -- Name: mail_campaigns mail_campaigns_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.mail_campaigns
-    ADD CONSTRAINT mail_campaigns_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.identity_management_principals(id);
+ALTER TABLE ONLY mail_campaigns
+    ADD CONSTRAINT mail_campaigns_created_by_fkey FOREIGN KEY (created_by) REFERENCES identity_management_principals(id);
 
 
 --
 -- Name: mail_opt_outs mail_opt_outs_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.mail_opt_outs
-    ADD CONSTRAINT mail_opt_outs_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id) ON DELETE CASCADE;
+ALTER TABLE ONLY mail_opt_outs
+    ADD CONSTRAINT mail_opt_outs_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id) ON DELETE CASCADE;
 
 
 --
 -- Name: model_key_audit_events model_key_audit_events_account_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_audit_events
-    ADD CONSTRAINT model_key_audit_events_account_group_id_fkey FOREIGN KEY (account_group_id) REFERENCES public.account_groups(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_key_audit_events
+    ADD CONSTRAINT model_key_audit_events_account_group_id_fkey FOREIGN KEY (account_group_id) REFERENCES account_groups(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: model_key_audit_events model_key_audit_events_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_audit_events
-    ADD CONSTRAINT model_key_audit_events_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.client_api_keys(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_key_audit_events
+    ADD CONSTRAINT model_key_audit_events_key_id_fkey FOREIGN KEY (key_id) REFERENCES client_api_keys(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: model_key_audit_events model_key_audit_events_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_audit_events
-    ADD CONSTRAINT model_key_audit_events_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.identity_sessions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_key_audit_events
+    ADD CONSTRAINT model_key_audit_events_session_id_fkey FOREIGN KEY (session_id) REFERENCES identity_sessions(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: model_key_audit_events model_key_audit_events_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_audit_events
-    ADD CONSTRAINT model_key_audit_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_key_audit_events
+    ADD CONSTRAINT model_key_audit_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: model_key_audit_events model_key_audit_events_tenant_id_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_audit_events
-    ADD CONSTRAINT model_key_audit_events_tenant_id_user_id_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.identity_users(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_key_audit_events
+    ADD CONSTRAINT model_key_audit_events_tenant_id_user_id_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES identity_users(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: model_key_command_receipts model_key_command_receipts_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_command_receipts
-    ADD CONSTRAINT model_key_command_receipts_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.client_api_keys(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_key_command_receipts
+    ADD CONSTRAINT model_key_command_receipts_key_id_fkey FOREIGN KEY (key_id) REFERENCES client_api_keys(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: model_key_command_receipts model_key_command_receipts_tenant_id_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_command_receipts
-    ADD CONSTRAINT model_key_command_receipts_tenant_id_user_id_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.identity_users(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_key_command_receipts
+    ADD CONSTRAINT model_key_command_receipts_tenant_id_user_id_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES identity_users(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: model_key_group_grants model_key_group_grants_account_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_group_grants
-    ADD CONSTRAINT model_key_group_grants_account_group_id_fkey FOREIGN KEY (account_group_id) REFERENCES public.account_groups(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_key_group_grants
+    ADD CONSTRAINT model_key_group_grants_account_group_id_fkey FOREIGN KEY (account_group_id) REFERENCES account_groups(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: model_key_group_grants model_key_group_grants_tenant_id_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_group_grants
-    ADD CONSTRAINT model_key_group_grants_tenant_id_user_id_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.identity_users(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_key_group_grants
+    ADD CONSTRAINT model_key_group_grants_tenant_id_user_id_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES identity_users(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: model_key_migration_events model_key_migration_events_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_key_migration_events
-    ADD CONSTRAINT model_key_migration_events_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.client_api_keys(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_key_migration_events
+    ADD CONSTRAINT model_key_migration_events_key_id_fkey FOREIGN KEY (key_id) REFERENCES client_api_keys(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: model_request_leases model_request_leases_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_request_leases
-    ADD CONSTRAINT model_request_leases_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.model_requests(id) ON DELETE CASCADE;
+ALTER TABLE ONLY model_request_leases
+    ADD CONSTRAINT model_request_leases_request_id_fkey FOREIGN KEY (request_id) REFERENCES model_requests(id) ON DELETE CASCADE;
 
 
 --
 -- Name: model_requests model_requests_owner_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.model_requests
-    ADD CONSTRAINT model_requests_owner_fk FOREIGN KEY (tenant_id, user_id) REFERENCES public.identity_users(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY model_requests
+    ADD CONSTRAINT model_requests_owner_fk FOREIGN KEY (tenant_id, user_id) REFERENCES identity_users(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: ops_events ops_events_request_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.ops_events
-    ADD CONSTRAINT ops_events_request_fk FOREIGN KEY (model_request_id) REFERENCES public.model_requests(id) ON UPDATE RESTRICT ON DELETE CASCADE;
+ALTER TABLE ONLY ops_events
+    ADD CONSTRAINT ops_events_request_fk FOREIGN KEY (model_request_id) REFERENCES model_requests(id) ON UPDATE RESTRICT ON DELETE CASCADE;
 
 
 --
 -- Name: payment_orders payment_orders_subscription_id_tenant_id_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.payment_orders
-    ADD CONSTRAINT payment_orders_subscription_id_tenant_id_user_id_fkey FOREIGN KEY (subscription_id, tenant_id, user_id) REFERENCES public.commerce_subscriptions(id, tenant_id, user_id);
+ALTER TABLE ONLY payment_orders
+    ADD CONSTRAINT payment_orders_subscription_id_tenant_id_user_id_fkey FOREIGN KEY (subscription_id, tenant_id, user_id) REFERENCES commerce_subscriptions(id, tenant_id, user_id);
 
 
 --
 -- Name: payment_orders payment_orders_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.payment_orders
-    ADD CONSTRAINT payment_orders_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id);
+ALTER TABLE ONLY payment_orders
+    ADD CONSTRAINT payment_orders_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id);
 
 
 --
 -- Name: payment_orders payment_orders_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.payment_orders
-    ADD CONSTRAINT payment_orders_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY payment_orders
+    ADD CONSTRAINT payment_orders_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: plugin_account_group_resources plugin_account_group_resources_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_account_group_resources
-    ADD CONSTRAINT plugin_account_group_resources_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.account_groups(id) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_account_group_resources
+    ADD CONSTRAINT plugin_account_group_resources_group_id_fkey FOREIGN KEY (group_id) REFERENCES account_groups(id) ON DELETE CASCADE;
 
 
 --
 -- Name: plugin_account_group_resources plugin_account_group_resources_instance_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_account_group_resources
-    ADD CONSTRAINT plugin_account_group_resources_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES public.plugin_instances(id) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_account_group_resources
+    ADD CONSTRAINT plugin_account_group_resources_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES plugin_instances(id) ON DELETE CASCADE;
 
 
 --
 -- Name: plugin_artifact_credentials plugin_artifact_credentials_artifact_sha256_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_artifact_credentials
-    ADD CONSTRAINT plugin_artifact_credentials_artifact_sha256_fkey FOREIGN KEY (artifact_sha256) REFERENCES public.plugin_artifacts(sha256) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_artifact_credentials
+    ADD CONSTRAINT plugin_artifact_credentials_artifact_sha256_fkey FOREIGN KEY (artifact_sha256) REFERENCES plugin_artifacts(sha256) ON DELETE CASCADE;
 
 
 --
 -- Name: plugin_artifact_credentials plugin_artifact_credentials_credential_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_artifact_credentials
-    ADD CONSTRAINT plugin_artifact_credentials_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES public.plugin_source_credentials(id);
+ALTER TABLE ONLY plugin_artifact_credentials
+    ADD CONSTRAINT plugin_artifact_credentials_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES plugin_source_credentials(id);
 
 
 --
 -- Name: plugin_artifact_platforms plugin_artifact_platforms_artifact_sha256_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_artifact_platforms
-    ADD CONSTRAINT plugin_artifact_platforms_artifact_sha256_fkey FOREIGN KEY (artifact_sha256) REFERENCES public.plugin_artifacts(sha256) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_artifact_platforms
+    ADD CONSTRAINT plugin_artifact_platforms_artifact_sha256_fkey FOREIGN KEY (artifact_sha256) REFERENCES plugin_artifacts(sha256) ON DELETE CASCADE;
 
 
 --
 -- Name: plugin_artifacts plugin_artifacts_outbound_proxy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_artifacts
-    ADD CONSTRAINT plugin_artifacts_outbound_proxy_id_fkey FOREIGN KEY (outbound_proxy_id) REFERENCES public.outbound_proxies(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY plugin_artifacts
+    ADD CONSTRAINT plugin_artifacts_outbound_proxy_id_fkey FOREIGN KEY (outbound_proxy_id) REFERENCES outbound_proxies(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: plugin_artifacts plugin_artifacts_plugin_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_artifacts
-    ADD CONSTRAINT plugin_artifacts_plugin_id_fkey FOREIGN KEY (plugin_id) REFERENCES public.plugin_update_sources(plugin_id);
+ALTER TABLE ONLY plugin_artifacts
+    ADD CONSTRAINT plugin_artifacts_plugin_id_fkey FOREIGN KEY (plugin_id) REFERENCES plugin_update_sources(plugin_id);
 
 
 --
 -- Name: plugin_client_api_key_resources plugin_client_api_key_resources_instance_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_client_api_key_resources
-    ADD CONSTRAINT plugin_client_api_key_resources_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES public.plugin_instances(id) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_client_api_key_resources
+    ADD CONSTRAINT plugin_client_api_key_resources_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES plugin_instances(id) ON DELETE CASCADE;
 
 
 --
 -- Name: plugin_client_api_key_resources plugin_client_api_key_resources_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_client_api_key_resources
-    ADD CONSTRAINT plugin_client_api_key_resources_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.client_api_keys(id) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_client_api_key_resources
+    ADD CONSTRAINT plugin_client_api_key_resources_key_id_fkey FOREIGN KEY (key_id) REFERENCES client_api_keys(id) ON DELETE CASCADE;
 
 
 --
 -- Name: plugin_instance_secrets plugin_instance_secrets_instance_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_instance_secrets
-    ADD CONSTRAINT plugin_instance_secrets_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES public.plugin_instances(id) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_instance_secrets
+    ADD CONSTRAINT plugin_instance_secrets_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES plugin_instances(id) ON DELETE CASCADE;
 
 
 --
 -- Name: plugin_instances plugin_instances_artifact_sha256_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_instances
-    ADD CONSTRAINT plugin_instances_artifact_sha256_fkey FOREIGN KEY (artifact_sha256) REFERENCES public.plugin_artifacts(sha256);
+ALTER TABLE ONLY plugin_instances
+    ADD CONSTRAINT plugin_instances_artifact_sha256_fkey FOREIGN KEY (artifact_sha256) REFERENCES plugin_artifacts(sha256);
 
 
 --
 -- Name: plugin_state_generations plugin_state_generations_artifact_sha256_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_state_generations
-    ADD CONSTRAINT plugin_state_generations_artifact_sha256_fkey FOREIGN KEY (artifact_sha256) REFERENCES public.plugin_artifacts(sha256);
+ALTER TABLE ONLY plugin_state_generations
+    ADD CONSTRAINT plugin_state_generations_artifact_sha256_fkey FOREIGN KEY (artifact_sha256) REFERENCES plugin_artifacts(sha256);
 
 
 --
 -- Name: plugin_state_generations plugin_state_generations_instance_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_state_generations
-    ADD CONSTRAINT plugin_state_generations_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES public.plugin_instances(id) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_state_generations
+    ADD CONSTRAINT plugin_state_generations_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES plugin_instances(id) ON DELETE CASCADE;
 
 
 --
 -- Name: plugin_state_generations plugin_state_generations_source_generation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_state_generations
-    ADD CONSTRAINT plugin_state_generations_source_generation_id_fkey FOREIGN KEY (source_generation_id) REFERENCES public.plugin_state_generations(id);
+ALTER TABLE ONLY plugin_state_generations
+    ADD CONSTRAINT plugin_state_generations_source_generation_id_fkey FOREIGN KEY (source_generation_id) REFERENCES plugin_state_generations(id);
 
 
 --
 -- Name: plugin_state_records plugin_state_records_generation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_state_records
-    ADD CONSTRAINT plugin_state_records_generation_id_fkey FOREIGN KEY (generation_id) REFERENCES public.plugin_state_generations(id) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_state_records
+    ADD CONSTRAINT plugin_state_records_generation_id_fkey FOREIGN KEY (generation_id) REFERENCES plugin_state_generations(id) ON DELETE CASCADE;
 
 
 --
 -- Name: plugin_update_sources plugin_update_sources_outbound_proxy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_update_sources
-    ADD CONSTRAINT plugin_update_sources_outbound_proxy_id_fkey FOREIGN KEY (outbound_proxy_id) REFERENCES public.outbound_proxies(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY plugin_update_sources
+    ADD CONSTRAINT plugin_update_sources_outbound_proxy_id_fkey FOREIGN KEY (outbound_proxy_id) REFERENCES outbound_proxies(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: plugin_version_configurations plugin_version_configurations_artifact_sha256_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_version_configurations
-    ADD CONSTRAINT plugin_version_configurations_artifact_sha256_fkey FOREIGN KEY (artifact_sha256) REFERENCES public.plugin_artifacts(sha256) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_version_configurations
+    ADD CONSTRAINT plugin_version_configurations_artifact_sha256_fkey FOREIGN KEY (artifact_sha256) REFERENCES plugin_artifacts(sha256) ON DELETE CASCADE;
 
 
 --
 -- Name: plugin_version_configurations plugin_version_configurations_instance_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.plugin_version_configurations
-    ADD CONSTRAINT plugin_version_configurations_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES public.plugin_instances(id) ON DELETE CASCADE;
+ALTER TABLE ONLY plugin_version_configurations
+    ADD CONSTRAINT plugin_version_configurations_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES plugin_instances(id) ON DELETE CASCADE;
 
 
 --
 -- Name: provider_accounts provider_accounts_outbound_proxy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.provider_accounts
-    ADD CONSTRAINT provider_accounts_outbound_proxy_id_fkey FOREIGN KEY (outbound_proxy_id) REFERENCES public.outbound_proxies(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY provider_accounts
+    ADD CONSTRAINT provider_accounts_outbound_proxy_id_fkey FOREIGN KEY (outbound_proxy_id) REFERENCES outbound_proxies(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: referral_accounts referral_accounts_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_accounts
-    ADD CONSTRAINT referral_accounts_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY referral_accounts
+    ADD CONSTRAINT referral_accounts_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: referral_invitations referral_invitations_invitee_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_invitations
-    ADD CONSTRAINT referral_invitations_invitee_id_fkey FOREIGN KEY (invitee_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY referral_invitations
+    ADD CONSTRAINT referral_invitations_invitee_id_fkey FOREIGN KEY (invitee_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: referral_invitations referral_invitations_inviter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_invitations
-    ADD CONSTRAINT referral_invitations_inviter_id_fkey FOREIGN KEY (inviter_id) REFERENCES public.referral_accounts(user_id);
+ALTER TABLE ONLY referral_invitations
+    ADD CONSTRAINT referral_invitations_inviter_id_fkey FOREIGN KEY (inviter_id) REFERENCES referral_accounts(user_id);
 
 
 --
 -- Name: referral_rebates referral_rebates_invitee_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_rebates
-    ADD CONSTRAINT referral_rebates_invitee_id_fkey FOREIGN KEY (invitee_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY referral_rebates
+    ADD CONSTRAINT referral_rebates_invitee_id_fkey FOREIGN KEY (invitee_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: referral_rebates referral_rebates_inviter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_rebates
-    ADD CONSTRAINT referral_rebates_inviter_id_fkey FOREIGN KEY (inviter_id) REFERENCES public.referral_accounts(user_id);
+ALTER TABLE ONLY referral_rebates
+    ADD CONSTRAINT referral_rebates_inviter_id_fkey FOREIGN KEY (inviter_id) REFERENCES referral_accounts(user_id);
 
 
 --
 -- Name: referral_rebates referral_rebates_recharge_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_rebates
-    ADD CONSTRAINT referral_rebates_recharge_id_fkey FOREIGN KEY (recharge_id) REFERENCES public.confirmed_recharges(id);
+ALTER TABLE ONLY referral_rebates
+    ADD CONSTRAINT referral_rebates_recharge_id_fkey FOREIGN KEY (recharge_id) REFERENCES confirmed_recharges(id);
 
 
 --
 -- Name: referral_transfers referral_transfers_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_transfers
-    ADD CONSTRAINT referral_transfers_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id);
+ALTER TABLE ONLY referral_transfers
+    ADD CONSTRAINT referral_transfers_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id);
 
 
 --
 -- Name: referral_transfers referral_transfers_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.referral_transfers
-    ADD CONSTRAINT referral_transfers_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.identity_users(id);
+ALTER TABLE ONLY referral_transfers
+    ADD CONSTRAINT referral_transfers_user_id_fkey FOREIGN KEY (user_id) REFERENCES identity_users(id);
 
 
 --
 -- Name: retail_billing_commands retail_billing_commands_operation_id_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_billing_commands
-    ADD CONSTRAINT retail_billing_commands_operation_id_tenant_id_fkey FOREIGN KEY (operation_id, tenant_id) REFERENCES public.billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_billing_commands
+    ADD CONSTRAINT retail_billing_commands_operation_id_tenant_id_fkey FOREIGN KEY (operation_id, tenant_id) REFERENCES billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_price_book_revisions retail_price_book_revisions_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_book_revisions
-    ADD CONSTRAINT retail_price_book_revisions_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_price_book_revisions
+    ADD CONSTRAINT retail_price_book_revisions_created_by_fkey FOREIGN KEY (created_by) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_price_book_revisions retail_price_book_revisions_published_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_book_revisions
-    ADD CONSTRAINT retail_price_book_revisions_published_by_fkey FOREIGN KEY (published_by) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_price_book_revisions
+    ADD CONSTRAINT retail_price_book_revisions_published_by_fkey FOREIGN KEY (published_by) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_price_catalog retail_price_catalog_published_revision_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_catalog
-    ADD CONSTRAINT retail_price_catalog_published_revision_id_fkey FOREIGN KEY (published_revision_id) REFERENCES public.retail_price_book_revisions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_price_catalog
+    ADD CONSTRAINT retail_price_catalog_published_revision_id_fkey FOREIGN KEY (published_revision_id) REFERENCES retail_price_book_revisions(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_price_commands retail_price_commands_actor_principal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_commands
-    ADD CONSTRAINT retail_price_commands_actor_principal_id_fkey FOREIGN KEY (actor_principal_id) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_price_commands
+    ADD CONSTRAINT retail_price_commands_actor_principal_id_fkey FOREIGN KEY (actor_principal_id) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_price_commands retail_price_commands_revision_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_commands
-    ADD CONSTRAINT retail_price_commands_revision_id_fkey FOREIGN KEY (revision_id) REFERENCES public.retail_price_book_revisions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_price_commands
+    ADD CONSTRAINT retail_price_commands_revision_id_fkey FOREIGN KEY (revision_id) REFERENCES retail_price_book_revisions(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_price_commands retail_price_commands_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_price_commands
-    ADD CONSTRAINT retail_price_commands_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.identity_sessions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_price_commands
+    ADD CONSTRAINT retail_price_commands_session_id_fkey FOREIGN KEY (session_id) REFERENCES identity_sessions(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_rate_cards retail_rate_cards_account_group_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_rate_cards
-    ADD CONSTRAINT retail_rate_cards_account_group_id_fkey FOREIGN KEY (account_group_id) REFERENCES public.account_groups(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_rate_cards
+    ADD CONSTRAINT retail_rate_cards_account_group_id_fkey FOREIGN KEY (account_group_id) REFERENCES account_groups(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_rate_cards retail_rate_cards_revision_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_rate_cards
-    ADD CONSTRAINT retail_rate_cards_revision_id_fkey FOREIGN KEY (revision_id) REFERENCES public.retail_price_book_revisions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_rate_cards
+    ADD CONSTRAINT retail_rate_cards_revision_id_fkey FOREIGN KEY (revision_id) REFERENCES retail_price_book_revisions(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_rate_cards retail_rate_cards_revision_time_band_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_rate_cards
-    ADD CONSTRAINT retail_rate_cards_revision_time_band_fk FOREIGN KEY (revision_id, time_band_id) REFERENCES public.retail_time_bands(revision_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_rate_cards
+    ADD CONSTRAINT retail_rate_cards_revision_time_band_fk FOREIGN KEY (revision_id, time_band_id) REFERENCES retail_time_bands(revision_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_rates retail_rates_rate_card_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_rates
-    ADD CONSTRAINT retail_rates_rate_card_id_fkey FOREIGN KEY (rate_card_id) REFERENCES public.retail_rate_cards(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_rates
+    ADD CONSTRAINT retail_rates_rate_card_id_fkey FOREIGN KEY (rate_card_id) REFERENCES retail_rate_cards(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: retail_time_bands retail_time_bands_revision_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.retail_time_bands
-    ADD CONSTRAINT retail_time_bands_revision_id_fkey FOREIGN KEY (revision_id) REFERENCES public.retail_price_book_revisions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY retail_time_bands
+    ADD CONSTRAINT retail_time_bands_revision_id_fkey FOREIGN KEY (revision_id) REFERENCES retail_price_book_revisions(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: wallet_credit_commands wallet_credit_commands_actor_principal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_commands
-    ADD CONSTRAINT wallet_credit_commands_actor_principal_id_fkey FOREIGN KEY (actor_principal_id) REFERENCES public.identity_management_principals(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY wallet_credit_commands
+    ADD CONSTRAINT wallet_credit_commands_actor_principal_id_fkey FOREIGN KEY (actor_principal_id) REFERENCES identity_management_principals(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: wallet_credit_commands wallet_credit_commands_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_commands
-    ADD CONSTRAINT wallet_credit_commands_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.identity_sessions(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY wallet_credit_commands
+    ADD CONSTRAINT wallet_credit_commands_session_id_fkey FOREIGN KEY (session_id) REFERENCES identity_sessions(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: wallet_credit_commands wallet_credit_commands_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_commands
-    ADD CONSTRAINT wallet_credit_commands_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY wallet_credit_commands
+    ADD CONSTRAINT wallet_credit_commands_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: wallet_credit_grants wallet_credit_grants_command_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_grants
-    ADD CONSTRAINT wallet_credit_grants_command_fk FOREIGN KEY (tenant_id, command_id) REFERENCES public.wallet_credit_commands(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY wallet_credit_grants
+    ADD CONSTRAINT wallet_credit_grants_command_fk FOREIGN KEY (tenant_id, command_id) REFERENCES wallet_credit_commands(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: wallet_credit_grants wallet_credit_grants_ledger_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_grants
-    ADD CONSTRAINT wallet_credit_grants_ledger_fk FOREIGN KEY (tenant_id, ledger_entry_id) REFERENCES public.wallet_ledger_entries(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY wallet_credit_grants
+    ADD CONSTRAINT wallet_credit_grants_ledger_fk FOREIGN KEY (tenant_id, ledger_entry_id) REFERENCES wallet_ledger_entries(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: wallet_credit_grants wallet_credit_grants_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_credit_grants
-    ADD CONSTRAINT wallet_credit_grants_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY wallet_credit_grants
+    ADD CONSTRAINT wallet_credit_grants_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
 -- Name: wallet_ledger_entries wallet_ledger_entries_operation_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_ledger_entries
-    ADD CONSTRAINT wallet_ledger_entries_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES public.billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
+ALTER TABLE ONLY wallet_ledger_entries
+    ADD CONSTRAINT wallet_ledger_entries_operation_fk FOREIGN KEY (operation_id, tenant_id) REFERENCES billing_reservations(operation_id, tenant_id) ON DELETE RESTRICT;
 
 
 --
 -- Name: wallet_ledger_entries wallet_ledger_entries_related_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_ledger_entries
-    ADD CONSTRAINT wallet_ledger_entries_related_fk FOREIGN KEY (tenant_id, related_entry_id) REFERENCES public.wallet_ledger_entries(tenant_id, id) ON DELETE RESTRICT;
+ALTER TABLE ONLY wallet_ledger_entries
+    ADD CONSTRAINT wallet_ledger_entries_related_fk FOREIGN KEY (tenant_id, related_entry_id) REFERENCES wallet_ledger_entries(tenant_id, id) ON DELETE RESTRICT;
 
 
 --
 -- Name: wallet_ledger_entries wallet_ledger_entries_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.wallet_ledger_entries
-    ADD CONSTRAINT wallet_ledger_entries_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.identity_tenants(id) ON DELETE RESTRICT;
+ALTER TABLE ONLY wallet_ledger_entries
+    ADD CONSTRAINT wallet_ledger_entries_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES identity_tenants(id) ON DELETE RESTRICT;
 
 
 --
@@ -9886,17 +9885,16 @@ ALTER TABLE ONLY public.wallet_ledger_entries
 
 
 -- Singleton seed rows required by a fresh installation.
-SET search_path TO public;
 
-INSERT INTO public.runtime_settings (id, updated_at) VALUES (1, now());
-INSERT INTO public.backup_settings (id, storage_revision, schedule_enabled, retention_days, retention_count, schedule_timezone, updated_at)
+INSERT INTO runtime_settings (id, updated_at) VALUES (1, now());
+INSERT INTO backup_settings (id, storage_revision, schedule_enabled, retention_days, retention_count, schedule_timezone, updated_at)
 VALUES (1, 1, false, 0, 0, 'Asia/Shanghai', now());
-INSERT INTO public.request_analytics_build_state (singleton) VALUES (true);
-INSERT INTO public.retail_price_catalog (singleton) VALUES (true);
-INSERT INTO public.identity_security_mutex (id) VALUES (true);
-INSERT INTO public.identity_registration_policy DEFAULT VALUES;
-INSERT INTO public.site_settings (singleton) VALUES (true);
-INSERT INTO public.authentication_security (singleton) VALUES (true);
-INSERT INTO public.generated_image_storage (singleton) VALUES (true);
-INSERT INTO public.system_log_config (singleton) VALUES (true);
-INSERT INTO public.legal_catalog_state (singleton, pending_review) VALUES (true, false);
+INSERT INTO request_analytics_build_state (singleton) VALUES (true);
+INSERT INTO retail_price_catalog (singleton) VALUES (true);
+INSERT INTO identity_security_mutex (id) VALUES (true);
+INSERT INTO identity_registration_policy DEFAULT VALUES;
+INSERT INTO site_settings (singleton) VALUES (true);
+INSERT INTO authentication_security (singleton) VALUES (true);
+INSERT INTO generated_image_storage (singleton) VALUES (true);
+INSERT INTO system_log_config (singleton) VALUES (true);
+INSERT INTO legal_catalog_state (singleton, pending_review) VALUES (true, false);

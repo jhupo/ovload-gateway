@@ -51,7 +51,8 @@ RUN --mount=type=cache,id=ovload-cargo-registry,target=/usr/local/cargo/registry
     strip "/source/target/$profile_directory/ovload-gateway" -o /output/ovload-gateway
 
 FROM debian:bookworm-slim AS gateway
-RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates curl gnupg chromium fonts-noto-cjk \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install --no-install-recommends -y ca-certificates curl gnupg chromium fonts-noto-cjk \
     && curl --fail --silent --show-error https://www.postgresql.org/media/keys/ACCC4CF8.asc \
        | gpg --dearmor -o /usr/share/keyrings/postgresql.gpg \
     && echo 'deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main' > /etc/apt/sources.list.d/pgdg.list \

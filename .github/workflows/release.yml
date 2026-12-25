@@ -14,6 +14,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      build_time: ${{ steps.version.outputs.build_time }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,57 +27,49 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           python scripts/version.py check --tag "$RELEASE_TAG" --github-output
+          echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           python -m unittest discover -s tests/tooling -v
-  docker:
+  build-arch:
     needs: [version]
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@v3
-      - name: Set release image tags and build time
-        id: image
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-          PRERELEASE: ${{ needs.version.outputs.prerelease }}
-        shell: bash
-        run: |
-          image=ghcr.io/jhupo/ovload-gateway
-          {
-            echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "name=$image"
-            echo "tags<<EOF"
-            echo "$image:v$VERSION"
-            if [ "$PRERELEASE" = false ]; then echo "$image:latest"; fi
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - uses: docker/build-push-action@v6
-        id: push
+        id: build
         with:
           context: .
           file: deploy/Dockerfile
           target: gateway
-          push: true
-          platforms: linux/amd64
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          tags: ${{ steps.image.outputs.tags }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=ghcr.io/jhupo/ovload-gateway,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=release-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.arch }}
           build-args: |
             CPR_VERSION=${{ needs.version.outputs.version }}
             CPR_GIT_SHA=${{ github.sha }}
-            CPR_BUILD_TIME=${{ steps.image.outputs.build_time }}
+            CPR_BUILD_TIME=${{ needs.version.outputs.build_time }}
             CPR_BUILD_TYPE=release
           provenance: mode=max
           sbom: true
@@ -85,13 +78,92 @@ jobs:
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=LGPL-3.0-only
+      - name: Save architecture digest and package Linux release bundle
+        env:
+          IMAGE_NAME: ghcr.io/jhupo/ovload-gateway
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p digests dist
+          printf '%s\n' "$IMAGE_DIGEST" > "digests/${ARCH}.digest"
+          stage="dist/ovload-gateway-v${VERSION}-linux-${ARCH}"
+          mkdir -p "$stage/deploy" "$stage/scripts" "$stage/licenses"
+          docker pull "${IMAGE_NAME}@${IMAGE_DIGEST}"
+          cid="$(docker create "${IMAGE_NAME}@${IMAGE_DIGEST}")"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker cp "$cid:/usr/local/bin/ovload-gateway" "$stage/ovload-gateway"
+          docker cp "$cid:/app/web" "$stage/web"
+          docker cp "$cid:/app/legal-renderer" "$stage/legal-renderer"
+          docker cp "$cid:/app/licenses/." "$stage/licenses/"
+          cp deploy/compose.yml deploy/.env.example deploy/config.example.yaml "$stage/deploy/"
+          cp scripts/initialize_docker.py "$stage/scripts/"
+          chmod +x "$stage/ovload-gateway" "$stage/scripts/initialize_docker.py"
+          tar -C dist -czf "dist/ovload-gateway-v${VERSION}-linux-${ARCH}.tar.gz" "ovload-gateway-v${VERSION}-linux-${ARCH}"
+          rm -rf "$stage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-digest-${{ matrix.arch }}
+          path: digests/
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ matrix.arch }}
+          path: dist/
+          retention-days: 1
+  docker:
+    needs: [version, build-arch]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-digest-*
+          merge-multiple: true
+          path: digests/
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Create and push multi-arch manifest list
+        id: push
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ghcr.io/jhupo/ovload-gateway
+          amd64_digest="$(tr -d '[:space:]' < digests/amd64.digest)"
+          arm64_digest="$(tr -d '[:space:]' < digests/arm64.digest)"
+          tag_args=(-t "${image}:v${VERSION}")
+          if [ "$PRERELEASE" = false ]; then
+            tag_args+=(-t "${image}:latest")
+          fi
+          docker buildx imagetools create "${tag_args[@]}" \
+            "${image}@${amd64_digest}" \
+            "${image}@${arm64_digest}"
+          digest="$(docker buildx imagetools inspect "${image}:v${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          {
+            echo "name=${image}"
+            echo "digest=${digest}"
+          } >> "$GITHUB_OUTPUT"
       - name: Install Cosign
         uses: sigstore/cosign-installer@v4.1.2
         with:
           cosign-release: v3.1.4
       - name: Sign the immutable image digest
         env:
-          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          IMAGE_NAME: ${{ steps.push.outputs.name }}
           IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
         shell: bash
         run: |
@@ -100,13 +172,13 @@ jobs:
       - name: Attest SLSA provenance for the pushed digest
         uses: actions/attest@v4
         with:
-          subject-name: ${{ steps.image.outputs.name }}
+          subject-name: ${{ steps.push.outputs.name }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
       - name: Verify image signature and provenance identity
         env:
-          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          IMAGE_NAME: ${{ steps.push.outputs.name }}
           IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
           VERSION: ${{ needs.version.outputs.version }}
         shell: bash
@@ -124,35 +196,6 @@ jobs:
             --certificate-identity "$identity" \
             --certificate-oidc-issuer "$issuer" \
             "$image_ref"
-      - name: Package Linux release bundle
-        env:
-          IMAGE_NAME: ${{ steps.image.outputs.name }}
-          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
-          VERSION: ${{ needs.version.outputs.version }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          stage="dist/ovload-gateway-v${VERSION}-linux-amd64"
-          mkdir -p "$stage/deploy" "$stage/scripts" "$stage/licenses"
-          docker pull "${IMAGE_NAME}@${IMAGE_DIGEST}"
-          cid="$(docker create "${IMAGE_NAME}@${IMAGE_DIGEST}")"
-          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
-          docker cp "$cid:/usr/local/bin/ovload-gateway" "$stage/ovload-gateway"
-          docker cp "$cid:/app/web" "$stage/web"
-          docker cp "$cid:/app/legal-renderer" "$stage/legal-renderer"
-          docker cp "$cid:/app/licenses/." "$stage/licenses/"
-          cp deploy/compose.yml deploy/.env.example deploy/config.example.yaml "$stage/deploy/"
-          cp scripts/initialize_docker.py "$stage/scripts/"
-          chmod +x "$stage/ovload-gateway" "$stage/scripts/initialize_docker.py"
-          archive="ovload-gateway-v${VERSION}-linux-amd64.tar.gz"
-          tar -C dist -czf "dist/${archive}" "ovload-gateway-v${VERSION}-linux-amd64"
-          rm -rf "$stage"
-          (cd dist && sha256sum "${archive}" > checksums.txt)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-bundle
-          path: dist/
-          retention-days: 1
   publish:
     needs: [version, docker]
     runs-on: ubuntu-24.04
@@ -165,7 +208,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: release-bundle
+          pattern: release-bundle-*
+          merge-multiple: true
           path: dist/
       - name: Publish GitHub Release
         env:
@@ -173,30 +217,58 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
+          (cd dist && sha256sum ovload-gateway-*.tar.gz > checksums.txt)
           python3 - <<'PY'
           import os, re
           from pathlib import Path
+
           version = os.environ["VERSION"]
+          tag = os.environ["RELEASE_TAG"]
+          repo = os.environ["REPOSITORY"]
           text = Path("CHANGELOG.md").read_text(encoding="utf-8")
           pattern = re.compile(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", re.M | re.S)
           match = pattern.search(text)
-          if match and match.group(1).strip():
-              Path("/tmp/release-notes.md").write_text(match.group(1).strip() + "\n", encoding="utf-8")
+          changelog = match.group(1).strip() if match and match.group(1).strip() else ""
+
+          install = f"""---
+
+## Installation
+
+**Docker (`linux/amd64`, `linux/arm64`):**
+```bash
+docker pull ghcr.io/{repo}:{tag}
+```
+
+**Upgrade an existing Docker Compose deployment:**
+```bash
+docker compose pull && docker compose up -d --remove-orphans
+```
+
+**Manual download (Linux `amd64` / `arm64`):**
+Download the archive for your architecture from the assets below and verify its checksum:
+```bash
+sha256sum -c checksums.txt
+```
+
+## Documentation
+
+- [GitHub Repository](https://github.com/{repo})
+- [Docker Deployment Guide](https://github.com/{repo}/blob/master/docs/DEPLOYMENT.md)
+- [Database & Recovery](https://github.com/{repo}/blob/master/docs/DATABASE.md)
+"""
+          body = (changelog + "\n\n" + install) if changelog else install
+          Path("/tmp/release-notes.md").write_text(body, encoding="utf-8")
           PY
           if gh release view "$RELEASE_TAG" --json isDraft > /tmp/release.json 2>/dev/null; then
             python3 -c 'import json; assert json.load(open("/tmp/release.json"))["isDraft"], "Release already published; create a new version instead"'
             gh release upload "$RELEASE_TAG" dist/* --clobber
-            gh release edit "$RELEASE_TAG" --draft=false
+            gh release edit "$RELEASE_TAG" --notes-file /tmp/release-notes.md --draft=false
           else
-            args=(--verify-tag --title "Ovload Gateway $RELEASE_TAG")
-            if [ -s /tmp/release-notes.md ]; then
-              args+=(--notes-file /tmp/release-notes.md --generate-notes)
-            else
-              args+=(--generate-notes)
-            fi
+            args=(--verify-tag --title "Ovload Gateway $RELEASE_TAG" --notes-file /tmp/release-notes.md)
             if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
             gh release create "$RELEASE_TAG" "${args[@]}" dist/*
           fi

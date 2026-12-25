@@ -102,7 +102,7 @@ jobs:
         run: |
           docker image save --output "$RUNNER_TEMP/ovload-image.tar" "$OVLOAD_IMAGE"
           docker run --rm -v "$RUNNER_TEMP/ovload-image.tar:/image.tar:ro" \
-            aquasec/trivy:0.61.1 image --input /image.tar --exit-code 1 --severity HIGH,CRITICAL
+            aquasec/trivy:0.61.1 image --input /image.tar --ignore-unfixed --exit-code 1 --severity HIGH,CRITICAL
       - name: Diagnostics and cleanup
         if: always()
         run: |

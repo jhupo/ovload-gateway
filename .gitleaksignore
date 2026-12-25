@@ -1,0 +1,34 @@
+# Verified test-fixture / placeholder false positives from historical commits.
+# None of these fingerprints represent real credentials.
+8ef440e51fffd29e4e07305c1eecd152a7d9a16d:web/src/features/payment-settings/draft.ts:generic-api-key:194
+74ed9dc0f69fd84ea5d3ee1fd5836185f132d9d0:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:669
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/api/tests/admin/observability/response.rs:generic-api-key:1631
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/providers/openai/tests/credential/token_client.rs:generic-api-key:24
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/providers/openai/tests/credential/token_client.rs:generic-api-key:59
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/providers/openai/tests/credential/token_client.rs:generic-api-key:176
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:377
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:382
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:412
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:431
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:581
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:669
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:695
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:tests/deploy/account_tokens_ui.cjs:generic-api-key:4
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:tests/deploy/account_test_modes_ui.cjs:generic-api-key:12
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:tests/deploy/test_data_database.py:generic-api-key:24
+4f48d42a135bfa909c0d9ec7bf45424410a8d517:tests/deploy/test_data_database.py:generic-api-key:25
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/api/tests/admin/observability/response.rs:generic-api-key:1631
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/providers/openai/tests/credential/token_client.rs:generic-api-key:24
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/providers/openai/tests/credential/token_client.rs:generic-api-key:59
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/providers/openai/tests/credential/token_client.rs:generic-api-key:176
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:377
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:382
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:412
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:431
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:581
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:669
+5a0ff4015799a1f0097ccada182a06d1551014d0:src/crates/providers/xai/tests/transport/request/mod.rs:generic-api-key:695
+5a0ff4015799a1f0097ccada182a06d1551014d0:tests/deploy/account_tokens_ui.cjs:generic-api-key:4
+5a0ff4015799a1f0097ccada182a06d1551014d0:tests/deploy/account_test_modes_ui.cjs:generic-api-key:12
+5a0ff4015799a1f0097ccada182a06d1551014d0:tests/deploy/test_data_database.py:generic-api-key:24
+5a0ff4015799a1f0097ccada182a06d1551014d0:tests/deploy/test_data_database.py:generic-api-key:25

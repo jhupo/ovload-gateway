@@ -17,6 +17,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertRegex(workflow, r"(?m)^on:\n  push:\n    tags: \['v\*'\]$")
         self.assertRegex(workflow, r"(?m)^permissions:\n  contents: read$")
 
+        build_arch = workflow_section(workflow, "build-arch", "docker")
         container = workflow_section(workflow, "docker", "publish")
         permissions = container.split("    permissions:\n", 1)[1].split("    steps:\n", 1)[0]
         self.assertIn("      contents: read", permissions)
@@ -25,12 +26,15 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("      attestations: write", permissions)
         self.assertNotIn("artifact-metadata:", permissions)
 
-        self.assertIn("uses: docker/build-push-action@v6", container)
-        self.assertIn("needs: [version]", container)
+        self.assertIn("uses: docker/build-push-action@v6", build_arch)
+        self.assertIn("needs: [version]", build_arch)
+        self.assertIn("platform: linux/amd64", build_arch)
+        self.assertIn("platform: linux/arm64", build_arch)
+        self.assertIn("CPR_GIT_SHA=" + chr(36) + "{{ github.sha }}", build_arch)
+        self.assertIn("needs: [version, build-arch]", container)
         self.assertIn("image=ghcr.io/jhupo/ovload-gateway", container)
-        self.assertIn('echo "$image:v$VERSION"', container)
-        self.assertIn('if [ "$PRERELEASE" = false ]; then echo "$image:latest"', container)
-        self.assertIn("CPR_GIT_SHA=" + chr(36) + "{{ github.sha }}", container)
+        self.assertIn('-t "${image}:v${VERSION}"', container)
+        self.assertIn('-t "${image}:latest"', container)
         self.assertRegex(container, r"(?m)^        id: push$")
         self.assertIn("uses: sigstore/cosign-installer@v4.1.2", container)
 
@@ -44,7 +48,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         expected_issuer = "https://token.actions.githubusercontent.com"
 
         self.assertIn('cosign sign --yes "${IMAGE_NAME}@${IMAGE_DIGEST}"', container)
-        self.assertIn("subject-name: ${{ steps.image.outputs.name }}", container)
+        self.assertIn("subject-name: ${{ steps.push.outputs.name }}", container)
         self.assertIn("subject-digest: ${{ steps.push.outputs.digest }}", container)
         self.assertIn("push-to-registry: true", container)
         self.assertIn('identity="' + expected_identity + '"', container)

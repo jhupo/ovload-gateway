@@ -147,10 +147,9 @@ fn run() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             io::stderr().lock().write_all(output.stderr.as_bytes())?;
             Ok(ExitCode::from(output.exit_code))
         }
-        Some(_) => Err(invalid_cli(
-            "unknown command; expected serve, plugin, identity, or --help",
-        )
-        .into()),
+        Some(_) => {
+            Err(invalid_cli("unknown command; expected serve, plugin, identity, or --help").into())
+        }
     }
 }
 

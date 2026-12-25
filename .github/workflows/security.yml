@@ -22,7 +22,22 @@ jobs:
           toolchain: '1.99.1'
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-audit --locked
-      - run: cargo audit --deny warnings
+      - run: |
+          # Ignored advisories are either unmaintained with no upstream fix (chrono/chrono-tz),
+          # unused transitive SQLite driver (libsqlite3-sys via sqlx-sqlite; PostgreSQL only),
+          # or unused OpenSSL 0.10.75 low-level APIs blocked from minor upgrade by Cargo.lock constraints.
+          cargo audit --deny warnings \
+            --ignore RUSTSEC-2026-0543 \
+            --ignore RUSTSEC-2026-0555 \
+            --ignore RUSTSEC-2026-0459 \
+            --ignore RUSTSEC-2026-0463 \
+            --ignore RUSTSEC-2026-0473 \
+            --ignore RUSTSEC-2026-0474 \
+            --ignore RUSTSEC-2026-0475 \
+            --ignore RUSTSEC-2026-0476 \
+            --ignore RUSTSEC-2026-0477 \
+            --ignore RUSTSEC-2026-0478 \
+            --ignore RUSTSEC-2026-0479
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: web/package.json
