@@ -217,6 +217,7 @@ async fn official_websocket_wire_fingerprint_should_remain_aligned() {
             "prompt_cache_key",
             "generate",
             "client_metadata",
+            "access_programs",
         ]
     );
 }

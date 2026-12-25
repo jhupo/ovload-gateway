@@ -161,6 +161,7 @@ async fn client_catalog_is_account_and_version_scoped_and_keeps_original_objects
             .and(query_param("client_version", version))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"models":[{
                 "slug":"gpt-native", "display_name":"Native", "base_instructions":text,
+                "use_responses_lite":true,
                 "future_field":{"null":null,"list":[1,true]}, "model_messages":{"new_template":text}
             }]}))).expect(1).mount(&server).await;
     }
@@ -184,6 +185,7 @@ async fn client_catalog_is_account_and_version_scoped_and_keeps_original_objects
             document,
             serde_json::json!({
                 "slug":"gpt-native", "display_name":"Native", "base_instructions":text,
+                "use_responses_lite":true,
                 "future_field":{"null":null,"list":[1,true]}, "model_messages":{"new_template":text}
             })
         );
@@ -532,7 +534,7 @@ async fn service_tier_changes_should_replace_cached_metadata_and_advance_generat
         .respond_with(SequencedCatalogResponder {
             calls: Arc::new(AtomicUsize::new(0)),
             bodies: [
-                br#"{"models":[{"slug":"gpt-5.4","display_name":"GPT-5.4","service_tiers":[{"id":"priority","name":"Fast","description":"Priority processing."}]}]}"#,
+                br#"{"models":[{"slug":"gpt-5.4","display_name":"GPT-5.4","base_instructions":"Official\nPrompt","use_responses_lite":true,"service_tiers":[{"id":"priority","name":"Fast","description":"Priority processing."}]}]}"#,
                 br#"{"models":[{"slug":"gpt-5.4","display_name":"GPT-5.4","service_tiers":[]}]}"#,
             ],
         })
@@ -545,6 +547,8 @@ async fn service_tier_changes_should_replace_cached_metadata_and_advance_generat
     let generation = service.catalog_generation().get();
     let cached = service.synchronize().await.expect("cached catalog");
     assert_eq!(cached.models(), initial.models());
+    assert_eq!(cached.models()[0].metadata().base_instructions(), Some("Official\nPrompt"));
+    assert!(cached.models()[0].metadata().use_responses_lite());
     assert_eq!(
         cached.models()[0].metadata().service_tiers(),
         [ModelServiceTier::new(
@@ -601,16 +605,16 @@ async fn plan_catalog_refresh_stops_after_three_failed_accounts() {
 #[tokio::test]
 async fn cross_plan_presentation_drift_unions_on_the_first_seen_model() {
     let store = Arc::new(MemoryAccountStore::default());
-    seed_account_with_plan(&store, "acct_union_plus", "plus").await;
-    seed_account_with_plan(&store, "acct_union_pro", "pro").await;
+    let plus = seed_account_with_plan(&store, "acct_union_plus", "plus").await;
+    let pro = seed_account_with_plan(&store, "acct_union_pro", "pro").await;
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/codex/models"))
         .respond_with(SequencedCatalogResponder {
             calls: Arc::new(AtomicUsize::new(0)),
             bodies: [
-                br#"{"models":[{"slug":"gpt-5.4","display_name":"GPT-5.4 Plus","description":"plus copy","supported_in_api":true}]}"#,
-                br#"{"models":[{"slug":"gpt-5.4","display_name":"GPT-5.4 Pro","description":"pro copy","supported_in_api":true,"context_window":272000}]}"#,
+                br#"{"models":[{"slug":"gpt-5.4","display_name":"GPT-5.4 Plus","description":"plus copy","supported_in_api":true,"base_instructions":"Plus prompt","use_responses_lite":false,"service_tiers":[{"id":"priority","name":"Fast","description":"Priority processing."}]}]}"#,
+                br#"{"models":[{"slug":"gpt-5.4","display_name":"GPT-5.4 Pro","description":"pro copy","supported_in_api":true,"context_window":272000,"base_instructions":"Pro prompt","use_responses_lite":true,"service_tiers":[{"id":"ultrafast","name":"Ultrafast","description":"Ultrafast processing."}]}]}"#,
             ],
         })
         .expect(2)
@@ -625,6 +629,18 @@ async fn cross_plan_presentation_drift_unions_on_the_first_seen_model() {
 
     assert_eq!(snapshot.models().len(), 1);
     assert_eq!(snapshot.models()[0].display_name(), "GPT-5.4 Plus");
+    for (account, prompt, lite, tier) in [
+        (&plus, "Plus prompt", false, "priority"),
+        (&pro, "Pro prompt", true, "ultrafast"),
+    ] {
+        let model = snapshot.account_model(account, "gpt-5.4").unwrap().unwrap();
+        let metadata = model.metadata();
+        assert_eq!(metadata.base_instructions(), Some(prompt));
+        assert_eq!(metadata.use_responses_lite(), lite);
+        assert_eq!(metadata.service_tiers().len(), 1);
+        assert_eq!(metadata.service_tiers()[0].id(), tier);
+        assert!(snapshot.account_model(account, "missing").unwrap().is_none());
+    }
     server.verify().await;
 }
 

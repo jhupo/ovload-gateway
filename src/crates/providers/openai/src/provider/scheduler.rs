@@ -4,7 +4,22 @@ use super::execution::{CODEX_COMPACT_PATH, RawJsonEndpointRequest};
 use super::live::LIVE_CALLS_ENDPOINT;
 use super::*;
 use crate::credential::CodexSelectionModel;
+use ovload_core::account::FastMode;
 use ovload_core::operation::{ProviderHttpMethod, ProviderHttpRequest, RawJsonPayload};
+use ovload_core::routing::ModelPresentation;
+
+pub(super) fn apply_codex_fast_policy(
+    request: &mut CodexResponsesRequest,
+    mode: FastMode,
+    presentation: Option<&ModelPresentation>,
+) -> bool {
+    let tiers = presentation.map_or(&[][..], ModelPresentation::service_tiers);
+    request.apply_fast_policy(
+        mode,
+        tiers.iter().any(|tier| tier.id() == "priority"),
+        tiers.iter().any(|tier| tier.id() == "ultrafast"),
+    )
+}
 
 pub(super) struct CodexAccountScheduler {
     provider: Arc<CodexProvider>,
@@ -95,40 +110,6 @@ impl AccountScheduler for CodexAccountScheduler {
                 UpstreamSendState::NotSent,
             ));
         };
-        // 请求设置先形成原生正文基线；attempt 的显式改写进入终端后不再次被覆盖
-        let mut operation = Operation::Generate(generate.clone());
-        if context.fast_mode() != ovload_core::account::FastMode::Default
-            && let Operation::Generate(generate) = &operation
-            && generate.protocol_payload().protocol() == PROVIDER_NAME
-        {
-            let mut request =
-                CodexResponsesRequest::from_body(generate.protocol_payload().body().clone());
-            let supports_priority = candidate.model_presentation().is_some_and(|model| {
-                model
-                    .service_tiers()
-                    .iter()
-                    .any(|tier| tier.id() == "priority")
-            });
-            if request.apply_fast_policy(context.fast_mode(), supports_priority) {
-                let body = serde_json::to_vec(request.body()).map_err(|_| {
-                    provider_error(
-                        ProviderErrorKind::InvalidRequest,
-                        UpstreamSendState::NotSent,
-                    )
-                })?;
-                operation = operation
-                    .replace_middleware_wire(PROVIDER_NAME, body.into())
-                    .map_err(|_| {
-                        provider_error(
-                            ProviderErrorKind::InvalidRequest,
-                            UpstreamSendState::NotSent,
-                        )
-                    })?;
-            }
-        }
-        let Operation::Generate(generate) = &operation else {
-            unreachable!("generate settings keep the operation kind")
-        };
         let adapter = context.upstream_adapter(candidate.provider(), upstream_model)?;
         let adapted = matches!(adapter, UpstreamAdapterSelection::Adapter(_));
         if !adapted
@@ -212,6 +193,47 @@ impl AccountScheduler for CodexAccountScheduler {
         context.revalidate_model_key().await?;
         let account_selection_wait_ms =
             u64::try_from(selection_started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let mut operation = Operation::Generate(generate.clone());
+        let codex_oauth = matches!(
+            lease.authentication(),
+            crate::credential::CodexRuntimeAuthentication::OAuth(_)
+        );
+        let model_presentation = if codex_oauth {
+            let catalog_error = |_| {
+                provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
+            };
+            if let Some(snapshot) = self.provider.catalog.cached().map_err(catalog_error)? {
+                snapshot
+                    .account_model(lease.account(), upstream_model.as_str())
+                    .map_err(catalog_error)?
+                    .map(super::observation::codex_model_presentation)
+            } else {
+                None
+            }
+        } else {
+            candidate.model_presentation().cloned()
+        };
+        // Apply group routing to OAuth only, before attempt middleware can override it.
+        if codex_oauth && generate.protocol_payload().protocol() == PROVIDER_NAME {
+            let mut request =
+                CodexResponsesRequest::from_body(generate.protocol_payload().body().clone());
+            if apply_codex_fast_policy(
+                &mut request,
+                context.fast_mode(),
+                model_presentation.as_ref(),
+            ) {
+                let invalid = || {
+                    provider_error(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent)
+                };
+                let body = serde_json::to_vec(request.body()).map_err(|_| invalid())?;
+                operation = operation
+                    .replace_middleware_wire(PROVIDER_NAME, body.into())
+                    .map_err(|_| invalid())?;
+            }
+        }
+        let Operation::Generate(generate) = &operation else {
+            unreachable!("generate settings keep the operation kind")
+        };
         let adapter = context.upstream_adapter_for_account(
             candidate.provider(),
             upstream_model,
@@ -236,7 +258,6 @@ impl AccountScheduler for CodexAccountScheduler {
         let terminal_context = context.clone();
         let terminal_model = upstream_model.clone();
         let middleware_model = upstream_model.as_str().to_owned();
-        let operation = Operation::Generate(generate.clone());
         Ok(ScheduledProviderAttempt::new(
             provider_kind.clone(),
             account_id.clone(),
@@ -271,6 +292,7 @@ impl AccountScheduler for CodexAccountScheduler {
                                             lease,
                                             account_selection_wait_ms,
                                             frozen_requirements,
+                                            model_presentation,
                                         },
                                     )
                                     .await

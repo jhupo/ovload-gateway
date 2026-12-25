@@ -171,6 +171,7 @@ impl CodexBackendClient {
             super::request::finalize_codex_responses_body(
                 body,
                 upstream_request.previous_instructions.as_ref(),
+                upstream_request.model_presentation.as_ref(),
             )?
         } else {
             None
@@ -392,6 +393,7 @@ impl CodexBackendClient {
             super::request::finalize_codex_responses_body(
                 body,
                 request.previous_instructions.as_ref(),
+                request.model_presentation.as_ref(),
             )?
         } else {
             None

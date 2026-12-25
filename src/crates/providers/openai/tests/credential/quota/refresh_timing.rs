@@ -61,7 +61,7 @@ async fn exhausted_reset_bypasses_periodic_throttle_and_rechecks_each_pending_wi
         .synchronize_at(now)
         .await
         .expect("initial periodic check");
-    let requests = server.received_requests().await.expect("requests").len();
+    let requests = usage_requests(&server).await;
 
     assert!(
         now < SystemTime::UNIX_EPOCH + Duration::from_secs(short_reset as u64),
@@ -69,7 +69,7 @@ async fn exhausted_reset_bypasses_periodic_throttle_and_rechecks_each_pending_wi
     );
     service.synchronize_at(now).await.expect("before reset");
     assert_eq!(
-        server.received_requests().await.expect("requests").len(),
+        usage_requests(&server).await,
         requests
     );
 
@@ -77,13 +77,7 @@ async fn exhausted_reset_bypasses_periodic_throttle_and_rechecks_each_pending_wi
     for delay in [0, 9] {
         now = SystemTime::UNIX_EPOCH + Duration::from_secs(short_reset as u64 + delay);
         service.synchronize_at(now).await.expect("reset grace");
-        assert!(
-            server
-                .received_requests()
-                .await
-                .expect("requests")
-                .is_empty()
-        );
+        assert_eq!(usage_requests(&server).await, 0);
     }
     now = SystemTime::UNIX_EPOCH + Duration::from_secs(short_reset as u64 + 10);
     let partial = service
@@ -103,7 +97,7 @@ async fn exhausted_reset_bypasses_periodic_throttle_and_rechecks_each_pending_wi
         .synchronize_at(now)
         .await
         .expect("next scan before weekly reset");
-    assert_eq!(server.received_requests().await.expect("requests").len(), 1);
+    assert_eq!(usage_requests(&server).await, 1);
 
     // 周窗口的到期复核仍未恢复时，也不能每轮扫描重复请求
     now = SystemTime::UNIX_EPOCH + Duration::from_secs(week_reset as u64 + 10);
@@ -119,7 +113,7 @@ async fn exhausted_reset_bypasses_periodic_throttle_and_rechecks_each_pending_wi
         .synchronize_at(now)
         .await
         .expect("repeat scan after weekly check");
-    assert_eq!(server.received_requests().await.expect("requests").len(), 2);
+    assert_eq!(usage_requests(&server).await, 2);
 }
 
 #[tokio::test]
@@ -158,10 +152,10 @@ async fn periodic_checks_continue_when_reset_is_unknown_or_far_in_the_future() {
             .synchronize_at(now)
             .await
             .expect("throttled repeat check");
-        assert_eq!(server.received_requests().await.expect("requests").len(), 1);
+        assert_eq!(usage_requests(&server).await, 1);
         advance_clock(&mut now, 60).await;
         service.synchronize_at(now).await.expect("periodic retry");
-        assert_eq!(server.received_requests().await.expect("requests").len(), 2);
+        assert_eq!(usage_requests(&server).await, 2);
     }
 }
 
@@ -194,13 +188,13 @@ async fn exhausted_reset_refreshes_quickly_then_backs_off_and_recovers_from_usag
         .synchronize_at(now)
         .await
         .expect("still in reset grace");
-    assert_eq!(server.received_requests().await.expect("requests").len(), 1);
+    assert_eq!(usage_requests(&server).await, 1);
     advance_clock(&mut now, 1).await;
     service
         .synchronize_at(now)
         .await
         .expect("initial reset check");
-    assert_eq!(server.received_requests().await.expect("requests").len(), 2);
+    assert_eq!(usage_requests(&server).await, 2);
 
     // 本次拒绝发生在 reset 之后，滞后的 allowed 不能复用旧边界解封
     mount_usage(&server, usage(true, 100, reset)).await;
@@ -217,7 +211,7 @@ async fn exhausted_reset_refreshes_quickly_then_backs_off_and_recovers_from_usag
         advance_clock(&mut now, elapsed).await;
         service.synchronize_at(now).await.expect("scheduled check");
         assert_eq!(
-            server.received_requests().await.expect("requests").len(),
+            usage_requests(&server).await,
             requests
         );
         assert!(
@@ -250,7 +244,7 @@ async fn exhausted_reset_refreshes_quickly_then_backs_off_and_recovers_from_usag
         .synchronize_at(now)
         .await
         .expect("throttled failed check");
-    assert_eq!(server.received_requests().await.expect("requests").len(), 1);
+    assert_eq!(usage_requests(&server).await, 1);
 
     mount_usage(&server, usage(true, 0, reset + 18_000)).await;
     advance_clock(&mut now, 1).await;
@@ -274,7 +268,7 @@ async fn exhausted_reset_refreshes_quickly_then_backs_off_and_recovers_from_usag
         .synchronize_at(now)
         .await
         .expect("recovered account leaves retry schedule");
-    assert_eq!(server.received_requests().await.expect("requests").len(), 1);
+    assert_eq!(usage_requests(&server).await, 1);
 }
 
 #[tokio::test]
@@ -314,7 +308,7 @@ async fn allowed_account_with_expired_window_synchronizes_at_reset_grace() {
         now < reset_grace(short_reset),
         "fixture must precede grace deadline"
     );
-    let requests = server.received_requests().await.expect("requests").len();
+    let requests = usage_requests(&server).await;
     service
         .synchronize_at(now)
         .await
@@ -324,7 +318,7 @@ async fn allowed_account_with_expired_window_synchronizes_at_reset_grace() {
         .await
         .expect("repeat check before grace");
     assert_eq!(
-        server.received_requests().await.expect("requests").len(),
+        usage_requests(&server).await,
         requests,
         "正常账号首次复核也必须等待 reset 宽限期"
     );
@@ -338,7 +332,7 @@ async fn allowed_account_with_expired_window_synchronizes_at_reset_grace() {
         .await
         .expect("synchronize expired window");
     assert_eq!(summary.updated, 1);
-    assert_eq!(server.received_requests().await.expect("requests").len(), 1);
+    assert_eq!(usage_requests(&server).await, 1);
 
     let snapshot = service
         .read_account(account.id())
@@ -350,7 +344,7 @@ async fn allowed_account_with_expired_window_synchronizes_at_reset_grace() {
         .synchronize_at(now)
         .await
         .expect("skip fresh window");
-    assert_eq!(server.received_requests().await.expect("requests").len(), 1);
+    assert_eq!(usage_requests(&server).await, 1);
 }
 
 #[tokio::test]
@@ -379,5 +373,5 @@ async fn allowed_expired_window_refresh_is_throttled_when_observation_is_unchang
 
     assert_eq!(service.synchronize().await.expect("first check").updated, 1);
     service.synchronize().await.expect("throttled repeat check");
-    assert_eq!(server.received_requests().await.expect("requests").len(), 1);
+    assert_eq!(usage_requests(&server).await, 1);
 }

@@ -28,6 +28,45 @@ enum CodexQuotaFetchError {
     },
 }
 
+const COMPANION_SYNC_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+
+fn reserve_companion_sync(
+    attempts: &mut BTreeMap<ProviderAccountId, Instant>,
+    account_id: &ProviderAccountId,
+    now: Instant,
+) -> bool {
+    attempts.retain(|_, started| now.saturating_duration_since(*started) < COMPANION_SYNC_TTL);
+    if let std::collections::btree_map::Entry::Vacant(entry) = attempts.entry(account_id.clone()) {
+        entry.insert(now);
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn companion_sync_is_reserved_independently_per_account_until_ttl() {
+    let mut attempts = BTreeMap::new();
+    let first = ProviderAccountId::new("acct_first").unwrap();
+    let second = ProviderAccountId::new("acct_second").unwrap();
+    let now = Instant::now();
+    assert!(reserve_companion_sync(&mut attempts, &first, now));
+    assert!(!reserve_companion_sync(&mut attempts, &first, now));
+    assert!(reserve_companion_sync(&mut attempts, &second, now));
+    assert!(!reserve_companion_sync(
+        &mut attempts,
+        &first,
+        now + COMPANION_SYNC_TTL - Duration::from_secs(1),
+    ));
+    assert!(reserve_companion_sync(
+        &mut attempts,
+        &first,
+        now + COMPANION_SYNC_TTL,
+    ));
+    assert!(!attempts.contains_key(&second));
+}
+
 /// 客户端错误携带的 HTTP 状态码；传输失败等为 `None`
 fn upstream_error_status(error: &CodexClientError) -> Option<u16> {
     match error {
@@ -82,6 +121,7 @@ impl CodexCredentialQuotaService {
             freeze_policy_cache: Mutex::new(None),
             scheduling: CodexQuotaSchedulingProjection::default(),
             reset_consume_locks: ResetCreditLocks::default(),
+            companion_sync: Arc::new(Mutex::new(BTreeMap::new())),
             initial_sync_delays: Arc::new(|| {
                 crate::jitter::uniform_delay(
                     crate::jitter::random_u64(),
@@ -678,6 +718,50 @@ impl CodexCredentialQuotaService {
         }
     }
 
+    pub(crate) fn spawn_companion_sync_if_due(
+        &self,
+        client: &CodexBackendClient,
+        account: &ProviderAccount,
+        authentication: &crate::credential::CodexRuntimeAuthentication,
+        installation_id: &str,
+    ) {
+        if !account.enabled()
+            || !client.supports_companion_sync()
+            || !matches!(
+                authentication,
+                crate::credential::CodexRuntimeAuthentication::OAuth(_)
+            )
+        {
+            return;
+        }
+        let Ok(authorization) = authentication.authorization_header() else {
+            return;
+        };
+        let companion_sync = Arc::clone(&self.companion_sync);
+        let client = client.clone();
+        let account = account.clone();
+        let installation_id = installation_id.to_owned();
+        tokio::spawn(async move {
+            if !reserve_companion_sync(
+                &mut *companion_sync.lock().await,
+                account.id(),
+                Instant::now(),
+            ) {
+                return;
+            }
+            match client.for_account(&account) {
+                Ok(client) => client
+                    .sync_companion_session_endpoints(
+                        authorization.expose_secret(),
+                        account.upstream_account_id(),
+                        &installation_id,
+                    )
+                    .await,
+                Err(_) => tracing::debug!("Could not prepare Codex companion egress"),
+            }
+        });
+    }
+
     async fn fetch_usage(
         &self,
         client: &CodexBackendClient,
@@ -693,6 +777,14 @@ impl CodexCredentialQuotaService {
             credential,
         };
         let result = fetch_usage_with_5xx_retry(client, &prepared).await;
+        if result.is_ok() {
+            self.spawn_companion_sync_if_due(
+                client,
+                account,
+                &prepared.credential.authentication,
+                &prepared.credential.installation_id,
+            );
+        }
         match result {
             Ok(value) => Ok(FetchedCodexQuota {
                 account: prepared.account,

@@ -223,6 +223,7 @@ impl PreparedGenerateRequest {
 }
 
 struct SelectedGenerate {
+    model_presentation: Option<ovload_core::routing::ModelPresentation>,
     lease: CodexCredentialLease,
     account_selection_wait_ms: u64,
     frozen_requirements: CapabilityRequirements,
@@ -592,6 +593,7 @@ impl CodexProvider {
         selected: SelectedGenerate,
     ) -> Result<ProviderStream, ProviderError> {
         let SelectedGenerate {
+            model_presentation,
             mut lease,
             account_selection_wait_ms,
             frozen_requirements,
@@ -785,6 +787,14 @@ impl CodexProvider {
             crate::credential::CodexRuntimeAuthentication::OAuth(_)
         );
         if codex_oauth {
+            if claude_reply.is_some() {
+                scheduler::apply_codex_fast_policy(
+                    &mut upstream_request,
+                    context.fast_mode(),
+                    model_presentation.as_ref(),
+                );
+            }
+            upstream_request.model_presentation = model_presentation;
             upstream_request.previous_instructions = previous_session
                 .as_ref()
                 .and_then(|session| session.folded_instructions.clone());
@@ -946,6 +956,14 @@ impl CodexProvider {
             .with_privacy(context.privacy(), context.cancellation().clone());
         let wire_profile = backend_client.profile_state().snapshot();
         normalize_client_metadata_profile(&mut upstream_request, &wire_profile);
+        if codex_oauth {
+            self.quota.spawn_companion_sync_if_due(
+                &backend_client,
+                lease.account(),
+                lease.authentication(),
+                lease.installation_id(),
+            );
+        }
         let events = cold_response_stream(ColdResponse {
             client: backend_client,
             response_origin: self.responses_url.clone(),

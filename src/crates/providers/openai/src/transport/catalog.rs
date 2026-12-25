@@ -19,6 +19,7 @@ pub const MAX_CODEX_MODEL_CATALOG_BYTES: usize = 1024 * 1024;
 const MAX_CATALOG_MODELS: usize = 2_048;
 const MAX_DISPLAY_NAME_BYTES: usize = 256;
 const MAX_DESCRIPTION_BYTES: usize = 4 * 1024;
+const MAX_BASE_INSTRUCTIONS_BYTES: usize = 128 * 1024;
 const MAX_SERVICE_TIER_ID_BYTES: usize = 64;
 const MAX_ETAG_BYTES: usize = 256;
 
@@ -136,15 +137,36 @@ impl CodexCatalogLimits {
 }
 
 /// Codex 目录中允许持久化的原始元数据白名单
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct CodexCatalogMetadata {
     description: Option<String>,
+    base_instructions: Option<std::sync::Arc<str>>,
+    use_responses_lite: bool,
     priority: Option<i32>,
     visibility: Option<CodexCatalogVisibility>,
     service_tiers: Vec<ModelServiceTier>,
 }
 
+impl std::fmt::Debug for CodexCatalogMetadata {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CodexCatalogMetadata")
+            .field("use_responses_lite", &self.use_responses_lite)
+            .field("service_tiers", &self.service_tiers)
+            .finish_non_exhaustive()
+    }
+}
+
 impl CodexCatalogMetadata {
+    #[must_use]
+    pub fn base_instructions(&self) -> Option<&str> {
+        self.base_instructions.as_deref()
+    }
+
+    #[must_use]
+    pub const fn use_responses_lite(&self) -> bool {
+        self.use_responses_lite
+    }
+
     /// 返回安全的模型说明
     #[must_use]
     pub fn description(&self) -> Option<&str> {
@@ -295,8 +317,10 @@ struct CodexModelsWire {
     models: Vec<serde_json::Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct CodexModelWire {
+    base_instructions: Option<String>,
+    use_responses_lite: Option<bool>,
     slug: String,
     display_name: String,
     description: Option<String>,
@@ -416,6 +440,13 @@ fn normalize_model(
     if let Some(description) = wire.description.as_deref() {
         validate_public_text(description, MAX_DESCRIPTION_BYTES, true)?;
     }
+    let base_instructions = wire.base_instructions;
+    if base_instructions.as_deref().is_some_and(|text| {
+        text.len() > MAX_BASE_INSTRUCTIONS_BYTES
+            || text.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+    }) {
+        return Err(CodexModelCatalogError::InvalidMetadata);
+    }
     // name 供客户端生成命令，id 才是请求选档值；不能从命令名推导或改写 id
     let service_tiers = wire
         .service_tiers
@@ -470,6 +501,10 @@ fn normalize_model(
         },
         metadata: CodexCatalogMetadata {
             description: wire.description,
+            base_instructions: base_instructions
+                .filter(|text| !text.trim().is_empty())
+                .map(Into::into),
+            use_responses_lite: wire.use_responses_lite.unwrap_or_default(),
             priority: wire.priority,
             visibility: wire.visibility,
             service_tiers,

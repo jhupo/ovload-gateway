@@ -45,16 +45,6 @@ async fn mount_usage(server: &MockServer, status: u16) {
         .await;
 }
 
-async fn usage_requests(server: &MockServer) -> usize {
-    server
-        .received_requests()
-        .await
-        .expect("requests")
-        .iter()
-        .filter(|request| request.url.path() == "/api/codex/usage")
-        .count()
-}
-
 fn local_service(
     store: &Arc<MemoryAccountStore>,
     server: &MockServer,

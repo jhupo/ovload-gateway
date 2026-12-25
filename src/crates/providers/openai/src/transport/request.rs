@@ -132,12 +132,13 @@ pub(crate) fn align_structured_location_fields(
     location: &CodexRequestLocation,
 ) {
     // Codex distinguishes an explicitly unknown country from an omitted field.
-    let country = if location.country == "XX" {
-        Value::Null
-    } else {
-        Value::String(location.country.clone())
-    };
-    body.insert("request_country".to_owned(), country);
+    if let Some(country) = body.get_mut("request_country") {
+        *country = if location.country == "XX" {
+            Value::Null
+        } else {
+            Value::String(location.country.clone())
+        };
+    }
     if let Some(input) = body.get_mut("input").and_then(Value::as_array_mut) {
         for item in input {
             align_time_context(item, location.timezone.name());
@@ -161,6 +162,7 @@ pub(crate) struct CodexInstructionsFingerprint {
 pub(super) fn finalize_codex_responses_body(
     body: &mut Map<String, Value>,
     previous_instructions: Option<&CodexInstructionsFingerprint>,
+    presentation: Option<&ovload_core::routing::ModelPresentation>,
 ) -> Result<Option<String>, super::client::CodexClientError> {
     let previous_id = body.get("previous_response_id").and_then(Value::as_str);
     let continuing = previous_id.is_some();
@@ -176,20 +178,30 @@ pub(super) fn finalize_codex_responses_body(
                 return Err(super::client::CodexClientError::ContinuationInstructionsUnverified);
             }
         } else {
-            let input = body.entry("input").or_insert(Value::Null);
-            if !input.is_array() {
-                *input = Value::Array(match std::mem::take(input) {
-                    Value::Null => Vec::new(),
-                    Value::String(text) => vec![text_input_message("user", text)],
-                    item => vec![item],
-                });
-            }
-            if let Value::Array(input) = input {
-                input.insert(0, text_input_message("developer", instructions));
-            }
+            prepend_developer_message(body, instructions);
             digest = Some(current);
         }
     }
+    if !continuing
+        && let Some(base) = presentation.and_then(|model| model.base_instructions())
+        && !base.trim().is_empty()
+        && !has_codex_base_instructions(body, base)
+    {
+        prepend_developer_message(body, base.to_owned());
+    }
+    if presentation.is_some_and(|model| model.use_responses_lite()) {
+        match body.entry("reasoning").or_insert(Value::Null) {
+            reasoning @ Value::Null => *reasoning = json!({"context": "all_turns"}),
+            Value::Object(reasoning) => {
+                reasoning
+                    .entry("context")
+                    .or_insert_with(|| json!("all_turns"));
+            }
+            _ => {}
+        }
+    }
+    body.entry("access_programs")
+        .or_insert_with(|| json!({"cyber": "standard"}));
 
     let mut remaining = std::mem::take(body);
     for key in ["model", "stream", "service_tier"] {
@@ -199,6 +211,159 @@ pub(super) fn finalize_codex_responses_body(
     }
     body.extend(remaining);
     Ok(digest)
+}
+
+fn prepend_developer_message(body: &mut Map<String, Value>, text: String) {
+    let input = body.entry("input").or_insert(Value::Null);
+    if !input.is_array() {
+        *input = Value::Array(match std::mem::take(input) {
+            Value::Null => Vec::new(),
+            Value::String(text) => vec![text_input_message("user", text)],
+            item => vec![item],
+        });
+    }
+    if let Value::Array(input) = input {
+        input.insert(0, text_input_message("developer", text));
+    }
+}
+
+fn has_codex_base_instructions(body: &Map<String, Value>, base: &str) -> bool {
+    let base = base.trim();
+    let prefix_end = base
+        .char_indices()
+        .nth(120)
+        .map_or(base.len(), |(index, _)| index);
+    let prefix = &base[..prefix_end];
+    let matches = |text: &str| {
+        let text = text.trim();
+        text.starts_with(prefix)
+            || (text.starts_with("You are Codex, based on GPT-") && text.chars().nth(499).is_some())
+    };
+    body.get("input").and_then(Value::as_array).is_some_and(|input| {
+        input.iter().any(|item| {
+            matches!(item.get("role").and_then(Value::as_str), Some("developer" | "system"))
+                && item.get("content").is_some_and(|content| {
+                    content.as_str().is_some_and(matches)
+                        || content.as_array().is_some_and(|parts| {
+                            parts.iter().any(|part| {
+                                part.get("text").and_then(Value::as_str).is_some_and(matches)
+                            })
+                        })
+                })
+        })
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn catalog_instructions_precede_client_input_and_apply_to_chat_projection() {
+    let presentation = ovload_core::routing::ModelPresentation::default()
+        .with_codex_options(Some("Catalog developer prompt"), true);
+    let chat = ovload_protocol::openai::chat::convert_request(
+        br#"{"model":"gpt-test","messages":[{"role":"user","content":"Hello"}]}"#,
+    )
+    .unwrap();
+    for mut value in [chat.responses, json!({"input":"Hello"})] {
+        let body = value.as_object_mut().unwrap();
+        body.insert("instructions".to_owned(), json!("Client instructions"));
+        body.insert("reasoning".to_owned(), json!({"effort":"high"}));
+        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        assert!(!body.contains_key("instructions"));
+        assert_eq!(body["input"][0], text_input_message("developer", "Catalog developer prompt".into()));
+        assert_eq!(body["input"][1], text_input_message("developer", "Client instructions".into()));
+        assert_eq!(body["input"][2]["role"], "user");
+        assert_eq!(body["reasoning"]["context"], "all_turns");
+        assert_eq!(body["access_programs"], json!({"cyber":"standard"}));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn catalog_options_preserve_existing_prompts_continuations_and_explicit_options() {
+    let base = "Catalog developer prompt";
+    let presentation = ovload_core::routing::ModelPresentation::default()
+        .with_codex_options(Some(base), true);
+    let official = format!("You are Codex, based on GPT-5. {}", "prompt ".repeat(80));
+    for mut value in [
+        json!({"instructions":base, "input":[]}),
+        json!({"input":[{"role":"system","content":official}]}),
+        json!({"previous_response_id":"resp_previous","input":[{"role":"user","content":"next"}]}),
+    ] {
+        let body = value.as_object_mut().unwrap();
+        body.insert("reasoning".to_owned(), json!({"context":"current_turn"}));
+        body.insert("access_programs".to_owned(), json!({"custom":"keep"}));
+        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        assert_eq!(body["input"].as_array().unwrap().len(), 1);
+        assert_eq!(body["reasoning"]["context"], "current_turn");
+        assert_eq!(body["access_programs"], json!({"custom":"keep"}));
+    }
+
+    let mut value = json!({"input":[],"reasoning":{"effort":"high"}});
+    let body = value.as_object_mut().unwrap();
+    finalize_codex_responses_body(body, None, Some(&ovload_core::routing::ModelPresentation::default())).unwrap();
+    assert!(body["reasoning"].get("context").is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn lite_requests_fill_missing_or_null_reasoning() {
+    let presentation = ovload_core::routing::ModelPresentation::default()
+        .with_codex_options(None, true);
+    for mut value in [
+        json!({"model":"gpt-test","input":"hello"}),
+        json!({"model":"gpt-test","input":"hello","reasoning":null}),
+    ] {
+        let body = value.as_object_mut().unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        assert_eq!(body["reasoning"], json!({"context":"all_turns"}));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn null_previous_response_id_injects_catalog_prompt_before_custom_prompt() {
+    let base = "Catalog developer prompt";
+    let presentation = ovload_core::routing::ModelPresentation::default()
+        .with_codex_options(Some(base), false);
+    let custom = format!(
+        "{} You are Codex, in this example. {}",
+        "a".repeat(300),
+        "b".repeat(300),
+    );
+    let mut value = json!({
+        "previous_response_id": null,
+        "input": [{"role":"developer", "content":custom}]
+    });
+    let body = value.as_object_mut().unwrap();
+    finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+    assert_eq!(
+        body["input"][0],
+        text_input_message("developer", base.to_owned()),
+    );
+    assert_eq!(body["input"][1]["content"], custom);
+}
+
+#[cfg(test)]
+#[test]
+fn unrelated_codex_opening_does_not_suppress_the_catalog_prompt() {
+    let base = "Catalog developer prompt";
+    let presentation = ovload_core::routing::ModelPresentation::default()
+        .with_codex_options(Some(base), false);
+    let custom = format!(
+        "You are Codex, custom unrelated prompt. {}",
+        "extra ".repeat(100)
+    );
+    let mut body = Map::from_iter([("instructions".to_owned(), json!(custom))]);
+
+    finalize_codex_responses_body(&mut body, None, Some(&presentation)).unwrap();
+
+    assert_eq!(
+        body["input"],
+        json!([
+            text_input_message("developer", base.to_owned()),
+            text_input_message("developer", custom),
+        ]),
+    );
 }
 
 pub(super) fn text_input_message(role: &str, text: String) -> Value {
@@ -216,10 +381,10 @@ fn codex_wire_order_preserves_other_keys_and_omits_absent_routing_fields() {
         r#"{"extra":1,"input":[],"stream":true,"model":"gpt-test","tools":[]}"#,
     )
     .unwrap();
-    assert_eq!(finalize_codex_responses_body(&mut body, None).unwrap(), None);
+    assert_eq!(finalize_codex_responses_body(&mut body, None, None).unwrap(), None);
     assert_eq!(
         serde_json::to_string(&body).unwrap(),
-        r#"{"model":"gpt-test","stream":true,"extra":1,"input":[],"tools":[]}"#
+        r#"{"model":"gpt-test","stream":true,"extra":1,"input":[],"tools":[],"access_programs":{"cyber":"standard"}}"#
     );
 }
 
@@ -227,7 +392,7 @@ fn codex_wire_order_preserves_other_keys_and_omits_absent_routing_fields() {
 #[test]
 fn codex_continuation_requires_matching_instructions_and_response_id() {
     let mut initial = Map::from_iter([("instructions".to_owned(), json!("Be brief."))]);
-    let digest = finalize_codex_responses_body(&mut initial, None)
+    let digest = finalize_codex_responses_body(&mut initial, None, None)
         .unwrap()
         .unwrap();
     let previous = CodexInstructionsFingerprint {
@@ -244,7 +409,7 @@ fn codex_continuation_requires_matching_instructions_and_response_id() {
             ("instructions".to_owned(), json!(instructions)),
         ]);
         assert!(matches!(
-            finalize_codex_responses_body(&mut delta, state),
+            finalize_codex_responses_body(&mut delta, state, None),
             Err(super::client::CodexClientError::ContinuationInstructionsUnverified)
         ));
     }

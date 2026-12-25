@@ -70,19 +70,11 @@ fn metadata_operation() -> Operation {
     ))
 }
 
-fn assert_metadata_filtered(raw: &str, client_copy: bool) {
+fn assert_metadata_filtered(raw: &str) {
     let metadata: Value = serde_json::from_str(raw).unwrap();
     assert!(metadata.get("workspaces").is_none());
-    if client_copy {
-        assert_eq!(
-            metadata["tool_namespaces_info"],
-            json!({"tools":["example"]})
-        );
-        assert!(metadata.get("header_only").is_none());
-    } else {
-        assert_eq!(metadata["header_only"], true);
-        assert!(metadata.get("tool_namespaces_info").is_none());
-    }
+    assert_eq!(metadata["header_only"], true);
+    assert!(metadata.get("tool_namespaces_info").is_none());
 }
 
 #[tokio::test]
@@ -175,15 +167,11 @@ async fn privacy_rewrites_final_http_headers_and_body_once_per_attempt() {
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 2);
     for request in requests {
-        assert_metadata_filtered(
-            request.headers["x-codex-turn-metadata"].to_str().unwrap(),
-            false,
-        );
-        assert_metadata_filtered(
-            captured_request_body(&request)["client_metadata"]["x-codex-turn-metadata"]
-                .as_str()
-                .unwrap(),
-            true,
+        let encoded = request.headers["x-codex-turn-metadata"].to_str().unwrap();
+        assert_metadata_filtered(encoded);
+        assert_eq!(
+            captured_request_body(&request)["client_metadata"]["x-codex-turn-metadata"],
+            encoded,
         );
         assert_eq!(
             request.headers["authorization"],
@@ -239,10 +227,7 @@ async fn privacy_rewrites_websocket_handshake_and_frame_once() {
                     request.headers()["authorization"],
                     "Bearer configured-synthetic-token"
                 );
-                assert_metadata_filtered(
-                    request.headers()["x-codex-turn-metadata"].to_str().unwrap(),
-                    false,
-                );
+                assert_metadata_filtered(request.headers()["x-codex-turn-metadata"].to_str().unwrap());
                 response.headers_mut().insert(
                     "sec-websocket-extensions",
                     "permessage-deflate".parse().unwrap(),
@@ -251,12 +236,7 @@ async fn privacy_rewrites_websocket_handshake_and_frame_once() {
             .await;
         let frame = socket.next().await.unwrap().unwrap().into_text().unwrap();
         let body: Value = serde_json::from_str(&frame).unwrap();
-        assert_metadata_filtered(
-            body["client_metadata"]["x-codex-turn-metadata"]
-                .as_str()
-                .unwrap(),
-            true,
-        );
+        assert_metadata_filtered(body["client_metadata"]["x-codex-turn-metadata"].as_str().unwrap());
         assert_eq!(body["input"][0]["content"][0]["text"], "hellohello");
         socket.send(Message::Text(json!({"type":"response.completed","response":{"id":"resp_privacy","model":"gpt-5.4","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}).to_string().into())).await.unwrap();
     });

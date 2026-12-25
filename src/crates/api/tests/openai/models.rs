@@ -59,6 +59,7 @@ impl ModelsExecution {
             .with_max_context_window_tokens(Some(900_000))
             .with_image_input(true)
             .with_agent_tools(true, true)
+            .with_codex_options(Some("Catalog instructions"), true)
             .with_service_tiers(vec![
                 ModelServiceTier::new(
                     "priority",
@@ -595,6 +596,8 @@ async fn models_should_encode_provider_profiles_for_current_codex_clients() {
     );
     assert_eq!(model["slug"], "grok-4.5");
     assert_eq!(model["default_reasoning_level"], "medium");
+    assert_eq!(model["base_instructions"], "Catalog instructions");
+    assert_eq!(model["use_responses_lite"], true);
     assert_eq!(model["context_window"], 500_000);
     assert_eq!(model["max_context_window"], 900_000);
     assert_eq!(model["apply_patch_tool_type"], "freeform");

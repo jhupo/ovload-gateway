@@ -21,6 +21,7 @@ fn native_document_keeps_unknown_nested_fields_nulls_and_model_instructions() {
     let original = json!({
         "slug": "gpt-native", "display_name": "Native",
         "base_instructions": "original model instructions\nwith line breaks",
+        "use_responses_lite": true,
         "model_messages": {"future_instructions": {"template": "do not replace"}},
         "future_field": [null, {"new": true}], "explicit_null": null,
         "service_tiers": [{"id":"priority", "name":"Fast", "description":"1.5x speed", "future":true}]
@@ -28,6 +29,8 @@ fn native_document_keeps_unknown_nested_fields_nulls_and_model_instructions() {
     let body = serde_json::to_vec(&json!({"models":[original]})).expect("body");
     let snapshot = parse_codex_model_catalog(&body, None).expect("catalog");
     let model = &snapshot.models()[0];
+    assert_eq!(model.metadata().base_instructions(), original["base_instructions"].as_str());
+    assert!(model.metadata().use_responses_lite());
     let preserved: Value = serde_json::from_slice(model.document().body()).expect("document");
     assert_eq!(preserved, original);
     assert!(!format!("{model:?}").contains("original model instructions"));
@@ -40,6 +43,24 @@ fn native_document_keeps_unknown_nested_fields_nulls_and_model_instructions() {
     )
     .expect("catalog");
     assert_ne!(snapshot.models(), changed.models());
+}
+
+#[test]
+fn catalog_base_instructions_are_bounded_and_allow_multiline_text() {
+    let parse = |text: &str| {
+        let body = json!({"models":[{
+            "slug":"gpt-native", "display_name":"Native", "base_instructions":text
+        }]});
+        parse_codex_model_catalog(&serde_json::to_vec(&body).unwrap(), None)
+    };
+    for invalid in ["with\0NUL", "with\u{7f}DEL", &"x".repeat(128 * 1024 + 1)] {
+        assert!(matches!(parse(invalid), Err(CodexModelCatalogError::InvalidMetadata)));
+    }
+    for (text, expected) in [(" \t\n", None), ("line\r\n\tline", Some("line\r\n\tline"))] {
+        let snapshot = parse(text).unwrap();
+        assert_eq!(snapshot.models()[0].metadata().base_instructions(), expected);
+        assert!(!snapshot.models()[0].metadata().use_responses_lite());
+    }
 }
 
 #[test]

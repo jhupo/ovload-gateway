@@ -26,12 +26,6 @@ async fn quota_refresh_and_background_synchronize_do_not_query_subscription() {
     let service = quota_service_with_base_url(&store, reqwest::Client::new(), server.uri());
     service.synchronize().await.unwrap();
     service.refresh_account(account.id()).await.unwrap();
-    assert!(
-        server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .all(|request| request.url.path() == "/api/codex/usage")
-    );
+    assert!(usage_requests(&server).await >= 2);
+    server.verify().await;
 }

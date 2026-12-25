@@ -262,7 +262,7 @@ fn adapted_codex_model_json(profile: &PublicModelProfile, index: usize) -> Value
         "service_tiers": service_tiers,
         "availability_nux": Value::Null,
         "upgrade": Value::Null,
-        "base_instructions": CODEX_BASE_INSTRUCTIONS,
+        "base_instructions": presentation.base_instructions().unwrap_or(CODEX_BASE_INSTRUCTIONS),
         "model_messages": Value::Null,
         "include_skills_usage_instructions": false,
         "supports_reasoning_summary_parameter": reasoning_supported,
@@ -280,9 +280,7 @@ fn adapted_codex_model_json(profile: &PublicModelProfile, index: usize) -> Value
         "experimental_supported_tools": [],
         "input_modalities": input_modalities,
         "supports_search_tool": presentation.search_tool(),
-        // 通用画像没有 Responses Lite 支持依据，避免客户端启用未经声明的协议行为
-        // 原生目录由 Native 分支保留上游字段，不经过此处
-        "use_responses_lite": false,
+        "use_responses_lite": presentation.use_responses_lite(),
     })
 }
 

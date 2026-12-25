@@ -75,6 +75,7 @@ async fn warmup_sends_the_lowest_reasoning_effort_supported_by_the_catalog() {
         serde_json::from_slice(&decoded).expect("warmup body should be valid JSON");
     // 上游按目录拒绝目录外的档位，none 曾让全部定时预热只留下 error 终态
     assert_eq!(body["reasoning"]["effort"], "low");
+    assert!(body.get("service_tier").is_none());
 }
 
 #[tokio::test]

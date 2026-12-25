@@ -80,6 +80,8 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
             "model": "gpt-5.4",
             "stream": true,
             "store": false,
+            "service_tier": "default",
+            "reasoning": {"effort":"high"},
             "instructions": "Keep the original history.",
             "request_country": "DE",
             "client_metadata": {"originator":"downstream"},
@@ -138,9 +140,14 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
             let mut stream = Arc::clone(&provider)
                 .account_scheduler()
                 .prepare_attempt(
-                    planned_request(
+                    planned_request_with_presentation(
                         "openai",
                         Operation::Generate(GenerateRequest::from_protocol_payload(payload)),
+                        "gpt-5.4",
+                        Some(
+                            ovload_core::routing::ModelPresentation::default()
+                                .with_codex_options(Some("Another plan's developer prompt"), true),
+                        ),
                     ),
                     context,
                 )
@@ -167,28 +174,48 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0].method, requests[1].method);
         assert_eq!(requests[0].url, requests[1].url);
-        assert_eq!(
-            requests[0].headers, requests[1].headers,
-            "headers changed: api_key={api_key}"
-        );
-        assert_eq!(
-            requests[0].body, requests[1].body,
-            "body changed: api_key={api_key}"
-        );
+        if api_key {
+            assert_eq!(requests[0].headers, requests[1].headers);
+            assert_eq!(requests[0].body, requests[1].body);
+        } else {
+            let normalize_turn = |request: &wiremock::Request| {
+                let mut headers = request.headers.clone();
+                let turn = headers.remove("x-codex-turn-metadata").unwrap();
+                headers.remove("content-length");
+                let mut turn: Value = serde_json::from_slice(turn.as_bytes()).unwrap();
+                let turn = turn.as_object_mut().unwrap();
+                turn.remove("context_window_id");
+                turn.remove("turn_started_at_unix_ms");
+                let mut body = captured_request_body(request);
+                body["client_metadata"]["x-codex-turn-metadata"] = json!(turn);
+                (headers, body)
+            };
+            assert_eq!(normalize_turn(&requests[0]), normalize_turn(&requests[1]));
+        }
         let sent = captured_request_body(&requests[1]);
         if api_key {
             assert_eq!(sent["instructions"], body["instructions"]);
             assert_eq!(sent["input"], body["input"]);
             assert_eq!(sent["request_country"], "DE");
+            assert_eq!(sent["service_tier"], "default");
+            assert_eq!(sent["reasoning"], body["reasoning"]);
             assert_eq!(sent["client_metadata"]["originator"], "downstream");
+            assert!(sent.get("access_programs").is_none());
         } else {
             assert!(sent.get("instructions").is_none());
-            assert_eq!(sent["input"][0]["content"][0]["text"], body["instructions"]);
+            assert_eq!(sent["input"][0]["role"], "developer");
+            assert_eq!(
+                sent["input"][0]["content"][0]["text"],
+                body["instructions"]
+            );
             assert_eq!(
                 &sent["input"].as_array().unwrap()[1..],
                 body["input"].as_array().unwrap().as_slice()
             );
             assert_eq!(sent["request_country"], "NZ");
+            assert!(sent.get("service_tier").is_none());
+            assert_eq!(sent["reasoning"], body["reasoning"]);
+            assert_eq!(sent["access_programs"], json!({"cyber":"standard"}));
             assert_eq!(
                 sent["client_metadata"]["originator"],
                 requests[1].headers["originator"].to_str().unwrap()

@@ -9,6 +9,7 @@ pub enum FastMode {
     #[default]
     Default,
     Enabled,
+    Ultrafast,
     Disabled,
 }
 
@@ -18,6 +19,7 @@ impl FastMode {
         match self {
             Self::Default => "default",
             Self::Enabled => "enabled",
+            Self::Ultrafast => "ultrafast",
             Self::Disabled => "disabled",
         }
     }
@@ -27,6 +29,7 @@ impl FastMode {
         match value {
             "default" => Some(Self::Default),
             "enabled" => Some(Self::Enabled),
+            "ultrafast" => Some(Self::Ultrafast),
             "disabled" => Some(Self::Disabled),
             _ => None,
         }
@@ -37,6 +40,7 @@ impl FastMode {
     pub const fn merge(self, other: Self) -> Self {
         match (self, other) {
             (Self::Disabled, _) | (_, Self::Disabled) => Self::Disabled,
+            (Self::Ultrafast, _) | (_, Self::Ultrafast) => Self::Ultrafast,
             (Self::Enabled, _) | (_, Self::Enabled) => Self::Enabled,
             _ => Self::Default,
         }

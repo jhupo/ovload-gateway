@@ -52,6 +52,7 @@ export function GroupRouting({
             if (
               value === 'default' ||
               value === 'enabled' ||
+              value === 'ultrafast' ||
               value === 'disabled'
             )
               onFastModeChange(value)
@@ -61,7 +62,7 @@ export function GroupRouting({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {(['default', 'enabled', 'disabled'] as const).map((value) => (
+            {(['default', 'enabled', 'ultrafast', 'disabled'] as const).map((value) => (
               <SelectItem key={value} value={value}>
                 {tr(`fast_${value}`)}
               </SelectItem>

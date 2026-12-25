@@ -113,14 +113,15 @@ impl CodexPlanCatalog {
 #[derive(Clone)]
 pub struct CodexCredentialCatalogSnapshot {
     observed_at: SystemTime,
-    models: Vec<CodexCatalogModel>,
-    scope_catalogs: BTreeMap<CodexCatalogScope, CatalogScopeSnapshot>,
+    models: Arc<[CodexCatalogModel]>,
+    scope_catalogs: Arc<BTreeMap<CodexCatalogScope, CatalogScopeSnapshot>>,
     paid_image_accounts: BTreeSet<ProviderAccountId>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 struct CatalogScopeSnapshot {
     models: Vec<String>,
+    presentation_models: Vec<CodexCatalogModel>,
     accounts: BTreeSet<ProviderAccountId>,
 }
 
@@ -146,6 +147,20 @@ impl CodexCredentialCatalogSnapshot {
             .map(|catalog| catalog.models.as_slice()))
     }
 
+    pub fn account_model(
+        &self,
+        account: &ProviderAccount,
+        model: &str,
+    ) -> Result<Option<&CodexCatalogModel>, CodexCredentialCatalogError> {
+        let scope = CodexCatalogScope::for_account(account)?;
+        Ok(self.scope_catalogs.get(&scope).and_then(|catalog| {
+            catalog
+                .presentation_models
+                .iter()
+                .find(|entry| entry.request_model().as_str() == model)
+        }))
+    }
+
     /// 将 Provider 私有目录作用域投影为模型来源账号，供 Core 结合冻结政策过滤
     #[must_use]
     pub fn model_catalog_accounts(&self) -> BTreeMap<&str, BTreeSet<ProviderAccountId>> {
@@ -163,7 +178,7 @@ impl CodexCredentialCatalogSnapshot {
 
     pub(crate) fn image_catalog_accounts(&self) -> BTreeMap<&str, BTreeSet<ProviderAccountId>> {
         let mut accounts = BTreeMap::<&str, BTreeSet<ProviderAccountId>>::new();
-        for (scope, catalog) in &self.scope_catalogs {
+        for (scope, catalog) in self.scope_catalogs.iter() {
             if scope.as_str() == "plan:free" {
                 continue;
             }
@@ -686,6 +701,7 @@ impl CodexCredentialCatalogService {
                 scope,
                 CatalogScopeSnapshot {
                     models: entitlement,
+                    presentation_models: fetched.models,
                     accounts,
                 },
             );
@@ -703,7 +719,7 @@ impl CodexCredentialCatalogService {
                 .into_iter()
                 .filter_map(|id| union.remove(&id))
                 .collect(),
-            scope_catalogs,
+            scope_catalogs: Arc::new(scope_catalogs),
             paid_image_accounts,
         };
         Ok(FetchedCatalog { snapshot, etags })

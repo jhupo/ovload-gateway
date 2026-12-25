@@ -176,8 +176,10 @@ pub struct ModelCapabilities {
 /// Provider 为客户端模型目录提供的展示与交互能力
 ///
 /// 该值不参与路由，也不把任一 Provider 的 wire 类型带入 Core
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ModelPresentation {
+    base_instructions: Option<std::sync::Arc<str>>,
+    use_responses_lite: bool,
     display_name: Option<String>,
     description: Option<String>,
     default_reasoning_effort: Option<String>,
@@ -192,6 +194,15 @@ pub struct ModelPresentation {
     verbosity: bool,
     service_tiers: Vec<ModelServiceTier>,
     hidden: bool,
+}
+
+impl std::fmt::Debug for ModelPresentation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModelPresentation")
+            .field("display_name", &self.display_name)
+            .field("use_responses_lite", &self.use_responses_lite)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Provider 声明给 Codex 客户端的服务档位
@@ -246,6 +257,27 @@ impl ModelServiceTier {
 }
 
 impl ModelPresentation {
+    #[must_use]
+    pub fn with_codex_options(
+        mut self,
+        base_instructions: Option<&str>,
+        use_responses_lite: bool,
+    ) -> Self {
+        self.base_instructions = base_instructions.map(Into::into);
+        self.use_responses_lite = use_responses_lite;
+        self
+    }
+
+    #[must_use]
+    pub fn base_instructions(&self) -> Option<&str> {
+        self.base_instructions.as_deref()
+    }
+
+    #[must_use]
+    pub const fn use_responses_lite(&self) -> bool {
+        self.use_responses_lite
+    }
+
     #[must_use]
     pub fn new(display_name: Option<String>, description: Option<String>) -> Self {
         Self {

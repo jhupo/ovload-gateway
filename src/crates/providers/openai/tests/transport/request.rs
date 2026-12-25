@@ -15,6 +15,7 @@ fn encoder_should_override_location_while_preserving_environment_dates() {
     }))
     .expect("configured location");
     let body = json!({
+        "request_country": "US",
         "input": [{
             "role": "user",
             "content": [{"type": "input_text", "text": "<environment_context><current_date>2020-01-01</current_date><timezone>UTC</timezone></environment_context>"}],
@@ -50,6 +51,17 @@ fn encoder_should_override_location_while_preserving_environment_dates() {
         encoded.pointer("/input/0/internal_chat_message_metadata_passthrough/create_time"),
         Some(&json!(1789293131.822))
     );
+}
+
+#[test]
+fn encoder_should_not_add_an_unrequested_country() {
+    let location = serde_json::from_value(json!({
+        "country": "NZ", "region": "Auckland", "city": "Auckland", "timezone": "Pacific/Auckland"
+    }))
+    .unwrap();
+    let encoded = encode_generate_request(&request(Map::new()), "gpt-test", Some(&location))
+        .expect("encode");
+    assert!(!encoded.body().contains_key("request_country"));
 }
 
 fn request(body: Map<String, Value>) -> GenerateRequest {

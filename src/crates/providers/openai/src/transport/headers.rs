@@ -311,6 +311,24 @@ impl CodexBackendClient {
                 );
             }
         }
+        let codex_installation = context
+            .installation_id
+            .filter(|_| self.protocol == OpenAiUpstreamProtocol::Codex);
+        let mut turn_metadata = serde_json::Map::new();
+        if let Some(installation_id) = codex_installation {
+            turn_metadata = headers
+                .get_all("x-codex-turn-metadata")
+                .iter()
+                .find_map(|value| serde_json::from_slice(value.as_bytes()).ok())
+                .or_else(|| {
+                    body.pointer("/client_metadata/x-codex-turn-metadata")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|value| serde_json::from_str(value).ok())
+                })
+                .unwrap_or_default();
+            headers.remove("x-codex-turn-metadata");
+            super::correlation::scope_object(&mut turn_metadata, Some(installation_id));
+        }
         super::correlation::scope_request(body, headers, context.installation_id);
         if default_http_session
             && headers
@@ -323,103 +341,113 @@ impl CodexBackendClient {
             let window_id = HeaderValue::from_str(&format!("{session}:0"))?;
             headers.insert("x-codex-window-id", window_id);
         }
-        if default_http_session
-            && is_http_sse
-            && !context.account_selection.account_switch()
-            && let Some(installation_id) = context.installation_id
-            && let Some(session_id) = header_str(headers, "session-id").map(str::to_owned)
-        {
+        if let Some(installation_id) = codex_installation {
+            let session_id = header_str(headers, "session-id")
+                .or_else(|| header_str(headers, "thread-id"))
+                .or_else(|| header_str(headers, "x-client-request-id"))
+                .unwrap_or(context.request_id)
+                .to_owned();
             let thread_id =
                 header_str(headers, "thread-id").map_or_else(|| session_id.clone(), str::to_owned);
             let window_id = header_str(headers, "x-codex-window-id")
                 .map_or_else(|| format!("{session_id}:0"), str::to_owned);
-            let turn_id = context.turn_id.unwrap_or(context.request_id).to_owned();
-            let mut turn_meta_obj = serde_json::Map::new();
-            turn_meta_obj.insert(
-                "installation_id".to_owned(),
-                serde_json::Value::String(installation_id.to_owned()),
-            );
-            turn_meta_obj.insert(
-                "session_id".to_owned(),
-                serde_json::Value::String(session_id.clone()),
-            );
-            turn_meta_obj.insert(
-                "thread_id".to_owned(),
-                serde_json::Value::String(thread_id.clone()),
-            );
-            turn_meta_obj.insert(
-                "turn_id".to_owned(),
-                serde_json::Value::String(turn_id.clone()),
-            );
-            turn_meta_obj.insert(
-                "window_id".to_owned(),
-                serde_json::Value::String(window_id.clone()),
-            );
-            turn_meta_obj.insert("window_number".to_owned(), serde_json::json!(0));
-            turn_meta_obj.insert(
-                "request_kind".to_owned(),
-                serde_json::Value::String("turn".to_owned()),
-            );
-            turn_meta_obj.insert(
-                "history_initialization".to_owned(),
-                serde_json::Value::String("new".to_owned()),
-            );
-            turn_meta_obj.insert(
-                "root_turn_id".to_owned(),
-                serde_json::Value::String(turn_id.clone()),
-            );
-            turn_meta_obj.insert(
-                "thread_source".to_owned(),
-                serde_json::Value::String("user".to_owned()),
-            );
-            if let Some(model) = body.get("model").and_then(serde_json::Value::as_str) {
-                turn_meta_obj.insert(
-                    "model".to_owned(),
-                    serde_json::Value::String(model.to_owned()),
-                );
-            }
-            if let Some(effort) = body
-                .pointer("/reasoning/effort")
+            let turn_id = header_str(headers, "x-client-turn-id")
+                .or(context.turn_id)
+                .unwrap_or(context.request_id)
+                .to_owned();
+            let mut metadata = turn_metadata;
+            let history_initialization = if body
+                .get("previous_response_id")
                 .and_then(serde_json::Value::as_str)
+                .is_some()
             {
-                turn_meta_obj.insert(
-                    "reasoning_effort".to_owned(),
-                    serde_json::Value::String(effort.to_owned()),
-                );
+                "resumed"
+            } else {
+                "new"
+            };
+            for (key, value) in [
+                ("session_id", serde_json::json!(session_id)),
+                ("thread_id", serde_json::json!(thread_id)),
+                ("turn_id", serde_json::json!(turn_id)),
+                ("window_id", serde_json::json!(window_id)),
+                ("window_number", serde_json::json!(0)),
+                ("request_kind", serde_json::json!("turn")),
+                (
+                    "history_initialization",
+                    serde_json::json!(history_initialization),
+                ),
+                ("root_turn_id", serde_json::json!(turn_id)),
+                ("thread_source", serde_json::json!("user")),
+                ("turn_trigger", serde_json::json!("user")),
+                ("sandbox", serde_json::json!("none")),
+                ("sandbox_mode", serde_json::json!("danger-full-access")),
+                ("auto_review_enabled", serde_json::json!(false)),
+                ("node_repl_auto_review_required", serde_json::json!(false)),
+                ("node_repl_disabled", serde_json::json!(true)),
+            ] {
+                metadata.entry(key).or_insert(value);
             }
-            let turn_meta_value = serde_json::Value::Object(turn_meta_obj);
-            let encoded_turn_meta = super::request::serialize_ascii_turn_metadata(&turn_meta_value);
-            if header_str(headers, "x-codex-turn-metadata").is_none()
-                && let Some(encoded) = encoded_turn_meta.as_deref()
-                && let Ok(header_val) = HeaderValue::from_str(encoded)
+            metadata
+                .entry("context_window_id")
+                .or_insert_with(|| serde_json::json!(uuid::Uuid::now_v7().to_string()));
+            metadata
+                .entry("turn_started_at_unix_ms")
+                .or_insert_with(|| serde_json::json!(chrono::Utc::now().timestamp_millis()));
+            for (key, pointer) in [("model", "/model"), ("reasoning_effort", "/reasoning/effort")] {
+                if let Some(value) = body.pointer(pointer).and_then(serde_json::Value::as_str) {
+                    metadata
+                        .entry(key)
+                        .or_insert_with(|| serde_json::json!(value));
+                }
+            }
+            metadata.insert(
+                "installation_id".to_owned(),
+                serde_json::json!(installation_id),
+            );
+            metadata.insert("analytics_enabled".to_owned(), serde_json::json!(false));
+            if metadata
+                .get("workspaces")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(serde_json::Map::is_empty)
             {
-                headers.insert("x-codex-turn-metadata", header_val);
+                metadata.remove("workspaces");
             }
-            if let Some(body_obj) = body.as_object_mut() {
-                let metadata = body_obj
-                    .entry("client_metadata".to_owned())
-                    .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-                if let Some(meta_map) = metadata.as_object_mut() {
-                    meta_map
-                        .entry("session_id".to_owned())
-                        .or_insert_with(|| serde_json::Value::String(session_id));
-                    meta_map
-                        .entry("thread_id".to_owned())
-                        .or_insert_with(|| serde_json::Value::String(thread_id));
-                    meta_map
-                        .entry("turn_id".to_owned())
-                        .or_insert_with(|| serde_json::Value::String(turn_id.clone()));
-                    meta_map
-                        .entry("root_turn_id".to_owned())
-                        .or_insert_with(|| serde_json::Value::String(turn_id));
-                    meta_map
-                        .entry("x-codex-window-id".to_owned())
-                        .or_insert_with(|| serde_json::Value::String(window_id));
-                    if let Some(encoded) = encoded_turn_meta {
-                        meta_map
-                            .entry("x-codex-turn-metadata".to_owned())
-                            .or_insert(serde_json::Value::String(encoded));
-                    }
+            let encoded = super::request::serialize_ascii_turn_metadata(
+                &serde_json::Value::Object(metadata),
+            );
+            if let Some(encoded) = &encoded {
+                headers.insert("x-codex-turn-metadata", HeaderValue::from_str(encoded)?);
+            }
+            if let Some(meta_map) = body.as_object_mut().and_then(|object| {
+                let metadata = object
+                    .entry("client_metadata")
+                    .or_insert_with(|| serde_json::json!({}));
+                if !metadata.is_object() {
+                    *metadata = serde_json::json!({});
+                }
+                metadata.as_object_mut()
+            }) {
+                for (key, value) in [
+                    ("x-codex-installation-id", installation_id),
+                    ("session_id", &session_id),
+                    ("thread_id", &thread_id),
+                    ("turn_id", &turn_id),
+                    ("x-codex-window-id", &window_id),
+                ] {
+                    meta_map.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
+                }
+                meta_map
+                    .entry("root_turn_id")
+                    .or_insert_with(|| serde_json::json!(turn_id));
+                meta_map
+                    .entry("guardian_credits_requested")
+                    .or_insert_with(|| serde_json::json!("false"));
+                meta_map.remove("x-codex-turn-metadata");
+                if let Some(encoded) = encoded {
+                    meta_map.insert(
+                        "x-codex-turn-metadata".to_owned(),
+                        serde_json::Value::String(encoded),
+                    );
                 }
             }
         }
@@ -596,4 +624,144 @@ fn resolve_http_session_anchor(
     derived_conversation
         .unwrap_or(fallback_request_id)
         .to_owned()
+}
+
+#[cfg(test)]
+#[test]
+fn routing_hint_uses_the_selected_tier_or_omits_it() {
+    for (tier, expected) in [
+        (Some("ultrafast"), "model=gpt-test;tier=ultrafast"),
+        (Some("priority"), "model=gpt-test;tier=priority"),
+        (None, "model=gpt-test"),
+    ] {
+        let mut body = serde_json::Map::new();
+        body.insert("model".to_owned(), serde_json::json!("gpt-test"));
+        if let Some(tier) = tier {
+            body.insert("service_tier".to_owned(), serde_json::json!(tier));
+        }
+        let mut headers = HeaderMap::new();
+        insert_routing_hint(&mut headers, &CodexResponsesRequest::from_body(body));
+        assert_eq!(headers["x-codex-routing-hint"], expected);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn turn_metadata_synthesis_matches_codex_on_http_and_websocket() {
+    use serde_json::{Value, json};
+
+    let profile = CodexWireProfile::default();
+    let client = CodexBackendClient::new(
+        reqwest::Client::new(),
+        "https://example.invalid/backend-api",
+        super::profile::CodexWireProfileState::new(profile.clone()),
+    );
+    for is_http_sse in [false, true] {
+        let mut body = json!({
+            "model":"gpt-test", "reasoning":{"effort":"high"},
+            "client_metadata":{"originator":"downstream"}
+        });
+        if !is_http_sse {
+            body["previous_response_id"] = json!("resp_previous");
+        }
+        let request = CodexResponsesRequest::from_body(body.as_object().unwrap().clone());
+        let mut context = CodexRequestContext::auxiliary("Bearer test", None, "req_turn", None);
+        context.installation_id = Some("test-installation");
+        context.turn_id = Some("test-turn");
+        let mut headers = HeaderMap::new();
+        headers.insert("session-id", HeaderValue::from_static("test-session"));
+        client.scope_response_request(&profile, &request, &mut body, &mut headers, context, is_http_sse).unwrap();
+
+        let encoded = headers["x-codex-turn-metadata"].to_str().unwrap();
+        assert!(encoded.is_ascii());
+        let mut metadata: Value = serde_json::from_str(encoded).unwrap();
+        let context_window = metadata.as_object_mut().unwrap().remove("context_window_id").unwrap();
+        assert!(uuid::Uuid::parse_str(context_window.as_str().unwrap()).is_ok());
+        assert!(metadata.as_object_mut().unwrap().remove("turn_started_at_unix_ms")
+            .unwrap().as_i64().unwrap() > 0);
+        let session_id = headers["session-id"].to_str().unwrap();
+        let window_id = headers["x-codex-window-id"].to_str().unwrap();
+        assert_eq!(metadata, json!({
+            "installation_id":"test-installation", "session_id":session_id, "thread_id":session_id,
+            "turn_id":"test-turn", "window_id":window_id, "window_number":0,
+            "request_kind":"turn", "history_initialization":if is_http_sse { "new" } else { "resumed" },
+            "root_turn_id":"test-turn", "thread_source":"user", "turn_trigger":"user",
+            "sandbox":"none", "sandbox_mode":"danger-full-access", "auto_review_enabled":false,
+            "node_repl_auto_review_required":false, "node_repl_disabled":true,
+            "analytics_enabled":false, "model":"gpt-test", "reasoning_effort":"high"
+        }));
+        assert_eq!(body["client_metadata"], json!({
+            "originator":profile.originator, "x-codex-installation-id":"test-installation",
+            "guardian_credits_requested":"false", "session_id":session_id, "thread_id":session_id,
+            "turn_id":"test-turn", "root_turn_id":"test-turn", "x-codex-window-id":window_id,
+            "x-codex-turn-metadata":encoded
+        }));
+
+        let supplied = HeaderValue::from_static(
+            r#"{"turn_id":"client-turn","installation_id":"downstream","analytics_enabled":true,"workspaces":{}}"#,
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert("x-codex-turn-metadata", supplied);
+        let mut body = json!({
+            "model":"gpt-test", "previous_response_id":null,
+            "client_metadata":{
+                "x-codex-turn-metadata":r#"{"turn_id":"stale"}"#, "session_id":"stale",
+                "root_turn_id":"client-root", "guardian_credits_requested":"true"
+            }
+        });
+        client.scope_response_request(&profile, &request, &mut body, &mut headers, context, is_http_sse).unwrap();
+        let encoded = headers["x-codex-turn-metadata"].to_str().unwrap();
+        let normalized: Value = serde_json::from_str(encoded).unwrap();
+        assert_eq!(normalized["turn_id"], "client-turn");
+        assert_eq!(normalized["installation_id"], "test-installation");
+        assert_eq!(normalized["analytics_enabled"], false);
+        assert_eq!(normalized["history_initialization"], "new");
+        assert!(normalized.get("workspaces").is_none());
+        assert_eq!(body["client_metadata"]["x-codex-turn-metadata"], encoded);
+        assert_eq!(body["client_metadata"]["session_id"], normalized["session_id"]);
+        assert_eq!(body["client_metadata"]["turn_id"], "test-turn");
+        assert_eq!(body["client_metadata"]["root_turn_id"], "client-root");
+        assert_eq!(body["client_metadata"]["guardian_credits_requested"], "true");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn http_turn_metadata_falls_back_to_the_body() {
+    use serde_json::{Value, json};
+
+    let profile = CodexWireProfile::default();
+    let client = CodexBackendClient::new(
+        reqwest::Client::new(),
+        "https://example.invalid/backend-api",
+        super::profile::CodexWireProfileState::new(profile.clone()),
+    );
+    let workspaces = json!({"/workspace": {"label":"project"}});
+    let supplied = json!({
+        "root_turn_id":"client-root", "workspaces":workspaces,
+        "installation_id":"downstream", "analytics_enabled":true
+    })
+    .to_string();
+    for incoming_header in [None, Some("[]")] {
+        let mut body = json!({"client_metadata":{"x-codex-turn-metadata":supplied}});
+        let request = CodexResponsesRequest::from_body(body.as_object().unwrap().clone());
+        let mut context = CodexRequestContext::auxiliary("Bearer test", None, "req_turn", None);
+        context.installation_id = Some("test-installation");
+        let mut headers = HeaderMap::new();
+        if let Some(incoming) = incoming_header {
+            headers.insert("x-codex-turn-metadata", HeaderValue::from_static(incoming));
+        }
+
+        client
+            .scope_response_request(&profile, &request, &mut body, &mut headers, context, true)
+            .unwrap();
+
+        let encoded = headers["x-codex-turn-metadata"].to_str().unwrap();
+        assert_eq!(body["client_metadata"]["x-codex-turn-metadata"], encoded);
+        let metadata: Value = serde_json::from_str(encoded).unwrap();
+        assert_eq!(metadata["root_turn_id"], "client-root");
+        assert_eq!(metadata["workspaces"], workspaces);
+        assert_eq!(metadata["installation_id"], "test-installation");
+        assert_eq!(metadata["analytics_enabled"], false);
+    }
 }

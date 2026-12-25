@@ -38,6 +38,7 @@
   "fastMode": "Fast 模式",
   "fast_default": "由客户端选择",
   "fast_enabled": "启用",
+  "fast_ultrafast": "极速",
   "fast_disabled": "禁用",
   "color": "颜色",
   "images": "允许图像生成",

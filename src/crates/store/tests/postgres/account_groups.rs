@@ -552,6 +552,8 @@ async fn fast_mode_group_updates_preserve_omitted_values_and_publish_snapshot_fa
         (None, FastMode::Disabled),
         (Some(FastMode::Enabled), FastMode::Enabled),
         (None, FastMode::Enabled),
+        (Some(FastMode::Ultrafast), FastMode::Ultrafast),
+        (None, FastMode::Ultrafast),
         (Some(FastMode::Default), FastMode::Default),
         (Some(FastMode::Disabled), FastMode::Disabled),
     ] {

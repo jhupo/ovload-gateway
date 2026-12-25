@@ -32,7 +32,7 @@ export type AccountGroup = {
   color: string
   enabled: boolean
   allowImageGeneration: boolean
-  fastMode: 'default' | 'disabled' | 'enabled'
+  fastMode: 'default' | 'enabled' | 'ultrafast' | 'disabled'
   visibility: 'private' | 'public'
   retailMultiplierBps: number
   modelRoutes: Record<string, string> | null

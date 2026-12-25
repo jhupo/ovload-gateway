@@ -475,7 +475,7 @@ async fn attempt_middleware_overrides_resolved_settings_and_headers() {
         let observed = observed.lock().unwrap();
         assert_eq!(observed.len(), 1);
         assert_eq!(observed[0]["input"], "hello");
-        assert_eq!(observed[0]["service_tier"], "default");
+        assert!(observed[0].get("service_tier").is_none());
     }
     let requests = server.received_requests().await.unwrap();
     let sent = captured_request_body(&requests[0]);
@@ -1185,6 +1185,40 @@ fn provider_with_base_url_and_retry_budget(
     .0
 }
 
+async fn provider_with_catalog_model(
+    store: &Arc<MemoryAccountStore>,
+    base_url: String,
+    model: Value,
+) -> Arc<CodexProvider> {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/codex/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models":[model]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let catalog = Arc::new(CodexCredentialCatalogService::new(
+        store.repository(),
+        wire_profile(),
+        reqwest::Client::builder().no_proxy().build().unwrap(),
+        server.uri(),
+        catalog_cache(),
+    ));
+    catalog.synchronize().await.expect("account catalog");
+    server.verify().await;
+
+    provider_and_quota_with_runtime_ports(
+        store,
+        Arc::new(MemorySessionAffinity::default()),
+        (base_url, Some(catalog)),
+        Arc::new(TestLeaseCoordinator::default()),
+        u32::try_from(DEFAULT_STREAM_MAX_RETRIES).expect("default retry budget fits u32"),
+        Arc::new(MemoryCooldownPort::new()),
+        crate::support::runtime_policy(),
+    )
+    .0
+}
+
 fn provider_with_leases(
     store: &Arc<MemoryAccountStore>,
     leases: Arc<TestLeaseCoordinator>,
@@ -1236,7 +1270,7 @@ fn provider_and_quota_with_affinity_and_base_url_and_leases(
     let (provider, quota, _) = provider_and_quota_with_runtime_ports(
         store,
         session_affinity,
-        base_url,
+        (base_url, None),
         leases,
         stream_max_retries,
         Arc::new(MemoryCooldownPort::new()),
@@ -1248,7 +1282,7 @@ fn provider_and_quota_with_affinity_and_base_url_and_leases(
 fn provider_and_quota_with_runtime_ports(
     store: &Arc<MemoryAccountStore>,
     session_affinity: Arc<MemorySessionAffinity>,
-    base_url: String,
+    (base_url, catalog): (String, Option<Arc<CodexCredentialCatalogService>>),
     leases: Arc<TestLeaseCoordinator>,
     stream_max_retries: u32,
     cooldowns: Arc<MemoryCooldownPort>,
@@ -1264,13 +1298,15 @@ fn provider_and_quota_with_runtime_ports(
         .build()
         .expect("client");
     let websocket_pool = Arc::new(CodexWebSocketPool::default());
-    let catalog = Arc::new(CodexCredentialCatalogService::new(
-        store.repository(),
-        profile.clone(),
-        http.clone(),
-        base_url.clone(),
-        catalog_cache(),
-    ));
+    let catalog = catalog.unwrap_or_else(|| {
+        Arc::new(CodexCredentialCatalogService::new(
+            store.repository(),
+            profile.clone(),
+            http.clone(),
+            base_url.clone(),
+            catalog_cache(),
+        ))
+    });
     let quota = Arc::new(CodexCredentialQuotaService::new(
         store.repository(),
         profile.clone(),
@@ -6331,17 +6367,11 @@ async fn http_account_scoping_drops_downstream_installation_header() {
         assert!(captured_header_values(&request, "x-codex-installation-id").is_empty());
         let headers = captured_header_values(&request, "x-codex-turn-metadata");
         assert_eq!(headers.len(), 1);
-        for encoded in [
-            std::str::from_utf8(&headers[0]).expect("header metadata"),
-            body["client_metadata"]["x-codex-turn-metadata"]
-                .as_str()
-                .expect("body metadata"),
-        ] {
-            assert_eq!(
-                serde_json::from_str::<Value>(encoded).expect("turn metadata JSON"),
-                json!({"installation_id": installation_id, "future": true}),
-            );
-        }
+        let encoded = std::str::from_utf8(&headers[0]).expect("header metadata");
+        assert_eq!(body["client_metadata"]["x-codex-turn-metadata"], encoded);
+        let metadata: Value = serde_json::from_str(encoded).expect("turn metadata JSON");
+        assert_eq!(metadata["installation_id"], installation_id);
+        assert_eq!(metadata["future"], true);
     }
 }
 
@@ -6427,19 +6457,13 @@ async fn websocket_account_scoping_drops_downstream_installation_header() {
         assert!(uuid::Uuid::parse_str(installation_id).is_ok());
         assert_eq!(body["installation_id"], installation_id);
         assert!(!header.contains_key("x-codex-installation-id"));
-        for encoded in [
-            header["x-codex-turn-metadata"]
-                .to_str()
-                .expect("header metadata"),
-            body["client_metadata"]["x-codex-turn-metadata"]
-                .as_str()
-                .expect("body metadata"),
-        ] {
-            assert_eq!(
-                serde_json::from_str::<Value>(encoded).expect("turn metadata JSON"),
-                json!({"installation_id": installation_id, "future": true}),
-            );
-        }
+        let encoded = header["x-codex-turn-metadata"]
+            .to_str()
+            .expect("header metadata");
+        assert_eq!(body["client_metadata"]["x-codex-turn-metadata"], encoded);
+        let metadata: Value = serde_json::from_str(encoded).expect("turn metadata JSON");
+        assert_eq!(metadata["installation_id"], installation_id);
+        assert_eq!(metadata["future"], true);
     }
 }
 
@@ -6693,12 +6717,10 @@ async fn websocket_account_scoping_preserves_ascii_turn_metadata_and_unicode_inp
         .and_then(Value::as_str)
         .expect("turn metadata");
     assert!(encoded.is_ascii(), "embedded header JSON must remain ASCII");
-    let mut expected: Value = serde_json::from_str(raw).expect("original metadata");
-    expected["installation_id"] = json!(installation_id);
-    assert_eq!(
-        serde_json::from_str::<Value>(encoded).expect("metadata JSON"),
-        expected
-    );
+    let expected: Value = serde_json::from_str(raw).expect("original metadata");
+    let metadata: Value = serde_json::from_str(encoded).expect("metadata JSON");
+    assert_eq!(metadata["installation_id"], installation_id);
+    assert_eq!(metadata["workspaces"], expected["workspaces"]);
     assert_eq!(body["input"], input);
 }
 
@@ -6733,19 +6755,15 @@ async fn http_account_scoping_keeps_unicode_metadata_ascii_in_headers_and_body()
         assert_eq!(headers.len(), 1);
         let mut expected: Value = serde_json::from_str(raw).expect("original metadata");
         expected["installation_id"] = json!(installation_id);
-        for encoded in [
-            std::str::from_utf8(&headers[0]).expect("UTF-8 header"),
-            body["turnMetadata"].as_str().expect("body turn metadata"),
-            body["client_metadata"]["x-codex-turn-metadata"]
-                .as_str()
-                .expect("client metadata"),
-        ] {
-            assert!(encoded.is_ascii(), "scoped header JSON must remain ASCII");
-            assert_eq!(
-                serde_json::from_str::<Value>(encoded).expect("metadata JSON"),
-                expected
-            );
-        }
+        let encoded = std::str::from_utf8(&headers[0]).expect("UTF-8 header");
+        assert!(encoded.is_ascii(), "scoped header JSON must remain ASCII");
+        assert_eq!(body["client_metadata"]["x-codex-turn-metadata"], encoded);
+        let metadata: Value = serde_json::from_str(encoded).expect("metadata JSON");
+        assert_eq!(metadata["installation_id"], installation_id);
+        assert_eq!(metadata["workspaces"], expected["workspaces"]);
+        let alias = body["turnMetadata"].as_str().expect("body turn metadata");
+        assert!(alias.is_ascii());
+        assert_eq!(serde_json::from_str::<Value>(alias).unwrap(), expected);
     }
 }
 
@@ -7155,19 +7173,19 @@ async fn account_change_drops_account_bound_headers_and_always_filters_unknown_h
         .as_str()
         .expect("account installation ID");
     let metadata = captured_header_values(&same_account, "x-codex-turn-metadata");
-    assert_eq!(metadata.len(), 2);
-    for (raw, expected) in metadata.iter().zip([
-        json!({"installation_id": installation_id, "safe": true}),
-        json!({"installationId": installation_id, "safe": false}),
-    ]) {
-        assert_eq!(
-            serde_json::from_slice::<Value>(raw).expect("turn metadata JSON"),
-            expected,
-        );
-    }
+    assert_eq!(metadata.len(), 1);
+    let encoded = std::str::from_utf8(&metadata[0]).unwrap();
+    let normalized: Value = serde_json::from_str(encoded).expect("turn metadata JSON");
+    assert_eq!(normalized["installation_id"], installation_id);
+    assert_eq!(normalized["safe"], true);
+    assert_eq!(body["client_metadata"]["x-codex-turn-metadata"], encoded);
     assert!(captured_header_values(&same_account, "x-openai-future").is_empty());
     assert!(captured_header_values(&cross_account, "x-codex-turn-state").is_empty());
-    assert!(captured_header_values(&cross_account, "x-codex-turn-metadata").is_empty());
+    let metadata = captured_header_values(&cross_account, "x-codex-turn-metadata");
+    assert_eq!(metadata.len(), 1);
+    let metadata: Value = serde_json::from_slice(&metadata[0]).unwrap();
+    assert_eq!(metadata["analytics_enabled"], false);
+    assert!(metadata.get("safe").is_none(), "old account metadata must not carry over");
     assert!(captured_header_values(&cross_account, "x-openai-future").is_empty());
 }
 
@@ -7392,9 +7410,12 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
     assert_eq!(turn_meta["session_id"], session1);
     assert_eq!(turn_meta["thread_id"], session1);
     assert_eq!(turn_meta["model"], "gpt-5.4");
+    assert_eq!(turn_meta["analytics_enabled"], false);
     let body1 = captured_request_body(req1);
     assert_eq!(body1["client_metadata"]["session_id"], session1);
     assert_eq!(body1["client_metadata"]["thread_id"], session1);
+    assert_eq!(body1["client_metadata"]["guardian_credits_requested"], "false");
+    assert_eq!(body1["client_metadata"]["x-codex-installation-id"], turn_meta["installation_id"]);
     assert_eq!(
         body1["client_metadata"]["x-codex-window-id"],
         format!("{session1}:0")
@@ -8410,7 +8431,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 false,
                 Some(json!("default")),
                 Some("priority"),
-                Some("default"),
+                None,
                 Some(3_437_500),
             ),
             (
@@ -8426,7 +8447,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 false,
                 Some(json!("priority")),
                 Some("priority"),
-                Some("default"),
+                None,
                 Some(3_437_500),
             ),
             (
@@ -8434,7 +8455,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 false,
                 Some(json!("fast")),
                 None,
-                Some("default"),
+                None,
                 Some(3_437_500),
             ),
             (
@@ -8442,7 +8463,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 false,
                 Some(json!("default")),
                 None,
-                Some("default"),
+                None,
                 Some(3_437_500),
             ),
             (FastMode::Disabled, false, None, None, None, Some(3_437_500)),
@@ -8451,7 +8472,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 false,
                 Some(json!("flex")),
                 None,
-                Some("flex"),
+                None,
                 Some(3_437_500),
             ),
             (
@@ -8459,7 +8480,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 false,
                 Some(json!("ultrafast")),
                 None,
-                Some("ultrafast"),
+                None,
                 Some(3_437_500),
             ),
             (
@@ -8499,7 +8520,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 true,
                 Some(json!("flex")),
                 None,
-                Some("flex"),
+                Some("priority"),
                 Some(3_437_500),
             ),
             (
@@ -8507,7 +8528,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 true,
                 Some(json!("ultrafast")),
                 None,
-                Some("ultrafast"),
+                Some("priority"),
                 Some(3_437_500),
             ),
             (
@@ -8515,7 +8536,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 true,
                 Some(json!("auto")),
                 None,
-                Some("auto"),
+                Some("priority"),
                 Some(3_437_500),
             ),
             (FastMode::Enabled, false, None, None, None, Some(3_437_500)),
@@ -8524,7 +8545,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 false,
                 Some(json!("default")),
                 None,
-                Some("default"),
+                None,
                 Some(3_437_500),
             ),
         ] {
@@ -8611,22 +8632,17 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 )]));
             let operation = Operation::Generate(GenerateRequest::from_protocol_payload(payload));
             let original = operation.clone();
-            let mut stream = provider_with_base_url(&store, base_url)
+            let mut model = json!({"slug":"gpt-5.4", "display_name":"GPT-5.4"});
+            if supports_priority {
+                model["service_tiers"] = json!([{
+                    "id":"priority", "name":"Fast", "description":"Priority processing."
+                }]);
+            }
+            let mut stream = provider_with_catalog_model(&store, base_url, model)
+                .await
                 .account_scheduler()
                 .prepare_attempt(
-                    planned_request_with_presentation(
-                        "openai",
-                        operation.clone(),
-                        "gpt-5.4",
-                        supports_priority.then(|| {
-                            ovload_core::routing::ModelPresentation::new(None, None)
-                                .with_service_tiers(vec![
-                                    ovload_core::routing::ModelServiceTier::new(
-                                        "priority", "fast", "Fast",
-                                    ),
-                                ])
-                        }),
-                    ),
+                    planned_request("openai", operation.clone()),
                     context_with_fast_policy(
                         "req_service_tier",
                         CancellationToken::new(),
@@ -9251,7 +9267,7 @@ fn provider_with_capacity_tracking(
     let (provider, _, pool) = provider_and_quota_with_runtime_ports(
         store,
         Arc::new(MemorySessionAffinity::default()),
-        base_url,
+        (base_url, None),
         Arc::new(TestLeaseCoordinator::default()),
         0,
         cooldowns,
@@ -12501,7 +12517,7 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
                 // 提示头只在首次握手发送；后续档位由各自 response.create 正文指定
                 assert_eq!(
                     request.headers()["x-codex-routing-hint"],
-                    "model=gpt-5.4;tier=default"
+                    "model=gpt-5.4"
                 );
                 response.headers_mut().insert(
                     "sec-websocket-extensions",
@@ -12509,14 +12525,14 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
                 );
             })
             .await;
-        for (index, tier) in ["default", "priority", "default", "default"]
+        for (index, tier) in [None, Some("priority"), None, None]
             .into_iter()
             .enumerate()
         {
             let message = websocket.next().await.unwrap().unwrap();
             let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
             assert_eq!(frame["type"], "response.create");
-            assert_eq!(frame["service_tier"], tier);
+            assert_eq!(frame.get("service_tier").and_then(Value::as_str), tier);
             assert_eq!(
                 frame.get("previous_response_id").cloned(),
                 index
@@ -12525,10 +12541,12 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
             );
             assert!(frame.get("instructions").is_none());
             let input = frame["input"].as_array().unwrap();
-            assert_eq!(input.len(), if index == 0 { 2 } else { 1 });
+            assert_eq!(input.len(), if index == 0 { 3 } else { 1 });
             if index == 0 {
                 assert_eq!(input[0]["role"], "developer");
-                assert_eq!(input[0]["content"][0]["text"], "Keep replies brief.");
+                assert_eq!(input[0]["content"][0]["text"], "Catalog developer prompt");
+                assert_eq!(input[1]["role"], "developer");
+                assert_eq!(input[1]["content"][0]["text"], "Keep replies brief.");
             }
             assert_eq!(input.last().unwrap()["role"], "user");
             websocket.send(Message::Text(json!({
@@ -12548,7 +12566,16 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
             "all four turns must use the same upstream connection"
         );
     });
-    let provider = provider_with_base_url(&store, base_url);
+    let provider = provider_with_catalog_model(
+        &store,
+        base_url,
+        json!({
+            "slug":"gpt-5.4", "display_name":"GPT-5.4",
+            "base_instructions":"Catalog developer prompt",
+            "service_tiers":[{"id":"priority", "name":"Fast", "description":"Priority processing."}]
+        }),
+    )
+    .await;
     let mut session_state = ProviderSessionState::new(
         "openai",
         Map::from_iter([
@@ -12634,17 +12661,7 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
         let mut stream = Arc::clone(&provider)
             .account_scheduler()
             .prepare_attempt(
-                planned_request_with_presentation(
-                    "openai",
-                    operation,
-                    "gpt-5.4",
-                    Some(
-                        ovload_core::routing::ModelPresentation::new(None, None)
-                            .with_service_tiers(vec![ovload_core::routing::ModelServiceTier::new(
-                                "priority", "fast", "Fast",
-                            )]),
-                    ),
-                ),
+                planned_request("openai", operation),
                 context,
             )
             .await
@@ -12683,11 +12700,7 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
         );
         assert_eq!(
             observed_tier.as_deref(),
-            Some(if fast_mode == FastMode::Enabled {
-                "priority"
-            } else {
-                "default"
-            })
+            (fast_mode == FastMode::Enabled).then_some("priority")
         );
         assert_eq!(costs, vec![3_437_500]);
     }
@@ -13187,6 +13200,7 @@ async fn grok_unrelated_text_and_unmarked_requests_are_preserved() {
         original_body.insert("include".to_owned(), json!(["reasoning.encrypted_content"]));
         original_body.insert("tool_choice".to_owned(), json!("auto"));
         original_body.insert("parallel_tool_calls".to_owned(), json!(true));
+        original_body.insert("access_programs".to_owned(), json!({"cyber":"standard"}));
         body = capture_grok_request(body, context, false).await;
         assert_eq!(body, original_body);
     }
@@ -13589,18 +13603,14 @@ async fn request_location_uses_observed_exit_and_respects_master_switch() {
             let expected = match (enabled, saved, fail) {
                 (true, true, _) => Some(json!("Pacific/Auckland")),
                 (true, false, false) => Some(json!("Asia/Tokyo")),
+                (true, false, true) => Some(json!("Pacific/Auckland")),
                 _ => None,
             };
             assert_eq!(
                 body.pointer("/tools/0/user_location/timezone"),
                 expected.as_ref()
             );
-            let expected_country = match (enabled, saved, fail) {
-                (true, true, _) => Some(json!("NZ")),
-                (true, false, false) => Some(json!("JP")),
-                _ => None,
-            };
-            assert_eq!(body.get("request_country"), expected_country.as_ref());
+            assert!(body.get("request_country").is_none());
         }
         assert_eq!(probe.calls.load(Ordering::SeqCst), usize::from(!saved));
     }

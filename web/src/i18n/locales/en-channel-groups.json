@@ -38,6 +38,7 @@
   "fastMode": "Fast mode",
   "fast_default": "Client choice",
   "fast_enabled": "Enabled",
+  "fast_ultrafast": "Ultrafast",
   "fast_disabled": "Disabled",
   "color": "Color",
   "images": "Image generation",

@@ -136,34 +136,29 @@ async fn account_correlation_preserves_turns_across_transports_and_account_switc
             let flat = &body["client_metadata"];
             assert!(flat.get("ws_request_header_traceparent").is_none());
             assert!(flat.get("ws_request_header_tracestate").is_none());
-            let header: Value =
-                serde_json::from_str(headers["x-codex-turn-metadata"].to_str().unwrap()).unwrap();
-            let full: Value =
-                serde_json::from_str(flat["x-codex-turn-metadata"].as_str().unwrap()).unwrap();
+            let encoded = headers["x-codex-turn-metadata"].to_str().unwrap();
+            assert_eq!(flat["x-codex-turn-metadata"], encoded);
+            let metadata: Value = serde_json::from_str(encoded).unwrap();
             for (field, original) in [
                 ("session_id", "source-session"),
                 ("thread_id", "source-thread"),
             ] {
                 assert_scoped_id(flat[field].as_str().unwrap(), original);
-                assert_eq!(flat[field], header[field]);
-                assert_eq!(flat[field], full[field]);
+                assert_eq!(flat[field], metadata[field]);
             }
             assert_eq!(headers["session-id"].to_str().unwrap(), flat["session_id"]);
             assert_eq!(headers["thread-id"].to_str().unwrap(), flat["thread_id"]);
             assert_eq!(headers["x-client-turn-id"], "source-turn");
             assert_eq!(flat["x-client-turn-id"], "source-turn");
             assert_eq!(flat["turn_id"], "source-turn");
-            for metadata in [&header, &full] {
-                assert_eq!(metadata["turn_id"], "source-turn");
-                assert_eq!(metadata["parent_turn_id"], "source-turn");
-                assert_eq!(metadata["root_turn_id"], "source-turn");
-            }
-            assert_eq!(full["parent_thread_id"], flat["session_id"]);
-            assert_eq!(full["forked_from_thread_id"], flat["session_id"]);
-            assert_eq!(full["window_id"], full["context_window_id"]);
-            assert!(header.get("tool_namespaces_info").is_none());
-            assert_eq!(full["tool_namespaces_info"]["inventory"], "body-only");
-            assert_eq!(full["future"], metadata()["future"]);
+            assert_eq!(metadata["turn_id"], "source-turn");
+            assert_eq!(metadata["parent_turn_id"], "source-turn");
+            assert_eq!(metadata["root_turn_id"], "source-turn");
+            assert_eq!(metadata["parent_thread_id"], flat["session_id"]);
+            assert_eq!(metadata["forked_from_thread_id"], flat["session_id"]);
+            assert_eq!(metadata["window_id"], metadata["context_window_id"]);
+            assert!(metadata.get("tool_namespaces_info").is_none());
+            assert_eq!(metadata["future"], json!({"keep":true}));
             let input = body["input"].as_array().unwrap();
             assert_eq!(
                 input[0]["internal_chat_message_metadata_passthrough"],

@@ -88,15 +88,10 @@ fn assert_isolated_request(
         body["client_metadata"]["guardian_credits_requested"],
         "true"
     );
-    assert_eq!(
-        serde_json::from_str::<Value>(
-            body["client_metadata"]["x-codex-turn-metadata"]
-                .as_str()
-                .unwrap()
-        )
-        .unwrap(),
-        json!({"parent_response_id": "client-correlation"}),
-    );
+    let encoded = headers["x-codex-turn-metadata"].to_str().unwrap();
+    assert_eq!(body["client_metadata"]["x-codex-turn-metadata"], encoded);
+    let metadata: Value = serde_json::from_str(encoded).unwrap();
+    assert_eq!(metadata["parent_response_id"], "client-correlation");
     assert_eq!(
         body["client_metadata"]["mcp_attribution"],
         r#"{"status":"complete","sources":[]}"#

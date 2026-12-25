@@ -629,6 +629,10 @@ pub(super) fn codex_model_presentation(model: &CodexCatalogModel) -> ModelPresen
     )
     .with_verbosity(capabilities.verbosity() == CodexCatalogCapabilityEvidence::DeclaredNative)
     .with_service_tiers(model.metadata().service_tiers().to_vec())
+    .with_codex_options(
+        model.metadata().base_instructions(),
+        model.metadata().use_responses_lite(),
+    )
     .with_hidden(hidden)
 }
 

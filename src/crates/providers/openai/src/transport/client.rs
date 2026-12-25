@@ -926,6 +926,111 @@ impl CodexBackendClient {
         };
         Ok(client)
     }
+
+    pub(crate) fn supports_companion_sync(&self) -> bool {
+        // The optional companion endpoints are part of the official backend, not custom relays.
+        self.protocol == OpenAiUpstreamProtocol::Codex
+            && self.base_url.trim_end_matches('/') == crate::OFFICIAL_CODEX_BASE_URL
+    }
+
+    pub(crate) async fn sync_companion_session_endpoints(
+        &self,
+        authorization: &str,
+        account_id: Option<&str>,
+        installation_id: &str,
+    ) {
+        if self.protocol != OpenAiUpstreamProtocol::Codex {
+            return;
+        }
+        let requests = match self.companion_requests(authorization, account_id, installation_id) {
+            Ok(requests) => requests,
+            Err(_) => {
+                tracing::debug!("Could not build Codex companion requests");
+                return;
+            }
+        };
+        for (endpoint, request) in requests {
+            match request.timeout(Duration::from_secs(5)).send().await {
+                Ok(response) if response.status() == StatusCode::OK => {}
+                Ok(response) => tracing::debug!(
+                    endpoint,
+                    status = %response.status(),
+                    "Codex companion endpoint rejected request"
+                ),
+                Err(_) => tracing::debug!(endpoint, "Codex companion request failed"),
+            }
+        }
+    }
+
+    fn companion_requests(
+        &self,
+        authorization: &str,
+        account_id: Option<&str>,
+        installation_id: &str,
+    ) -> CodexClientResult<[(&'static str, reqwest::RequestBuilder); 4]> {
+        use super::endpoints::{
+            PS_PLUGINS_INSTALLED_PATH, PS_PLUGINS_SUGGESTED_CODEX_PATH, WHAM_SETTINGS_USER_PATH,
+            WHAM_STATSIG_BOOTSTRAP_PATH, endpoint_url,
+        };
+        use reqwest::header::{ACCEPT, CACHE_CONTROL, HeaderValue};
+
+        let profile = self.profile.snapshot();
+        let mut headers =
+            super::headers::build_codex_account_headers(&profile, authorization, account_id)?;
+        headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
+        let url = |path| endpoint_url(&self.base_url, path);
+        let mut plugin_headers = headers.clone();
+        plugin_headers.insert("originator", HeaderValue::from_str(&profile.originator)?);
+        plugin_headers.insert("oai-product-sku", HeaderValue::from_static("codex"));
+        let os_type = profile.os_type.to_ascii_lowercase();
+        let system_name = if os_type.contains("mac") || os_type.contains("darwin") {
+            "macos"
+        } else if os_type.contains("win") {
+            "windows"
+        } else {
+            "linux"
+        };
+        let bootstrap = serde_json::json!({
+            "target_app": "PUBLIC-EVERYTHING-LEAKS-codex-cli",
+            "stable_id": installation_id,
+            "app_version": profile.codex_version,
+            "locale": super::profile::CodexWireProfile::COMPANION_LOCALE,
+            "system_name": system_name,
+            "system_version": profile.os_version,
+            "window_type": if profile.originator == "codex_exec" { "exec" } else { "tui" },
+            "brand_name": "codex",
+        });
+        Ok([
+            (
+                WHAM_STATSIG_BOOTSTRAP_PATH,
+                self.client
+                    .post(url(WHAM_STATSIG_BOOTSTRAP_PATH))
+                    .headers(headers.clone())
+                    .json(&bootstrap),
+            ),
+            (
+                WHAM_SETTINGS_USER_PATH,
+                self.client
+                    .get(url(WHAM_SETTINGS_USER_PATH))
+                    .headers(headers)
+                    .header(CACHE_CONTROL, "no-cache, no-store"),
+            ),
+            (
+                PS_PLUGINS_INSTALLED_PATH,
+                self.client
+                    .get(url(PS_PLUGINS_INSTALLED_PATH))
+                    .headers(plugin_headers.clone())
+                    .query(&[("limit", "200")]),
+            ),
+            (
+                PS_PLUGINS_SUGGESTED_CODEX_PATH,
+                self.client
+                    .get(url(PS_PLUGINS_SUGGESTED_CODEX_PATH))
+                    .headers(plugin_headers)
+                    .query(&[("scope", "GLOBAL"), ("includeInstalled", "false")]),
+            ),
+        ])
+    }
 }
 
 /// 已完成账号级 opening 准备、但尚未发送 payload 的 transport
@@ -933,6 +1038,104 @@ pub(crate) struct PreparedResponseTransport {
     pub(super) requirement: TransportRequirement,
     pub(super) route: PreparedResponseRoute,
     pub(super) metrics: CodexTransportMetrics,
+}
+
+#[cfg(test)]
+#[test]
+fn companion_bootstrap_uses_the_profile_os() {
+    use super::profile::CodexWireProfile;
+
+    for (os_type, expected) in [
+        ("Mac OS", "macos"),
+        ("Darwin", "macos"),
+        ("WINDOWS", "windows"),
+        ("Linux", "linux"),
+    ] {
+        let profile = CodexWireProfile {
+            os_type: os_type.to_owned(),
+            ..CodexWireProfile::default()
+        };
+        let client = CodexBackendClient::new(
+            build_reqwest_client().unwrap(),
+            crate::OFFICIAL_CODEX_BASE_URL.to_owned(),
+            CodexWireProfileState::new(profile),
+        );
+        assert!(client.supports_companion_sync());
+        let [(path, bootstrap), ..] = client
+            .companion_requests("Bearer test-token", None, "test-installation")
+            .unwrap();
+        assert_eq!(path, "/wham/statsig/bootstrap");
+        let request = bootstrap.build().unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body["system_name"], expected);
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
+    use super::profile::{CodexWireProfile, selection::ClientKind};
+    use wiremock::matchers::{body_json, header, method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let profile = CodexWireProfile {
+        client_kind: ClientKind::Cli,
+        originator: "codex_exec".to_owned(),
+        codex_version: "0.180.0".to_owned(),
+        os_type: "Linux".to_owned(),
+        os_version: "6.8.0".to_owned(),
+        ..CodexWireProfile::default()
+    };
+    let client = CodexBackendClient::new(
+        build_reqwest_client().unwrap(),
+        format!("{}/backend-api", server.uri()),
+        CodexWireProfileState::new(profile.clone()),
+    );
+    assert!(!client.supports_companion_sync());
+    Mock::given(method("POST"))
+        .and(path("/backend-api/wham/statsig/bootstrap"))
+        .and(header("content-type", "application/json"))
+        .and(body_json(serde_json::json!({
+            "target_app":"PUBLIC-EVERYTHING-LEAKS-codex-cli", "stable_id":"test-installation",
+            "app_version":"0.180.0", "locale":"en-US", "system_name":"linux",
+            "system_version":"6.8.0", "window_type":"exec", "brand_name":"codex"
+        })))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/backend-api/wham/settings/user"))
+        .and(header("cache-control", "no-cache, no-store"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    for (endpoint, params) in [
+        ("/backend-api/ps/plugins/installed", &[("limit", "200")][..]),
+        ("/backend-api/ps/plugins/suggested/codex", &[("scope", "GLOBAL"), ("includeInstalled", "false")][..]),
+    ] {
+        let mut mock = Mock::given(method("GET"))
+            .and(path(endpoint))
+            .and(header("originator", "codex_exec"))
+            .and(header("oai-product-sku", "codex"));
+        for &(key, value) in params {
+            mock = mock.and(query_param(key, value));
+        }
+        mock.respond_with(ResponseTemplate::new(200)).expect(1).mount(&server).await;
+    }
+    client.sync_companion_session_endpoints("Bearer test-token", Some("test-account"), "test-installation").await;
+    server.verify().await;
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 4);
+    for request in requests {
+        assert_eq!(request.headers["accept"], "*/*");
+        assert_eq!(request.headers["user-agent"], profile.user_agent());
+        assert_eq!(request.headers["authorization"], "Bearer test-token");
+        assert_eq!(request.headers["chatgpt-account-id"], "test-account");
+    }
 }
 
 pub(super) enum PreparedResponseRoute {

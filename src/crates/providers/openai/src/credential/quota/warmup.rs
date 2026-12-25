@@ -160,10 +160,6 @@ impl CodexCredentialQuotaService {
             );
             body.insert("stream".to_owned(), Value::Bool(true));
             body.insert("store".to_owned(), Value::Bool(false));
-            body.insert(
-                "service_tier".to_owned(),
-                Value::String("default".to_owned()),
-            );
             // 目录里各模型的最低档都是 low，none 会收到上游 error 终态并让整次预热记为失败
             body.insert("reasoning".to_owned(), serde_json::json!({"effort": "low"}));
             body.insert("text".to_owned(), serde_json::json!({"verbosity": "low"}));

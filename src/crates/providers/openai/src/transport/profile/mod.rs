@@ -101,6 +101,9 @@ impl Default for CodexWireProfile {
 }
 
 impl CodexWireProfile {
+    // The pinned CLI profile has no per-account language setting.
+    pub(super) const COMPANION_LOCALE: &str = "en-US";
+
     /// 原样返回已解析的完整 UA；默认预设按 bundled Core app-server 格式生成
     pub fn user_agent(&self) -> String {
         if let Some(user_agent) = &self.exact_user_agent {

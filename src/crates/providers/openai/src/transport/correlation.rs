@@ -98,7 +98,7 @@ fn map_fields(object: &mut Map<String, Value>, installation_id: &str, fields: &[
     changed
 }
 
-fn scope_object(object: &mut Map<String, Value>, installation_id: Option<&str>) -> usize {
+pub(super) fn scope_object(object: &mut Map<String, Value>, installation_id: Option<&str>) -> usize {
     let mut changed = 0;
     for key in TRACE_FIELDS {
         changed += usize::from(object.remove(*key).is_some());
