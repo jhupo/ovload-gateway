@@ -225,6 +225,12 @@ pub(super) const PINNED_CLI_VERSION: &str = "0.180.0";
 /// 固定版本的核验时间（对照 npm `@openai/codex` latest 与 openai/codex main 的请求头）
 pub(super) const PINNED_CLI_VERIFIED_AT: &str = "2026-12-25T00:00:00Z";
 
+pub(super) fn pinned_cli_verified_at() -> chrono::DateTime<Utc> {
+    chrono::DateTime::parse_from_rfc3339(PINNED_CLI_VERIFIED_AT)
+        .expect("pinned CLI verification timestamp")
+        .with_timezone(&Utc)
+}
+
 pub(super) fn seed_releases(state: &CodexWireProfileState) {
     // 离线启动资料：最新版本观测在首次 npm 检查成功前等于固定版本
     for (platform, arch, _) in TARGETS {
@@ -236,9 +242,7 @@ pub(super) fn seed_releases(state: &CodexWireProfileState) {
                 codex_version: PINNED_CLI_VERSION.to_owned(),
                 desktop_version: None,
                 desktop_build: None,
-                verified_at: chrono::DateTime::parse_from_rfc3339(PINNED_CLI_VERIFIED_AT)
-                    .ok()
-                    .map(|time| time.with_timezone(&Utc)),
+                verified_at: Some(pinned_cli_verified_at()),
             },
         );
     }
@@ -256,6 +260,36 @@ pub enum CliReleaseError {
 mod tests {
     use super::*;
     use crate::transport::profile::CodexWireProfile;
+
+    #[test]
+    fn default_profile_and_release_are_pinned_linux_cli() {
+        use crate::transport::profile::CodexBundledReleaseProfile;
+
+        let profile = CodexWireProfile::default();
+        assert_eq!(profile.client_kind, ClientKind::Cli);
+        assert_eq!(
+            profile.user_agent(),
+            "codex-tui/0.180.0 (Linux 6.8.0; x86_64) unknown",
+        );
+        assert_eq!(profile.verified_at, pinned_cli_verified_at());
+        let state = CodexWireProfileState::new(profile.clone());
+        state.update_bundled_release(&CodexBundledReleaseProfile {
+            codex_version: "0.181.0".to_owned(),
+            desktop_version: "26.912.10000".to_owned(),
+            desktop_build: "9000".to_owned(),
+            verified_at: Utc::now(),
+        });
+        assert_eq!(state.snapshot(), profile);
+        let cli = state
+            .client_release(ClientKind::Cli, ClientPlatform::Linux, "x86_64")
+            .unwrap();
+        assert_eq!(cli.codex_version, profile.codex_version);
+        assert!(cli.desktop_version.is_none());
+        let desktop = state
+            .client_release(ClientKind::Desktop, ClientPlatform::Macos, "arm64")
+            .unwrap();
+        assert_eq!(desktop.codex_version, "0.181.0");
+    }
 
     #[test]
     fn publishing_a_cli_release_observes_latest_without_mutating_runtime_version() {

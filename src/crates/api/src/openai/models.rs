@@ -26,7 +26,6 @@ use super::{
 };
 
 const MODEL_CREATED_TIMESTAMP: i64 = 1_700_000_000;
-const CODEX_BASE_INSTRUCTIONS: &str = "You are Codex, a coding agent. Follow the user's instructions and use the available tools to complete software engineering tasks. Inspect relevant files before editing, preserve unrelated changes, and verify the result.";
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct ModelsQuery {
@@ -262,7 +261,7 @@ fn adapted_codex_model_json(profile: &PublicModelProfile, index: usize) -> Value
         "service_tiers": service_tiers,
         "availability_nux": Value::Null,
         "upgrade": Value::Null,
-        "base_instructions": presentation.base_instructions().unwrap_or(CODEX_BASE_INSTRUCTIONS),
+        "base_instructions": presentation.base_instructions().unwrap_or(""),
         "model_messages": Value::Null,
         "include_skills_usage_instructions": false,
         "supports_reasoning_summary_parameter": reasoning_supported,
@@ -293,6 +292,8 @@ fn reasoning_effort_description(effort: &str) -> &'static str {
         "high" => "Greater reasoning depth for complex problems",
         "xhigh" => "Extra high reasoning depth for complex problems",
         "max" => "Maximum reasoning depth for the hardest problems",
+        "ultra" => "Maximum reasoning with automatic task delegation",
+        "persistent" => "Keep working on long-running tasks",
         _ => "Provider-supported reasoning level",
     }
 }

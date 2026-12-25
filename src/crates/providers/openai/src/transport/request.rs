@@ -190,6 +190,7 @@ pub(super) fn finalize_codex_responses_body(
         prepend_developer_message(body, base.to_owned());
     }
     if presentation.is_some_and(|model| model.use_responses_lite()) {
+        body.insert("parallel_tool_calls".to_owned(), Value::Bool(false));
         match body.entry("reasoning").or_insert(Value::Null) {
             reasoning @ Value::Null => *reasoning = json!({"context": "all_turns"}),
             Value::Object(reasoning) => {
@@ -310,13 +311,18 @@ fn lite_requests_fill_missing_or_null_reasoning() {
     let presentation = ovload_core::routing::ModelPresentation::default()
         .with_codex_options(None, true);
     for mut value in [
-        json!({"model":"gpt-test","input":"hello"}),
+        json!({"model":"gpt-test","input":"hello","parallel_tool_calls":true}),
         json!({"model":"gpt-test","input":"hello","reasoning":null}),
     ] {
         let body = value.as_object_mut().unwrap();
         finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
         assert_eq!(body["reasoning"], json!({"context":"all_turns"}));
+        assert_eq!(body["parallel_tool_calls"], false);
     }
+    let mut body = Map::from_iter([("parallel_tool_calls".to_owned(), json!(true))]);
+    let standard = ovload_core::routing::ModelPresentation::default();
+    finalize_codex_responses_body(&mut body, None, Some(&standard)).unwrap();
+    assert_eq!(body["parallel_tool_calls"], true);
 }
 
 #[cfg(test)]
@@ -738,13 +744,7 @@ pub(crate) fn clear_request_turn_state(request: &mut CodexResponsesRequest) {
     }
 }
 
-/// 把客户端正文收敛到当前 lease 的账号身份边界
-///
-/// 真实 account ID 由随后构造的 `CodexRequestContext` 注入请求头；installation ID
-/// 统一写入 Core 的 `client_metadata["x-codex-installation-id"]`，并替换原有兼容字段
-/// 绝不接受客户端提供的 token、cookie 或账号身份
-/// `input` 是 Responses 的可回放会话正文，
-/// item ID、encrypted content 和 compaction 都必须原样保留
+/// Remove account-bound metadata before transport normalization, without rewriting input history.
 pub(crate) fn scope_request_to_account(
     request: &mut CodexResponsesRequest,
     installation_id: &str,
@@ -809,15 +809,6 @@ pub(crate) fn scope_request_to_account(
     let scoped = match client_metadata {
         Value::Object(mut metadata) => {
             strip_device_identity(&mut metadata);
-            let scoped_turn_metadata = ["turnMetadata", "turn_metadata", "x-codex-turn-metadata"]
-                .map(|key| {
-                    (
-                        key,
-                        metadata.get(key).and_then(Value::as_str).and_then(|value| {
-                            scope_turn_metadata(value, installation_id, reset_account_state)
-                        }),
-                    )
-                });
             if reset_account_state {
                 for key in CROSS_ACCOUNT_IDENTITY_KEYS
                     .iter()
@@ -830,12 +821,7 @@ pub(crate) fn scope_request_to_account(
                 // 扩展只是客户端关联信息，不能加入各层共用的清理名单
                 metadata.remove("parent_response_id");
             }
-            // 官方 Core 在 client_metadata 使用带 x-codex 前缀的键，
-            // turn metadata 内仍使用 installation_id；两处均取当前账号的安装身份
-            metadata.insert(
-                "x-codex-installation-id".to_owned(),
-                Value::String(installation_id.to_owned()),
-            );
+            metadata.remove("x-codex-installation-id");
             replace_existing_metadata_field(
                 &mut metadata,
                 "installation_id",
@@ -847,8 +833,13 @@ pub(crate) fn scope_request_to_account(
                 "x-codex-turn-state",
                 client_metadata_turn_state.as_deref(),
             );
-            for (key, value) in scoped_turn_metadata {
-                replace_existing_metadata_field(&mut metadata, key, value.as_deref());
+            for key in TURN_METADATA_KEYS {
+                if metadata.contains_key(*key) {
+                    let scoped = metadata.get(*key).and_then(Value::as_str).and_then(|raw| {
+                        scope_turn_metadata(raw, installation_id, reset_account_state)
+                    });
+                    replace_existing_metadata_field(&mut metadata, key, scoped.as_deref());
+                }
             }
             (!metadata.is_empty()).then_some(Value::Object(metadata))
         }
@@ -861,6 +852,48 @@ pub(crate) fn scope_request_to_account(
 
     request.turn_state = turn_state;
     request.turn_metadata = turn_metadata;
+}
+
+#[cfg(test)]
+#[test]
+fn api_key_account_switch_scopes_embedded_turn_metadata() {
+    let turn_metadata = json!({
+        "installation_id": "previous-installation",
+        "installationId": "previous-installation",
+        "x-codex-installation-id": "previous-installation",
+        "account_id": "previous-account",
+        "device_id": "previous-device",
+        "x-codex-turn-state": "previous-state",
+        "root_turn_id": "client-turn"
+    });
+    let body = json!({
+        "client_metadata": {
+            "x-codex-turn-metadata": turn_metadata.to_string(),
+            "turnMetadata": r#"[{"account_id":"previous-account","installation_id":"previous-installation"}]"#,
+            "turn_metadata": [{"account_id": "previous-account"}]
+        }
+    });
+    let mut request = CodexResponsesRequest::from_body(body.as_object().unwrap().clone());
+
+    scope_request_to_account(
+        &mut request,
+        "selected-installation",
+        RequestAccountScope::Different,
+    );
+
+    let metadata = request.client_metadata().unwrap().as_object().unwrap();
+    assert!(!metadata.contains_key("turnMetadata"));
+    assert!(!metadata.contains_key("turn_metadata"));
+    let raw = metadata["x-codex-turn-metadata"].as_str().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(raw).unwrap(),
+        json!({
+            "installation_id": "selected-installation",
+            "installationId": "selected-installation",
+            "x-codex-installation-id": "selected-installation",
+            "root_turn_id": "client-turn"
+        })
+    );
 }
 
 pub(crate) fn normalize_client_metadata_profile(
@@ -952,17 +985,7 @@ pub(crate) fn scope_turn_metadata(
     let Ok(Value::Object(mut metadata)) = serde_json::from_str::<Value>(raw) else {
         return (!cross_account).then(|| raw.to_owned());
     };
-    let mut changed = strip_device_identity(&mut metadata);
-    if cross_account {
-        for key in CROSS_ACCOUNT_IDENTITY_KEYS
-            .iter()
-            .chain(TURN_STATE_KEYS)
-            .chain(ACCOUNT_BOUND_STATE_KEYS)
-            .chain(TURN_METADATA_KEYS)
-        {
-            changed |= metadata.remove(*key).is_some();
-        }
-    }
+    let changed = scrub_turn_metadata(&mut metadata, cross_account);
     if raw.is_ascii()
         && !cross_account
         && !changed
@@ -981,6 +1004,21 @@ pub(crate) fn scope_turn_metadata(
     // 改写安装 ID 后仍须保持官方 to_ascii_json_string 的编码合同；普通
     // to_string 会把中文工作区路径还原成 UTF-8，触发上游 WS metadata 后 Close 1000
     serialize_ascii_turn_metadata(&Value::Object(metadata))
+}
+
+fn scrub_turn_metadata(metadata: &mut Map<String, Value>, cross_account: bool) -> bool {
+    let mut changed = strip_device_identity(metadata);
+    if cross_account {
+        for key in CROSS_ACCOUNT_IDENTITY_KEYS
+            .iter()
+            .chain(TURN_STATE_KEYS)
+            .chain(ACCOUNT_BOUND_STATE_KEYS)
+            .chain(TURN_METADATA_KEYS)
+        {
+            changed |= metadata.remove(*key).is_some();
+        }
+    }
+    changed
 }
 
 fn strip_device_identity(metadata: &mut Map<String, Value>) -> bool {
@@ -1059,10 +1097,12 @@ fn replace_existing_metadata_field(
     key: &str,
     value: Option<&str>,
 ) {
-    if metadata.contains_key(key)
-        && let Some(value) = value
-    {
-        metadata.insert(key.to_owned(), Value::String(value.to_owned()));
+    if let Some(value) = value {
+        if let Some(existing) = metadata.get_mut(key) {
+            *existing = Value::String(value.to_owned());
+        }
+    } else {
+        metadata.remove(key);
     }
 }
 

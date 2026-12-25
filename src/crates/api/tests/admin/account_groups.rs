@@ -361,6 +361,9 @@ async fn fast_mode_group_updates_preserve_omitted_and_null_values() {
         (Some(json!("enabled")), "enabled"),
         (None, "enabled"),
         (Some(Value::Null), "enabled"),
+        (Some(json!("ultrafast")), "ultrafast"),
+        (None, "ultrafast"),
+        (Some(Value::Null), "ultrafast"),
         (Some(json!("default")), "default"),
     ]
     .into_iter()
@@ -391,6 +394,7 @@ async fn fast_mode_rejects_invalid_values_and_creates_groups_in_each_mode() {
     let fixture = authenticated_fixture().await;
     for (mode, expected) in [
         (json!("enabled"), StatusCode::CREATED),
+        (json!("ultrafast"), StatusCode::CREATED),
         (json!("disabled"), StatusCode::CREATED),
         (json!("default"), StatusCode::CREATED),
         (json!("force"), StatusCode::UNPROCESSABLE_ENTITY),

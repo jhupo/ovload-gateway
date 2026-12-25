@@ -11,7 +11,10 @@ use super::{
         CodexRequestContext, CodexTransportMetrics, elapsed_duration_millis, http_version_name,
     },
     endpoints::endpoint_url,
-    headers::insert_optional_protocol_header,
+    headers::{
+        insert_optional_protocol_header, normalize_codex_turn_metadata_header,
+        take_codex_turn_metadata,
+    },
     response_meta,
 };
 
@@ -54,7 +57,21 @@ impl CodexBackendClient {
             context.turn_metadata,
         );
         self.append_middleware_headers(&mut headers)?;
+        let turn_metadata = if self.protocol == super::client::OpenAiUpstreamProtocol::Codex
+            && let Some(installation_id) = context.installation_id
+            && headers.contains_key("x-codex-turn-metadata")
+        {
+            // Remove the carrier before scoping other headers so the metadata IDs are scoped once.
+            let mut metadata = take_codex_turn_metadata(&mut headers).unwrap_or_default();
+            super::correlation::scope_object(&mut metadata, Some(installation_id));
+            Some((metadata, installation_id))
+        } else {
+            None
+        };
         super::correlation::scope_headers(&mut headers, context.installation_id);
+        if let Some((metadata, installation_id)) = turn_metadata {
+            normalize_codex_turn_metadata_header(&mut headers, metadata, installation_id)?;
+        }
         let body = if self.privacy.is_some() {
             let mut value: serde_json::Value =
                 serde_json::from_slice(&body).map_err(CodexClientError::RequestBodyEncode)?;

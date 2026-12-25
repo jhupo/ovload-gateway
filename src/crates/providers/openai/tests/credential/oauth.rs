@@ -25,7 +25,8 @@ use provider_openai::credential::{
     CompletedCodexOAuthCredential, ImportCodexOAuthCredential, StartCodexOAuthAuthorization,
     StoredCodexPendingAuthorization,
 };
-use provider_openai::transport::profile::CodexWireProfileState;
+use provider_openai::transport::profile::selection::{ClientKind, ClientPlatform};
+use provider_openai::transport::profile::{CodexWireProfile, CodexWireProfileState};
 use secrecy::SecretString;
 use url::Url;
 use uuid::Uuid;
@@ -362,6 +363,44 @@ async fn authorize_url_matches_the_official_desktop_parameter_contract() {
             .is_some_and(|value| !value.is_empty())
     );
     assert!(!parameters.contains_key("nonce"));
+}
+
+#[tokio::test]
+async fn authorize_url_preserves_explicit_desktop_version() {
+    let profile = CodexWireProfileState::new(CodexWireProfile {
+        client_kind: ClientKind::Desktop,
+        originator: "Codex Desktop".to_owned(),
+        desktop_version: "26.902.10000".to_owned(),
+        desktop_build: "8110".to_owned(),
+        os_type: ClientPlatform::Macos.os_type().to_owned(),
+        os_version: "15.7.1".to_owned(),
+        arch: "x86_64".to_owned(),
+        ..CodexWireProfile::default()
+    });
+    let service = CodexOAuthAdminService::new(
+        Arc::new(PendingStore::default()),
+        Arc::new(Exchanger {
+            id_token: "unused".to_owned(),
+        }),
+        Arc::new(MemoryAccountStore::default()),
+        CodexCredentialAdmin,
+        profile,
+    );
+    let started = service
+        .start_authorization(StartCodexOAuthAuthorization {
+            mutation: mutation(),
+        })
+        .await
+        .expect("start OAuth authorization");
+    let outer = Url::parse(&started.authorization_url).expect("outer authorization URL");
+    let inner = outer
+        .query_pairs()
+        .find_map(|(key, value)| (key == "authorize_url").then(|| value.into_owned()))
+        .and_then(|value| Url::parse(&value).ok())
+        .expect("inner authorization URL");
+    assert!(inner.query_pairs().any(|(key, value)| {
+        key == "codex_app_version" && value == "26.902.10000"
+    }));
 }
 
 fn profile() -> CodexWireProfileState {

@@ -81,29 +81,26 @@ pub struct CodexWireProfile {
 
 impl Default for CodexWireProfile {
     fn default() -> Self {
+        let platform = ClientPlatform::Linux;
         Self {
-            client_kind: ClientKind::Desktop,
-            originator: "Codex Desktop".to_owned(),
-            codex_version: "0.153.4".to_owned(),
-            desktop_version: "26.901.51231".to_owned(),
-            desktop_build: "8109".to_owned(),
-            os_type: "Mac OS".to_owned(),
-            os_version: "15.7.1".to_owned(),
-            arch: "arm64".to_owned(),
+            client_kind: ClientKind::Cli,
+            originator: selection::CliEntry::Tui.originator().to_owned(),
+            codex_version: cli_release::PINNED_CLI_VERSION.to_owned(),
+            desktop_version: String::new(),
+            desktop_build: String::new(),
+            os_type: platform.os_type().to_owned(),
+            os_version: platform.default_os_version().to_owned(),
+            arch: platform.default_arch().to_owned(),
             terminal: "unknown".to_owned(),
             exact_user_agent: None,
             residency: None,
             account_routing_override: None,
-            // 制品核验于 2026-09-06T03:26:12.084Z；进程启动不构成重新核验
-            verified_at: DateTime::UNIX_EPOCH + chrono::Duration::milliseconds(1_788_665_172_084),
+            verified_at: cli_release::pinned_cli_verified_at(),
         }
     }
 }
 
 impl CodexWireProfile {
-    // The pinned CLI profile has no per-account language setting.
-    pub(super) const COMPANION_LOCALE: &str = "en-US";
-
     /// 原样返回已解析的完整 UA；默认预设按 bundled Core app-server 格式生成
     pub fn user_agent(&self) -> String {
         if let Some(user_agent) = &self.exact_user_agent {
@@ -196,19 +193,32 @@ impl CodexWireProfileState {
             releases: Arc::default(),
             follow_cli_release: false,
         };
-        // macOS arm64 的当前发布来自初始画像（默认快照或恢复缓存）；补齐观察表项，
-        // 让滞后档位在首次 appcast 检查前也有历史可解析。
-        let initial = state.snapshot();
-        state.seed_client_release(
-            ClientKind::Desktop,
-            ClientPlatform::Macos,
-            "arm64",
+        let initial = state.deployment_profile();
+        let desktop_release = if initial.client_kind == ClientKind::Desktop
+            && initial.os_type == ClientPlatform::Macos.os_type()
+            && initial.arch == "arm64"
+        {
             ClientRelease {
                 codex_version: initial.codex_version,
                 desktop_version: Some(initial.desktop_version),
                 desktop_build: Some(initial.desktop_build),
                 verified_at: Some(initial.verified_at),
-            },
+            }
+        } else {
+            ClientRelease {
+                codex_version: "0.153.4".to_owned(),
+                desktop_version: Some("26.901.51231".to_owned()),
+                desktop_build: Some("8109".to_owned()),
+                verified_at: Some(
+                    DateTime::UNIX_EPOCH + chrono::Duration::milliseconds(1_788_665_172_084),
+                ),
+            }
+        };
+        state.seed_client_release(
+            ClientKind::Desktop,
+            ClientPlatform::Macos,
+            "arm64",
+            desktop_release,
         );
         cli_release::seed_releases(&state);
         platform_release::seed_releases(&state);
@@ -226,25 +236,18 @@ impl CodexWireProfileState {
     pub fn snapshot(&self) -> CodexWireProfile {
         if self.follow_cli_release {
             // 实际出站固定为已核验的开源 CLI 版本；官方最新版本仅作观测，不影响出站
-            let mut profile = self.deployment_profile();
-            profile.client_kind = ClientKind::Cli;
-            profile.originator = "codex-tui".to_owned();
-            profile.codex_version = cli_release::PINNED_CLI_VERSION.to_owned();
-            profile.desktop_version = String::new();
-            profile.desktop_build = String::new();
-            let platform = ClientPlatform::Linux;
-            profile.os_type = platform.os_type().to_owned();
-            profile.os_version = platform.default_os_version().to_owned();
-            profile.arch = platform.default_arch().to_owned();
-            profile.exact_user_agent = None;
+            let deployment = self.deployment_profile();
+            let mut profile = CodexWireProfile {
+                residency: deployment.residency,
+                account_routing_override: deployment.account_routing_override,
+                ..CodexWireProfile::default()
+            };
             profile.exact_user_agent = Some(format!(
                 "{} ({}; {})",
                 profile.user_agent(),
                 profile.originator,
                 profile.codex_version,
             ));
-            profile.verified_at = DateTime::parse_from_rfc3339(cli_release::PINNED_CLI_VERIFIED_AT)
-                .map_or(DateTime::UNIX_EPOCH, |time| time.with_timezone(&Utc));
             return profile;
         }
         self.deployment_profile()
@@ -257,16 +260,40 @@ impl CodexWireProfileState {
             .clone()
     }
 
+    pub(crate) fn oauth_desktop_version(&self) -> Option<String> {
+        let profile = self.deployment_profile();
+        if profile.client_kind == ClientKind::Desktop {
+            return Some(profile.desktop_version);
+        }
+        let platform = ClientPlatform::Macos;
+        self.client_release(ClientKind::Desktop, platform, platform.default_arch())?
+            .desktop_version
+    }
+
     /// 原子发布同一 Desktop ZIP 中核验出的完整版本元组
     pub fn update_bundled_release(&self, release: &CodexBundledReleaseProfile) {
         let mut profile = self
             .profile
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        profile.codex_version.clone_from(&release.codex_version);
-        profile.desktop_version.clone_from(&release.desktop_version);
-        profile.desktop_build.clone_from(&release.desktop_build);
-        profile.verified_at = release.verified_at;
+        if profile.client_kind == ClientKind::Desktop {
+            profile.codex_version.clone_from(&release.codex_version);
+            profile.desktop_version.clone_from(&release.desktop_version);
+            profile.desktop_build.clone_from(&release.desktop_build);
+            profile.verified_at = release.verified_at;
+        }
+        drop(profile);
+        self.seed_client_release(
+            ClientKind::Desktop,
+            ClientPlatform::Macos,
+            "arm64",
+            ClientRelease {
+                codex_version: release.codex_version.clone(),
+                desktop_version: Some(release.desktop_version.clone()),
+                desktop_build: Some(release.desktop_build.clone()),
+                verified_at: Some(release.verified_at),
+            },
+        );
     }
 
     pub fn client_release(
@@ -275,15 +302,6 @@ impl CodexWireProfileState {
         platform: ClientPlatform,
         arch: &str,
     ) -> Option<ClientRelease> {
-        if client == ClientKind::Desktop && platform == ClientPlatform::Macos && arch == "arm64" {
-            let profile = self.deployment_profile();
-            return Some(ClientRelease {
-                codex_version: profile.codex_version,
-                desktop_version: Some(profile.desktop_version),
-                desktop_build: Some(profile.desktop_build),
-                verified_at: Some(profile.verified_at),
-            });
-        }
         self.releases
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -673,20 +691,6 @@ impl CodexDesktopReleaseService {
     ) -> Self {
         if let Some(verified) = verified.as_ref() {
             profile.update_bundled_release(verified);
-            // 缓存恢复与 CLI/平台渠道一样构成发布观察：只更新画像字段会让恢复版本
-            // 在首次检查发现新版时被跳过，滞后档位落回启动种子。这里补写进
-            // releases 历史，使「启动种子 → 恢复版本 → 新发现版本」形成完整序列。
-            profile.seed_client_release(
-                ClientKind::Desktop,
-                ClientPlatform::Macos,
-                "arm64",
-                ClientRelease {
-                    codex_version: verified.codex_version.clone(),
-                    desktop_version: Some(verified.desktop_version.clone()),
-                    desktop_build: Some(verified.desktop_build.clone()),
-                    verified_at: Some(verified.verified_at),
-                },
-            );
         }
         Self {
             transport,

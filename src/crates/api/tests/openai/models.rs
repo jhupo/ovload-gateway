@@ -51,7 +51,7 @@ impl ModelsExecution {
             )
             .with_reasoning(
                 Some("medium".to_owned()),
-                ["low", "medium", "high", "xhigh"]
+                ["low", "medium", "high", "xhigh", "ultra", "persistent"]
                     .map(str::to_owned)
                     .to_vec(),
             )
@@ -628,6 +628,14 @@ async fn models_should_encode_provider_profiles_for_current_codex_clients() {
             {
                 "effort": "xhigh",
                 "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+                "effort": "ultra",
+                "description": "Maximum reasoning with automatic task delegation"
+            },
+            {
+                "effort": "persistent",
+                "description": "Keep working on long-running tasks"
             }
         ])
     );
@@ -653,6 +661,7 @@ async fn models_should_preserve_unknown_context_windows() {
         let value: serde_json::Value = serde_json::from_slice(&body).expect("models JSON");
         let model = &value["models"][0];
 
+        assert_eq!(model["base_instructions"], "");
         assert_eq!(model["context_window"], serde_json::json!(context_window));
         assert_eq!(
             model["max_context_window"],

@@ -3689,7 +3689,7 @@ async fn standalone_search_preserves_wire_and_scopes_turn_metadata_to_the_select
         .mount(&server)
         .await;
 
-    let turn_metadata = r#"{"session_id":"session","thread_id":"thread","turn_id":"turn","installation_id":"client-installation","account_id":"client-account","future":true}"#;
+    let turn_metadata = r#"{"session_id":"session","thread_id":"thread","turn_id":"turn","installation_id":"client-installation","account_id":"client-account","analytics_enabled":true,"workspaces":{},"future":true}"#;
     let payload = RawJsonPayload::new("openai", Bytes::from_static(request_body))
         .expect("search payload")
         .with_context(Map::from_iter([(
@@ -3775,6 +3775,8 @@ async fn standalone_search_preserves_wire_and_scopes_turn_metadata_to_the_select
     assert_eq!(metadata["turn_id"], "turn");
     assert_eq!(metadata.get("future"), Some(&json!(true)));
     assert!(metadata.get("account_id").is_none());
+    assert_eq!(metadata["analytics_enabled"], false);
+    assert!(metadata.get("workspaces").is_none());
     assert_ne!(
         metadata.get("installation_id"),
         Some(&json!("client-installation"))
@@ -7401,10 +7403,7 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
     assert!(req1.headers.get("x-codex-turn-state").is_none());
     assert_eq!(req2.headers["x-codex-turn-state"], "sticky-turn-state-v1");
     assert!(req_other.headers.get("x-codex-turn-state").is_none());
-    assert_eq!(
-        req1.headers["x-codex-beta-features"],
-        "remote_compaction_v2"
-    );
+    assert!(!req1.headers.contains_key("x-codex-beta-features"));
     let turn_meta: Value =
         serde_json::from_str(req1.headers["x-codex-turn-metadata"].to_str().unwrap()).unwrap();
     assert_eq!(turn_meta["session_id"], session1);

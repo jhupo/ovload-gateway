@@ -58,7 +58,7 @@ export function GroupRouting({
               onFastModeChange(value)
           }}
         >
-          <SelectTrigger id='group-fast' className='w-32'>
+          <SelectTrigger id='group-fast' className='w-36'>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

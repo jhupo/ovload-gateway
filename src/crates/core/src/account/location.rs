@@ -33,6 +33,52 @@ impl Default for RequestLocation {
 }
 
 impl RequestLocation {
+    #[must_use]
+    pub fn locale(&self) -> &'static str {
+        match self.country.as_str() {
+            "GB" => "en-GB",
+            "CA" => "en-CA",
+            "AU" => "en-AU",
+            "NZ" => "en-NZ",
+            "IE" => "en-IE",
+            "SG" => "en-SG",
+            "IN" => "en-IN",
+            "PH" => "en-PH",
+            "JP" => "ja-JP",
+            "KR" => "ko-KR",
+            "DE" => "de-DE",
+            "AT" => "de-AT",
+            "CH" => "de-CH",
+            "FR" => "fr-FR",
+            "BE" => "fr-BE",
+            "ES" => "es-ES",
+            "MX" => "es-MX",
+            "IT" => "it-IT",
+            "NL" => "nl-NL",
+            "SE" => "sv-SE",
+            "NO" => "nb-NO",
+            "DK" => "da-DK",
+            "FI" => "fi-FI",
+            "PL" => "pl-PL",
+            "PT" => "pt-PT",
+            "BR" => "pt-BR",
+            "HK" => "zh-HK",
+            "TW" => "zh-TW",
+            "CN" => "zh-CN",
+            "TR" => "tr-TR",
+            "RU" => "ru-RU",
+            "UA" => "uk-UA",
+            "TH" => "th-TH",
+            "VN" => "vi-VN",
+            "ID" => "id-ID",
+            "MY" => "ms-MY",
+            "IL" => "he-IL",
+            "AE" => "ar-AE",
+            "SA" => "ar-SA",
+            _ => "en-US",
+        }
+    }
+
     pub fn validate(&self) -> Result<(), InvalidRequestLocation> {
         if self.country.len() != 2 || !self.country.bytes().all(|byte| byte.is_ascii_uppercase()) {
             return Err(InvalidRequestLocation::Country);
@@ -57,5 +103,23 @@ impl RequestLocation {
         self.region = self.region.trim().to_owned();
         self.city = self.city.trim().to_owned();
         Ok(self)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn locale_uses_the_exit_country() {
+    for (country, expected) in [
+        ("JP", "ja-JP"),
+        ("DE", "de-DE"),
+        ("SG", "en-SG"),
+        ("US", "en-US"),
+        ("XX", "en-US"),
+    ] {
+        let location = RequestLocation {
+            country: country.to_owned(),
+            ..RequestLocation::default()
+        };
+        assert_eq!(location.locale(), expected);
     }
 }

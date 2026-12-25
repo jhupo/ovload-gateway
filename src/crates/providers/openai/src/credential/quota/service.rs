@@ -724,6 +724,7 @@ impl CodexCredentialQuotaService {
         account: &ProviderAccount,
         authentication: &crate::credential::CodexRuntimeAuthentication,
         installation_id: &str,
+        location: Option<&CodexRequestLocation>,
     ) {
         if !account.enabled()
             || !client.supports_companion_sync()
@@ -741,6 +742,7 @@ impl CodexCredentialQuotaService {
         let client = client.clone();
         let account = account.clone();
         let installation_id = installation_id.to_owned();
+        let location = location.cloned();
         tokio::spawn(async move {
             if !reserve_companion_sync(
                 &mut *companion_sync.lock().await,
@@ -755,6 +757,7 @@ impl CodexCredentialQuotaService {
                         authorization.expose_secret(),
                         account.upstream_account_id(),
                         &installation_id,
+                        location.as_ref(),
                     )
                     .await,
                 Err(_) => tracing::debug!("Could not prepare Codex companion egress"),
@@ -783,6 +786,7 @@ impl CodexCredentialQuotaService {
                 account,
                 &prepared.credential.authentication,
                 &prepared.credential.installation_id,
+                account.request_location(),
             );
         }
         match result {

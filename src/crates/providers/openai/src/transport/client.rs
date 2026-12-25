@@ -10,7 +10,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::transport::profile::CodexWireProfileState;
+use crate::transport::profile::{CodexRequestLocation, CodexWireProfileState};
 use bytes::Bytes;
 use futures::{Stream, StreamExt};
 use ovload_core::engine::middleware::MiddlewareHeader;
@@ -938,11 +938,12 @@ impl CodexBackendClient {
         authorization: &str,
         account_id: Option<&str>,
         installation_id: &str,
+        location: Option<&CodexRequestLocation>,
     ) {
         if self.protocol != OpenAiUpstreamProtocol::Codex {
             return;
         }
-        let requests = match self.companion_requests(authorization, account_id, installation_id) {
+        let requests = match self.companion_requests(authorization, account_id, installation_id, location) {
             Ok(requests) => requests,
             Err(_) => {
                 tracing::debug!("Could not build Codex companion requests");
@@ -967,6 +968,7 @@ impl CodexBackendClient {
         authorization: &str,
         account_id: Option<&str>,
         installation_id: &str,
+        location: Option<&CodexRequestLocation>,
     ) -> CodexClientResult<[(&'static str, reqwest::RequestBuilder); 4]> {
         use super::endpoints::{
             PS_PLUGINS_INSTALLED_PATH, PS_PLUGINS_SUGGESTED_CODEX_PATH, WHAM_SETTINGS_USER_PATH,
@@ -990,11 +992,12 @@ impl CodexBackendClient {
         } else {
             "linux"
         };
+        let locale = location.map_or("en-US", CodexRequestLocation::locale);
         let bootstrap = serde_json::json!({
             "target_app": "PUBLIC-EVERYTHING-LEAKS-codex-cli",
             "stable_id": installation_id,
             "app_version": profile.codex_version,
-            "locale": super::profile::CodexWireProfile::COMPANION_LOCALE,
+            "locale": locale,
             "system_name": system_name,
             "system_version": profile.os_version,
             "window_type": if profile.originator == "codex_exec" { "exec" } else { "tui" },
@@ -1042,14 +1045,15 @@ pub(crate) struct PreparedResponseTransport {
 
 #[cfg(test)]
 #[test]
-fn companion_bootstrap_uses_the_profile_os() {
+fn companion_bootstrap_uses_the_profile_os_and_exit_locale() {
     use super::profile::CodexWireProfile;
 
-    for (os_type, expected) in [
-        ("Mac OS", "macos"),
-        ("Darwin", "macos"),
-        ("WINDOWS", "windows"),
-        ("Linux", "linux"),
+    for (os_type, expected, country, locale) in [
+        ("Mac OS", "macos", Some("JP"), "ja-JP"),
+        ("Darwin", "macos", Some("DE"), "de-DE"),
+        ("WINDOWS", "windows", Some("SG"), "en-SG"),
+        ("Linux", "linux", Some("XX"), "en-US"),
+        ("Linux", "linux", None, "en-US"),
     ] {
         let profile = CodexWireProfile {
             os_type: os_type.to_owned(),
@@ -1061,14 +1065,24 @@ fn companion_bootstrap_uses_the_profile_os() {
             CodexWireProfileState::new(profile),
         );
         assert!(client.supports_companion_sync());
+        let location = country.map(|country| CodexRequestLocation {
+            country: country.to_owned(),
+            ..CodexRequestLocation::default()
+        });
         let [(path, bootstrap), ..] = client
-            .companion_requests("Bearer test-token", None, "test-installation")
+            .companion_requests(
+                "Bearer test-token",
+                None,
+                "test-installation",
+                location.as_ref(),
+            )
             .unwrap();
         assert_eq!(path, "/wham/statsig/bootstrap");
         let request = bootstrap.build().unwrap();
         let body: serde_json::Value =
             serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
         assert_eq!(body["system_name"], expected);
+        assert_eq!(body["locale"], locale);
     }
 }
 
@@ -1129,7 +1143,14 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
         }
         mock.respond_with(ResponseTemplate::new(200)).expect(1).mount(&server).await;
     }
-    client.sync_companion_session_endpoints("Bearer test-token", Some("test-account"), "test-installation").await;
+    client
+        .sync_companion_session_endpoints(
+            "Bearer test-token",
+            Some("test-account"),
+            "test-installation",
+            None,
+        )
+        .await;
     server.verify().await;
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 4);

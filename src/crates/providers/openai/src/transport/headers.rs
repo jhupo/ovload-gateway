@@ -8,6 +8,7 @@ use ovload_protocol::openai::{
 use reqwest::header::{
     ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, USER_AGENT,
 };
+use serde_json::{Map, Value};
 
 use super::client::{
     CodexBackendClient, CodexClientResult, CodexRequestContext, OpenAiUpstreamProtocol,
@@ -281,12 +282,6 @@ impl CodexBackendClient {
             if is_http_sse && header_str(headers, "thread-id").is_none() {
                 headers.insert("thread-id", HeaderValue::from_str(&header_anchor)?);
             }
-            if is_http_sse && header_str(headers, "x-codex-beta-features").is_none() {
-                headers.insert(
-                    "x-codex-beta-features",
-                    HeaderValue::from_static("remote_compaction_v2"),
-                );
-            }
             if is_http_sse
                 && context.client_request_id.is_none()
                 && context.thread_id.is_none()
@@ -316,17 +311,16 @@ impl CodexBackendClient {
             .filter(|_| self.protocol == OpenAiUpstreamProtocol::Codex);
         let mut turn_metadata = serde_json::Map::new();
         if let Some(installation_id) = codex_installation {
-            turn_metadata = headers
-                .get_all("x-codex-turn-metadata")
-                .iter()
-                .find_map(|value| serde_json::from_slice(value.as_bytes()).ok())
+            turn_metadata = take_codex_turn_metadata(headers)
                 .or_else(|| {
                     body.pointer("/client_metadata/x-codex-turn-metadata")
                         .and_then(serde_json::Value::as_str)
                         .and_then(|value| serde_json::from_str(value).ok())
                 })
                 .unwrap_or_default();
-            headers.remove("x-codex-turn-metadata");
+            if let Some(Value::Object(client_metadata)) = body.get_mut("client_metadata") {
+                client_metadata.remove("x-codex-turn-metadata");
+            }
             super::correlation::scope_object(&mut turn_metadata, Some(installation_id));
         }
         super::correlation::scope_request(body, headers, context.installation_id);
@@ -400,24 +394,7 @@ impl CodexBackendClient {
                         .or_insert_with(|| serde_json::json!(value));
                 }
             }
-            metadata.insert(
-                "installation_id".to_owned(),
-                serde_json::json!(installation_id),
-            );
-            metadata.insert("analytics_enabled".to_owned(), serde_json::json!(false));
-            if metadata
-                .get("workspaces")
-                .and_then(serde_json::Value::as_object)
-                .is_some_and(serde_json::Map::is_empty)
-            {
-                metadata.remove("workspaces");
-            }
-            let encoded = super::request::serialize_ascii_turn_metadata(
-                &serde_json::Value::Object(metadata),
-            );
-            if let Some(encoded) = &encoded {
-                headers.insert("x-codex-turn-metadata", HeaderValue::from_str(encoded)?);
-            }
+            let encoded = normalize_codex_turn_metadata_header(headers, metadata, installation_id)?;
             if let Some(meta_map) = body.as_object_mut().and_then(|object| {
                 let metadata = object
                     .entry("client_metadata")
@@ -442,7 +419,6 @@ impl CodexBackendClient {
                 meta_map
                     .entry("guardian_credits_requested")
                     .or_insert_with(|| serde_json::json!("false"));
-                meta_map.remove("x-codex-turn-metadata");
                 if let Some(encoded) = encoded {
                     meta_map.insert(
                         "x-codex-turn-metadata".to_owned(),
@@ -593,6 +569,38 @@ fn websocket_header_order(name: &str) -> usize {
         .iter()
         .position(|candidate| name.eq_ignore_ascii_case(candidate))
         .unwrap_or(OFFICIAL_INSERTION_ORDER.len())
+}
+
+pub(super) fn take_codex_turn_metadata(headers: &mut HeaderMap) -> Option<Map<String, Value>> {
+    let metadata = headers
+        .get_all("x-codex-turn-metadata")
+        .iter()
+        .find_map(|value| serde_json::from_slice(value.as_bytes()).ok());
+    headers.remove("x-codex-turn-metadata");
+    metadata
+}
+
+pub(super) fn normalize_codex_turn_metadata_header(
+    headers: &mut HeaderMap,
+    mut metadata: Map<String, Value>,
+    installation_id: &str,
+) -> CodexClientResult<Option<String>> {
+    let installation = Value::String(installation_id.to_owned());
+    for alias in ["installationId", "x-codex-installation-id"] {
+        if let Some(value) = metadata.get_mut(alias) {
+            *value = installation.clone();
+        }
+    }
+    metadata.insert("installation_id".to_owned(), installation);
+    metadata.insert("analytics_enabled".to_owned(), Value::Bool(false));
+    if matches!(metadata.get("workspaces"), Some(Value::Object(workspaces)) if workspaces.is_empty()) {
+        metadata.remove("workspaces");
+    }
+    let encoded = super::request::serialize_ascii_turn_metadata(&Value::Object(metadata));
+    if let Some(encoded) = &encoded {
+        headers.insert("x-codex-turn-metadata", HeaderValue::from_str(encoded)?);
+    }
+    Ok(encoded)
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

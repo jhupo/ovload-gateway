@@ -805,10 +805,12 @@ impl CodexProvider {
                 context.request_id().as_str(),
             );
         }
-        if codex_oauth && let Some(configured) = context.request_location() {
-            let location = if let Some(location) = lease.account().request_location() {
-                location.clone()
-            } else if let Some(probe) = &self.proxy_probe {
+        let resolved_location = if !codex_oauth {
+            None
+        } else if let Some(location) = lease.account().request_location() {
+            Some(location.clone())
+        } else if let Some(configured) = context.request_location() {
+            let location = if let Some(probe) = &self.proxy_probe {
                 let result = tokio::select! {
                     _ = context.cancellation().cancelled() => return Err(provider_error(
                         ProviderErrorKind::Cancelled, UpstreamSendState::NotSent,
@@ -824,7 +826,12 @@ impl CodexProvider {
             } else {
                 configured.clone()
             };
-            align_structured_location_fields(upstream_request.body_mut(), &location);
+            Some(location)
+        } else {
+            None
+        };
+        if let Some(location) = &resolved_location {
+            align_structured_location_fields(upstream_request.body_mut(), location);
         }
         let requirement = transport_requirement(&upstream_request);
         let http_only = lease.transport() == crate::credential::ResponsesTransport::Http;
@@ -962,6 +969,7 @@ impl CodexProvider {
                 lease.account(),
                 lease.authentication(),
                 lease.installation_id(),
+                resolved_location.as_ref(),
             );
         }
         let events = cold_response_stream(ColdResponse {

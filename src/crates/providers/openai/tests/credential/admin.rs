@@ -480,7 +480,13 @@ async fn pat_import_verifies_identity_and_becomes_schedulable_without_oauth_refr
     );
     assert!(!refresh_query.contains(account));
     let requests = server.received_requests().await.expect("requests");
-    assert_eq!(requests[0].headers["originator"], "Codex Desktop");
+    assert_eq!(requests[0].headers["originator"], "codex-tui");
+    assert!(
+        requests[0].headers["user-agent"]
+            .to_str()
+            .unwrap()
+            .starts_with("codex-tui/0.180.0 ")
+    );
     assert!(!requests[0].headers.contains_key("chatgpt-account-id"));
 }
 

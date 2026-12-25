@@ -6,6 +6,10 @@ use provider_openai::credential::token_client::{
     AuthorizationCodeExchangeError, AuthorizationCodeExchanger, AuthorizationCodeGrant,
     OpenAiTokenClient, RefreshFailure, RefreshReason, TokenClientConfig, TokenRefresher,
 };
+use provider_openai::transport::profile::CodexWireProfileState;
+use provider_openai::transport::profile::selection::{
+    ClientKind, ClientPlatform, ClientProfileSelection,
+};
 use secrecy::{ExposeSecret, SecretString};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -73,8 +77,15 @@ async fn refresh_tracks_the_online_profile_without_contaminating_code_exchange()
         .expect(4)
         .mount(&server)
         .await;
-    let profile =
-        provider_openai::transport::profile::CodexWireProfileState::new(Default::default());
+    let desktop_profile = ClientProfileSelection {
+        client: ClientKind::Desktop,
+        platform: ClientPlatform::Macos,
+        cli_entry: None,
+        ..Default::default()
+    }
+    .resolve(&CodexWireProfileState::new(Default::default()))
+    .expect("Desktop profile");
+    let profile = CodexWireProfileState::new(desktop_profile);
     let client = provider_openai::credential::token_client::openai_token_client(
         TokenClientConfig {
             client_id: "audit-client".to_owned(),
@@ -106,10 +117,10 @@ async fn refresh_tracks_the_online_profile_without_contaminating_code_exchange()
         let requests = server.received_requests().await.expect("requests");
         let refresh = &requests[requests.len() - 2];
         let exchange = &requests[requests.len() - 1];
-        assert_eq!(
-            refresh.headers["user-agent"],
-            profile.snapshot().user_agent()
-        );
+        let snapshot = profile.snapshot();
+        assert_eq!(snapshot.codex_version, core);
+        assert_eq!(snapshot.desktop_version, desktop);
+        assert_eq!(refresh.headers["user-agent"], snapshot.user_agent());
         assert_eq!(refresh.headers["originator"], "Codex Desktop");
         assert_eq!(refresh.headers["content-type"], "application/json");
         assert_eq!(

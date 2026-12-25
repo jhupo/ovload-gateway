@@ -51,7 +51,7 @@ use thiserror::Error;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use crate::transport::profile::CodexWireProfileState;
+use crate::transport::profile::{CodexRequestLocation, CodexWireProfileState};
 use crate::transport::protocol::responses::CodexResponsesRequest;
 use crate::transport::{
     CodexBackendClient, CodexBackendStreamingResponse, CodexClientError,
