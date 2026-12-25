@@ -795,10 +795,9 @@ impl CodexProvider {
                 context.request_id().as_str(),
             );
         }
-        // The switch enables rewriting with the selected account's egress location.
-        if codex_oauth && context.request_location().is_some() {
+        if codex_oauth && let Some(configured) = context.request_location() {
             let location = if let Some(location) = lease.account().request_location() {
-                Some(location.clone())
+                location.clone()
             } else if let Some(probe) = &self.proxy_probe {
                 let result = tokio::select! {
                     _ = context.cancellation().cancelled() => return Err(provider_error(
@@ -808,16 +807,14 @@ impl CodexProvider {
                 };
                 match result.location {
                     ovload_admin::model::proxies::ProxyLocationDetection::Detected { location } => {
-                        Some(location)
+                        location
                     }
-                    _ => None,
+                    _ => configured.clone(),
                 }
             } else {
-                None
+                configured.clone()
             };
-            if let Some(location) = location {
-                align_structured_location_fields(upstream_request.body_mut(), &location);
-            }
+            align_structured_location_fields(upstream_request.body_mut(), &location);
         }
         let requirement = transport_requirement(&upstream_request);
         let http_only = lease.transport() == crate::credential::ResponsesTransport::Http;
