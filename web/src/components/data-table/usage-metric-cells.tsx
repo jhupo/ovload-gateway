@@ -163,6 +163,78 @@ export function TokenUsageCell({
   )
 }
 
+export type ChargeBreakdown = {
+  inputAmountDisplay: string
+  outputAmountDisplay: string
+  cacheReadAmountDisplay: string
+  cacheWriteAmountDisplay: string
+  inputPriceDisplay: string
+  outputPriceDisplay: string
+  cacheReadPriceDisplay: string
+  cacheWritePriceDisplay: string
+  standardAmountDisplay: string
+  serviceTierDisplay: string
+  multiplierDisplay: string
+  totalAmountDisplay?: string
+  accountMultiplierDisplay?: string
+  accountCostDisplay?: string
+}
+
+function displayAmount(value: string) {
+  const amount = Number(value.replace(/[^0-9.-]/g, ''))
+  return Number.isFinite(amount) ? amount : null
+}
+
+export function ChargeBreakdownDetail({
+  billing,
+  retailText,
+  billingMode,
+  compact = false,
+}: {
+  billing?: ChargeBreakdown | null
+  retailText: string
+  billingMode?: string | null
+  compact?: boolean
+}) {
+  const { t } = useTranslation()
+  const hasCacheWrite =
+    billing != null && (displayAmount(billing.cacheWriteAmountDisplay) ?? 0) > 0
+  return (
+    <MetricDetail caption={compact ? t('usage.billing') : undefined} title={t('liveUsage.chargeDetails')}>
+      {billing ? (
+        <>
+          <dl className='space-y-1.5 text-muted-foreground tabular-nums'>
+            <MetricDetailRow label={t('usage.insights.inputCost')} value={billing.inputAmountDisplay} className='font-bold' />
+            <MetricDetailRow label={t('usage.insights.outputCost')} value={billing.outputAmountDisplay} className='font-bold' />
+            <MetricDetailRow label={t('usage.insights.inputPrice')} value={billing.inputPriceDisplay} className='font-semibold text-sky-600 dark:text-sky-400' />
+            <MetricDetailRow label={t('usage.insights.outputPrice')} value={billing.outputPriceDisplay} className='font-semibold text-violet-600 dark:text-violet-400' />
+            <MetricDetailRow label={t('usage.insights.cacheReadCost')} value={billing.cacheReadAmountDisplay} className='font-bold' />
+            {hasCacheWrite && <MetricDetailRow label={t('usage.insights.cacheWriteCost')} value={billing.cacheWriteAmountDisplay} className='font-bold' />}
+          </dl>
+          <dl className='space-y-1.5 border-t pt-2.5 text-muted-foreground tabular-nums'>
+            <MetricDetailRow label={t('usage.insights.serviceTier')} value={billing.serviceTierDisplay} className='font-bold text-cyan-600 dark:text-cyan-400' />
+            <MetricDetailRow label={t('usage.insights.multiplier')} value={billing.multiplierDisplay} className='font-bold text-blue-600 dark:text-blue-400' />
+            <MetricDetailRow label={t('usage.insights.original')} value={billing.standardAmountDisplay} className='font-bold' />
+            <MetricDetailRow label={t('usage.insights.userCharge')} value={retailText} className='font-bold text-emerald-600 dark:text-emerald-400' />
+            {billingMode && <MetricDetailRow label={t('liveUsage.billingMode')} value={billingMode} />}
+          </dl>
+          {billing.accountMultiplierDisplay && billing.accountCostDisplay && (
+            <dl className='space-y-1.5 border-t pt-2.5 text-muted-foreground tabular-nums'>
+              <MetricDetailRow label={t('usage.insights.accountMultiplier')} value={billing.accountMultiplierDisplay} className='font-bold text-blue-600 dark:text-blue-400' />
+              <MetricDetailRow label={t('usage.insights.accountCost')} value={billing.accountCostDisplay} className='font-bold text-emerald-600 dark:text-emerald-400' />
+            </dl>
+          )}
+        </>
+      ) : (
+        <dl className='space-y-1.5 text-muted-foreground tabular-nums'>
+          <MetricDetailRow label={t('liveUsage.charge')} value={retailText} className='font-bold text-emerald-600 dark:text-emerald-400' />
+          {billingMode && <MetricDetailRow label={t('liveUsage.billingMode')} value={billingMode} />}
+        </dl>
+      )}
+    </MetricDetail>
+  )
+}
+
 type UpstreamTimings = {
   upstreamHeadersMs?: number
   firstEventMs?: number

@@ -5,7 +5,7 @@ import { formatUsd } from '@/lib/usd'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
 
 export function useUsageFormat() {
-  const { i18n } = useTranslation()
+  const { i18n, t } = useTranslation()
   const timeZone = useSiteTimezone()
   const number = new Intl.NumberFormat(i18n.language)
   const seconds = new Intl.NumberFormat(i18n.language, {
@@ -23,7 +23,7 @@ export function useUsageFormat() {
   })
   const compact = new Intl.NumberFormat('en', {
     notation: 'compact',
-    maximumFractionDigits: 2,
+    maximumFractionDigits: 1,
   })
   return {
     compact: (value: number | null | undefined) =>
@@ -39,6 +39,9 @@ export function useUsageFormat() {
       }),
     money: (value: string | null | undefined) =>
       formatUsd(value, i18n.language),
+    billingLabel: () => t('usage.billing'),
+    funding: (value: string) =>
+      t('usage.fundingSources.' + value, { defaultValue: value }),
     date: (value: string) => date.format(new Date(value)),
     duration: (value: number | null | undefined) =>
       value == null

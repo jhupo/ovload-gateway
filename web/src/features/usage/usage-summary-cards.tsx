@@ -48,6 +48,9 @@ export function UsageSummaryCards({
           .join(' / ')
       : '$0.00'
   const retailChargeDisplay = formatUsd(data?.retailChargeUsd, i18n.language)
+  const primaryCostDisplay = data?.retailChargeUsd != null
+    ? retailChargeDisplay
+    : upstreamCostDisplay
   const latency = splitLatency(
     data?.averageLatencyMsValue,
     data?.averageLatencyMs
@@ -77,9 +80,9 @@ export function UsageSummaryCards({
       label: t('usage.cost'),
       icon: Coins,
       tone: 'bg-amber-500/10 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400',
-      value: upstreamCostDisplay,
+      value: primaryCostDisplay,
       unit: undefined,
-      detail: `${t('usage.charge')} ${retailChargeDisplay}`,
+      detail: `${t('usage.upstreamCost')} ${upstreamCostDisplay}`,
     },
     {
       key: 'latency',

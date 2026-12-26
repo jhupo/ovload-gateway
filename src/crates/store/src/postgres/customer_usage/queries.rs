@@ -35,7 +35,8 @@ fn scope(
         .push(" where m.owns_client_admission and m.outcome='succeeded' and m.tenant_id=")
         .push_bind(tenant.as_uuid())
         .push(" and m.user_id=")
-        .push_bind(user.as_uuid());
+        .push_bind(user.as_uuid())
+        .push(" and (m.provider_kind is distinct from 'openai' or m.request_kind is distinct from 'prewarm')");
     if let Some(filter) = filter {
         query
             .push(" and m.started_at>=")
@@ -120,7 +121,7 @@ pub(super) async fn records(
             'endpoint',split_part(m.request_observation_json #>> '{request,endpoint}','?',1),
             'ip',m.request_observation_json #>> '{request,clientIp}','host',m.request_observation_json #>> '{request,host}','user_agent',m.request_observation_json #>> '{request,userAgent}',
             'group_name',g.name,'transport',m.client_transport,'funding',payment.funding,'billing_unit',units.billing_unit) as context,
-        m.input_tokens,m.output_tokens,m.cached_input_tokens,m.cache_write_input_tokens,m.reasoning_output_tokens,m.total_tokens,
+        m.input_tokens,m.output_tokens,m.cached_input_tokens,m.cache_write_input_tokens,m.reasoning_output_tokens,m.total_tokens,m.billing_snapshot_json,
         (m.request_observation_json #>> '{timings,local,firstTokenMs}')::bigint as first_token_ms,
         (m.request_observation_json #>> '{timings,local,latencyMs}')::bigint as latency_ms,
         case when b.state='settled' then b.settled_usd::text end as retail_charge_usd,b.state as retail_state
@@ -215,4 +216,17 @@ pub(super) async fn aggregate(
         (sum(b.settled_usd) filter(where b.state='settled'))::text as retail_charge_usd
         from bounded m").push(RETAIL_JOIN).push(grouping);
     query.build().fetch_all(&mut **tx).await.map_err(db_error)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn customer_overview_excludes_prewarm_and_sums_reported_tokens_with_nulls() {
+        let overview = include_str!("overview.sql");
+        assert!(overview.contains("m.provider_kind is distinct from 'openai' or m.request_kind is distinct from 'prewarm'"));
+        for column in ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens"] {
+            assert!(overview.contains(&format!("coalesce(sum(m.{column}), 0)")));
+        }
+        assert!(!overview.contains("count(m.cached_input_tokens) = count(m.id)"));
+    }
 }

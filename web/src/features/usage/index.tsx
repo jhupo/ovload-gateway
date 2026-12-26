@@ -80,7 +80,7 @@ function UsageContent() {
   const session = useIdentitySession((state) => state.session)
   useIdentitySession((state) => state.grants)
   const canRead = session?.audience === 'management' && allows('usage.read')
-  const [range, setRange] = useState<ObservationRange | 'custom'>('7d')
+  const [range, setRange] = useState<ObservationRange | 'custom'>('today')
   const [asOf, setAsOf] = useState(Date.now)
   const [cadence, setCadence] = useState<RefreshCadence>('10000')
   const [from, setFrom] = useState(() => calendarDate(Date.now(), timeZone))

@@ -287,6 +287,35 @@ impl UsageQuery {
     }
 }
 
+fn customer_billing_view(record: &CustomerUsageRecord) -> Option<Value> {
+    let billing = record.billing.as_ref()?;
+    let multiplier_display = record
+        .retail_charge_usd
+        .and_then(|retail| {
+            if billing.standard_amount.currency != "USD" {
+                return None;
+            }
+            let retail = retail.canonical().parse::<f64>().ok()?;
+            let standard = billing.standard_amount.amount.as_str().parse::<f64>().ok()?;
+            (retail > 0.0 && standard > 0.0).then(|| format!("{:.2}x", retail / standard))
+        })
+        .unwrap_or_else(|| format!("{:.2}x", f64::from(billing.multiplier_percent) / 100.0));
+    Some(json!({
+        "input_amount_display": crate::admin::observability::format_money(&billing.input_amount),
+        "output_amount_display": crate::admin::observability::format_money(&billing.output_amount),
+        "cache_read_amount_display": crate::admin::observability::format_money(&billing.cache_read_amount),
+        "cache_write_amount_display": crate::admin::observability::format_money(&billing.cache_write_amount),
+        "input_price_display": crate::admin::observability::format_token_price(&billing.input_price_per_million),
+        "output_price_display": crate::admin::observability::format_token_price(&billing.output_price_per_million),
+        "cache_read_price_display": crate::admin::observability::format_token_price(&billing.cache_read_price_per_million),
+        "cache_write_price_display": crate::admin::observability::format_token_price(&billing.cache_write_price_per_million),
+        "service_tier_display": crate::admin::observability::format_service_tier(billing.service_tier.as_deref()),
+        "standard_amount_display": crate::admin::observability::format_money(&billing.standard_amount),
+        "multiplier_display": multiplier_display,
+        "long_context_billing_applied": billing.long_context_billing_applied,
+    }))
+}
+
 fn record_view(record: CustomerUsageRecord) -> Value {
     json!({
         "request_id":record.request_id.as_str(),"api_key_id":record.api_key_id.as_str(),
@@ -297,7 +326,7 @@ fn record_view(record: CustomerUsageRecord) -> Value {
         "cache_write_input_tokens":record.cache_write_input_tokens,"reasoning_output_tokens":record.reasoning_output_tokens,"total_tokens":record.total_tokens,
         "first_token_ms":record.first_token_ms,"latency_ms":record.latency_ms,
         "retail_charge_usd":record.retail_charge_usd.map(|amount|amount.canonical()),"retail_state":record.retail_state.map(|state|state.as_str()),
-        "currency":"USD","scale":10,
+        "currency":"USD","scale":10,"billing":customer_billing_view(&record),
     })
 }
 
@@ -547,5 +576,66 @@ fn formula_safe(value: String) -> String {
         format!("'{value}")
     } else {
         value
+    }
+}
+
+#[cfg(test)]
+mod billing_tests {
+    use super::*;
+    use chrono::TimeZone as _;
+    use ovload_admin::model::{
+        customer_usage::CustomerUsageBilling,
+        observability::{CurrencyCost, DecimalAmount},
+    };
+
+    fn cost(amount: &str) -> CurrencyCost {
+        CurrencyCost {
+            currency: "USD".to_owned(),
+            amount: amount.parse::<DecimalAmount>().unwrap(),
+        }
+    }
+
+    #[test]
+    fn customer_billing_view_contains_safe_breakdown_only() {
+        let record = CustomerUsageRecord {
+            request_id: ModelRequestId::new("req_customer_billing").unwrap(),
+            api_key_id: ClientApiKeyId::new("key_customer_billing").unwrap(),
+            public_model_id: None,
+            context: json!({}),
+            operation: "generate".to_owned(),
+            outcome: ExecutionOutcome::Succeeded,
+            client_status_code: Some(200),
+            started_at: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+            completed_at: None,
+            input_tokens: Some(1),
+            output_tokens: Some(1),
+            cached_input_tokens: None,
+            cache_write_input_tokens: None,
+            reasoning_output_tokens: None,
+            total_tokens: Some(2),
+            first_token_ms: None,
+            latency_ms: None,
+            retail_charge_usd: Some("2".parse().unwrap()),
+            retail_state: None,
+            billing: Some(CustomerUsageBilling {
+                input_amount: cost("1"),
+                output_amount: cost("1"),
+                cache_read_amount: cost("0"),
+                cache_write_amount: cost("0"),
+                standard_amount: cost("1"),
+                input_price_per_million: cost("1"),
+                output_price_per_million: cost("2"),
+                cache_read_price_per_million: cost("0.5"),
+                cache_write_price_per_million: cost("3"),
+                service_tier: Some("standard".to_owned()),
+                multiplier_percent: 100,
+                long_context_billing_applied: false,
+            }),
+        };
+        let view = record_view(record);
+        assert_eq!(view["billing"]["multiplier_display"], "2.00x");
+        assert!(view["billing"].get("custom_multiplier_bps").is_none());
+        assert!(view["billing"].get("total_amount_display").is_none());
+        assert!(view.get("provider_account_id").is_none());
     }
 }

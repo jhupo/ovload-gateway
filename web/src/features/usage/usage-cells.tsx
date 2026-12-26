@@ -4,15 +4,15 @@ import type { UsageRecord } from '@/api/observability'
 import { formatUsd } from '@/lib/usd'
 import { formatOutputRate } from '@/lib/output-rate'
 import { Badge } from '@/components/ui/badge'
-import { MetricDetail, MetricDetailRow } from '@/components/data-table/metric-detail'
-import { LatencyUsageCell, TokenUsageCell } from '@/components/data-table/usage-metric-cells'
+
+import { ChargeBreakdownDetail, LatencyUsageCell, TokenUsageCell } from '@/components/data-table/usage-metric-cells'
 
 function parseUsdAmount(text: string | null | undefined) {
   if (!text) return null
   const cleaned = text.replace(/[^0-9.-]/g, '')
   if (!cleaned) return null
-  const num = Number(cleaned)
-  return Number.isFinite(num) ? num : null
+  const value = Number(cleaned)
+  return Number.isFinite(value) ? value : null
 }
 
 export function UsageModelCell({ record }: { record: UsageRecord }) {
@@ -55,156 +55,47 @@ export function UsageBillingCell({
 }) {
   const { t, i18n } = useTranslation()
   const billing = record.billing
-  const hasRetail =
-    record.retailChargeUsd != null && Number(record.retailChargeUsd) > 0
-  const retailText =
-    record.retailChargeUsd != null
-      ? formatUsd(record.retailChargeUsd, i18n.language)
-      : '$0.00'
-
+  const hasRetail = record.retailChargeUsd != null
+  const retailText = record.retailChargeUsd != null
+    ? formatUsd(record.retailChargeUsd, i18n.language)
+    : '$0.00'
+  const billingMode = record.fundingSource
+    ? t('usage.fundingSources.' + record.fundingSource, { defaultValue: record.fundingSource })
+    : null
   if (!billing && !hasRetail) {
     return compact ? (
       <div className='space-y-1.5'>
         <div className='flex min-h-11 items-center justify-between'>
-          <span className='text-xs font-medium text-muted-foreground'>
-            {t('usage.billing')}
-          </span>
+          <span className='text-xs font-medium text-muted-foreground'>{t('usage.billing')}</span>
         </div>
-        <div className='font-mono text-xs text-muted-foreground/50'>—</div>
+        <div className='font-mono text-xs text-muted-foreground/50'>鈥?/div>
       </div>
-    ) : (
-      <span className='font-mono text-xs text-muted-foreground/50'>—</span>
-    )
+    ) : <span className='font-mono text-xs text-muted-foreground/50'>鈥?/span>
   }
-
-  const standardVal = parseUsdAmount(billing?.standardAmountDisplay)
-  const retailVal =
-    record.retailChargeUsd != null ? Number(record.retailChargeUsd) : null
+  const standardAmount = parseUsdAmount(billing?.standardAmountDisplay)
+  const retailAmount = record.retailChargeUsd == null ? null : Number(record.retailChargeUsd)
   const userMultiplier =
-    retailVal != null &&
-    Number.isFinite(retailVal) &&
-    retailVal > 0 &&
-    standardVal != null &&
-    standardVal > 0
-      ? `${(retailVal / standardVal).toFixed(2)}x`
+    retailAmount != null && Number.isFinite(retailAmount) && retailAmount > 0 && standardAmount != null && standardAmount > 0
+      ? `${(retailAmount / standardAmount).toFixed(2)}x`
       : (billing?.multiplierDisplay ?? '1.00x')
-
-  const hasCacheWrite =
-    parseUsdAmount(billing?.cacheWriteAmountDisplay) != null &&
-    (parseUsdAmount(billing?.cacheWriteAmountDisplay) ?? 0) > 0
-
   const amount = hasRetail ? retailText : (billing?.totalAmountDisplay ?? retailText)
   const amountNode = (
     <div className='min-w-0 flex-1 space-y-0.5 text-left font-mono leading-none tabular-nums'>
-      <div
-        className='truncate text-xs font-semibold text-emerald-600 dark:text-emerald-400'
-        title={amount}
-      >
-        {amount}
-      </div>
-      {billing && hasRetail && (
-        <div
-          className='truncate text-[10px] text-muted-foreground'
-          title={billing.totalAmountDisplay}
-        >
-          {billing.totalAmountDisplay}
-        </div>
-      )}
+      <div className='truncate text-xs font-semibold text-emerald-600 dark:text-emerald-400' title={amount}>{amount}</div>
+      {billing && hasRetail && <div className='truncate text-[10px] text-muted-foreground' title={billing.totalAmountDisplay}>{billing.totalAmountDisplay}</div>}
     </div>
   )
-
-  const detail = billing ? (
-    <MetricDetail caption={compact ? t('usage.billing') : undefined} title={t('liveUsage.chargeDetails')}>
-      <dl className='space-y-1.5 text-muted-foreground tabular-nums'>
-        <MetricDetailRow
-          label={t('usage.insights.inputCost')}
-          value={billing.inputAmountDisplay}
-          className='font-bold'
-        />
-        <MetricDetailRow
-          label={t('usage.insights.outputCost')}
-          value={billing.outputAmountDisplay}
-          className='font-bold'
-        />
-        <MetricDetailRow
-          label={t('usage.insights.inputPrice')}
-          value={billing.inputPriceDisplay}
-          className='font-semibold text-sky-600 dark:text-sky-400'
-        />
-        <MetricDetailRow
-          label={t('usage.insights.outputPrice')}
-          value={billing.outputPriceDisplay}
-          className='font-semibold text-violet-600 dark:text-violet-400'
-        />
-        <MetricDetailRow
-          label={t('usage.insights.cacheReadCost')}
-          value={billing.cacheReadAmountDisplay}
-          className='font-bold'
-        />
-        {hasCacheWrite && (
-          <MetricDetailRow
-            label={t('usage.insights.cacheWriteCost')}
-            value={billing.cacheWriteAmountDisplay}
-            className='font-bold'
-          />
-        )}
-      </dl>
-
-      <dl className='space-y-1.5 border-t pt-2.5 text-muted-foreground tabular-nums'>
-        <MetricDetailRow
-          label={t('usage.insights.serviceTier')}
-          value={billing.serviceTierDisplay}
-          className='font-bold text-cyan-600 dark:text-cyan-400'
-        />
-        <MetricDetailRow
-          label={t('usage.insights.multiplier')}
-          value={userMultiplier}
-          className='font-bold text-blue-600 dark:text-blue-400'
-        />
-        <MetricDetailRow
-          label={t('usage.insights.original')}
-          value={billing.standardAmountDisplay}
-          className='font-bold'
-        />
-        <MetricDetailRow
-          label={t('usage.insights.userCharge')}
-          value={retailText}
-          className='font-bold text-emerald-600 dark:text-emerald-400'
-        />
-      </dl>
-
-      <dl className='space-y-1.5 border-t pt-2.5 text-muted-foreground tabular-nums'>
-        <MetricDetailRow
-          label={t('usage.insights.accountMultiplier')}
-          value={billing.multiplierDisplay}
-          className='font-bold text-blue-600 dark:text-blue-400'
-        />
-        <MetricDetailRow
-          label={t('usage.insights.accountCost')}
-          value={billing.totalAmountDisplay}
-          className='font-bold text-emerald-600 dark:text-emerald-400'
-        />
-      </dl>
-    </MetricDetail>
-  ) : null
-
-  if (compact) {
-    return (
-      <div className='space-y-1.5'>
-        {detail ?? <span className='flex min-h-11 items-center text-xs text-muted-foreground'>{t('usage.billing')}</span>}
-        {amountNode}
-      </div>
-    )
-  }
-
-  return (
-    <div className='flex w-23 items-center'>
-      {amountNode}
-      {detail}
-    </div>
+  const details = billing && (
+    <ChargeBreakdownDetail
+      billing={{ ...billing, multiplierDisplay: userMultiplier, accountMultiplierDisplay: billing.multiplierDisplay, accountCostDisplay: billing.totalAmountDisplay }}
+      retailText={retailText}
+      billingMode={billingMode}
+      compact={compact}
+    />
   )
+  if (compact) return <div className='space-y-1.5'>{details ?? <span className='flex min-h-11 items-center text-xs text-muted-foreground'>{t('usage.billing')}</span>}{amountNode}</div>
+  return <div className='flex w-23 items-center'>{amountNode}{details}</div>
 }
-
 export function UsageLatencyCell({
   record,
   compact,

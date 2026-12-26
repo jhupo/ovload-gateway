@@ -9,7 +9,7 @@ use ovload_core::{
     routing::PublicModelId,
 };
 
-use super::identity_access::{IdentityError, IdentityResult};
+use super::{identity_access::{IdentityError, IdentityResult}, observability::CurrencyCost};
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct UserUsageRanking {
@@ -91,6 +91,22 @@ impl CustomerUsageFilter {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomerUsageBilling {
+    pub input_amount: CurrencyCost,
+    pub output_amount: CurrencyCost,
+    pub cache_read_amount: CurrencyCost,
+    pub cache_write_amount: CurrencyCost,
+    pub standard_amount: CurrencyCost,
+    pub input_price_per_million: CurrencyCost,
+    pub output_price_per_million: CurrencyCost,
+    pub cache_read_price_per_million: CurrencyCost,
+    pub cache_write_price_per_million: CurrencyCost,
+    pub service_tier: Option<String>,
+    pub multiplier_percent: u32,
+    pub long_context_billing_applied: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomerUsageRecord {
     pub request_id: ModelRequestId,
     pub api_key_id: ClientApiKeyId,
@@ -111,6 +127,7 @@ pub struct CustomerUsageRecord {
     pub latency_ms: Option<u64>,
     pub retail_charge_usd: Option<Decimal>,
     pub retail_state: Option<BillingOperationState>,
+    pub billing: Option<CustomerUsageBilling>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

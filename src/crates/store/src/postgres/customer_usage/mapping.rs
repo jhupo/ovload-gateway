@@ -3,7 +3,7 @@
 use std::str::FromStr as _;
 
 use ovload_admin::model::{
-    customer_usage::{CustomerUsageRecord, CustomerUsageSummary},
+    customer_usage::{CustomerUsageBilling, CustomerUsageRecord, CustomerUsageSummary},
     identity_access::{IdentityError, IdentityResult},
 };
 use ovload_core::{
@@ -67,6 +67,25 @@ pub(super) fn record(row: &PgRow) -> IdentityResult<CustomerUsageRecord> {
             _ => Err(IdentityError::Unavailable),
         })
         .transpose()?;
+    let billing = row
+        .try_get::<Option<sqlx::types::Json<serde_json::Value>>, _>("billing_snapshot_json")
+        .map_err(db_error)?
+        .as_ref()
+        .and_then(|value| super::super::pricing::decode_billing_snapshot(&value.0))
+        .map(|value| CustomerUsageBilling {
+            input_amount: value.input_amount,
+            output_amount: value.output_amount,
+            cache_read_amount: value.cache_read_amount,
+            cache_write_amount: value.cache_write_amount,
+            standard_amount: value.standard_amount,
+            input_price_per_million: value.input_price_per_million,
+            output_price_per_million: value.output_price_per_million,
+            cache_read_price_per_million: value.cache_read_price_per_million,
+            cache_write_price_per_million: value.cache_write_price_per_million,
+            service_tier: value.service_tier,
+            multiplier_percent: value.multiplier_percent,
+            long_context_billing_applied: value.long_context_billing_applied,
+        });
     let record = CustomerUsageRecord {
         request_id: ModelRequestId::new(row.try_get::<String, _>("id").map_err(db_error)?)
             .map_err(|_| IdentityError::Unavailable)?,
@@ -100,6 +119,7 @@ pub(super) fn record(row: &PgRow) -> IdentityResult<CustomerUsageRecord> {
         latency_ms: optional_unsigned(row, "latency_ms")?,
         retail_charge_usd: amount(row)?,
         retail_state,
+        billing,
     };
     if record
         .completed_at

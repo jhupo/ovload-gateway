@@ -33,6 +33,21 @@ type RetailCharge = {
   currency: 'USD'
   scale: 10
 }
+export type CustomerUsageBilling = {
+  input_amount_display: string
+  output_amount_display: string
+  cache_read_amount_display: string
+  cache_write_amount_display: string
+  input_price_display: string
+  output_price_display: string
+  cache_read_price_display: string
+  cache_write_price_display: string
+  service_tier_display: string
+  standard_amount_display: string
+  multiplier_display: string
+  long_context_billing_applied: boolean
+}
+
 export type CustomerUsageRecord = TokenFacts &
   RetailCharge & {
     request_id: string
@@ -60,6 +75,7 @@ export type CustomerUsageRecord = TokenFacts &
     first_token_ms: number | null
     latency_ms: number | null
     retail_state: RetailBillingState | null
+    billing?: CustomerUsageBilling | null
   }
 export type CustomerUsageSummary = TokenFacts &
   RetailCharge & {

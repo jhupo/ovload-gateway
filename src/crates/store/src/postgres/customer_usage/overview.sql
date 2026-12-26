@@ -9,6 +9,7 @@ with clock as (
     left join commerce_request_settlements b on b.operation_id = m.id and b.tenant_id = m.tenant_id
       and b.user_id = m.user_id and b.model_key_id = m.client_api_key_ref
     where m.owns_client_admission and m.outcome = 'succeeded' and m.tenant_id = $1 and m.user_id = $2
+      and (m.provider_kind is distinct from 'openai' or m.request_kind is distinct from 'prewarm')
       and m.started_at <= (select as_of from clock)
 ), periods as (
     select p.name, jsonb_build_object(
@@ -16,10 +17,10 @@ with clock as (
         'succeeded', count(*) filter (where m.outcome = 'succeeded'),
         'failed', count(*) filter (where m.outcome in ('failed', 'incomplete')),
         'completed', count(*) filter (where m.outcome <> 'running'),
-        'total', case when count(m.total_tokens) = count(m.id) then coalesce(sum(m.total_tokens), 0) end,
-        'input', case when count(m.input_tokens) = count(m.id) then coalesce(sum(m.input_tokens), 0) end,
-        'output', case when count(m.output_tokens) = count(m.id) then coalesce(sum(m.output_tokens), 0) end,
-        'cached', case when count(m.cached_input_tokens) = count(m.id) then coalesce(sum(m.cached_input_tokens), 0) end,
+        'total', coalesce(sum(m.total_tokens), 0),
+        'input', coalesce(sum(m.input_tokens), 0),
+        'output', coalesce(sum(m.output_tokens), 0),
+        'cached', coalesce(sum(m.cached_input_tokens), 0),
         'settled', coalesce(sum(m.settled), 0)::text,
         'latency_ms', round(avg(m.latency_ms)),
         'first_token_ms', round(avg(m.first_token_ms))

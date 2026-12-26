@@ -2799,6 +2799,7 @@
     "cacheWrite": "缓存写入",
     "charge": "用户计费",
     "cost": "上游成本",
+    "upstreamCost": "上游成本",
     "duration": "总耗时",
     "firstToken": "首字",
     "speed": "输出速度",

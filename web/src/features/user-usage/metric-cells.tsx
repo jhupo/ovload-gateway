@@ -1,7 +1,6 @@
-import { useTranslation } from 'react-i18next'
 import type { CustomerUsageRecord } from '@/api/customer-usage'
-import { MetricDetail, MetricDetailRow } from '@/components/data-table/metric-detail'
 import {
+  ChargeBreakdownDetail,
   LatencyUsageCell,
   TokenUsageCell,
 } from '@/components/data-table/usage-metric-cells'
@@ -40,44 +39,45 @@ export function CustomerLatencyCell({ record, compact }: MetricProps) {
 }
 
 export function CustomerChargeCell({ record, compact }: MetricProps) {
-  const { t } = useTranslation()
   const format = useUsageFormat()
   const amount = format.money(record.retail_charge_usd)
   const funding = record.context?.funding
   const billingMode = funding
-    ? t('usage.fundingSources.' + funding, { defaultValue: funding })
+    ? format.funding(funding)
     : null
-  const details = (record.retail_charge_usd != null || funding) && (
-    <MetricDetail caption={compact ? t('usage.billing') : undefined} title={t('liveUsage.chargeDetails')}>
-      <dl className='space-y-1.5 text-muted-foreground tabular-nums'>
-        <MetricDetailRow
-          label={t('liveUsage.charge')}
-          value={amount}
-          className='font-bold text-emerald-600 dark:text-emerald-400'
-        />
-        <MetricDetailRow label={t('liveUsage.billingMode')} value={billingMode ?? '—'} />
-      </dl>
-    </MetricDetail>
+  const billing = record.billing
+    ? {
+        inputAmountDisplay: record.billing.input_amount_display,
+        outputAmountDisplay: record.billing.output_amount_display,
+        cacheReadAmountDisplay: record.billing.cache_read_amount_display,
+        cacheWriteAmountDisplay: record.billing.cache_write_amount_display,
+        inputPriceDisplay: record.billing.input_price_display,
+        outputPriceDisplay: record.billing.output_price_display,
+        cacheReadPriceDisplay: record.billing.cache_read_price_display,
+        cacheWritePriceDisplay: record.billing.cache_write_price_display,
+        standardAmountDisplay: record.billing.standard_amount_display,
+        serviceTierDisplay: record.billing.service_tier_display,
+        multiplierDisplay: record.billing.multiplier_display,
+      }
+    : null
+  const details = (record.retail_charge_usd != null || funding || billing) && (
+    <ChargeBreakdownDetail
+      billing={billing}
+      retailText={amount}
+      billingMode={billingMode}
+      compact={compact}
+    />
   )
   return (
-    <div
-      className={compact ? 'min-w-0' : 'flex w-23 items-center'}
-    >
+    <div className={compact ? 'min-w-0' : 'flex w-23 items-center'}>
       {compact && (details || (
-        <div className='flex min-h-11 items-center text-xs text-muted-foreground'>{t('usage.billing')}</div>
+        <div className='flex min-h-11 items-center text-xs text-muted-foreground'>{format.billingLabel()}</div>
       ))}
       <div className='grid min-w-0 flex-1 gap-0.5'>
-        <span
-          className='truncate font-mono text-xs font-semibold text-emerald-600 tabular-nums dark:text-emerald-400'
-          title={amount}
-        >
+        <span className='truncate font-mono text-xs font-semibold text-emerald-600 tabular-nums dark:text-emerald-400' title={amount}>
           {amount}
         </span>
-        {billingMode && (
-          <span className='truncate text-[11px] text-muted-foreground' title={billingMode}>
-            {billingMode}
-          </span>
-        )}
+        {billingMode && <span className='truncate text-[11px] text-muted-foreground' title={billingMode}>{billingMode}</span>}
       </div>
       {!compact && details}
     </div>
