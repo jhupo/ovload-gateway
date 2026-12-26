@@ -125,7 +125,7 @@ fn encoder_should_preserve_raw_images_hosted_tools_and_unknown_fields() {
 
     assert_eq!(body.pointer("/model"), Some(&json!("grok-routed")));
     assert_eq!(body.pointer("/stream"), Some(&json!(true)));
-    assert_eq!(body.pointer("/store"), Some(&json!(false)));
+    assert_eq!(body.pointer("/store"), Some(&json!(true)));
     assert_eq!(
         body.pointer("/include"),
         Some(&json!(["reasoning.encrypted_content", "no_inline_citations"]))
@@ -180,14 +180,20 @@ fn encoder_should_strip_all_client_metadata_before_grok_build() {
 
 #[test]
 fn encoder_should_apply_build_defaults_and_preserve_requested_includes() {
-    for (fields, expected_include) in [
-        (json!({}), json!(["reasoning.encrypted_content", "no_inline_citations"])),
+    for (fields, expected_store, expected_include) in [
+        (
+            json!({}),
+            false,
+            json!(["reasoning.encrypted_content", "no_inline_citations"]),
+        ),
         (
             json!({"store": null, "include": null}),
+            false,
             json!(["reasoning.encrypted_content", "no_inline_citations"]),
         ),
         (
             json!({"store": true, "include": ["web_search_call.action.sources"]}),
+            true,
             json!([
                 "web_search_call.action.sources",
                 "reasoning.encrypted_content",
@@ -196,6 +202,7 @@ fn encoder_should_apply_build_defaults_and_preserve_requested_includes() {
         ),
         (
             json!({"store": false, "include": ["no_inline_citations", "reasoning.encrypted_content", "no_inline_citations"]}),
+            false,
             json!(["no_inline_citations", "reasoning.encrypted_content"]),
         ),
     ] {
@@ -204,7 +211,7 @@ fn encoder_should_apply_build_defaults_and_preserve_requested_includes() {
         let encoded = GrokResponsesRequest::encode(&raw_request(body), "grok-4.7", &client_key())
             .expect("build defaults");
 
-        assert_eq!(encoded.body()["store"], json!(false));
+        assert_eq!(encoded.body()["store"], json!(expected_store));
         assert_eq!(encoded.body()["include"], expected_include);
     }
 }

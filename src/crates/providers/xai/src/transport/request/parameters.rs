@@ -14,7 +14,9 @@ pub(super) fn normalize_build_request(
 fn apply_build_response_defaults(
     body: &mut Map<String, Value>,
 ) -> Result<(), GrokRequestEncodeError> {
-    body.insert("store".to_owned(), Value::Bool(false));
+    if body.get("store").is_none_or(Value::is_null) {
+        body.insert("store".to_owned(), Value::Bool(false));
+    }
 
     let include = body
         .entry("include".to_owned())
