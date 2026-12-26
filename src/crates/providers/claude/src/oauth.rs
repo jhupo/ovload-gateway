@@ -1,6 +1,7 @@
 //! Claude Code PKCE OAuth authorization, profile lookup, and token refresh with permanent revocation tracking.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
@@ -17,7 +18,7 @@ use ovload_admin::model::provider_credentials::{
 use ovload_admin::model::{AdminError, Revision};
 use ovload_admin::ports::provider::{ProviderAdminError, ProviderAdminErrorKind};
 use ovload_core::account::{
-    AccountErrorReason, AccountStateChange, CredentialCasOutcome, CredentialCasUpdate,
+    AccountErrorReason, AccountStateChange, CredentialCasUpdate, CredentialRevision,
     CredentialState, OpaqueProviderData, OutboundProxy, ProviderAccount, ProviderAccountId,
     ProviderAccountUpdate,
 };
@@ -26,7 +27,7 @@ use ovload_core::provider_ports::{
     NewOAuthPendingFlow, OAuthPendingBinding, OAuthPendingClaimOutcome, OAuthPendingConsumeOutcome,
     OAuthPendingFlowPort, OAuthPendingPutOutcome, OAuthPendingReleaseOutcome,
     ProviderLeaseAcquisition, ProviderLeaseGuard, ProviderLeaseRequest,
-    ProviderRefreshCapacityRequest, ProviderRefreshLeaseRequest,
+    ProviderRefreshCapacityRequest, ProviderRefreshLeaseRequest, ProviderStorePorts,
 };
 use ovload_core::routing::ProviderKind;
 use ovload_core::upstream::UpstreamSendState;
@@ -34,9 +35,10 @@ use reqwest::header::HeaderMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
 use super::network::build_custom_ca_client;
-use super::profile::{self, ClaudeWireProfileState};
+use super::profile;
 use super::{CLAUDE_PROVIDER_NAME, ClaudeCredential, ClaudeProvider};
 
 const CLAUDE_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
@@ -52,8 +54,6 @@ const CLAUDE_SCOPES: &str =
 pub(crate) struct Tokens {
     pub refresh_token: String,
     pub expires_at: DateTime<Utc>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
     pub subject: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
@@ -100,6 +100,7 @@ fn oauth_client(proxy: Option<&OutboundProxy>) -> Result<reqwest::Client, Provid
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30));
     if let Some(proxy) = proxy {
         let normalized = super::network::normalize_remote_dns_proxy(proxy.expose_url());
@@ -118,7 +119,7 @@ enum OAuthRefreshFailureKind {
 
 async fn post_oauth_json(
     client: &reqwest::Client,
-    profile_state: &ClaudeWireProfileState,
+    request_profile: Option<&OpaqueProviderData>,
     url: &str,
     bearer: Option<&str>,
     body: Option<&Value>,
@@ -132,7 +133,7 @@ async fn post_oauth_json(
         "anthropic-version",
         reqwest::header::HeaderValue::from_static(ovload_protocol::claude::ANTHROPIC_VERSION),
     );
-    profile::apply_cli_headers(profile_state, None, &mut headers)
+    profile::apply_cli_headers(request_profile, &mut headers, false)
         .map_err(|_| (admin_unavailable(), OAuthRefreshFailureKind::Transient))?;
 
     let mut req = if let Some(json_body) = body {
@@ -167,8 +168,7 @@ async fn post_oauth_json(
         let err_code = parsed
             .get("error")
             .and_then(|e| e.as_str().or_else(|| e.get("type").and_then(Value::as_str)));
-        let permanent = matches!(err_code, Some("invalid_grant" | "unauthorized_client"))
-            || matches!(status.as_u16(), 401 | 403);
+        let permanent = oauth_revoked(status, err_code);
         let kind = if permanent {
             OAuthRefreshFailureKind::PermanentRevocation
         } else {
@@ -185,7 +185,12 @@ async fn post_oauth_json(
             permanent,
             "Claude OAuth HTTP request rejected"
         );
-        return Err((admin_upstream(msg), kind));
+        let failure = if permanent {
+            ProviderAdminError::new(ProviderAdminErrorKind::CredentialRefreshRequired).with_public_message(msg)
+        } else {
+            admin_upstream(msg)
+        };
+        return Err((failure, kind));
     }
     if parsed.is_null() {
         return Err((
@@ -194,6 +199,12 @@ async fn post_oauth_json(
         ));
     }
     Ok(parsed)
+}
+
+fn oauth_revoked(status: reqwest::StatusCode, code: Option<&str>) -> bool {
+    matches!(code, Some("invalid_grant" | "unauthorized_client"))
+        || (matches!(status.as_u16(), 401 | 403)
+            && matches!(code, Some("authentication_error" | "permission_error" | "invalid_client")))
 }
 
 fn callback_code(callback: &str, state: &str) -> Result<String, ProviderAdminError> {
@@ -267,15 +278,15 @@ fn parse_tokens(
         oauth: Some(Tokens {
             refresh_token: refresh,
             expires_at: Utc::now() + TimeDelta::seconds(expires as i64),
-            project: previous.as_ref().and_then(|t| t.project.clone()),
             subject: previous
                 .as_ref()
                 .map_or_else(String::new, |t| t.subject.clone()),
             email: previous.and_then(|t| t.email),
         }),
     };
-    cred.validate()
-        .map_err(|_| admin_upstream("Claude credential validation failed"))?;
+    if cred.oauth.as_ref().is_some_and(|token| !token.subject.is_empty()) {
+        cred.validate().map_err(|_| admin_upstream("Claude credential validation failed"))?;
+    }
     Ok(cred)
 }
 
@@ -315,6 +326,7 @@ impl AuthorizationCommitGuard for PendingGuard {
 }
 
 pub(crate) struct RefreshGuard {
+    _local: OwnedMutexGuard<()>,
     _lease: Box<dyn ProviderLeaseGuard>,
     _capacity: Box<dyn ProviderLeaseGuard>,
 }
@@ -323,9 +335,20 @@ impl CredentialCommitGuard for RefreshGuard {
     fn finish(self: Box<Self>) {}
 }
 
-struct NoopGuard;
-impl CredentialCommitGuard for NoopGuard {
-    fn finish(self: Box<Self>) {}
+#[derive(Clone)]
+enum RefreshOutcome {
+    Updated(ProviderAccount),
+    TransientFailure(ProviderAccount),
+}
+
+type RefreshKey = (ProviderAccountId, CredentialRevision);
+type RefreshFlight = watch::Receiver<Option<Result<RefreshOutcome, ProviderErrorKind>>>;
+
+pub(crate) struct OAuthRefresh {
+    kind: ProviderKind,
+    ports: ProviderStorePorts,
+    locks: Mutex<BTreeMap<ProviderAccountId, Weak<Mutex<()>>>>,
+    flights: Mutex<BTreeMap<RefreshKey, RefreshFlight>>,
 }
 
 impl ClaudeProvider {
@@ -469,6 +492,7 @@ impl ClaudeProvider {
             .and_then(Value::as_str)
             .ok_or_else(admin_invalid)?;
         let client = oauth_client(pending.outbound_proxy())?;
+        let profile = self.active_request_profile().await.map_err(|_| admin_unavailable())?;
         let token_body = json!({
             "grant_type": "authorization_code",
             "client_id": CLAUDE_CLIENT_ID,
@@ -479,7 +503,7 @@ impl ClaudeProvider {
         });
         let token_resp = post_oauth_json(
             &client,
-            &self.profile,
+            profile.as_ref(),
             CLAUDE_TOKEN_URL,
             None,
             Some(&token_body),
@@ -489,7 +513,7 @@ impl ClaudeProvider {
         let mut credential = parse_tokens(token_resp, None)?;
         let identity = post_oauth_json(
             &client,
-            &self.profile,
+            profile.as_ref(),
             CLAUDE_PROFILE_URL,
             Some(&credential.api_key),
             None,
@@ -513,6 +537,15 @@ impl ClaudeProvider {
         let token_subject = token.subject.clone();
         let token_email = token.email.clone();
         let token_expires_at = token.expires_at;
+        credential.validate().map_err(|_| admin_upstream("Claude credential validation failed"))?;
+        let organization = identity.get("organization");
+        let plan_type = if identity.pointer("/account/has_claude_max").and_then(Value::as_bool) == Some(true) {
+            Some("max".to_owned())
+        } else if identity.pointer("/account/has_claude_pro").and_then(Value::as_bool) == Some(true) {
+            Some("pro".to_owned())
+        } else {
+            organization.and_then(|value| value.get("organization_type")).and_then(Value::as_str).map(str::to_owned)
+        };
 
         let prepared = match pending.target() {
             AuthorizationMutationTarget::Create { name } => {
@@ -529,12 +562,12 @@ impl ClaudeProvider {
                     email: token_email,
                     upstream_user_id: Some(token_subject),
                     upstream_account_id: None,
-                    plan_type: None,
+                    plan_type,
                     authentication_kind: "oauth".into(),
                     provider_material: credential.document()?,
                     has_refresh_token: true,
                     access_token_expires_at: Some(token_expires_at),
-                    next_refresh_at: None,
+                    next_refresh_at: Some(token_expires_at - TimeDelta::minutes(5)),
                     enabled: true,
                     credential_state: AdminCredentialState::Ready,
                     credential_observed_at: Utc::now(),
@@ -552,7 +585,8 @@ impl ClaudeProvider {
                     &self.kind,
                     &account,
                     credential,
-                    Box::new(NoopGuard),
+                    plan_type,
+                    Box::new(super::admin::NoopCommitGuard),
                 )?))
             }
         };
@@ -564,17 +598,56 @@ impl ClaudeProvider {
         command: PrepareCredentialRefresh,
     ) -> Result<PreparedCredentialRotation, ProviderAdminError> {
         let id = ProviderAccountId::new(command.account.id.clone()).map_err(|_| admin_invalid())?;
-        let account = self.account(&id).await.map_err(|_| admin_invalid())?;
+        let lock = self.oauth_refresh.lock_account(&id).await;
+        let account = self.account(&id).await.map_err(super::admin::admin_request_error)?;
         if account.revision().get() != command.account.credential_revision.get() {
             return Err(ProviderAdminError::new(ProviderAdminErrorKind::Conflict));
         }
-        let (credential, guard) = self.refresh_oauth_tokens(&account).await?;
-        build_rotation(&self.kind, &account, credential, Box::new(guard))
+        let (credential, guard) = self.oauth_refresh.exchange(&account, lock).await?;
+        build_rotation(&self.kind, &account, credential, None, Box::new(guard))
     }
 
-    async fn refresh_oauth_tokens(
+    pub(crate) async fn fresh_account(
+        &self,
+        account: ProviderAccount,
+    ) -> Result<ProviderAccount, ProviderError> {
+        if account.authentication_kind() != "oauth" || !account.has_refresh_token() {
+            return Ok(account);
+        }
+        let Some(expires_at) = account.access_token_expires_at() else {
+            return Ok(account);
+        };
+        let policy = self.ports.runtime_policy().load_refresh_policy().await
+            .map_err(|_| super::infrastructure_unavailable())?;
+        if expires_at > SystemTime::now() + policy.margin() {
+            return Ok(account);
+        }
+        self.refresh_account(&account, false).await
+    }
+
+    pub(crate) async fn refresh_account(
+        &self,
+        previous: &ProviderAccount,
+        force: bool,
+    ) -> Result<ProviderAccount, ProviderError> {
+        match self.oauth_refresh.refresh(previous).await? {
+            RefreshOutcome::Updated(account) => Ok(account),
+            RefreshOutcome::TransientFailure(account) if !force && account.access_token_expires_at()
+                .is_some_and(|expires| expires > SystemTime::now() + Duration::from_secs(30)) => Ok(account),
+            RefreshOutcome::TransientFailure(_) => Err(super::infrastructure_unavailable()),
+        }
+    }
+}
+
+impl OAuthRefresh {
+    pub(crate) fn new(kind: ProviderKind, ports: ProviderStorePorts) -> Self {
+        Self { kind, ports, locks: Mutex::default(), flights: Mutex::default() }
+    }
+
+    async fn exchange(
         &self,
         account: &ProviderAccount,
+        local: OwnedMutexGuard<()>,
     ) -> Result<(ClaudeCredential, RefreshGuard), ProviderAdminError> {
         if account.provider() != &self.kind || account.authentication_kind() != "oauth" {
             return Err(admin_invalid());
@@ -616,18 +689,21 @@ impl ClaudeProvider {
             .await
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Conflict))?;
         let credential = ClaudeCredential::decode(loaded.credential.expose_to_provider())
-            .map_err(|_| admin_invalid())?;
-        let current = credential.oauth.ok_or_else(admin_invalid)?;
+            .map_err(super::admin::admin_request_error)?;
+        let current = credential.oauth.ok_or_else(admin_unavailable)?;
         let body = json!({
             "grant_type": "refresh_token",
             "client_id": CLAUDE_CLIENT_ID,
             "refresh_token": current.refresh_token,
         });
         let client = oauth_client(account.outbound_proxy())?;
-        match post_oauth_json(&client, &self.profile, CLAUDE_TOKEN_URL, None, Some(&body)).await {
+        let profile = super::load_request_profile(&self.ports, &self.kind).await
+            .map_err(|_| admin_unavailable())?;
+        match post_oauth_json(&client, profile.as_ref(), CLAUDE_TOKEN_URL, None, Some(&body)).await {
             Ok(resp) => Ok((
                 parse_tokens(resp, Some(current))?,
                 RefreshGuard {
+                    _local: local,
                     _lease: lease,
                     _capacity: capacity,
                 },
@@ -658,85 +734,107 @@ impl ClaudeProvider {
         }
     }
 
-    pub(crate) async fn fresh_account(
-        &self,
-        account: ProviderAccount,
-    ) -> Result<ProviderAccount, ProviderError> {
-        if account.authentication_kind() != "oauth" {
-            return Ok(account);
-        }
-        let policy = self
-            .ports
-            .runtime_policy()
-            .load_refresh_policy()
-            .await
-            .map_err(|_| super::invalid())?;
-        if account
-            .access_token_expires_at()
-            .is_some_and(|expires| expires > SystemTime::now() + policy.margin())
-        {
-            return Ok(account);
-        }
-        let (credential, _guard) = match self.refresh_oauth_tokens(&account).await {
-            Ok(refreshed) => refreshed,
-            Err(_) => {
-                let latest = self.account(account.id()).await?;
-                if !matches!(
-                    latest.credential_state(),
-                    CredentialState::Unknown | CredentialState::Ready
-                ) {
-                    return Err(super::err(
-                        ProviderErrorKind::Unauthorized,
-                        UpstreamSendState::NotSent,
-                    ));
-                }
-                if latest
-                    .access_token_expires_at()
-                    .is_some_and(|expires| expires > SystemTime::now() + Duration::from_secs(30))
-                {
-                    return Ok(latest);
-                }
-                return Err(super::err(
-                    ProviderErrorKind::ProviderInfrastructureUnavailable,
-                    UpstreamSendState::NotSent,
-                ));
+    async fn lock_account(&self, id: &ProviderAccountId) -> OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.locks.lock().await;
+            locks.retain(|_, lock| lock.strong_count() != 0);
+            if let Some(lock) = locks.get(id).and_then(std::sync::Weak::upgrade) {
+                lock
+            } else {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                locks.insert(id.clone(), Arc::downgrade(&lock));
+                lock
             }
         };
-        let token = credential.oauth.as_ref().ok_or_else(super::invalid)?;
-        let fields = serde_json::to_value(&credential)
-            .map_err(|_| super::invalid())?
-            .as_object()
-            .cloned()
-            .ok_or_else(super::invalid)?;
-        let update = CredentialCasUpdate::new(
-            account.id().clone(),
-            account.revision(),
-            ProviderAccountUpdate {
-                account_id: account.id().clone(),
-                name: account.name().to_owned(),
-                email: account.email().map(str::to_owned),
-                plan_type: account.plan_type().map(str::to_owned),
-            },
-            ovload_core::account::PlaintextCredential::new(fields),
-            true,
-            Some(token.expires_at.into()),
-            None,
-        )
-        .map_err(|_| super::invalid())?
-        .preserving_profile();
-        match self
-            .ports
-            .accounts()
-            .compare_and_swap_credential(update)
-            .await
-            .map_err(|_| super::invalid())?
-        {
-            CredentialCasOutcome::Updated(_) => self.account(account.id()).await,
-            CredentialCasOutcome::Conflict => Err(super::err(
-                ProviderErrorKind::ProviderInfrastructureUnavailable,
-                UpstreamSendState::NotSent,
-            )),
+        lock.lock_owned().await
+    }
+
+    async fn refresh(
+        self: &Arc<Self>,
+        previous: &ProviderAccount,
+    ) -> Result<RefreshOutcome, ProviderError> {
+        let key = (previous.id().clone(), previous.revision());
+        let mut flight = {
+            let mut flights = self.flights.lock().await;
+            flights.retain(|_, flight| flight.has_changed().is_ok());
+            if let Some(flight) = flights.get(&key) {
+                flight.clone()
+            } else {
+                let (result, flight) = watch::channel(None);
+                flights.insert(key.clone(), flight.clone());
+                let service = Arc::clone(self);
+                // A cancelled waiter must not interrupt the exchange or the credential CAS.
+                drop(tokio::spawn(async move {
+                    let outcome = service.exchange_and_persist(&key).await.map_err(|error| error.kind());
+                    let mut flights = service.flights.lock().await;
+                    let _ = result.send_replace(Some(outcome));
+                    flights.remove(&key);
+                }));
+                flight
+            }
+        };
+        let result = flight.wait_for(Option::is_some).await
+            .map_err(|_| super::infrastructure_unavailable())?;
+        result.as_ref().expect("refresh result is available").clone()
+            .map_err(|kind| super::err(kind, UpstreamSendState::NotSent))
+    }
+
+    async fn exchange_and_persist(&self, key: &RefreshKey) -> Result<RefreshOutcome, ProviderError> {
+        let (id, revision) = key;
+        let lock = self.lock_account(id).await;
+        let account = super::load_account(&self.ports, &self.kind, id).await?;
+        let unauthorized = || super::err(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent);
+        if !matches!(account.credential_state(), CredentialState::Unknown | CredentialState::Ready) {
+            return Err(unauthorized());
         }
+        if !account.enabled() || account.authentication_kind() != "oauth" {
+            return Err(super::infrastructure_unavailable());
+        }
+        if account.revision() != *revision {
+            return Ok(RefreshOutcome::Updated(account));
+        }
+        let (credential, _guard) = match self.exchange(&account, lock).await {
+            Ok(refreshed) => refreshed,
+            Err(failure) => {
+                let latest = super::load_account(&self.ports, &self.kind, id).await?;
+                if !matches!(latest.credential_state(), CredentialState::Unknown | CredentialState::Ready) {
+                    return Err(unauthorized());
+                }
+                if !latest.enabled() || latest.authentication_kind() != "oauth" {
+                    return Err(super::infrastructure_unavailable());
+                }
+                if latest.revision() != account.revision() {
+                    return Ok(RefreshOutcome::Updated(latest));
+                }
+                if failure.kind() == ProviderAdminErrorKind::CredentialRefreshRequired {
+                    return Err(unauthorized());
+                }
+                return Ok(RefreshOutcome::TransientFailure(latest));
+            }
+        };
+        let token = credential.oauth.as_ref().ok_or_else(super::infrastructure_unavailable)?;
+        let fields = serde_json::to_value(&credential).ok().and_then(|value| value.as_object().cloned())
+            .ok_or_else(super::infrastructure_unavailable)?;
+        let update = CredentialCasUpdate::new(
+            account.id().clone(), account.revision(),
+            ProviderAccountUpdate {
+                account_id: account.id().clone(), name: account.name().to_owned(),
+                email: account.email().map(str::to_owned), plan_type: account.plan_type().map(str::to_owned),
+            },
+            ovload_core::account::PlaintextCredential::new(fields), true, Some(token.expires_at.into()),
+            Some((token.expires_at - TimeDelta::minutes(5)).into()),
+        ).map_err(|_| super::infrastructure_unavailable())?.preserving_profile();
+        // Reload the stored revision after either a successful commit or a CAS conflict.
+        self.ports.accounts().compare_and_swap_credential(update).await
+            .map_err(|_| super::infrastructure_unavailable())?;
+        let latest = super::load_account(&self.ports, &self.kind, id).await?;
+        if !matches!(latest.credential_state(), CredentialState::Unknown | CredentialState::Ready) {
+            return Err(unauthorized());
+        }
+        if !latest.enabled() || latest.authentication_kind() != "oauth" || latest.revision() == account.revision() {
+            return Err(super::infrastructure_unavailable());
+        }
+        Ok(RefreshOutcome::Updated(latest))
     }
 }
 
@@ -744,6 +842,7 @@ fn build_rotation(
     kind: &ProviderKind,
     account: &ProviderAccount,
     credential: ClaudeCredential,
+    plan_type: Option<String>,
     guard: Box<dyn CredentialCommitGuard>,
 ) -> Result<PreparedCredentialRotation, ProviderAdminError> {
     let token = credential.oauth.as_ref().ok_or_else(admin_invalid)?;
@@ -756,14 +855,32 @@ fn build_rotation(
             replacement_identity: None,
             name: account.name().into(),
             email: account.email().map(str::to_owned),
-            plan_type: account.plan_type().map(str::to_owned),
-            preserve_profile: true,
+            preserve_profile: plan_type.is_none(),
+            plan_type: plan_type.or_else(|| account.plan_type().map(str::to_owned)),
             preserve_credential_state: false,
             provider_material: credential.document()?,
             has_refresh_token: true,
             access_token_expires_at: Some(token.expires_at),
-            next_refresh_at: None,
+            next_refresh_at: Some(token.expires_at - TimeDelta::minutes(5)),
         },
         guard,
     ))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn oauth_html_forbidden_is_transient_and_uses_selected_user_agent() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{header, method, path}};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/oauth/token"))
+        .and(header("user-agent", "claude-cli/2.1.100 (external, cli)"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("<html>Access denied</html>"))
+        .expect(1).mount(&server).await;
+    let profile = profile::object(json!({"preset":"linux-x64","versionMode":"fixed","cliVersion":"2.1.100"}));
+    let result = post_oauth_json(&reqwest::Client::new(), Some(&profile),
+        &format!("{}/v1/oauth/token", server.uri()), None, Some(&json!({}))).await;
+    assert!(matches!(result, Err((_, OAuthRefreshFailureKind::Transient))));
+    assert!(oauth_revoked(reqwest::StatusCode::BAD_REQUEST, Some("invalid_grant")));
+    assert!(!oauth_revoked(reqwest::StatusCode::UNAUTHORIZED, None));
 }

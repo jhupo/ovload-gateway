@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use ovload_core::account::{
@@ -11,12 +11,11 @@ use ovload_core::account::{
 };
 use ovload_core::concurrency::CapacityWait;
 use ovload_core::engine::AttemptContext;
-use ovload_core::engine::provider::{AccountScheduler, ProviderRequest, ScheduledProviderAttempt};
-use ovload_core::engine::upstream_adapter::UpstreamAdapterSelection;
+use ovload_core::engine::provider::{AccountScheduler, ProviderRequest, ProviderSelectionObservation, ScheduledProviderAttempt};
 use ovload_core::error::{ProviderError, ProviderErrorKind};
 use ovload_core::operation::Operation;
 use ovload_core::provider_ports::{
-    ProviderConcurrencyPool, ProviderCooldown, ProviderLeaseAcquisition, ProviderLeaseGuard,
+    ProviderConcurrencyPool, ProviderCooldown, ProviderCooldownScope, ProviderLeaseAcquisition, ProviderLeaseGuard,
     ProviderLeaseRequest, ProviderSchedulingLeaseRequest,
 };
 use ovload_core::routing::UpstreamModelId;
@@ -31,6 +30,7 @@ pub(crate) struct ClaudeAccountScheduler {
 pub(crate) struct SelectedClaudeAccount {
     pub(crate) account: ProviderAccount,
     pub(crate) credential: ClaudeCredential,
+    pub(crate) observation: ProviderSelectionObservation,
     pub(crate) _guard: Box<dyn ProviderLeaseGuard>,
 }
 
@@ -47,6 +47,61 @@ fn infra() -> ProviderError {
         ProviderErrorKind::ProviderInfrastructureUnavailable,
         UpstreamSendState::NotSent,
     )
+}
+
+fn can_refresh(candidate: &AccountCandidate, now: SystemTime) -> bool {
+    let account = &candidate.account;
+    account.authentication_kind() == "oauth"
+        && account.has_refresh_token()
+        && account.enabled()
+        && matches!(account.credential_state(), CredentialState::Unknown | CredentialState::Ready)
+        && !account.quota().is_exhausted()
+        && !candidate.signals.cooldown.is_some_and(|cooldown| cooldown.is_active(now))
+}
+
+fn should_refresh_after_lease(
+    candidate: &AccountCandidate,
+    now: SystemTime,
+    refreshed: bool,
+) -> bool {
+    can_refresh(candidate, now)
+        && !(refreshed
+            && candidate.account.access_token_expires_at().is_some_and(|expiry| expiry > now))
+}
+
+#[cfg(test)]
+#[test]
+fn short_lived_refreshed_token_is_reused_until_expiry() {
+    use ovload_core::account::{CredentialRevision, ProviderAccountId};
+    use ovload_core::routing::ProviderKind;
+
+    let now = std::time::UNIX_EPOCH + Duration::from_secs(60);
+    let expiry = now + Duration::from_secs(1);
+    let account = ProviderAccount::new(
+        ProviderAccountId::new("acct_claude_refresh").unwrap(),
+        ProviderKind::new("claude").unwrap(),
+        "test".into(),
+        None,
+        "oauth".into(),
+        CredentialRevision::new(2).unwrap(),
+        Some(expiry),
+    )
+    .with_refresh_schedule(true, Some(now));
+    let candidate = AccountCandidate {
+        account,
+        signals: AccountRuntimeSignals {
+            in_flight: 0,
+            last_started_at: None,
+            quota_reset_at: None,
+            quota_remaining_rank: None,
+            cooldown: None,
+            failure_rate_basis_points: None,
+            first_output_latency_ms: None,
+        },
+    };
+    assert!(should_refresh_after_lease(&candidate, now, false));
+    assert!(!should_refresh_after_lease(&candidate, now, true));
+    assert!(should_refresh_after_lease(&candidate, expiry, true));
 }
 
 #[async_trait]
@@ -69,12 +124,7 @@ impl AccountScheduler for ClaudeAccountScheduler {
             .upstream_model()
             .cloned()
             .ok_or_else(denied)?;
-        if matches!(
-            context.upstream_adapter(&self.provider.kind, &model)?,
-            UpstreamAdapterSelection::Native
-        ) {
-            execution::validate_operation(request.operation())?;
-        }
+
         let selected = tokio::select! {
             biased;
             _ = context.cancellation().cancelled() => return Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::NotSent)),
@@ -141,6 +191,7 @@ impl ClaudeAccountScheduler {
         context: &AttemptContext,
         model: &UpstreamModelId,
     ) -> Result<SelectedClaudeAccount, ProviderError> {
+        let started = Instant::now();
         let policy = context.account_selection_policy().queue_policy();
         let mut waiting = CapacityWait::new(
             &self.provider.waiting,
@@ -161,9 +212,12 @@ impl ClaudeAccountScheduler {
         let mut affinity_wait = context
             .account_selection_policy()
             .preferred_account_wait(context.deadline());
+        let mut refresh_failure = None;
+        let mut refresh_excluded = BTreeSet::new();
+        let mut expiry_recovery_attempted = BTreeSet::new();
+        let mut refreshed_accounts = BTreeSet::new();
         'refresh: loop {
             let mut accounts = Vec::new();
-            let mut refresh_failure = None;
             for account in self.provider.accounts(Some(&account_ids)).await? {
                 if context
                     .required_account()
@@ -173,17 +227,15 @@ impl ClaudeAccountScheduler {
                             .candidate()
                             .account_scope()
                             .allows_model(account.id(), model.as_str()))
+                    || context.excluded_accounts().contains(account.id())
+                    || refresh_excluded.contains(account.id())
+                    || (!context.is_diagnostic_required_account() && (!account.enabled()
+                        || !matches!(account.credential_state(), CredentialState::Unknown | CredentialState::Ready)))
                     || !account.model_access().allows(model.as_str())
                 {
                     continue;
                 }
-                let account = match self.provider.fresh_account(account).await {
-                    Ok(account) => account,
-                    Err(error) => {
-                        refresh_failure = Some(error);
-                        continue;
-                    }
-                };
+
                 let adapter = context.upstream_adapter_for_account(
                     &self.provider.kind,
                     model,
@@ -216,7 +268,7 @@ impl ClaudeAccountScheduler {
                 .map_err(|_| infra())?;
             let mut candidates = Vec::with_capacity(accounts.len());
             for account in accounts {
-                let cooldown = self
+                let mut cooldown = self
                     .provider
                     .ports
                     .cooldowns()
@@ -225,6 +277,24 @@ impl ClaudeAccountScheduler {
                     .map_err(|_| infra())?
                     .filter(|c| c.credential_revision() == account.revision())
                     .map(|c| c.scheduling_state());
+                if let Some(group) = ["sonnet", "opus"].into_iter().find(|group| {
+                    model.as_str().split('-').any(|part| part.eq_ignore_ascii_case(group))
+                }) {
+                    let scope = ProviderCooldownScope::model_group(group);
+                    if let Some(scoped) = self.provider.ports.cooldowns().read_scoped(account.id(), &scope)
+                        .await.map_err(|_| infra())?
+                        .filter(|scoped| {
+                            let revision = scoped.credential_revision();
+                            // Subscription quota spans OAuth token rotations, but a stale
+                            // account snapshot must not consume a newer revision's state.
+                            revision == account.revision()
+                                || (account.authentication_kind() == "oauth" && revision < account.revision())
+                        })
+                        .filter(|scoped| cooldown.as_ref().is_none_or(|current| scoped.until() > current.until))
+                    {
+                        cooldown = Some(ProviderCooldown::new(account.id().clone(), account.revision(), scoped.until()).scheduling_state());
+                    }
+                }
                 let health = self
                     .provider
                     .ports
@@ -269,6 +339,27 @@ impl ClaudeAccountScheduler {
                         .busy_accounts
                         .insert(candidate.account.id().clone());
                 }
+            }
+            // Core excludes expired access tokens. Try one recovery at a time only
+            // when no account can otherwise be scheduled or queued.
+            if !context.is_diagnostic_required_account()
+                && let Some(expired) = candidates.iter().find(|candidate| {
+                    let account = &candidate.account;
+                    !expiry_recovery_attempted.contains(account.id())
+                        && can_refresh(candidate, selection_context.now)
+                        && account.access_token_expires_at().is_some_and(|expires| expires <= selection_context.now)
+                        && selection_context.account_scope.as_ref().is_none_or(|scope| scope.allows(account.id()))
+                })
+                && AccountSelector.wait_candidates(&candidates, &selection_context).is_empty()
+            {
+                expiry_recovery_attempted.insert(expired.account.id().clone());
+                match self.provider.refresh_account(&expired.account, false).await {
+                    Ok(_) => {
+                        refreshed_accounts.insert(expired.account.id().clone());
+                    }
+                    Err(failure) => refresh_failure = Some(failure),
+                }
+                continue 'refresh;
             }
             loop {
                 let selection = match context
@@ -315,6 +406,9 @@ impl ClaudeAccountScheduler {
                             .map_err(|f| err(f.provider_kind(), UpstreamSendState::NotSent))?;
                         continue 'refresh;
                     }
+                    if keys.is_empty() && let Some(failure) = refresh_failure {
+                        return Err(failure);
+                    }
                     return Err(err(
                         if keys.is_empty() {
                             ProviderErrorKind::NoEligibleAccount
@@ -346,6 +440,29 @@ impl ClaudeAccountScheduler {
                         selection_context.busy_accounts.insert(account.id().clone());
                     }
                     ProviderLeaseAcquisition::Acquired(guard) => {
+                        if should_refresh_after_lease(
+                            selection.candidate(),
+                            SystemTime::now(),
+                            refreshed_accounts.contains(account.id()),
+                        ) {
+                            match self.provider.fresh_account(account.clone()).await {
+                                Ok(fresh) if fresh.revision() == account.revision() => {}
+                                Ok(_) => {
+                                    refreshed_accounts.insert(account.id().clone());
+                                    continue 'refresh;
+                                }
+                                Err(failure) => {
+                                    refresh_failure = Some(failure);
+                                    refresh_excluded.insert(account.id().clone());
+                                    continue 'refresh;
+                                }
+                            }
+                        }
+                        let observation = ProviderSelectionObservation::new(
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                            AccountSelector.capacity_snapshot(&candidates, &selection_context)
+                                .map(|capacity| capacity.with_acquired_request()),
+                        );
                         let loaded = self
                             .provider
                             .ports
@@ -373,6 +490,7 @@ impl ClaudeAccountScheduler {
                         return Ok(SelectedClaudeAccount {
                             account: loaded.account,
                             credential,
+                            observation,
                             _guard: guard,
                         });
                     }
@@ -389,12 +507,17 @@ impl ClaudeProvider {
         }
         let update = async {
             match failure.kind() {
-                ProviderErrorKind::Unauthorized => self
+                ProviderErrorKind::Unauthorized if account.authentication_kind() != "oauth" => self
                     .write_state(account, CredentialState::Invalid, false)
                     .await
                     .map(|_| ()),
                 _ => {
-                    let Some(delay) = failure.relay_cooldown() else {
+                    let delay = match failure.kind() {
+                        ProviderErrorKind::RateLimited | ProviderErrorKind::UpstreamCapacityUnavailable => failure.retry_after(),
+                        ProviderErrorKind::QuotaExhausted => Some(failure.retry_after().unwrap_or(Duration::from_secs(3600))),
+                        _ => None,
+                    };
+                    let Some(delay) = delay else {
                         return Ok(());
                     };
                     let until = SystemTime::now().checked_add(delay).ok_or(())?;

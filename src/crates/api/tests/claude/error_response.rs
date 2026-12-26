@@ -1,4 +1,4 @@
-//! 验证 Gateway / Engine 错误到 Anthropic JSON / SSE 错误负载的映射
+//! Checks gateway and engine error mapping to Anthropic JSON and SSE.
 
 use axum::{body::to_bytes, http::StatusCode};
 use bytes::Bytes;
@@ -72,4 +72,18 @@ async fn maps_gateway_error_kinds_and_preserves_upstream_anthropic_errors() {
 
     let manual = anthropic_error(StatusCode::NOT_FOUND, "not_found_error", "missing");
     assert_eq!(manual.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn forwards_terminal_anthropic_overload_as_529() {
+    let body = Bytes::from_static(br#"{"type":"error","error":{"type":"overloaded_error","message":"Try again"}}"#);
+    let error = EngineError::Provider(
+        ProviderError::new(ProviderErrorKind::UpstreamCapacityUnavailable, UpstreamSendState::Sent)
+            .with_status(529)
+            .with_client_visible_upstream_response(ClientVisibleUpstreamResponse::new(529, None, body.clone())),
+    );
+    let response = engine_error(&error);
+    assert_eq!(response.status().as_u16(), 529);
+    assert_eq!(to_bytes(response.into_body(), 4096).await.unwrap(), body);
+    assert!(sse_error_frame(&error).contains("overloaded_error"));
 }

@@ -30,9 +30,7 @@ use ovload_core::metering::{CalculatedCost, Usage};
 use ovload_core::operation::{Operation, RawJsonPayload};
 use ovload_core::routing::UpstreamModelId;
 use ovload_core::upstream::{OpaqueUpstreamValue, UpstreamSendState, UpstreamTransport};
-use ovload_protocol::claude::codec::{
-    ensure_prompt_cache_breakpoints, validate_count_tokens_request, validate_messages_request,
-};
+use ovload_protocol::claude::codec::ensure_prompt_cache_breakpoints;
 use ovload_protocol::claude::converter::responses_to_messages_request;
 use ovload_protocol::claude::stream_decoder::{
     ClaudeBlockEvent, ClaudeNativeSseDecoder, ClaudeToResponsesTranslator, ClaudeTokenUsage,
@@ -46,35 +44,10 @@ use serde_json::{Map, Value, json};
 
 use super::network::{
     account_client, apply_claude_request_headers, bounded_body, build_claude_headers, endpoint,
-    normalize_remote_dns_proxy, sha256_hex, status_error,
+    sha256_hex, status_error, stream_error,
 };
 use super::scheduler::SelectedClaudeAccount;
 use super::{ClaudeCredential, ClaudeProvider, err, invalid, pricing, protocol_sent};
-
-pub(crate) fn validate_operation(operation: &Operation) -> Result<(), ProviderError> {
-    match operation {
-        Operation::Generate(generate) => {
-            let payload = generate.protocol_payload();
-            match payload.protocol() {
-                "claude" => validate_messages_request(payload.body()).map_err(|_| invalid()),
-                "openai" => responses_to_messages_request(payload.body())
-                    .map(|_| ())
-                    .map_err(|_| invalid()),
-                _ => Err(invalid()),
-            }
-        }
-        Operation::CountTokens(req) => {
-            let payload = req.payload();
-            if payload.protocol() != "claude" {
-                return Err(invalid());
-            }
-            let body: Map<String, Value> =
-                serde_json::from_slice(payload.body()).map_err(|_| invalid())?;
-            validate_count_tokens_request(&body).map_err(|_| invalid())
-        }
-        _ => Err(invalid()),
-    }
-}
 
 fn prepare_claude_generate_body(
     protocol: &str,
@@ -88,10 +61,7 @@ fn prepare_claude_generate_body(
         .and_then(Value::as_bool)
         .unwrap_or(default_stream);
     let mut native = match protocol {
-        "claude" => {
-            validate_messages_request(body).map_err(|_| invalid())?;
-            body.clone()
-        }
+        "claude" => body.clone(),
         "openai" => responses_to_messages_request(body).map_err(|_| invalid())?,
         _ => return Err(invalid()),
     };
@@ -101,25 +71,27 @@ fn prepare_claude_generate_body(
     }
 
     if let Some(tokens) = &credential.oauth {
-        ensure_prompt_cache_breakpoints(&mut native);
         let mut system_blocks = match native.get("system") {
             Some(Value::Array(arr)) => arr.clone(),
             Some(Value::String(s)) if !s.is_empty() => vec![json!({ "type": "text", "text": s })],
             _ => Vec::new(),
         };
-        let has_cli_prefix = system_blocks.first().is_some_and(|first| {
+        let has_cli_prefix = system_blocks.iter().any(|first| {
             first
                 .get("text")
                 .and_then(Value::as_str)
                 .is_some_and(|t| t.contains("You are Claude Code"))
         });
         if !has_cli_prefix {
+            let position = usize::from(system_blocks.first().and_then(|block| block.get("text"))
+                .and_then(Value::as_str).is_some_and(|text| text.starts_with("x-anthropic-billing-header:")));
             system_blocks.insert(
-                0,
+                position,
                 json!({ "type": "text", "text": CLAUDE_CODE_SYSTEM_PROMPT }),
             );
         }
         native.insert("system".to_owned(), Value::Array(system_blocks));
+        ensure_prompt_cache_breakpoints(&mut native);
         let mut metadata = native
             .get("metadata")
             .and_then(Value::as_object)
@@ -138,7 +110,7 @@ fn prepare_claude_generate_body(
                 let (_, session) = value.rsplit_once("_session_")?;
                 uuid::Uuid::parse_str(session).ok()
             })
-            .unwrap_or_else(uuid::Uuid::now_v7);
+            .unwrap_or_else(uuid::Uuid::new_v4);
         let user_id_payload = json!({
             "device_id": sha256_hex(format!("ovload-device:{}", tokens.subject).as_bytes()),
             "account_uuid": tokens.subject,
@@ -149,6 +121,211 @@ fn prepare_claude_generate_body(
         native.insert("metadata".to_owned(), Value::Object(metadata));
     }
     Ok((client_stream, native))
+}
+
+fn serialize_request_body(
+    context: &AttemptContext,
+    headers: &mut reqwest::header::HeaderMap,
+    body: Map<String, Value>,
+) -> Result<Bytes, ProviderError> {
+    let mut body = Value::Object(body);
+    if let Some(privacy) = context.privacy() {
+        let outcomes = privacy
+            .apply(&mut body, headers, &mut None, &|| {
+                context.cancellation().is_cancelled() || context.deadline().is_elapsed()
+            })
+            .map_err(|_| invalid())?;
+        if outcomes.iter().any(|outcome| outcome.status == "skipped") || !body.is_object() {
+            return Err(invalid());
+        }
+    }
+    serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid())
+}
+
+async fn prepare_request(
+    provider: &ClaudeProvider,
+    account: &ovload_core::account::ProviderAccount,
+    model: &UpstreamModelId,
+    context: &AttemptContext,
+    endpoint_url: Url,
+    mut outgoing_headers: reqwest::header::HeaderMap,
+    body: Map<String, Value>,
+) -> Result<(reqwest::Client, reqwest::Request), ProviderError> {
+    let bytes = serialize_request_body(context, &mut outgoing_headers, body)?;
+    let mut prepared = OutboundRequest {
+        target: OutboundTarget::Http {
+            method: reqwest::Method::POST,
+            uri: endpoint_url.as_str().parse().map_err(|_| invalid())?,
+        },
+        headers: outgoing_headers
+            .iter()
+            .map(|(n, v)| MiddlewareHeader::new(n.as_str(), Bytes::copy_from_slice(v.as_bytes())))
+            .collect(),
+        body: bytes,
+    };
+    if let Some(pipeline) = context.outbound_middleware(
+        provider.kind.clone(),
+        Some(model.as_str().to_owned()),
+        account.id().clone(),
+    ) {
+        prepared = pipeline.prepare(prepared).await?;
+    }
+    let final_headers = prepared.header_map()?;
+    let OutboundTarget::Http { method, uri } = prepared.target else {
+        return Err(invalid());
+    };
+    let url = Url::parse(&uri.to_string()).map_err(|_| invalid())?;
+    if url.origin() != endpoint_url.origin() {
+        return Err(err(ProviderErrorKind::RequestPolicyDenied, UpstreamSendState::NotSent)
+            .with_retry_prohibited());
+    }
+    let client = account_client(account, &url).await?;
+    let mut req = reqwest::Request::new(method, url);
+    *req.headers_mut() = final_headers;
+    *req.body_mut() = Some(prepared.body.into());
+
+    context.revalidate_model_key().await?;
+    if context.cancellation().is_cancelled() {
+        return Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::NotSent));
+    }
+    Ok((client, req))
+}
+
+async fn http_phase<T>(
+    cancellation: &ovload_core::lifecycle::CancellationToken,
+    deadline: ovload_core::lifecycle::Deadline,
+    timeout_at: Option<tokio::time::Instant>,
+    send_state: UpstreamSendState,
+    work: impl std::future::Future<Output = Result<T, ProviderError>>,
+) -> Result<T, ProviderError> {
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => Err(err(ProviderErrorKind::Cancelled, send_state)),
+        _ = deadline.wait() => Err(err(ProviderErrorKind::Timeout, send_state)),
+        _ = async {
+            if let Some(at) = timeout_at {
+                tokio::time::sleep_until(at).await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        } => Err(err(ProviderErrorKind::Timeout, send_state)),
+        result = work => result,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn token_count_privacy_redacts_or_rejects_before_serialization() {
+    use ovload_core::account::{AccountConcurrency, AccountSelectionPolicy, RotationStrategy};
+    use ovload_core::engine::{ModelRequestId, RequestAttemptContext};
+    use ovload_core::lifecycle::{CancellationToken, Deadline};
+    use ovload_core::policy::ClientApiKeyId;
+    use ovload_core::settings::privacy::{CompiledPrivacyPolicy, PrivacyError, PrivacyRuleOutcome};
+
+    #[derive(Debug)]
+    struct Redaction(bool);
+    impl CompiledPrivacyPolicy for Redaction {
+        fn apply(
+            &self, body: &mut Value, headers: &mut reqwest::header::HeaderMap,
+            _: &mut Option<String>, _: &dyn Fn() -> bool,
+        ) -> Result<Vec<PrivacyRuleOutcome>, PrivacyError> {
+            if self.0 {
+                return Err(PrivacyError { rule_index: 0, reason: "test rejection" });
+            }
+            body["messages"][0]["content"] = json!("redacted");
+            headers.remove("x-sensitive");
+            Ok(Vec::new())
+        }
+    }
+    let body = json!({"model":"test","messages":[{"role":"user","content":"redact me"}]});
+    for reject in [false, true] {
+        let request = RequestAttemptContext::new(ModelRequestId::new("req_privacy_test").unwrap(),
+            ClientApiKeyId::new("test-key").unwrap()).with_privacy(Some(Arc::new(Redaction(reject))));
+        let context = AttemptContext::new(request, std::num::NonZeroU32::MIN,
+            Deadline::from_timeout(std::time::SystemTime::now(), None).unwrap(),
+            AccountSelectionPolicy::new(RotationStrategy::RoundRobin, AccountConcurrency::Unlimited),
+            Default::default(), None, CancellationToken::new());
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("x-sensitive", HeaderValue::from_static("test"));
+        let result = serialize_request_body(&context, &mut headers, body.as_object().unwrap().clone());
+        if reject {
+            assert!(result.is_err());
+        } else {
+            let redacted: Value = serde_json::from_slice(&result.unwrap()).unwrap();
+            assert_eq!(redacted["messages"][0]["content"], "redacted");
+            assert!(!headers.contains_key("x-sensitive"));
+        }
+    }
+}
+
+struct NativeRequestDispatch<'a> {
+    provider: &'a ClaudeProvider,
+    selected: &'a SelectedClaudeAccount,
+    model: &'a UpstreamModelId,
+    context: &'a AttemptContext,
+    suffix: &'a str,
+    json_response: bool,
+    requested_betas: Option<&'a str>,
+    middleware_headers: &'a [MiddlewareHeader],
+    timeout_at: Option<tokio::time::Instant>,
+}
+
+async fn send_native_request(
+    dispatch: NativeRequestDispatch<'_>,
+    body: Map<String, Value>,
+) -> Result<(reqwest::Response, ovload_core::account::ProviderAccount), ProviderError> {
+    let NativeRequestDispatch {
+        provider, selected, model, context, suffix, json_response,
+        requested_betas, middleware_headers, timeout_at,
+    } = dispatch;
+    let mut account = selected.account.clone();
+    let mut refreshed = None;
+    let mut original_body = Some(body);
+    loop {
+        let credential = refreshed.as_ref().unwrap_or(&selected.credential);
+        let endpoint_url = endpoint(credential, suffix)?;
+        let mut headers = build_claude_headers(context.request_profile(), credential, true)?;
+        if json_response {
+            headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("application/json"));
+        }
+        apply_claude_request_headers(&mut headers, requested_betas, middleware_headers)?;
+        let body = if selected.credential.oauth.is_some() && refreshed.is_none() {
+            original_body.as_ref().cloned()
+        } else {
+            original_body.take()
+        }.ok_or_else(invalid)?;
+        let (client, request) = http_phase(
+            context.cancellation(), context.deadline(), timeout_at, UpstreamSendState::NotSent,
+            prepare_request(provider, &account, model, context, endpoint_url, headers, body),
+        ).await?;
+        let response = http_phase(
+            context.cancellation(), context.deadline(), timeout_at, UpstreamSendState::Ambiguous,
+            async {
+                client.execute(request).await.map_err(|failure| err(
+                    if failure.is_timeout() { ProviderErrorKind::Timeout } else { ProviderErrorKind::Transport },
+                    if failure.is_connect() { UpstreamSendState::NotSent } else { UpstreamSendState::Ambiguous },
+                ))
+            },
+        ).await?;
+        if response.status() != reqwest::StatusCode::UNAUTHORIZED
+            || selected.credential.oauth.is_none() || refreshed.is_some()
+        {
+            return Ok((response, account));
+        }
+        drop(response);
+        let refresh = async {
+            let latest = provider.refresh_account(&account, true).await?;
+            let loaded = provider.ports.accounts().load_credential(latest.id(), latest.revision()).await
+                .map_err(|_| super::infrastructure_unavailable())?;
+            let credential = ClaudeCredential::decode(loaded.credential.expose_to_provider())?;
+            Ok::<_, ProviderError>((loaded.account, credential))
+        };
+        let (latest, credential) = http_phase(
+            context.cancellation(), context.deadline(), timeout_at, UpstreamSendState::NotSent, refresh,
+        ).await?;
+        account = latest;
+        refreshed = Some(credential);
+    }
 }
 
 pub(crate) fn stream_operation(
@@ -188,7 +365,8 @@ pub(crate) fn stream_operation(
     )
     .with_account_snapshot(Some(AccountHistorySnapshot::from_account(
         &selected.account,
-    )));
+    )))
+    .with_selection_observation(selected.observation);
     let lease = Arc::clone(&selected);
     let feedback = provider.ports.account_feedback();
 
@@ -196,7 +374,7 @@ pub(crate) fn stream_operation(
         let _capacity = provider.network_capacity.clone().try_acquire_owned().map_err(|_| {
             err(ProviderErrorKind::AccountCapacityUnavailable, UpstreamSendState::NotSent)
         })?;
-        let (client_stream, mut body_map) = prepare_claude_generate_body(
+        let (client_stream, body_map) = prepare_claude_generate_body(
             &ingress_protocol,
             &original_body,
             model.as_str(),
@@ -206,77 +384,15 @@ pub(crate) fn stream_operation(
             .get("service_tier")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let endpoint_url = endpoint(&selected.credential, "messages")?;
-        let mut outgoing_headers = build_claude_headers(
-            &provider.profile,
-            context.request_profile(),
-            &selected.credential,
-        )?;
-        apply_claude_request_headers(
-            &mut outgoing_headers,
-            requested_betas.as_ref().and_then(Value::as_str),
-            &middleware_headers,
-        )?;
-        if passthrough && !client_stream {
-            outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("application/json"));
-        }
-        if let Some(privacy) = context.privacy() {
-            let mut body_val = Value::Object(body_map);
-            privacy
-                .apply(&mut body_val, &mut outgoing_headers, &mut None, &|| {
-                    context.cancellation().is_cancelled() || context.deadline().is_elapsed()
-                })
-                .map_err(|_| invalid())?;
-            body_map = body_val.as_object().cloned().ok_or_else(invalid)?;
-        }
-
-        let bytes = serde_json::to_vec(&body_map).map(Bytes::from).map_err(|_| invalid())?;
-        let mut prepared = OutboundRequest {
-            target: OutboundTarget::Http {
-                method: reqwest::Method::POST,
-                uri: endpoint_url.as_str().parse().map_err(|_| invalid())?,
+        let (response, account) = send_native_request(
+            NativeRequestDispatch {
+                provider: &provider, selected: &selected, model: &model, context: &context,
+                suffix: "messages", json_response: passthrough && !client_stream,
+                requested_betas: requested_betas.as_ref().and_then(Value::as_str),
+                middleware_headers: &middleware_headers, timeout_at: None,
             },
-            headers: outgoing_headers
-                .iter()
-                .map(|(n, v)| MiddlewareHeader::new(n.as_str(), Bytes::copy_from_slice(v.as_bytes())))
-                .collect(),
-            body: bytes,
-        };
-        if let Some(pipeline) = context.outbound_middleware(
-            provider.kind.clone(),
-            Some(model.as_str().to_owned()),
-            selected.account.id().clone(),
-        ) {
-            prepared = pipeline.prepare(prepared).await?;
-        }
-        let final_headers = prepared.header_map()?;
-        let OutboundTarget::Http { method, uri } = prepared.target else {
-            Err(invalid())?;
-            unreachable!();
-        };
-        let url = Url::parse(&uri.to_string()).map_err(|_| invalid())?;
-        if url.origin() != endpoint_url.origin() {
-            Err(err(ProviderErrorKind::RequestPolicyDenied, UpstreamSendState::NotSent)
-                .with_retry_prohibited())?;
-        }
-        let client = account_client(&selected.account, &url).await?;
-        let mut req = reqwest::Request::new(method, url);
-        *req.headers_mut() = final_headers;
-        *req.body_mut() = Some(prepared.body.into());
-
-        context.revalidate_model_key().await?;
-        if context.cancellation().is_cancelled() {
-            Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::NotSent))?;
-        }
-        let response = tokio::select! {
-            biased;
-            _ = context.cancellation().cancelled() => Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::Ambiguous)),
-            _ = context.deadline().wait() => Err(err(ProviderErrorKind::Timeout, UpstreamSendState::Ambiguous)),
-            resp = client.execute(req) => resp.map_err(|f| err(
-                if f.is_timeout() { ProviderErrorKind::Timeout } else { ProviderErrorKind::Transport },
-                if f.is_connect() { UpstreamSendState::NotSent } else { UpstreamSendState::Ambiguous },
-            )),
-        }?;
+            body_map,
+        ).await?;
         let mut observation = build_claude_observation(
             &response,
             elapsed_ms(context.timing_started_at()),
@@ -284,8 +400,11 @@ pub(crate) fn stream_operation(
         )?;
         yield ProviderEvent::observation(observation.clone());
         if !response.status().is_success() {
-            let failure = status_error(response).await;
-            provider.record_failure(&selected.account, &failure).await;
+            let failure = http_phase(
+                context.cancellation(), context.deadline(), None, UpstreamSendState::Sent,
+                async { Ok(status_error(response).await) },
+            ).await?;
+            provider.record_failure(&account, &failure).await;
             Err(failure)?;
             return;
         }
@@ -308,7 +427,7 @@ pub(crate) fn stream_operation(
             if observe_claude_timings(&mut observation, event.canonical_facts(), context.timing_started_at()) {
                 yield ProviderEvent::observation(observation.clone());
             }
-            provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+            provider.record_success(&account, context.is_diagnostic_required_account()).await;
             yield event;
             return;
         }
@@ -321,7 +440,8 @@ pub(crate) fn stream_operation(
                 chrono::Utc::now().timestamp().max(0) as u64,
             )
         });
-        let mut responses_sse = SseEventDecoder::default();
+        let mut responses_sse = (!native_claude_ingress).then(SseEventDecoder::default);
+        let response_headers = response.headers().clone();
         let mut canonical_started = false;
         let mut added_contents: BTreeSet<u32> = BTreeSet::new();
         let mut tool_calls: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
@@ -372,6 +492,12 @@ pub(crate) fn stream_operation(
                         unreachable!();
                     }
                 };
+                if ev.event_type == "error" {
+                    let failure = stream_error(&ev.raw_json, &response_headers);
+                    provider.record_failure(&account, &failure).await;
+                    Err(failure)?;
+                    return;
+                }
                 let mut facts = Vec::new();
                 if let Some(ref block) = ev.block_event {
                     match block {
@@ -513,6 +639,9 @@ pub(crate) fn stream_operation(
                 }
 
                 if let Some(wire) = wire {
+                    if ev.is_terminal {
+                        provider.record_success(&account, context.is_diagnostic_required_account()).await;
+                    }
                     yield ProviderEvent::canonical_with_wire(facts, wire);
                 } else if native_claude_ingress {
                     if !client_stream {
@@ -525,7 +654,7 @@ pub(crate) fn stream_operation(
                                 .map_err(|_| protocol_sent())?;
                             provider
                                 .record_success(
-                                    &selected.account,
+                                    &account,
                                     context.is_diagnostic_required_account(),
                                 )
                                 .await;
@@ -550,7 +679,7 @@ pub(crate) fn stream_operation(
                         if ev.is_terminal {
                             provider
                                 .record_success(
-                                    &selected.account,
+                                    &account,
                                     context.is_diagnostic_required_account(),
                                 )
                                 .await;
@@ -560,9 +689,17 @@ pub(crate) fn stream_operation(
                             break;
                         }
                     }
-                } else if let Some(ref mut translator) = responses_translator {
+                } else if let (Some(translator), Some(responses_sse)) = (&mut responses_translator, &mut responses_sse) {
                     let wire_bytes = translator.push(&ev).map_err(|_| protocol_sent())?;
                     let frames = responses_sse.push(&wire_bytes).map_err(|_| protocol_sent())?;
+                    if ev.is_terminal {
+                        provider.record_success(&account, context.is_diagnostic_required_account()).await;
+                    }
+                    if frames.is_empty() && !facts.is_empty() {
+                        let mut iter = std::mem::take(&mut facts).into_iter();
+                        let first = iter.next().expect("non-empty facts");
+                        yield iter.fold(ProviderEvent::canonical(first), ProviderEvent::with_fact);
+                    }
                     let frame_count = frames.len();
                     for (idx, frame) in frames.into_iter().enumerate() {
                         let data: Value =
@@ -574,25 +711,18 @@ pub(crate) fn stream_operation(
                         )
                         .map_err(|_| protocol_sent())?;
                         if idx + 1 == frame_count && !facts.is_empty() {
-                            yield ProviderEvent::canonical_with_wire(facts.clone(), wire);
+                            yield ProviderEvent::canonical_with_wire(std::mem::take(&mut facts), wire);
                         } else {
                             yield ProviderEvent::wire(wire);
                         }
                     }
                     if ev.is_terminal {
-                        provider
-                            .record_success(
-                                &selected.account,
-                                context.is_diagnostic_required_account(),
-                            )
-                            .await;
                         break;
                     }
                 }
             }
             if passthrough && (claude_decoder.is_finished() || chunk.is_none()) {
                 claude_decoder.finish().map_err(|_| protocol_sent())?;
-                provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
                 break;
             }
             if !passthrough && claude_decoder.is_finished() {
@@ -680,7 +810,10 @@ fn append_message_terminal(
             ..Usage::default()
         };
         if let Some(model) = meta.model()
-            && let Some(cost) = pricing::evaluate(model, &usage, service_tier, explicit_pricing)
+            && let Some(cost) = pricing::evaluate_with_cache_ttl(
+                model, &usage, service_tier, explicit_pricing,
+                u.cache_creation_by_ttl.map_or(0, |(_, hour)| hour),
+            )
         {
             facts.push(GatewayEvent::CalculatedCost(cost.calculated_cost()));
         }
@@ -711,7 +844,8 @@ fn count_tokens_stream(
     )
     .with_account_snapshot(Some(AccountHistorySnapshot::from_account(
         &selected.account,
-    )));
+    )))
+    .with_selection_observation(selected.observation);
     let lease = Arc::clone(&selected);
     let feedback = provider.ports.account_feedback();
     let events = async_stream::try_stream! {
@@ -720,40 +854,36 @@ fn count_tokens_stream(
         })?;
         let mut body: Map<String, Value> =
             serde_json::from_slice(payload.body()).map_err(|_| invalid())?;
-        validate_count_tokens_request(&body).map_err(|_| invalid())?;
+        if payload.protocol() != "claude" {
+            Err(invalid())?;
+        }
         body.insert("model".to_owned(), Value::String(model.as_str().to_owned()));
-        let endpoint_url = endpoint(&selected.credential, "messages/count_tokens")?;
-        let mut outgoing_headers = build_claude_headers(
-            &provider.profile,
-            context.request_profile(),
-            &selected.credential,
-        )?;
-        outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("application/json"));
-        apply_claude_request_headers(
-            &mut outgoing_headers,
-            payload.context().get(ANTHROPIC_BETA_HEADER).and_then(Value::as_str),
-            &middleware_headers,
-        )?;
-        let client = account_client(&selected.account, &endpoint_url).await?;
-        let final_bytes = serde_json::to_vec(&body).map_err(|_| invalid())?;
-        let mut req = reqwest::Request::new(reqwest::Method::POST, endpoint_url);
-        *req.headers_mut() = outgoing_headers;
-        *req.body_mut() = Some(final_bytes.into());
-        context.revalidate_model_key().await?;
-        let response = client.execute(req).await.map_err(|f| err(
-            ProviderErrorKind::Transport,
-            if f.is_connect() { UpstreamSendState::NotSent } else { UpstreamSendState::Ambiguous },
-        ))?;
+        let timeout_at = tokio::time::Instant::now() + Duration::from_secs(30);
+        let (response, account) = send_native_request(
+            NativeRequestDispatch {
+                provider: &provider, selected: &selected, model: &model, context: &context,
+                suffix: "messages/count_tokens", json_response: true,
+                requested_betas: payload.context().get(ANTHROPIC_BETA_HEADER).and_then(Value::as_str),
+                middleware_headers: &middleware_headers, timeout_at: Some(timeout_at),
+            },
+            body,
+        ).await?;
         let observation =
             build_claude_observation(&response, elapsed_ms(context.timing_started_at()), None)?;
         yield ProviderEvent::observation(observation);
         if !response.status().is_success() {
-            let failure = status_error(response).await;
-            provider.record_failure(&selected.account, &failure).await;
+            let failure = http_phase(
+                context.cancellation(), context.deadline(), Some(timeout_at), UpstreamSendState::Sent,
+                async { Ok(status_error(response).await) },
+            ).await?;
+            provider.record_failure(&account, &failure).await;
             Err(failure)?;
             return;
         }
-        let bytes = bounded_body(response, 512 * 1024).await?;
+        let bytes = http_phase(
+            context.cancellation(), context.deadline(), Some(timeout_at), UpstreamSendState::Sent,
+            bounded_body(response, 512 * 1024),
+        ).await?;
         let tokens = count_tokens_input_tokens(&bytes)?;
         let wire = ProtocolWireEvent::raw_json("claude", Bytes::from(bytes)).map_err(|_| protocol_sent())?;
         let id = format!("ct_{}", uuid::Uuid::now_v7().simple());
@@ -774,7 +904,7 @@ fn count_tokens_stream(
             ),
         ];
         provider
-            .record_success(&selected.account, context.is_diagnostic_required_account())
+            .record_success(&account, context.is_diagnostic_required_account())
             .await;
         yield ProviderEvent::canonical_with_wire(facts, wire);
     };
@@ -817,7 +947,6 @@ fn prompt_cache_breakpoints_are_only_added_for_oauth() {
     credential.oauth = Some(crate::oauth::Tokens {
         refresh_token: "test-refresh".into(),
         expires_at: chrono::Utc::now(),
-        project: None,
         subject: "test-subject".into(),
         email: None,
     });
@@ -827,6 +956,19 @@ fn prompt_cache_breakpoints_are_only_added_for_oauth() {
     assert_eq!(oauth["stream"], true);
     assert_eq!(oauth["system"][1]["text"], "Instructions");
     assert_eq!(oauth["system"][1]["cache_control"]["type"], "ephemeral");
+
+    let billing_header = json!({"type":"text","text":"x-anthropic-billing-header: cc_version=test"});
+    for existing in [false, true] {
+        let mut body = body.clone();
+        let mut system = vec![billing_header.clone()];
+        if existing { system.push(json!({"type":"text","text":CLAUDE_CODE_SYSTEM_PROMPT})); }
+        system.push(json!({"type":"text","text":"Instructions"}));
+        body.insert("system".to_owned(), json!(system));
+        let (_, prepared) = prepare_claude_generate_body("claude", &body, "claude-test", &credential).unwrap();
+        assert_eq!(prepared["system"][0], billing_header);
+        assert_eq!(prepared["system"][1]["text"], CLAUDE_CODE_SYSTEM_PROMPT);
+        assert_eq!(prepared["system"].as_array().unwrap().len(), 3);
+    }
 }
 
 #[cfg(test)]
@@ -964,14 +1106,13 @@ impl UpstreamAccountConnection for ManagedClaudeConnection {
         self.selected.account.authentication_kind()
     }
     fn outbound_proxy(&self) -> Option<&OutboundProxy> {
-        let _ = normalize_remote_dns_proxy;
         self.selected.account.outbound_proxy()
     }
     fn authorization(&self) -> Result<Vec<MiddlewareHeader>, ProviderError> {
         let headers = build_claude_headers(
-            &self.provider.profile,
             self.context.request_profile(),
             &self.selected.credential,
+            true,
         )?;
         Ok(headers
             .iter()
@@ -1023,7 +1164,8 @@ pub(crate) fn run_managed_adapter(
     )
     .with_account_snapshot(Some(AccountHistorySnapshot::from_account(
         &selected.account,
-    )));
+    )))
+    .with_selection_observation(selected.observation);
     let requested_service_tier = match &operation {
         Operation::Generate(generate) => generate
             .protocol_payload()
@@ -1153,4 +1295,25 @@ fn observe_claude_timings(
     }
     *observation = observation.clone().with_timings(timings);
     true
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn token_count_http_phases_enforce_cancel_and_timeout() {
+    use ovload_core::lifecycle::{CancellationToken, Deadline};
+    let deadline = Deadline::from_timeout(std::time::SystemTime::now(), None).unwrap();
+    for state in [UpstreamSendState::Ambiguous, UpstreamSendState::Sent] {
+        let cancellation = CancellationToken::new();
+        let timeout_at = tokio::time::Instant::now() + Duration::from_secs(30);
+        let result = http_phase(&cancellation, deadline, Some(timeout_at), state,
+            std::future::pending::<Result<(), ProviderError>>()).await.unwrap_err();
+        assert_eq!(result.kind(), ProviderErrorKind::Timeout);
+        assert_eq!(result.send_state(), state);
+
+        cancellation.cancel();
+        let result = http_phase(&cancellation, deadline, Some(timeout_at), state,
+            std::future::ready(Ok(()))).await.unwrap_err();
+        assert_eq!(result.kind(), ProviderErrorKind::Cancelled);
+        assert_eq!(result.send_state(), state);
+    }
 }

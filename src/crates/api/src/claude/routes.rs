@@ -1,4 +1,4 @@
-//! 原生 Anthropic `/v1/messages` 与 `/v1/messages/count_tokens` HTTP/SSE adapter
+//! Native Anthropic Messages and token-count HTTP/SSE routes.
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -105,9 +105,8 @@ async fn create_message(
         .get("model")
         .and_then(Value::as_str)
         .unwrap_or_default()
-        .trim()
         .to_owned();
-    let Ok(public_model) = PublicModelId::new(public_model_raw) else {
+    let Ok(public_model) = PublicModelId::from_client_wire(public_model_raw) else {
         return anthropic_error(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
@@ -208,9 +207,8 @@ async fn count_tokens(
         .get("model")
         .and_then(Value::as_str)
         .unwrap_or_default()
-        .trim()
         .to_owned();
-    let Ok(public_model) = PublicModelId::new(public_model_raw) else {
+    let Ok(public_model) = PublicModelId::from_client_wire(public_model_raw) else {
         return anthropic_error(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
@@ -345,10 +343,9 @@ async fn deliver_json_response(started: StartedExecution) -> Response {
         Ok(events) => events,
         Err(error) => {
             let response = engine_error(&error);
-            return with_model_request_id(
-                execution.record_response_status(response).await,
-                &request_id,
-            );
+            let response = execution.record_response_status(response).await;
+            execution.cancel_and_finalize().await;
+            return with_model_request_id(response, &request_id);
         }
     };
 
@@ -449,6 +446,7 @@ async fn deliver_sse_messages(started: StartedExecution) -> Response {
     let mut execution = PendingExecution::new(started.session);
     let mut initial_frames = VecDeque::new();
     let mut native = false;
+    let mut error_sent = false;
 
     loop {
         let next = match execution.session_mut() {
@@ -474,6 +472,7 @@ async fn deliver_sse_messages(started: StartedExecution) -> Response {
                     if let Some(wire) = wire
                         && let Some(frame) = encode_claude_sse_wire(wire)
                     {
+                        error_sent |= is_sse_error_frame(&frame);
                         initial_frames.push_back(frame);
                     }
                 }
@@ -525,6 +524,7 @@ async fn deliver_sse_messages(started: StartedExecution) -> Response {
             execution,
             pending: initial_frames,
             native,
+            error_sent,
             finished: false,
         },
         next_sse_frame,
@@ -541,10 +541,18 @@ async fn deliver_sse_messages(started: StartedExecution) -> Response {
     with_model_request_id(response, &request_id)
 }
 
+fn is_sse_error_frame(frame: &[u8]) -> bool {
+    frame.split(|byte| *byte == b'\n').any(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        matches!(line, b"event: error" | b"event:error")
+    })
+}
+
 struct ClaudeSseState {
     execution: PendingExecution,
     pending: VecDeque<Bytes>,
     native: bool,
+    error_sent: bool,
     finished: bool,
 }
 
@@ -578,6 +586,7 @@ async fn next_sse_frame(
                     if let Some(wire) = wire
                         && let Some(frame) = encode_claude_sse_wire(wire)
                     {
+                        state.error_sent |= is_sse_error_frame(&frame);
                         state.pending.push_back(frame);
                     }
                 }
@@ -600,10 +609,10 @@ async fn next_sse_frame(
             }
             Err(error) => {
                 state.execution.cancel_and_finalize().await;
-                if state.native {
+                state.finished = true;
+                if state.error_sent {
                     return Ok(None);
                 }
-                state.finished = true;
                 return Ok(Some((Bytes::from(sse_error_frame(&error)), state)));
             }
         }

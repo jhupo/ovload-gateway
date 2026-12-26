@@ -1,4 +1,4 @@
-//! Anthropic Messages API 标准 JSON / SSE 错误映射
+//! Anthropic Messages JSON and SSE error mapping.
 
 use axum::{
     Json,
@@ -15,13 +15,13 @@ use serde_json::Value;
 
 use crate::openai::{auth::ClientApiKeyAuthError, error::gateway_error_from_engine};
 
-/// 构造标准 Anthropic Messages JSON 错误响应
+/// Builds a standard Anthropic Messages JSON error response.
 #[must_use]
 pub fn anthropic_error(status: StatusCode, error_type: &str, message: &str) -> Response {
     (status, Json(anthropic_error_body(error_type, message))).into_response()
 }
 
-/// 将 Client API key 鉴权错误映射为 Anthropic `authentication_error` / `overloaded_error`
+/// Maps client API key authentication failures to Anthropic error responses.
 #[must_use]
 pub(crate) fn client_auth_error(error: ClientApiKeyAuthError) -> Response {
     if error == ClientApiKeyAuthError::RuntimeUnavailable {
@@ -39,7 +39,7 @@ pub(crate) fn client_auth_error(error: ClientApiKeyAuthError) -> Response {
     }
 }
 
-/// 将 Gateway 错误分类映射为 (HTTP 状态码, Anthropic error.type)
+/// Maps a gateway error to an HTTP status and Anthropic error type.
 #[must_use]
 pub const fn gateway_error_status_and_type(kind: GatewayErrorKind) -> (StatusCode, &'static str) {
     match kind {
@@ -69,7 +69,7 @@ pub const fn gateway_error_status_and_type(kind: GatewayErrorKind) -> (StatusCod
     }
 }
 
-/// 将 `GatewayError` 转为 Anthropic HTTP JSON 错误响应
+/// Converts a gateway error to an Anthropic JSON response.
 #[must_use]
 pub fn gateway_error(error: &GatewayError) -> Response {
     let (status, error_type) = gateway_error_status_and_type(error.kind());
@@ -82,8 +82,9 @@ pub fn gateway_error(error: &GatewayError) -> Response {
     response
 }
 
-/// 将首帧提交前发生的 `EngineError` 转为 Anthropic HTTP 错误响应
+/// Converts a pre-delivery engine failure to an Anthropic HTTP response.
 pub fn engine_error(error: &EngineError) -> Response {
+    let overloaded = matches!(error, EngineError::Provider(provider) if provider.upstream_status() == Some(529));
     let capacity_unavailable = matches!(
         error,
         EngineError::Provider(provider)
@@ -100,7 +101,7 @@ pub fn engine_error(error: &EngineError) -> Response {
         && serde_json::from_slice::<Value>(upstream.body()).is_ok()
     {
         let mut response = Response::new(Body::from(upstream.body().clone()));
-        *response.status_mut() = if capacity_unavailable {
+        *response.status_mut() = if capacity_unavailable && !overloaded {
             StatusCode::SERVICE_UNAVAILABLE
         } else {
             status
@@ -123,12 +124,26 @@ pub fn engine_error(error: &EngineError) -> Response {
             };
             response.headers_mut().append(name, value);
         }
+        if let Some(id) = provider.upstream_request_id()
+            && let Ok(value) = HeaderValue::from_str(id.as_str())
+        {
+            response.headers_mut().insert("request-id", value);
+        }
+        if let Some(delay) = provider.retry_after()
+            && let Ok(value) = HeaderValue::from_str(&delay.as_secs().max(1).to_string())
+        {
+            response.headers_mut().insert("retry-after", value);
+        }
         return response;
     }
 
     let mapped = gateway_error_from_engine(error);
-    let mut response = gateway_error(&mapped);
-    if capacity_unavailable {
+    let mut response = if overloaded {
+        anthropic_error(StatusCode::from_u16(529).expect("valid HTTP status"), "overloaded_error", "Upstream is overloaded")
+    } else {
+        gateway_error(&mapped)
+    };
+    if capacity_unavailable && !overloaded {
         *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
     }
     if let EngineError::Provider(provider) = error
@@ -140,9 +155,21 @@ pub fn engine_error(error: &EngineError) -> Response {
     response
 }
 
-/// 构造流内 `event: error` SSE 帧载荷
+/// Builds an in-stream Anthropic SSE error frame.
 #[must_use]
 pub fn sse_error_frame(error: &EngineError) -> String {
+    if let EngineError::Provider(provider) = error {
+        if let Some(upstream) = provider.client_visible_upstream_error()
+            && let Some(error_type) = upstream.error_type()
+        {
+            let body = anthropic_error_body(error_type, upstream.message());
+            return format!("event: error\ndata: {body}\n\n");
+        }
+        if provider.upstream_status() == Some(529) {
+            let body = anthropic_error_body("overloaded_error", "Upstream is overloaded");
+            return format!("event: error\ndata: {body}\n\n");
+        }
+    }
     let mapped = gateway_error_from_engine(error);
     let (_, error_type) = gateway_error_status_and_type(mapped.kind());
     let body = anthropic_error_body(error_type, mapped.client_message());

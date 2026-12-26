@@ -1,9 +1,10 @@
-//! Background workers contributed by `provider-claude` (proactive OAuth refresh + CLI release sync).
+//! Background workers for OAuth refresh, quota recovery, and CLI release sync.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use futures::{StreamExt, future::BoxFuture};
+use ovload_admin::model::provider_credentials::ProviderQuotaRequest;
 use ovload_core::account::{CredentialState, ProviderAccountStore};
 use ovload_core::routing::ProviderKind;
 use ovload_core::task::{
@@ -21,6 +22,7 @@ const WORKER_MAXIMUM_BACKOFF: Duration = Duration::from_secs(60);
 const WORKER_LEASE_TTL: Duration = Duration::from_secs(15 * 60);
 const WORKER_LEASE_RENEWAL: Duration = Duration::from_secs(5 * 60);
 const OAUTH_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+const QUOTA_RECOVERY_FALLBACK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const CLI_RELEASE_WORKER_OWNER: &str = "claude-cli-release";
 
 pub(crate) fn worker_contributions(
@@ -100,25 +102,37 @@ impl ScheduledTask for ClaudeOAuthRefreshTask {
                 .list_for_provider(&self.kind, None)
                 .await
                 .map_err(|e| WorkerTaskError::safe("Claude accounts unavailable").with_source(e))?;
-            let threshold = SystemTime::now() + policy.margin();
-            let due = accounts.into_iter().filter(|account| {
-                account.enabled()
+            let now = SystemTime::now();
+            let threshold = now + policy.margin();
+            let due = accounts.into_iter().filter_map(|account| {
+                let quota_due = account.quota().exhaustion_refresh_due(now, QUOTA_RECOVERY_FALLBACK_INTERVAL);
+                let refresh_due = account.access_token_expires_at().is_some_and(|exp| exp <= threshold);
+                (account.enabled()
                     && account.authentication_kind() == "oauth"
                     && matches!(
                         account.credential_state(),
                         CredentialState::Unknown | CredentialState::Ready
                     )
-                    && account
-                        .access_token_expires_at()
-                        .is_some_and(|exp| exp <= threshold)
+                    && (quota_due || refresh_due))
+                    .then_some((account, quota_due))
             });
             // Stop admitting work on shutdown; let in-flight credential rotations persist.
             futures::stream::iter(due)
                 .take_while(|_| futures::future::ready(!context.cancellation().is_cancelled()))
-                .for_each_concurrent(policy.concurrency().get() as usize, |account| async move {
-                if let Err(err) = self.provider.fresh_account(account).await {
-                    tracing::warn!(error = %err, "Claude background OAuth refresh skipped account");
-                }
+                .for_each_concurrent(policy.concurrency().get() as usize, |(account, quota_due)| async move {
+                    if quota_due {
+                        let request = ProviderQuotaRequest {
+                            account_id: account.id().clone(),
+                            refresh: true,
+                            rolling_usage: None,
+                        };
+                        if let Err(error) = self.provider.fetch_quota(request).await {
+                            tracing::warn!(account_id = %account.id(), kind = ?error.kind(),
+                                "Claude quota recovery check failed");
+                        }
+                    } else if let Err(error) = self.provider.fresh_account(account).await {
+                        tracing::warn!(kind = ?error.kind(), "Claude background OAuth refresh skipped account");
+                    }
                 })
                 .await;
             Ok(())

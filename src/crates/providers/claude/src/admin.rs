@@ -122,7 +122,7 @@ impl RotationDoc {
     }
 }
 
-struct NoopCommitGuard;
+pub(crate) struct NoopCommitGuard;
 impl CredentialCommitGuard for NoopCommitGuard {
     fn finish(self: Box<Self>) {}
 }
@@ -133,7 +133,7 @@ fn admin_invalid() -> ProviderAdminError {
 fn admin_unsupported() -> ProviderAdminError {
     ProviderAdminError::new(ProviderAdminErrorKind::Unsupported)
 }
-fn admin_request_error(error: ProviderError) -> ProviderAdminError {
+pub(crate) fn admin_request_error(error: ProviderError) -> ProviderAdminError {
     let msg = match error.kind() {
         ProviderErrorKind::Unauthorized => {
             "Upstream rejected Claude credentials (401); check API key or reauthorize"
@@ -150,7 +150,13 @@ fn admin_request_error(error: ProviderError) -> ProviderAdminError {
         }
         _ => "Claude service is temporarily unavailable; retry later",
     };
-    ProviderAdminError::new(ProviderAdminErrorKind::BadGateway)
+    let kind = match error.kind() {
+        ProviderErrorKind::Unauthorized => ProviderAdminErrorKind::CredentialRefreshRequired,
+        ProviderErrorKind::PermissionDenied => ProviderAdminErrorKind::UpstreamPermissionDenied,
+        ProviderErrorKind::RateLimited | ProviderErrorKind::QuotaExhausted | ProviderErrorKind::ProviderInfrastructureUnavailable => ProviderAdminErrorKind::Unavailable,
+        _ => ProviderAdminErrorKind::BadGateway,
+    };
+    ProviderAdminError::new(kind)
         .with_public_message(msg)
         .with_source(error)
 }
@@ -172,7 +178,7 @@ impl ProviderAdmin for ClaudeProvider {
     }
 
     fn client_profile_options(&self) -> Result<OpaqueProviderData, ProviderAdminError> {
-        Ok(profile::options(&self.profile))
+        Ok(profile::options())
     }
 
     fn default_client_profile(&self) -> Option<OpaqueProviderData> {
@@ -184,7 +190,7 @@ impl ProviderAdmin for ClaudeProvider {
         configuration: &OpaqueProviderData,
     ) -> Result<OpaqueProviderData, ProviderAdminError> {
         let status = self.release_service.status_snapshot();
-        profile::preview(&self.profile, &status, configuration).map_err(|_| admin_invalid())
+        profile::preview(&status, configuration).map_err(|_| admin_invalid())
     }
 
     fn provider_kind(&self) -> &ProviderKind {
@@ -192,6 +198,7 @@ impl ProviderAdmin for ClaudeProvider {
     }
 
     async fn account_unavailable(&self, account_id: &ProviderAccountId) {
+        super::network::evict_account_clients(account_id);
         self.catalogs.lock().await.remove(account_id);
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
@@ -199,6 +206,7 @@ impl ProviderAdmin for ClaudeProvider {
     async fn account_facts_changed(&self, account_ids: &[ProviderAccountId]) {
         let mut catalogs = self.catalogs.lock().await;
         for id in account_ids {
+            super::network::evict_account_clients(id);
             catalogs.remove(id);
         }
         self.generation.fetch_add(1, Ordering::Relaxed);
@@ -229,6 +237,7 @@ impl ProviderAdmin for ClaudeProvider {
             .map(str::trim)
             .filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case("default"))
         {
+            body.insert("max_output_tokens".into(), Value::from(4096));
             body.insert(
                 "reasoning".into(),
                 serde_json::json!({ "effort": effort.to_ascii_lowercase() }),
@@ -279,7 +288,7 @@ impl ProviderAdmin for ClaudeProvider {
             return Ok(None);
         }
         Ok(Some(CalculatedBillingBreakdown {
-            long_context_billing_applied: false,
+            long_context_billing_applied: breakdown.long_context_billing_applied(),
             image: None,
             custom_multiplier_bps: breakdown.custom_multiplier_bps(),
             input_amount: currency_cost(breakdown.input_amount())?,
@@ -338,14 +347,14 @@ impl ProviderAdmin for ClaudeProvider {
             self.kind.clone(),
             entry.name,
             None,
-            "api_key".to_owned(),
+            entry.authentication_kind,
             CredentialRevision::new(1).map_err(|_| admin_invalid())?,
             None,
         )
         .with_outbound_proxy(entry.outbound_proxy);
         let models = tokio::time::timeout(
             Duration::from_secs(30),
-            fetch_models(&self.profile, &account, &credential),
+            fetch_models(self.active_request_profile().await.map_err(admin_request_error)?.as_ref(), &account, &credential),
         )
         .await
         .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::BadGateway))?
@@ -512,12 +521,8 @@ impl ProviderAdmin for ClaudeProvider {
             .account(account_id)
             .await
             .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::NotFound))?;
-        let fresh = self
-            .fresh_account(account)
-            .await
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::BadGateway))?;
         let catalog = self
-            .catalog(&fresh, refresh)
+            .catalog(&account, refresh)
             .await
             .map_err(admin_request_error)?;
         Ok(ProviderModels {
@@ -537,25 +542,7 @@ impl ProviderAdmin for ClaudeProvider {
         &self,
         request: ProviderQuotaRequest,
     ) -> Result<ProviderQuota, ProviderAdminError> {
-        let account = self
-            .account(&request.account_id)
-            .await
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::NotFound))?;
-        if account.authentication_kind() == "oauth" {
-            return self.fetch_quota(request).await;
-        }
-        if request.refresh {
-            return Err(admin_unsupported());
-        }
-        Ok(ProviderQuota {
-            plan_type: None,
-            observed_at: None,
-            refresh_token_expires_at: None,
-            windows: Vec::new(),
-            credits: None,
-            limit_reached: false,
-            provider_data: None,
-        })
+        self.fetch_quota(request).await
     }
 
     async fn start_authorization(

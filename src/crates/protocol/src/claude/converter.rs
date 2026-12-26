@@ -1,4 +1,4 @@
-//! OpenAI Responses / Chat Completions <-> Anthropic Messages 请求双向显式转换
+//! Request conversion between OpenAI and Anthropic Messages.
 
 use std::collections::BTreeMap;
 
@@ -6,14 +6,14 @@ use serde_json::{Map, Value, json};
 
 use super::{DEFAULT_MAX_TOKENS, ProtocolClaudeError};
 
-/// 将 OpenAI Responses 请求体无损映射为原生 Anthropic `/v1/messages` 请求体
+/// Converts an OpenAI Responses request to an Anthropic Messages request.
 ///
-/// 完整支持：
+/// Supported fields include:
 /// - Extended Thinking (`reasoning.effort` -> `thinking: { type: "enabled", budget_tokens }`)
 /// - History `reasoning` / `function_call` / `function_call_output`
 /// - Tools & `tool_choice` & `disable_parallel_tool_use`
 /// - Structured Outputs (`text.format` json_schema -> `output_config`)
-/// - Images (base64 & URL) + PDF / 文本附件 + Prompt Caching 断点
+/// - Image URLs and base64, PDF/text attachments, and prompt caching.
 pub fn responses_to_messages_request(
     body: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ProtocolClaudeError> {

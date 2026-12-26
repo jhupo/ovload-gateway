@@ -1780,6 +1780,9 @@ impl RuntimeSnapshot {
                 Operation::CountTokens(request) if request.payload().protocol() == "gemini" => {
                     provider.as_str() == "gemini"
                 }
+                Operation::CountTokens(request) if request.payload().protocol() == "claude" => {
+                    provider.as_str() == "claude"
+                }
                 Operation::ProviderHttp(request) if request.payload().protocol() == "openai" => {
                     match request.endpoint() {
                         "responses-compact" => matches!(provider.as_str(), "openai" | "openai_api"),

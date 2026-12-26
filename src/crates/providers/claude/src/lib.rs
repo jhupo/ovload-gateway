@@ -18,9 +18,10 @@ mod workers;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::{StreamExt, TryStreamExt};
+use futures::StreamExt;
 use ovload_admin::ports::provider::ProviderAdmin;
 use ovload_core::account::{OpaqueProviderData, ProviderAccount, ProviderAccountId};
 use ovload_core::concurrency::ConcurrencyWaitQueue;
@@ -39,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, Semaphore};
 
-use profile::{ClaudeCliReleaseService, ClaudeWireProfile, ClaudeWireProfileState};
+use profile::ClaudeCliReleaseService;
 
 pub(crate) const CLAUDE_PROVIDER_NAME: &str = "claude";
 const MAX_CACHED_CATALOGS: usize = 2_048;
@@ -69,6 +70,32 @@ impl ProviderBundle {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn oauth_credentials_require_an_official_origin_and_complete_token_fields() {
+    let mut credential = ClaudeCredential {
+        schema_version: 1,
+        api_key: "test-access".to_owned(),
+        base_url: "https://api.anthropic.com/v1".to_owned(),
+        oauth: Some(oauth::Tokens {
+            refresh_token: "test-refresh".to_owned(), subject: "test-user".to_owned(),
+            expires_at: chrono::Utc::now(), email: None,
+        }),
+    };
+    assert!(credential.validate().is_ok());
+    for origin in ["https://relay.example/v1", "https://api.anthropic.com:8443/v1"] {
+        credential.base_url = origin.to_owned();
+        assert!(credential.validate().is_err());
+    }
+    credential.base_url = "https://api.anthropic.com".to_owned();
+    credential.oauth.as_mut().unwrap().subject.clear();
+    assert!(credential.validate().is_err());
+    let tokens = credential.oauth.as_mut().unwrap();
+    tokens.subject = "test-user".to_owned();
+    tokens.refresh_token.clear();
+    assert!(credential.validate().is_err());
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ClaudeInitializeError {
     #[error("Claude provider kind is invalid")]
@@ -87,7 +114,6 @@ pub async fn initialize(
 ) -> Result<ProviderBundle, ClaudeInitializeError> {
     let kind = ProviderKind::new(CLAUDE_PROVIDER_NAME)
         .map_err(|_| ClaudeInitializeError::InvalidProviderKind)?;
-    let profile = ClaudeWireProfileState::new(ClaudeWireProfile::default());
     let release_service = Arc::new(
         ClaudeCliReleaseService::new().map_err(|_| ClaudeInitializeError::ReleaseService)?,
     );
@@ -103,12 +129,14 @@ pub async fn initialize(
     let provider = Arc::new(ClaudeProvider {
         kind: kind.clone(),
         ports: ports.clone(),
-        profile: profile.clone(),
         release_service: Arc::clone(&release_service),
         generation: AtomicU64::new(1),
         catalogs: Mutex::new(BTreeMap::new()),
         network_capacity: Arc::new(Semaphore::new(128)),
         catalog_capacity: Semaphore::new(4),
+        quota_capacity: Semaphore::new(4),
+        quota_persistence_locks: Mutex::default(),
+        oauth_refresh: Arc::new(oauth::OAuthRefresh::new(kind.clone(), ports.clone())),
         waiting: ConcurrencyWaitQueue::default(),
     });
 
@@ -130,12 +158,14 @@ pub async fn initialize(
 pub(crate) struct ClaudeProvider {
     pub(crate) kind: ProviderKind,
     pub(crate) ports: ProviderStorePorts,
-    pub(crate) profile: ClaudeWireProfileState,
     pub(crate) release_service: Arc<ClaudeCliReleaseService>,
     pub(crate) generation: AtomicU64,
     pub(crate) catalogs: Mutex<BTreeMap<ProviderAccountId, Catalog>>,
     pub(crate) network_capacity: Arc<Semaphore>,
     pub(crate) catalog_capacity: Semaphore,
+    pub(crate) quota_capacity: Semaphore,
+    quota_persistence_locks: quota::QuotaPersistenceLocks,
+    oauth_refresh: Arc<oauth::OAuthRefresh>,
     pub(crate) waiting: ConcurrencyWaitQueue<ProviderAccountId>,
 }
 
@@ -187,7 +217,16 @@ impl ClaudeCredential {
         {
             return Err(());
         }
-        network::base_url(&self.base_url).map(|_| ())
+        let url = network::base_url(&self.base_url)?;
+        if let Some(token) = &self.oauth
+            && (url.host_str() != Some("api.anthropic.com")
+                || url.port_or_known_default() != Some(443)
+                || !valid_oauth_field(&token.refresh_token, 16_384)
+                || !valid_oauth_field(&token.subject, 512))
+        {
+            return Err(());
+        }
+        Ok(())
     }
 
     pub(crate) fn document(
@@ -212,6 +251,15 @@ impl ClaudeCredential {
     }
 }
 
+fn valid_oauth_field(value: &str, max_len: usize) -> bool {
+    !value.is_empty() && value.len() <= max_len && value.is_ascii()
+        && !value.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+}
+
+pub(crate) fn infrastructure_unavailable() -> ProviderError {
+    err(ProviderErrorKind::ProviderInfrastructureUnavailable, UpstreamSendState::NotSent)
+}
+
 pub(crate) fn err(kind: ProviderErrorKind, state: UpstreamSendState) -> ProviderError {
     ProviderError::new(kind, state)
 }
@@ -229,27 +277,14 @@ pub(crate) fn protocol_sent() -> ProviderError {
 }
 
 impl ClaudeProvider {
+    pub(crate) async fn active_request_profile(&self) -> Result<Option<OpaqueProviderData>, ProviderError> {
+        load_request_profile(&self.ports, &self.kind).await
+    }
     pub(crate) async fn account(
         &self,
         id: &ProviderAccountId,
     ) -> Result<ProviderAccount, ProviderError> {
-        self.ports
-            .accounts()
-            .get_account(id)
-            .await
-            .map_err(|_| {
-                err(
-                    ProviderErrorKind::ProviderInfrastructureUnavailable,
-                    UpstreamSendState::NotSent,
-                )
-            })?
-            .filter(|account| account.provider() == &self.kind)
-            .ok_or_else(|| {
-                err(
-                    ProviderErrorKind::NoEligibleAccount,
-                    UpstreamSendState::NotSent,
-                )
-            })
+        load_account(&self.ports, &self.kind, id).await
     }
 
     pub(crate) async fn accounts(
@@ -283,40 +318,38 @@ impl ClaudeProvider {
                 return Ok(cached);
             }
         }
-        let _slot = self.catalog_capacity.try_acquire().map_err(|_| {
-            err(
-                ProviderErrorKind::AccountCapacityUnavailable,
-                UpstreamSendState::NotSent,
-            )
-        })?;
-        let loaded = self
-            .ports
-            .accounts()
-            .load_credential(account.id(), account.revision())
-            .await
-            .map_err(|_| {
-                err(
-                    ProviderErrorKind::ProviderInfrastructureUnavailable,
-                    UpstreamSendState::NotSent,
-                )
+        let (account, models) = tokio::time::timeout(Duration::from_secs(15), async {
+            let _slot = self.catalog_capacity.try_acquire().map_err(|_| {
+                err(ProviderErrorKind::AccountCapacityUnavailable, UpstreamSendState::NotSent)
             })?;
-        let credential = ClaudeCredential::decode(loaded.credential.expose_to_provider())?;
-        let models = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            network::fetch_models(&self.profile, account, &credential),
-        )
-        .await
-        .map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::NotSent))?;
-        let models = match models {
-            Ok(models) => models,
-            Err(failure) => {
-                self.record_failure(account, &failure).await;
-                return Err(failure);
+            let mut account = self.fresh_account(account.clone()).await?;
+            let profile = self.active_request_profile().await?;
+            let mut retried = false;
+            loop {
+                let loaded = self.ports.accounts().load_credential(account.id(), account.revision())
+                    .await.map_err(|_| infrastructure_unavailable())?;
+                let credential = ClaudeCredential::decode(loaded.credential.expose_to_provider())?;
+                account = loaded.account;
+                match network::fetch_models(profile.as_ref(), &account, &credential).await {
+                    Ok(models) => break Ok((account, models)),
+                    Err(failure) if failure.upstream_status() == Some(401)
+                        && account.authentication_kind() == "oauth" && !retried =>
+                    {
+                        account = self.refresh_account(&account, true).await?;
+                        retried = true;
+                    }
+                    Err(failure) => {
+                        self.record_failure(&account, &failure).await;
+                        break Err(failure);
+                    }
+                }
             }
-        };
+        })
+        .await
+        .map_err(|_| catalog_timeout())??;
         let catalog = Catalog {
             revision: account.revision(),
-            egress: network::egress_fingerprint(account),
+            egress: network::egress_fingerprint(&account),
             models,
             observed_at: chrono::Utc::now(),
             expires_at: std::time::Instant::now() + std::time::Duration::from_secs(300),
@@ -345,11 +378,11 @@ impl ClaudeProvider {
     }
 
     async fn model_capabilities(&self) -> Result<Vec<ProviderModelCapabilities>, ProviderError> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let mut models =
             BTreeMap::<UpstreamModelId, std::collections::BTreeSet<ProviderAccountId>>::new();
-        let accounts = self
-            .accounts(None)
-            .await?
+        let accounts = tokio::time::timeout_at(deadline, self.accounts(None))
+            .await.map_err(|_| catalog_timeout())??
             .into_iter()
             .filter(|account| {
                 account.enabled()
@@ -362,21 +395,47 @@ impl ClaudeProvider {
             .collect::<Vec<_>>();
         let catalogs = futures::stream::iter(accounts)
             .map(|account| async move {
-                let account = self.fresh_account(account).await?;
-                self.catalog(&account, false)
-                    .await
-                    .map(|catalog| (account.id().clone(), catalog))
+                let result = self.catalog(&account, false).await;
+                let result = match result {
+                    Ok(catalog) => Ok(catalog),
+                    Err(failure) => {
+                        tracing::warn!(account_id = %account.id(), kind = ?failure.kind(), "Claude model catalog unavailable");
+                        self.catalogs.lock().await.get(account.id())
+                            .filter(|cached| cached.revision == account.revision()
+                                && cached.egress == network::egress_fingerprint(&account))
+                            .cloned().ok_or(failure)
+                    }
+                };
+                (account.id().clone(), result)
             })
-            .buffer_unordered(4)
-            .try_collect::<Vec<_>>()
-            .await?;
-        for (account, catalog) in catalogs {
+            .buffer_unordered(4);
+        futures::pin_mut!(catalogs);
+        let mut last_failure = None;
+        let mut available = false;
+        loop {
+            let (account, catalog) = match tokio::time::timeout_at(deadline, catalogs.next()).await {
+                Ok(Some(item)) => item,
+                Ok(None) => break,
+                Err(_) => {
+                    tracing::warn!("Claude model catalog discovery timed out");
+                    last_failure = Some(catalog_timeout());
+                    break;
+                }
+            };
+            let catalog = match catalog {
+                Ok(catalog) => catalog,
+                Err(failure) => { last_failure = Some(failure); continue; }
+            };
+            available = true;
             for model in catalog.models {
                 models.entry(model).or_default().insert(account.clone());
                 if models.len() > MAX_MODELS {
                     return Err(err(ProviderErrorKind::Protocol, UpstreamSendState::NotSent));
                 }
             }
+        }
+        if !available && let Some(failure) = last_failure {
+            return Err(failure);
         }
         Ok(models
             .into_iter()
@@ -393,6 +452,28 @@ impl ClaudeProvider {
             })
             .collect())
     }
+}
+
+fn catalog_timeout() -> ProviderError {
+    err(ProviderErrorKind::Timeout, UpstreamSendState::NotSent)
+}
+
+async fn load_request_profile(
+    ports: &ProviderStorePorts,
+    kind: &ProviderKind,
+) -> Result<Option<OpaqueProviderData>, ProviderError> {
+    ports.runtime_policy().load_request_profile(kind).await
+        .map_err(|_| infrastructure_unavailable())
+}
+
+async fn load_account(
+    ports: &ProviderStorePorts,
+    kind: &ProviderKind,
+    id: &ProviderAccountId,
+) -> Result<ProviderAccount, ProviderError> {
+    ports.accounts().get_account(id).await.map_err(|_| infrastructure_unavailable())?
+        .filter(|account| account.provider() == kind)
+        .ok_or_else(|| err(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent))
 }
 
 #[async_trait]
@@ -431,12 +512,7 @@ impl Provider for ClaudeProvider {
     async fn query_model_capabilities(
         &self,
     ) -> Result<Vec<ProviderModelCapabilities>, ProviderError> {
-        tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            self.model_capabilities(),
-        )
-        .await
-        .map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::NotSent))?
+        self.model_capabilities().await
     }
 
     fn account_scheduler(self: Arc<Self>) -> Arc<dyn AccountScheduler> {
@@ -447,7 +523,7 @@ impl Provider for ClaudeProvider {
 fn resolve_profile(
     configuration: &OpaqueProviderData,
 ) -> Result<OpaqueProviderData, ProviderError> {
-    profile::parse(configuration).map_err(|_| invalid())?;
+    profile::parse(configuration).map_err(|_| infrastructure_unavailable())?;
     Ok(configuration.clone())
 }
 

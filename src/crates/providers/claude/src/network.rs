@@ -7,7 +7,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use ovload_core::account::ProviderAccount;
+use ovload_core::account::{ProviderAccount, ProviderAccountId};
 use ovload_core::engine::middleware::MiddlewareHeader;
 use ovload_core::error::{ProviderError, ProviderErrorKind};
 use ovload_core::routing::UpstreamModelId;
@@ -18,28 +18,29 @@ use reqwest::{Client, Url};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::profile::{self, ClaudeWireProfileState};
+use super::profile;
 use super::{ClaudeCredential, MAX_MODELS, err, invalid, protocol_sent};
 
 const MAX_CACHED_CLIENTS: usize = 1_024;
 const CLIENT_CACHE_TTL: Duration = Duration::from_secs(300);
+type ClientKey = (ProviderAccountId, String, u16, String);
+type ClientPool = Mutex<HashMap<ClientKey, (Instant, Instant, Client)>>;
+static CLIENTS: OnceLock<ClientPool> = OnceLock::new();
+
+pub(crate) fn evict_account_clients(account_id: &ProviderAccountId) {
+    if let Some(pool) = CLIENTS.get() {
+        pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(id, ..), _| id != account_id);
+    }
+}
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{byte:02x}");
-    }
-    out
+    hex::encode(Sha256::digest(bytes))
 }
 
 pub(crate) fn normalize_remote_dns_proxy(raw: &str) -> Cow<'_, str> {
-    if let Some(rest) = raw
-        .strip_prefix("socks5://")
-        .or_else(|| raw.strip_prefix("SOCKS5://"))
-    {
-        Cow::Owned(format!("socks5h://{rest}"))
+    if raw.get(..9).is_some_and(|prefix| prefix.eq_ignore_ascii_case("socks5://")) {
+        Cow::Owned(format!("socks5h://{}", &raw[9..]))
     } else {
         Cow::Borrowed(raw)
     }
@@ -134,13 +135,15 @@ pub(crate) fn build_custom_ca_client(
                 UpstreamSendState::NotSent,
             )
         })?;
-        let cert = reqwest::Certificate::from_pem(&pem).map_err(|_| {
+        let certs = reqwest::Certificate::from_pem_bundle(&pem).map_err(|_| {
             err(
                 ProviderErrorKind::ProviderInfrastructureUnavailable,
                 UpstreamSendState::NotSent,
             )
         })?;
-        builder = builder.add_root_certificate(cert);
+        for cert in certs {
+            builder = builder.add_root_certificate(cert);
+        }
     }
     builder.build().map_err(|_| {
         err(
@@ -156,18 +159,25 @@ pub(crate) async fn account_client(
 ) -> Result<Client, ProviderError> {
     let host = url.host_str().ok_or_else(invalid)?;
     let port = url.port_or_known_default().ok_or_else(invalid)?;
-    let mut cache_hasher = Sha256::new();
-    cache_hasher.update(account.id().as_str().as_bytes());
-    cache_hasher.update(b"|");
-    cache_hasher.update(host.as_bytes());
-    cache_hasher.update(b":");
-    cache_hasher.update(port.to_string().as_bytes());
+    let pool = CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (account.id().clone(), host.to_owned(), port, egress_fingerprint(account));
+    let now = Instant::now();
+    {
+        let mut guard = pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((expires_at, last_used, client)) = guard.get_mut(&key)
+            && *expires_at > now
+        {
+            *last_used = now;
+            return Ok(client.clone());
+        }
+    }
 
     let mut builder = Client::builder()
         .use_rustls_tls()
         .no_proxy()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(10))
         .pool_max_idle_per_host(4)
         .pool_idle_timeout(Duration::from_secs(90))
@@ -177,8 +187,7 @@ pub(crate) async fn account_client(
         .http2_keep_alive_while_idle(true)
         .tcp_nodelay(true);
 
-    let official = host == "api.anthropic.com" && port == 443;
-    if account.outbound_proxy().is_none() || !official {
+    if account.outbound_proxy().is_none() {
         let mut addresses: Vec<SocketAddr> =
             if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
                 vec![SocketAddr::new(ip, port)]
@@ -205,9 +214,6 @@ pub(crate) async fn account_client(
         }
         addresses.sort_unstable();
         addresses.dedup();
-        for addr in &addresses {
-            cache_hasher.update(addr.to_string().as_bytes());
-        }
         builder = builder.resolve_to_addrs(host, &addresses);
     }
 
@@ -220,31 +226,18 @@ pub(crate) async fn account_client(
                 UpstreamSendState::NotSent,
             )
         })?);
-        cache_hasher.update(normalized.as_bytes());
-        cache_hasher.update(proxy.ip_family().as_str().as_bytes());
-    }
-
-    type ClientPool = Mutex<HashMap<String, (Instant, Instant, Client)>>;
-    static CLIENTS: OnceLock<ClientPool> = OnceLock::new();
-    let pool = CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
-    let key = sha256_hex(&cache_hasher.finalize());
-    let now = Instant::now();
-    {
-        let mut guard = pool
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((expires_at, last_used, client)) = guard.get_mut(&key)
-            && *expires_at > now
-        {
-            *last_used = now;
-            return Ok(client.clone());
-        }
     }
 
     let client = build_custom_ca_client(builder)?;
     let mut guard = pool
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((expires_at, last_used, cached)) = guard.get_mut(&key)
+        && *expires_at > Instant::now()
+    {
+        *last_used = Instant::now();
+        return Ok(cached.clone());
+    }
     guard.retain(|_, (expires_at, _, _)| *expires_at > now);
     if guard.len() >= MAX_CACHED_CLIENTS
         && let Some(oldest) = guard
@@ -259,21 +252,98 @@ pub(crate) async fn account_client(
 }
 
 pub(crate) async fn status_error(response: reqwest::Response) -> ProviderError {
-    use ovload_protocol::http::{
-        MAX_RELAY_ERROR_BODY_BYTES, relay_has_hard_quota, relay_retry_after,
-        relay_status_may_report_hard_quota,
-    };
-
     let status = response.status();
-    let retry_after = relay_retry_after(response.headers());
-    let hard_quota = relay_status_may_report_hard_quota(status)
-        && tokio::time::timeout(
-            Duration::from_secs(2),
-            bounded_body(response, MAX_RELAY_ERROR_BODY_BYTES),
-        )
-        .await
-        .is_ok_and(|body| body.is_ok_and(|body| relay_has_hard_quota(&body)));
-    ProviderError::from_relay_http_status(status, hard_quota, retry_after)
+    let headers = response.headers().clone();
+    let body = tokio::time::timeout(
+        Duration::from_secs(2),
+        bounded_body(response, ovload_protocol::http::MAX_RELAY_ERROR_BODY_BYTES),
+    ).await.ok().and_then(Result::ok).unwrap_or_default();
+    classify_error(status, &headers, body, true)
+}
+
+pub(crate) fn stream_error(value: &Value, headers: &HeaderMap) -> ProviderError {
+    let status = match value.pointer("/error/type").and_then(Value::as_str) {
+        Some("overloaded_error") => 529,
+        Some("rate_limit_error") => 429,
+        Some("authentication_error") => 401,
+        Some("permission_error") => 403,
+        Some("invalid_request_error" | "credit_balance_too_low") => 400,
+        _ => 502,
+    };
+    let body = serde_json::to_vec(value).unwrap_or_default();
+    let body = if body.len() <= ovload_protocol::http::MAX_RELAY_ERROR_BODY_BYTES { body } else { Vec::new() };
+    classify_error(reqwest::StatusCode::from_u16(status).expect("valid HTTP status"), headers, body, false)
+}
+
+fn classify_error(
+    status: reqwest::StatusCode,
+    headers: &HeaderMap,
+    body: Vec<u8>,
+    http_rejection: bool,
+) -> ProviderError {
+    use ovload_core::error::{ClientVisibleUpstreamError, ClientVisibleUpstreamResponse, RawUpstreamError};
+    use ovload_core::upstream::OpaqueUpstreamValue;
+
+    let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let code = parsed.pointer("/error/type").and_then(Value::as_str);
+    let message = parsed.pointer("/error/message").and_then(Value::as_str);
+    let hard_quota = matches!(status.as_u16(), 400 | 402 | 403 | 429)
+        && (ovload_protocol::http::relay_has_hard_quota(&body)
+            || (status.as_u16() == 400 && message.is_some_and(|text| text.contains("Your credit balance is too low"))));
+    let retry_after = ovload_protocol::http::relay_retry_after(headers);
+    let reset_delay = headers.get("anthropic-ratelimit-unified-reset")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .and_then(|timestamp| std::time::UNIX_EPOCH.checked_add(Duration::from_secs(timestamp)))
+        .and_then(|reset| reset.duration_since(std::time::SystemTime::now()).ok());
+    let mut failure = if status.as_u16() == 529 || code == Some("overloaded_error") {
+        err(ProviderErrorKind::UpstreamCapacityUnavailable, UpstreamSendState::Sent)
+            .with_status(529)
+            .with_retry_after(Duration::from_secs(10))
+    } else {
+        let delay = if status.as_u16() == 429 {
+            Some(reset_delay.max(retry_after).filter(|delay| !delay.is_zero())
+                .unwrap_or(Duration::from_secs(60)))
+        } else {
+            retry_after
+        };
+        if http_rejection {
+            ProviderError::from_relay_http_status(status, hard_quota, delay)
+        } else {
+            let mut failure = if hard_quota {
+                err(ProviderErrorKind::QuotaExhausted, UpstreamSendState::Sent).with_status(status.as_u16())
+            } else {
+                ProviderError::from_relay_status(status.as_u16())
+            };
+            if let Some(delay) = delay {
+                failure = failure.with_retry_after(delay);
+            }
+            failure
+        }
+    };
+    if http_rejection && matches!(failure.kind(), ProviderErrorKind::RateLimited
+        | ProviderErrorKind::QuotaExhausted | ProviderErrorKind::UpstreamCapacityUnavailable)
+    {
+        failure = failure.with_pre_delivery_retry();
+    }
+    if let Some(code) = code {
+        failure = failure.with_upstream_code(OpaqueUpstreamValue::new(code));
+    }
+    if let Some(id) = headers.get("request-id").and_then(|value| value.to_str().ok()) {
+        failure = failure.with_upstream_request_id(OpaqueUpstreamValue::new(id));
+    }
+    if !body.is_empty() {
+        failure = failure.with_raw_upstream_error(RawUpstreamError::new(String::from_utf8_lossy(&body).into_owned()));
+    }
+    if let (Some(code), Some(message)) = (code, message) {
+        failure = failure.with_client_visible_upstream_error(ClientVisibleUpstreamError::new(
+            message, None, Some(code.to_owned()),
+        )).with_client_visible_upstream_response(ClientVisibleUpstreamResponse::new(
+            if code == "overloaded_error" { 529 } else { status.as_u16() },
+            Some(b"application/json".to_vec()), bytes::Bytes::from(body),
+        ));
+    }
+    failure
 }
 
 pub(crate) async fn bounded_body(
@@ -289,8 +359,10 @@ pub(crate) async fn bounded_body(
     let mut stream = response.bytes_stream();
     let mut out = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk =
-            chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
+        let chunk = chunk.map_err(|failure| err(
+            if failure.is_timeout() { ProviderErrorKind::Timeout } else { ProviderErrorKind::Transport },
+            UpstreamSendState::Sent,
+        ))?;
         if chunk.len() > limit.saturating_sub(out.len()) {
             return Err(protocol_sent());
         }
@@ -301,13 +373,15 @@ pub(crate) async fn bounded_body(
 
 /// Builds isolated outbound headers (`OAuth Bearer + CLI fingerprint` vs pure `x-api-key`).
 pub(crate) fn build_claude_headers(
-    profile_state: &ClaudeWireProfileState,
     request_profile: Option<&ovload_core::account::OpaqueProviderData>,
     credential: &ClaudeCredential,
+    messages: bool,
 ) -> Result<HeaderMap, ProviderError> {
     let mut headers = HeaderMap::new();
-    headers.insert("content-type", HeaderValue::from_static("application/json"));
-    headers.insert("accept", HeaderValue::from_static("text/event-stream"));
+    if messages {
+        headers.insert("content-type", HeaderValue::from_static("application/json"));
+    }
+    headers.insert("accept", HeaderValue::from_static(if messages { "text/event-stream" } else { "application/json" }));
     headers.insert(
         "anthropic-version",
         HeaderValue::from_static(ovload_protocol::claude::ANTHROPIC_VERSION),
@@ -317,7 +391,7 @@ pub(crate) fn build_claude_headers(
             .map_err(|_| invalid())?;
         auth.set_sensitive(true);
         headers.insert("authorization", auth);
-        profile::apply_cli_headers(profile_state, request_profile, &mut headers)?;
+        profile::apply_cli_headers(request_profile, &mut headers, messages)?;
     } else {
         let mut key = HeaderValue::from_str(&credential.api_key).map_err(|_| invalid())?;
         key.set_sensitive(true);
@@ -397,8 +471,8 @@ mod tests {
                 r#"{"error":{"type":"rate_limit_exceeded"}}"#,
                 "Sun, 06 Nov 1994 08:49:37 GMT",
                 ProviderErrorKind::RateLimited,
-                Some(0),
-                Some(1),
+                Some(60),
+                Some(60),
             ),
             (500, "", "", ProviderErrorKind::Unavailable, None, None),
             (502, "", "", ProviderErrorKind::Unavailable, None, None),
@@ -485,7 +559,7 @@ mod tests {
 }
 
 pub(crate) async fn fetch_models(
-    profile_state: &ClaudeWireProfileState,
+    request_profile: Option<&ovload_core::account::OpaqueProviderData>,
     account: &ProviderAccount,
     credential: &ClaudeCredential,
 ) -> Result<Vec<UpstreamModelId>, ProviderError> {
@@ -497,11 +571,7 @@ pub(crate) async fn fetch_models(
             url.query_pairs_mut().append_pair("after_id", after_id);
         }
         let client = account_client(account, &url).await?;
-        let mut headers = build_claude_headers(profile_state, None, credential)?;
-        headers.insert(
-            reqwest::header::ACCEPT,
-            HeaderValue::from_static("application/json"),
-        );
+        let headers = build_claude_headers(request_profile, credential, false)?;
         let response = client
             .get(url)
             .headers(headers)
@@ -554,4 +624,49 @@ pub(crate) async fn fetch_models(
         }
     }
     Err(protocol_sent())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn proxied_relay_client_does_not_resolve_target_locally() {
+    use ovload_core::{account::{CredentialRevision, OutboundProxy}, routing::ProviderKind};
+    let account = ProviderAccount::new(ProviderAccountId::new("acct_proxy_test").unwrap(),
+        ProviderKind::new("claude").unwrap(), "test".into(), None, "api_key".into(),
+        CredentialRevision::new(1).unwrap(), None)
+        .with_outbound_proxy(Some(OutboundProxy::parse("socks5://127.0.0.1:1080").unwrap()));
+    assert_eq!(normalize_remote_dns_proxy("SoCkS5://proxy.test:1080"), "socks5h://proxy.test:1080");
+    assert!(account_client(&account, &Url::parse("https://unresolvable.invalid/v1").unwrap()).await.is_ok());
+}
+
+#[cfg(test)]
+#[test]
+fn classifies_anthropic_rejections_and_preserves_long_rate_limit_resets() {
+    let mut headers = HeaderMap::new();
+    headers.insert("request-id", HeaderValue::from_static("req_test"));
+    headers.insert("retry-after", HeaderValue::from_static("604800"));
+    let failure = classify_error(reqwest::StatusCode::TOO_MANY_REQUESTS, &headers, Vec::new(), true);
+    assert_eq!(failure.retry_after(), Some(Duration::from_secs(604800)));
+    for (status, payload, kind) in [
+        (529, br#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#.as_slice(), ProviderErrorKind::UpstreamCapacityUnavailable),
+        (400, br#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low"}}"#.as_slice(), ProviderErrorKind::QuotaExhausted),
+    ] {
+        let failure = classify_error(reqwest::StatusCode::from_u16(status).unwrap(), &headers, payload.to_vec(), true);
+        assert_eq!(failure.kind(), kind);
+        assert_eq!(failure.upstream_status(), Some(status));
+        assert_eq!(failure.upstream_request_id().unwrap().as_str(), "req_test");
+        assert_eq!(failure.client_visible_upstream_response().unwrap().body().as_ref(), payload);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn in_band_rate_limit_has_no_http_rejection_replay_proof() {
+    let value = serde_json::json!({"type":"error", "error": {
+        "type":"rate_limit_error", "message":"Rate limited"
+    }});
+    let error = stream_error(&value, &HeaderMap::new());
+    assert_eq!(error.kind(), ProviderErrorKind::RateLimited);
+    assert_eq!(error.send_state(), UpstreamSendState::Sent);
+    assert!(!error.replay_is_safe());
+    assert!(!error.allows_pre_delivery_retry());
 }

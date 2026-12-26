@@ -1,4 +1,4 @@
-//! Anthropic Messages SSE 增量解码器（同时驱动原生 `/v1/messages` 透传与 Responses 翻译）
+//! Incremental Anthropic Messages SSE decoding for native and translated delivery.
 
 use std::collections::BTreeMap;
 
@@ -8,15 +8,16 @@ use crate::openai::sse::{SseEvent, SseEventDecoder};
 
 use super::ProtocolClaudeError;
 
-/// Anthropic Messages 流式响应的最大缓冲字节上限（32 MiB）
+/// Maximum number of buffered Anthropic SSE bytes (32 MiB).
 pub const MAX_CLAUDE_STREAM_BYTES: usize = 32 * 1024 * 1024;
 
-/// 标准化后的 Anthropic 单事件 token 用量累积状态
+/// Cumulative Anthropic token usage observed across events.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClaudeTokenUsage {
     pub uncached_input_tokens: u64,
     pub cache_read_input_tokens: u64,
     pub cache_creation_input_tokens: u64,
+    pub cache_creation_by_ttl: Option<(u64, u64)>,
     pub output_tokens: u64,
 }
 
@@ -30,7 +31,7 @@ impl ClaudeTokenUsage {
         Some(usage)
     }
 
-    /// 计算包含缓存命中与缓存写入的总输入 token（对齐网关全局输入口径）
+    /// Total input tokens, including cache hits and writes.
     #[must_use]
     pub fn total_input_tokens(self) -> Option<u64> {
         self.uncached_input_tokens
@@ -60,6 +61,25 @@ impl ClaudeTokenUsage {
                 .as_u64()
                 .ok_or(ProtocolClaudeError::MalformedStreamEvent)?;
         }
+        if let Some(detail) = value.get("cache_creation") {
+            let detail = detail.as_object().ok_or(ProtocolClaudeError::MalformedStreamEvent)?;
+            let tokens = |key| detail.get(key).map_or(Ok(0), |value| {
+                value.as_u64().ok_or(ProtocolClaudeError::MalformedStreamEvent)
+            });
+            let five = tokens("ephemeral_5m_input_tokens")?;
+            let hour = tokens("ephemeral_1h_input_tokens")?;
+            let total = five.checked_add(hour).ok_or(ProtocolClaudeError::MalformedStreamEvent)?;
+            if value.get("cache_creation_input_tokens").is_none() {
+                self.cache_creation_input_tokens = total;
+            } else if total > self.cache_creation_input_tokens {
+                return Err(ProtocolClaudeError::MalformedStreamEvent);
+            }
+            self.cache_creation_by_ttl = Some((five, hour));
+        } else if value.get("cache_creation_input_tokens").is_some()
+            && self.cache_creation_by_ttl.is_some_and(|(five, hour)| five.saturating_add(hour) > self.cache_creation_input_tokens)
+        {
+            self.cache_creation_by_ttl = None;
+        }
         if let Some(output) = value.get("output_tokens") {
             self.output_tokens = output
                 .as_u64()
@@ -69,7 +89,41 @@ impl ClaudeTokenUsage {
     }
 }
 
-/// 单个原始 Anthropic SSE 帧及其解析后的结构化语义事实
+#[cfg(test)]
+#[test]
+fn preserves_server_tool_blocks_and_citations_without_client_calls() {
+    let mut decoder = ClaudeNativeSseDecoder::new("claude");
+    let mut translator = ClaudeToResponsesTranslator::new("claude", 1);
+    let citation = json!({"type":"web_search_result_location","url":"https://example.test"});
+    let result = json!({"type":"web_search_tool_result","tool_use_id":"srv_1","content":[]});
+    let mut wire = Vec::new();
+    for payload in [
+        json!({"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":10,"output_tokens":0}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srv_1","name":"web_search","input":{}}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"test\"}"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"content_block_start","index":1,"content_block":result.clone()}),
+        json!({"type":"content_block_stop","index":1}),
+        json!({"type":"content_block_start","index":2,"content_block":{"type":"text","text":"Answer"}}),
+        json!({"type":"content_block_delta","index":2,"delta":{"type":"citations_delta","citation":citation.clone()}}),
+        json!({"type":"content_block_delta","index":2,"delta":{"type":"future_delta","value":true}}),
+        json!({"type":"content_block_stop","index":2}),
+        json!({"type":"message_stop"}),
+    ] {
+        for event in decoder.push(format!("data: {payload}\n\n").as_bytes()).unwrap() {
+            wire.extend(translator.push(&event).unwrap());
+        }
+    }
+    decoder.finish().unwrap();
+    let message = decoder.into_non_streaming_message();
+    assert_eq!(message["content"][0]["type"], "server_tool_use");
+    assert_eq!(message["content"][0]["input"]["query"], "test");
+    assert_eq!(message["content"][1], result);
+    assert_eq!(message["content"][2]["citations"][0], citation);
+    assert!(!String::from_utf8(wire).unwrap().contains("function_call"));
+}
+
+/// An upstream SSE frame and its decoded semantics.
 #[derive(Debug, Clone)]
 pub struct ClaudeStreamEvent {
     pub event_type: String,
@@ -124,12 +178,12 @@ pub enum ClaudeBlockEvent {
     },
 }
 
-/// 增量解析 Anthropic `/v1/messages` SSE 流的状态机
+/// Incrementally decodes the Anthropic Messages SSE stream.
 ///
-/// 用于：
-/// 1. 原生 `/v1/messages`（保留完整 raw JSON + thinking / signature_delta / cache usage）
-/// 2. 重建非流式 Anthropic `message` JSON（用于 `stream: false` 调用方）
-/// 3. 喂给 [`ClaudeToResponsesTranslator`] 输出标准 Responses SSE
+/// Consumers:
+/// 1. Native Messages streaming preserves the original wire events.
+/// 2. Non-streaming delivery assembles an Anthropic message.
+/// 3. The Claude-to-Responses translator emits OpenAI Responses SSE.
 pub struct ClaudeNativeSseDecoder {
     sse: SseEventDecoder,
     bytes_read: usize,
@@ -142,6 +196,7 @@ pub struct ClaudeNativeSseDecoder {
     stop_reason: Option<String>,
     stop_sequence: Option<String>,
     finished: bool,
+    block_kinds: BTreeMap<u32, ContentBlockKind>,
     blocks: BTreeMap<u32, AccumulatedBlock>,
 }
 
@@ -149,10 +204,19 @@ fn is_metering_event(kind: &str) -> bool {
     matches!(kind, "message_start" | "message_delta" | "message_stop")
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContentBlockKind {
+    Text,
+    Thinking,
+    ClientTool,
+    Other,
+}
+
 #[derive(Debug, Clone)]
 enum AccumulatedBlock {
     Text {
         text: String,
+        citations: Option<Vec<Value>>,
     },
     Thinking {
         thinking: String,
@@ -160,6 +224,10 @@ enum AccumulatedBlock {
     },
     RedactedThinking {
         data: String,
+    },
+    Opaque {
+        block: Value,
+        input: String,
     },
     ToolUse {
         id: String,
@@ -183,6 +251,7 @@ impl ClaudeNativeSseDecoder {
             stop_reason: None,
             stop_sequence: None,
             finished: false,
+            block_kinds: BTreeMap::new(),
             blocks: BTreeMap::new(),
         }
     }
@@ -212,15 +281,11 @@ impl ClaudeNativeSseDecoder {
             }
             let value: Value = serde_json::from_str(&frame.data)
                 .map_err(|_| ProtocolClaudeError::MalformedStreamEvent)?;
-            if value.get("type").and_then(Value::as_str) == Some("error")
-                || value.get("error").is_some()
-            {
-                return Err(ProtocolClaudeError::MalformedStreamEvent);
-            }
             let event_type = frame
                 .event
                 .or_else(|| value.get("type").and_then(Value::as_str).map(str::to_owned))
                 .ok_or(ProtocolClaudeError::MalformedStreamEvent)?;
+            let event_type = if value.get("error").is_some() { "error".to_owned() } else { event_type };
             let parsed = self.ingest_event(event_type, value)?;
             events.push(parsed);
         }
@@ -246,9 +311,6 @@ impl ClaudeNativeSseDecoder {
         let event_type = frame
             .event
             .or_else(|| value.get("type")?.as_str().map(str::to_owned));
-        if event_type.as_deref() == Some("error") || value.get("error").is_some() {
-            return Err(ProtocolClaudeError::MalformedStreamEvent);
-        }
         let Some(event_type) = event_type.filter(|_| !self.finished) else {
             return Ok(None);
         };
@@ -269,6 +331,7 @@ impl ClaudeNativeSseDecoder {
                             && ClaudeTokenUsage::default().merge_from_json(usage).is_err())
                 });
         }
+        let event_type = if value.get("error").is_some() { "error".to_owned() } else { event_type };
         let event = self.ingest_event(event_type, value).ok();
         if let Some(event) = event.as_ref() {
             let usage = match event.event_type.as_str() {
@@ -309,14 +372,23 @@ impl ClaudeNativeSseDecoder {
         self.stop_reason.as_deref()
     }
 
-    /// 根据已解码的流式块构建完整的非流式 Anthropic `message` JSON 响应
+    /// Builds an Anthropic message from the accumulated stream.
     #[must_use]
     pub fn into_non_streaming_message(&self) -> Value {
         let content: Vec<Value> = self
             .blocks
             .values()
             .map(|b| match b {
-                AccumulatedBlock::Text { text } => json!({ "type": "text", "text": text }),
+                AccumulatedBlock::Text { text, citations } => {
+                    let mut block = json!({ "type": "text", "text": text });
+                    if let Some(citations) = citations { block["citations"] = json!(citations); }
+                    block
+                }
+                AccumulatedBlock::Opaque { block, input } => {
+                    let mut block = block.clone();
+                    if let Ok(input) = serde_json::from_str::<Value>(input) { block["input"] = input; }
+                    block
+                }
                 AccumulatedBlock::Thinking {
                     thinking,
                     signature,
@@ -349,6 +421,12 @@ impl ClaudeNativeSseDecoder {
         }
         if self.usage.cache_creation_input_tokens > 0 {
             usage["cache_creation_input_tokens"] = json!(self.usage.cache_creation_input_tokens);
+        }
+        if let Some((five, hour)) = self.usage.cache_creation_by_ttl {
+            usage["cache_creation"] = json!({
+                "ephemeral_5m_input_tokens": five,
+                "ephemeral_1h_input_tokens": hour,
+            });
         }
         json!({
             "id": self.message_id.clone().unwrap_or_else(|| "msg_ovload".to_owned()),
@@ -404,7 +482,7 @@ impl ClaudeNativeSseDecoder {
                 let cb = value
                     .get("content_block")
                     .ok_or(ProtocolClaudeError::MalformedStreamEvent)?;
-                match cb.get("type").and_then(Value::as_str) {
+                let kind = match cb.get("type").and_then(Value::as_str) {
                     Some("text") => {
                         let initial = cb
                             .get("text")
@@ -415,9 +493,11 @@ impl ClaudeNativeSseDecoder {
                             index,
                             AccumulatedBlock::Text {
                                 text: initial.clone(),
+                                citations: cb.get("citations").and_then(Value::as_array).cloned(),
                             },
                         );
                         block_event = Some(ClaudeBlockEvent::TextStarted { index, initial });
+                        ContentBlockKind::Text
                     }
                     Some("thinking") => {
                         let initial = cb
@@ -438,6 +518,7 @@ impl ClaudeNativeSseDecoder {
                             },
                         );
                         block_event = Some(ClaudeBlockEvent::ThinkingStarted { index, initial });
+                        ContentBlockKind::Thinking
                     }
                     Some("redacted_thinking") => {
                         let data = cb
@@ -450,8 +531,9 @@ impl ClaudeNativeSseDecoder {
                             AccumulatedBlock::RedactedThinking { data: data.clone() },
                         );
                         block_event = Some(ClaudeBlockEvent::RedactedThinking { index, data });
+                        ContentBlockKind::Other
                     }
-                    Some("tool_use") | Some("server_tool_use") => {
+                    Some("tool_use") => {
                         let id = cb
                             .get("id")
                             .and_then(Value::as_str)
@@ -471,9 +553,15 @@ impl ClaudeNativeSseDecoder {
                             },
                         );
                         block_event = Some(ClaudeBlockEvent::ToolUseStarted { index, id, name });
+                        ContentBlockKind::ClientTool
                     }
-                    _ => return Err(ProtocolClaudeError::MalformedStreamEvent),
-                }
+                    Some(_) => {
+                        self.blocks.insert(index, AccumulatedBlock::Opaque { block: cb.clone(), input: String::new() });
+                        ContentBlockKind::Other
+                    }
+                    None => return Err(ProtocolClaudeError::MalformedStreamEvent),
+                };
+                self.block_kinds.insert(index, kind);
             }
             "content_block_delta" => {
                 let index = value
@@ -484,6 +572,7 @@ impl ClaudeNativeSseDecoder {
                 let delta = value
                     .get("delta")
                     .ok_or(ProtocolClaudeError::MalformedStreamEvent)?;
+                let kind = self.block_kinds.get(&index).copied();
                 match delta.get("type").and_then(Value::as_str) {
                     Some("text_delta") => {
                         let text = delta
@@ -491,12 +580,14 @@ impl ClaudeNativeSseDecoder {
                             .and_then(Value::as_str)
                             .ok_or(ProtocolClaudeError::MalformedStreamEvent)?
                             .to_owned();
-                        if let Some(AccumulatedBlock::Text { text: acc }) =
+                        if let Some(AccumulatedBlock::Text { text: acc, .. }) =
                             self.blocks.get_mut(&index)
                         {
                             acc.push_str(&text);
                         }
-                        block_event = Some(ClaudeBlockEvent::TextDelta { index, text });
+                        if kind == Some(ContentBlockKind::Text) {
+                            block_event = Some(ClaudeBlockEvent::TextDelta { index, text });
+                        }
                     }
                     Some("thinking_delta") => {
                         let thinking = delta
@@ -509,7 +600,9 @@ impl ClaudeNativeSseDecoder {
                         {
                             acc.push_str(&thinking);
                         }
-                        block_event = Some(ClaudeBlockEvent::ThinkingDelta { index, thinking });
+                        if kind == Some(ContentBlockKind::Thinking) {
+                            block_event = Some(ClaudeBlockEvent::ThinkingDelta { index, thinking });
+                        }
                     }
                     Some("signature_delta") => {
                         let signature = delta
@@ -522,7 +615,9 @@ impl ClaudeNativeSseDecoder {
                         {
                             acc.push_str(&signature);
                         }
-                        block_event = Some(ClaudeBlockEvent::SignatureDelta { index, signature });
+                        if kind == Some(ContentBlockKind::Thinking) {
+                            block_event = Some(ClaudeBlockEvent::SignatureDelta { index, signature });
+                        }
                     }
                     Some("input_json_delta") => {
                         let partial = delta
@@ -534,13 +629,21 @@ impl ClaudeNativeSseDecoder {
                             self.blocks.get_mut(&index)
                         {
                             acc.push_str(&partial);
+                        } else if let Some(AccumulatedBlock::Opaque { input, .. }) = self.blocks.get_mut(&index) {
+                            input.push_str(&partial);
                         }
-                        block_event = Some(ClaudeBlockEvent::ToolArgumentsDelta {
-                            index,
-                            partial_json: partial,
-                        });
+                        if kind == Some(ContentBlockKind::ClientTool) {
+                            block_event = Some(ClaudeBlockEvent::ToolArgumentsDelta { index, partial_json: partial });
+                        }
                     }
-                    _ => return Err(ProtocolClaudeError::MalformedStreamEvent),
+                    Some("citations_delta") => {
+                        if let (Some(AccumulatedBlock::Text { citations, .. }), Some(citation)) =
+                            (self.blocks.get_mut(&index), delta.get("citation"))
+                        {
+                            citations.get_or_insert_with(Vec::new).push(citation.clone());
+                        }
+                    }
+                    _ => {}
                 }
             }
             "content_block_stop" => {
@@ -567,6 +670,7 @@ impl ClaudeNativeSseDecoder {
                 }
             }
             "message_stop" => {
+                self.block_kinds.clear();
                 self.finished = true;
                 is_terminal = true;
             }
@@ -585,7 +689,38 @@ impl ClaudeNativeSseDecoder {
     }
 }
 
-/// 将 Anthropic 原生流事件增量翻译为 OpenAI Responses SSE 字节帧（完整支持 `thinking` 推理链与 `tool_use`）
+#[cfg(test)]
+#[test]
+fn native_observation_preserves_canonical_deltas_across_events() {
+    let mut decoder = ClaudeNativeSseDecoder::new("claude-test");
+    let mut observe = |value: Value| {
+        decoder.observe_native_event(SseEvent {
+            event: None, data: value.to_string(), id: None, retry: None,
+        })
+            .unwrap().unwrap().block_event
+    };
+    observe(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}));
+    assert!(matches!(observe(json!({"type": "content_block_delta", "index": 0,
+        "delta": {"type": "text_delta", "text": "hello"}})),
+        Some(ClaudeBlockEvent::TextDelta { index: 0, text }) if text == "hello"));
+    observe(json!({"type": "content_block_start", "index": 1, "content_block": {"type": "thinking"}}));
+    assert!(matches!(observe(json!({"type": "content_block_delta", "index": 1,
+        "delta": {"type": "thinking_delta", "thinking": "thought"}})),
+        Some(ClaudeBlockEvent::ThinkingDelta { index: 1, thinking }) if thinking == "thought"));
+    for (index, kind) in [(2, "tool_use"), (3, "server_tool_use")] {
+        observe(json!({"type": "content_block_start", "index": index,
+            "content_block": {"type": kind, "name": "search", "id": "tool_1"}}));
+        let event = observe(json!({"type": "content_block_delta", "index": index,
+            "delta": {"type": "input_json_delta", "partial_json": "{}"}}));
+        if kind == "tool_use" {
+            assert!(matches!(event, Some(ClaudeBlockEvent::ToolArgumentsDelta { index: 2, .. })));
+        } else {
+            assert!(event.is_none());
+        }
+    }
+}
+
+/// Translates Anthropic stream events to OpenAI Responses SSE.
 pub struct ClaudeToResponsesTranslator {
     id: String,
     model: String,

@@ -1,15 +1,15 @@
-//! Anthropic `/v1/messages` 与 `/v1/messages/count_tokens` 请求校验与 Prompt Caching 处理
+//! Anthropic Messages request validation and prompt caching.
 
 use serde_json::{Map, Value, json};
 
 use super::ProtocolClaudeError;
 
-/// Anthropic 单个请求允许的最大正文大小（32 MiB）
+/// Maximum size of an Anthropic request body (32 MiB).
 pub const MAX_MESSAGES_BODY_BYTES: usize = 32 * 1024 * 1024;
-/// Anthropic 单次请求最多允许的 Prompt Caching 断点数量
+/// Maximum number of prompt cache breakpoints per Anthropic request.
 pub const MAX_CACHE_CONTROL_BREAKPOINTS: usize = 4;
 
-/// 校验原生 `/v1/messages` 请求载荷（支持 Extended/Adaptive Thinking、Prompt Caching、Tools 与多媒体块）
+/// Validates a native Messages request, including thinking and tools.
 pub fn validate_messages_request(body: &Map<String, Value>) -> Result<(), ProtocolClaudeError> {
     if body
         .get("model")
@@ -97,7 +97,7 @@ pub fn validate_messages_request(body: &Map<String, Value>) -> Result<(), Protoc
     Ok(())
 }
 
-/// 校验 `/v1/messages/count_tokens` 请求载荷
+/// Validates a native token-count request.
 pub fn validate_count_tokens_request(body: &Map<String, Value>) -> Result<(), ProtocolClaudeError> {
     if body
         .get("model")
@@ -125,7 +125,7 @@ pub fn validate_count_tokens_request(body: &Map<String, Value>) -> Result<(), Pr
     Ok(())
 }
 
-/// 统计当前请求中已有的 Anthropic `cache_control` 断点数量
+/// Counts existing Anthropic prompt cache breakpoints.
 #[must_use]
 pub fn count_cache_control_breakpoints(body: &Map<String, Value>) -> usize {
     let mut count = 0usize;
@@ -154,11 +154,11 @@ pub fn count_cache_control_breakpoints(body: &Map<String, Value>) -> usize {
     count
 }
 
-/// 规范化 `system` 字段为块数组格式，并仅在未显式设置 `cache_control` 且总断点数未达 4 个时自动注入 Prompt Caching 断点
+/// Normalizes system blocks and adds prompt cache breakpoints within the limit.
 pub fn ensure_prompt_cache_breakpoints(body: &mut Map<String, Value>) {
     let ephemeral = json!({ "type": "ephemeral" });
 
-    // 统一将字符串形式的 system 规范化为块数组，便于 OAuth 前缀注入与 cache_control 断点标记
+    // Normalize string system prompts before placing cache breakpoints.
     if let Some(Value::String(text)) = body.get("system").cloned()
         && !text.is_empty()
     {
@@ -225,7 +225,7 @@ pub fn ensure_prompt_cache_breakpoints(body: &mut Map<String, Value>) {
     }
 }
 
-/// 构造标准 Anthropic Messages API 错误体
+/// Builds a standard Anthropic Messages error body.
 #[must_use]
 pub fn anthropic_error_body(error_type: &str, message: &str) -> Value {
     json!({

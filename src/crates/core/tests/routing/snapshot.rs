@@ -2748,6 +2748,51 @@ fn gemini_count_tokens_is_discovered_and_routed_only_for_capable_accounts() {
 }
 
 #[test]
+fn claude_count_tokens_routes_only_to_claude() {
+    use ovload_core::{account::ProviderAccountId, operation::{Operation, RawJsonPayload, TokenCountRequest}};
+
+    struct Catalog;
+    impl ProviderCatalogPort for Catalog {
+        fn catalog_generations(&self) -> BTreeMap<ProviderKind, ProviderCatalogGeneration> {
+            ["claude", "gemini"].into_iter().map(|kind| (
+                ProviderKind::new(kind).unwrap(), ProviderCatalogGeneration::new(1),
+            )).collect()
+        }
+
+        fn query_model_capabilities(
+            &self,
+            _: &ProviderKind,
+        ) -> BoxFuture<'_, Result<Vec<ProviderModelCapabilities>, ProviderCatalogUnavailable>> {
+            Box::pin(async {
+                Ok(vec![ProviderModelCapabilities::new(
+                    UpstreamModelId::new("shared-model").unwrap(),
+                    ModelCapabilities::new([OperationKind::Generate, OperationKind::CountTokens].into(), None),
+                )])
+            })
+        }
+    }
+
+    let facts = SnapshotFacts::new(
+        revision(1), revision(1), super::settings(), vec![], vec![],
+        ["claude", "gemini"].into_iter().map(|kind| {
+            SnapshotProviderAccountFacts::new(ProviderAccountId::new(format!("acct_{kind}")).unwrap(), kind)
+        }).collect(), vec![],
+    );
+    let snapshot = block_on(RuntimeSnapshotCompiler::new(
+        Arc::new(TestSnapshotStore::new(Ok(facts))), Arc::new(Catalog),
+    ).compile()).unwrap();
+    let model = PublicModelId::new("shared-model").unwrap();
+    for protocol in ["claude", "gemini"] {
+        let operation = Operation::CountTokens(TokenCountRequest::from_raw_json(
+            RawJsonPayload::new(protocol, bytes::Bytes::from_static(b"{}")).unwrap(),
+        ));
+        let plan = snapshot.plan(&model, &operation, snapshot.all_account_scope(), &Default::default()).unwrap();
+        assert_eq!(plan.candidates().len(), 1);
+        assert_eq!(plan.candidates()[0].provider().as_str(), protocol);
+    }
+}
+
+#[test]
 fn group_catalog_diagnostics_use_same_alias_account_and_price_gates_as_discovery() {
     use ovload_core::{
         account::ProviderAccountId,

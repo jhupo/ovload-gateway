@@ -1,6 +1,6 @@
 //! Claude Code CLI runtime fingerprint profile & official npm release synchronization.
 
-use std::sync::{Arc, RwLock};
+use std::sync::RwLock;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::invalid;
+use super::infrastructure_unavailable;
 
 pub(crate) const CLAUDE_CODE_RELEASE_URL: &str =
     "https://registry.npmjs.org/@anthropic-ai/claude-code/latest";
@@ -26,44 +26,6 @@ pub(crate) const BASELINE_OAUTH_BETAS: &[&str] = &[
     "interleaved-thinking-2025-05-14",
     "fine-grained-tool-streaming-2025-05-14",
 ];
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ClaudeWireProfile {
-    pub cli_version: String,
-    pub verified_at: DateTime<Utc>,
-}
-
-impl Default for ClaudeWireProfile {
-    fn default() -> Self {
-        Self {
-            cli_version: DEFAULT_CLAUDE_CLI_VERSION.to_owned(),
-            verified_at: DateTime::UNIX_EPOCH + chrono::Duration::seconds(1_788_105_600),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ClaudeWireProfileState(Arc<RwLock<ClaudeWireProfile>>);
-
-impl ClaudeWireProfileState {
-    #[must_use]
-    pub(crate) fn new(profile: ClaudeWireProfile) -> Self {
-        Self(Arc::new(RwLock::new(profile)))
-    }
-
-    #[must_use]
-    pub(crate) fn snapshot(&self) -> ClaudeWireProfile {
-        self.0
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    #[must_use]
-    pub(crate) fn cli_version(&self) -> String {
-        self.snapshot().cli_version
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -108,8 +70,8 @@ pub(crate) fn parse(value: &OpaqueProviderData) -> Result<ProfileSelection, ()> 
     Ok(profile)
 }
 
-pub(crate) fn options(state: &ClaudeWireProfileState) -> OpaqueProviderData {
-    let current = state.snapshot().cli_version;
+pub(crate) fn options() -> OpaqueProviderData {
+    let current = DEFAULT_CLAUDE_CLI_VERSION;
     object(json!({
         "defaults": { "preset": "linux-x64", "versionMode": "latest" },
         "presets": [
@@ -124,7 +86,6 @@ pub(crate) fn options(state: &ClaudeWireProfileState) -> OpaqueProviderData {
 }
 
 pub(crate) fn preview(
-    state: &ClaudeWireProfileState,
     release_status: &ClaudeCliReleaseSnapshot,
     value: &OpaqueProviderData,
 ) -> Result<OpaqueProviderData, ()> {
@@ -136,7 +97,7 @@ pub(crate) fn preview(
     };
     let latest = selection.version_mode == "latest";
     let version = if latest {
-        state.cli_version()
+        DEFAULT_CLAUDE_CLI_VERSION.to_owned()
     } else {
         selection.cli_version.clone().ok_or(())?
     };
@@ -150,7 +111,10 @@ pub(crate) fn preview(
         "x-stainless-lang": "js",
         "x-stainless-runtime": "node",
         "x-stainless-retry-count": "0",
-        "x-stainless-timeout": "60",
+        "x-stainless-timeout": "600",
+        "x-stainless-runtime-version": "v22.0.0",
+        "x-stainless-package-version": "0.78.0",
+        "anthropic-dangerous-direct-browser-access": "true",
     });
     Ok(object(json!({
         "configuration": selection,
@@ -158,7 +122,7 @@ pub(crate) fn preview(
         "cliVersion": version,
         "latestVersion": latest.then_some(release_status.latest_version.as_deref()).flatten(),
         "userAgent": user_agent,
-        "versionSource": if latest { "official" } else { "custom" },
+        "versionSource": if latest { "bundled" } else { "custom" },
         "checkedAt": latest.then_some(release_status.checked_at).flatten(),
         "error": if latest { release_status.last_error.as_deref() } else { None },
         "headers": headers,
@@ -169,37 +133,40 @@ pub(crate) fn preview(
 /// `/api/oauth/profile`, `/api/oauth/usage`, `/v1/messages`, `/v1/models`),
 /// merging any client-requested `anthropic-beta` flags cleanly without stripping OAuth betas.
 pub(crate) fn apply_cli_headers(
-    state: &ClaudeWireProfileState,
     selection: Option<&OpaqueProviderData>,
     headers: &mut HeaderMap,
+    messages: bool,
 ) -> Result<(), ProviderError> {
     let fallback = defaults();
     let cfg = selection.unwrap_or(&fallback);
-    let parsed = parse(cfg).map_err(|_| invalid())?;
+    let parsed = parse(cfg).map_err(|_| infrastructure_unavailable())?;
     let (os, arch) = match parsed.preset.as_str() {
         "macos-arm64" => ("MacOS", "arm64"),
         "windows-x64" => ("Windows", "x64"),
         _ => ("Linux", "x64"),
     };
-    let version = if parsed.version_mode == "latest" {
-        state.cli_version()
-    } else {
-        parsed.cli_version.unwrap_or_else(|| state.cli_version())
-    };
+    let version = parsed.cli_version.as_deref().unwrap_or(DEFAULT_CLAUDE_CLI_VERSION);
     let user_agent = format!("claude-cli/{version} (external, cli)");
+    headers.insert("user-agent", HeaderValue::from_str(&user_agent).map_err(|_| infrastructure_unavailable())?);
+    headers.insert("x-app", HeaderValue::from_static("cli"));
+    if !messages {
+        headers.insert("anthropic-beta", HeaderValue::from_static("oauth-2025-04-20"));
+        return Ok(());
+    }
     for (name, val) in [
-        ("user-agent", user_agent.as_str()),
-        ("x-app", "cli"),
         ("x-stainless-os", os),
         ("x-stainless-arch", arch),
         ("x-stainless-lang", "js"),
         ("x-stainless-runtime", "node"),
         ("x-stainless-retry-count", "0"),
-        ("x-stainless-timeout", "60"),
+        ("x-stainless-timeout", "600"),
+        ("x-stainless-runtime-version", "v22.0.0"),
+        ("x-stainless-package-version", "0.78.0"),
+        ("anthropic-dangerous-direct-browser-access", "true"),
     ] {
         headers.insert(
-            reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?,
-            HeaderValue::from_str(val).map_err(|_| invalid())?,
+            reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| infrastructure_unavailable())?,
+            HeaderValue::from_str(val).map_err(|_| infrastructure_unavailable())?,
         );
     }
 
@@ -216,7 +183,7 @@ pub(crate) fn apply_cli_headers(
     }
     headers.insert(
         "anthropic-beta",
-        HeaderValue::from_str(&betas.join(",")).map_err(|_| invalid())?,
+        HeaderValue::from_str(&betas.join(",")).map_err(|_| infrastructure_unavailable())?,
     );
     Ok(())
 }
@@ -231,7 +198,7 @@ pub(crate) struct ClaudeCliReleaseSnapshot {
 pub(crate) struct ClaudeCliReleaseService {
     client: Client,
     endpoint: Url,
-    status: Arc<RwLock<ClaudeCliReleaseSnapshot>>,
+    status: RwLock<ClaudeCliReleaseSnapshot>,
 }
 
 #[derive(Deserialize)]
@@ -242,25 +209,18 @@ struct NpmReleaseDoc {
 impl ClaudeCliReleaseService {
     pub(crate) fn new() -> Result<Self, ()> {
         let endpoint = Url::parse(CLAUDE_CODE_RELEASE_URL).map_err(|_| ())?;
-        let mut builder = Client::builder()
+        let builder = Client::builder()
             .use_rustls_tls()
             .https_only(true)
             .no_proxy()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30));
-        if let Ok(path) = std::env::var("OVLOAD_SSL_CERT_FILE")
-            && !path.trim().is_empty()
-        {
-            let pem = std::fs::read(&path).map_err(|_| ())?;
-            let cert = reqwest::Certificate::from_pem(&pem).map_err(|_| ())?;
-            builder = builder.add_root_certificate(cert);
-        }
-        let client = builder.build().map_err(|_| ())?;
+        let client = super::network::build_custom_ca_client(builder).map_err(|_| ())?;
         Ok(Self {
             client,
             endpoint,
-            status: Arc::new(RwLock::new(ClaudeCliReleaseSnapshot::default())),
+            status: RwLock::new(ClaudeCliReleaseSnapshot::default()),
         })
     }
 
@@ -281,7 +241,7 @@ impl ClaudeCliReleaseService {
         status.checked_at = Some(checked_at);
         match res {
             Ok(version) => {
-                // 仅记录官方最新 CLI 版本供运维观测，不自动改写实际出站版本与 UA
+                // Release discovery does not change the bundled wire fingerprint.
                 status.latest_version = Some(version.clone());
                 status.last_error = None;
                 Ok(version)
@@ -297,6 +257,8 @@ impl ClaudeCliReleaseService {
         let response = self
             .client
             .get(self.endpoint.clone())
+            .header(reqwest::header::USER_AGENT, concat!("ovload-provider-claude/", env!("CARGO_PKG_VERSION")))
+            .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
             .map_err(|_| "claude-code npm release request failed")?;
