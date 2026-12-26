@@ -40,22 +40,22 @@ struct CatalogAttempt {
     account_info: Option<Value>,
 }
 
-impl From<ProviderAdminError> for CatalogFetchError {
+impl From<ProviderAdminError> for Box<CatalogFetchError> {
     fn from(error: ProviderAdminError) -> Self {
         let reason = match error.kind() {
             ProviderAdminErrorKind::CredentialRefreshRequired => "authorization_expired",
             _ => "upstream_failure",
         };
-        Self {
+        Box::new(CatalogFetchError {
             error,
             reason,
             http_status: None,
             rpc_failure: None,
-        }
+        })
     }
 }
 
-fn catalog_http_error(failure: RpcFailure) -> CatalogFetchError {
+fn catalog_http_error(failure: RpcFailure) -> Box<CatalogFetchError> {
     let status = failure.decision_status();
     let reason = match status {
         Some(401) => "authorization_expired",
@@ -69,40 +69,12 @@ fn catalog_http_error(failure: RpcFailure) -> CatalogFetchError {
         _ if matches!(failure.kind, "connection_failed" | "timeout") => unavailable(),
         _ => bad_gateway(),
     };
-    CatalogFetchError {
+    Box::new(CatalogFetchError {
         error,
         reason,
         http_status: failure.http_status,
         rpc_failure: Some(failure),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn catalog_distinguishes_expired_credentials_from_upstream_permission_denial() {
-        let failure = |status| {
-            catalog_http_error(RpcFailure::new(
-                "fetchAvailableModels",
-                Some(status),
-                "http_error",
-            ))
-        };
-        let expired = failure(401);
-        assert_eq!(
-            expired.error.kind(),
-            ProviderAdminErrorKind::CredentialRefreshRequired
-        );
-        assert_eq!(expired.reason, "authorization_expired");
-        let denied = failure(403);
-        assert_eq!(
-            denied.error.kind(),
-            ProviderAdminErrorKind::UpstreamPermissionDenied
-        );
-        assert_eq!(denied.reason, "access_denied");
-    }
+    })
 }
 
 impl GeminiProvider {
@@ -112,7 +84,7 @@ impl GeminiProvider {
         account: &ProviderAccount,
         env: &mut GeminiCredentialEnvelope,
         attempt: &mut CatalogAttempt,
-    ) -> Result<GeminiQuotaSyncResult, CatalogFetchError> {
+    ) -> Result<GeminiQuotaSyncResult, Box<CatalogFetchError>> {
         attempt.project_reference = None;
         attempt.source = None;
         attempt.account_info = None;
@@ -177,7 +149,7 @@ impl GeminiProvider {
             GeminiCredentialEnvelope,
             GeminiQuotaSyncResult,
         ),
-        CatalogFetchError,
+        Box<CatalogFetchError>,
     > {
         let (mut active_account, mut active_env) =
             match self.refresh_oauth_if_needed(account.clone(), false).await {
@@ -378,12 +350,12 @@ impl GeminiProvider {
         )
         .await
         .unwrap_or_else(|_| {
-            Err(CatalogFetchError {
+            Err(Box::new(CatalogFetchError {
                 error: unavailable(),
                 reason: "timeout",
                 http_status: None,
                 rpc_failure: None,
-            })
+            }))
         });
         let (account, env, sync) = match result {
             Ok(result) => result,
@@ -560,8 +532,7 @@ impl GeminiProvider {
             .await?;
         if let Some(project) = env.cloudaicompanion_project
             && let Some(meta_port) = self.ports().gemini_metadata()
-        {
-            if let Err(error) = meta_port
+            && let Err(error) = meta_port
                 .upsert_fenced(
                     GeminiAccountMetadataRecord {
                         account_id: account.id().clone(),
@@ -574,12 +545,39 @@ impl GeminiProvider {
                     account.revision(),
                 )
                 .await
-            {
-                tracing::warn!(provider = "gemini", account_id = %account.id(),
-                    operation = "write_catalog_project_metadata", error_kind = ?error.kind(),
-                    "Gemini project metadata write failed");
-            }
+        {
+            tracing::warn!(provider = "gemini", account_id = %account.id(),
+                operation = "write_catalog_project_metadata", error_kind = ?error.kind(),
+                "Gemini project metadata write failed");
         }
         Ok((account.revision(), snapshot))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_distinguishes_expired_credentials_from_upstream_permission_denial() {
+        let failure = |status| {
+            catalog_http_error(RpcFailure::new(
+                "fetchAvailableModels",
+                Some(status),
+                "http_error",
+            ))
+        };
+        let expired = failure(401);
+        assert_eq!(
+            expired.error.kind(),
+            ProviderAdminErrorKind::CredentialRefreshRequired
+        );
+        assert_eq!(expired.reason, "authorization_expired");
+        let denied = failure(403);
+        assert_eq!(
+            denied.error.kind(),
+            ProviderAdminErrorKind::UpstreamPermissionDenied
+        );
+        assert_eq!(denied.reason, "access_denied");
     }
 }

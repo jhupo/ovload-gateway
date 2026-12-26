@@ -1481,6 +1481,85 @@ fn currency_cost(money: ovload_core::metering::Money) -> Result<CurrencyCost, Pr
     CurrencyCost::from_money(money).ok_or_else(|| admin_err(ProviderAdminErrorKind::Internal))
 }
 
+fn project_gemini_quota_windows(samples: &[GeminiQuotaWindowSample]) -> Vec<ProviderQuotaWindow> {
+    samples
+        .iter()
+        .map(|s| {
+            let role = match s.window_seconds {
+                Some(secs) if secs >= 604_800 => Some(
+                    ovload_admin::model::provider_credentials::ProviderQuotaWindowRole::Secondary,
+                ),
+                _ => Some(
+                    ovload_admin::model::provider_credentials::ProviderQuotaWindowRole::Primary,
+                ),
+            };
+            let limit_name = s.limit_id.as_deref().map(|id| match id {
+                "gemini" => "Gemini".to_owned(),
+                "claude_gpt" => "Claude / GPT".to_owned(),
+                other => other.to_owned(),
+            });
+            ProviderQuotaWindow {
+                key: s.key.clone(),
+                group: "antigravity".to_owned(),
+                label: s.label.clone(),
+                limit_id: s.limit_id.clone(),
+                limit_name,
+                role,
+                local_usage_attribution: QuotaLocalUsageAttribution::Unavailable,
+                window_seconds: s.window_seconds.and_then(|v| u64::try_from(v).ok()),
+                used_percent: s.used_percent,
+                reset_at: s.reset_at,
+                limit_reached: s.limit_reached,
+                local_usage: None,
+                provider_data: None,
+            }
+        })
+        .collect()
+}
+
+fn decode_persisted_quota_windows(
+    doc: &Map<String, Value>,
+    observed_at: chrono::DateTime<Utc>,
+) -> Vec<ProviderQuotaWindow> {
+    let Some(items) = doc.get("windows").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let raw_samples: Vec<GeminiQuotaWindowSample> = items
+        .iter()
+        .filter_map(|item| {
+            let key = item.get("key").and_then(Value::as_str)?.to_owned();
+            let label = item
+                .get("label")
+                .and_then(Value::as_str)
+                .unwrap_or(&key)
+                .to_owned();
+            Some(GeminiQuotaWindowSample {
+                key,
+                label,
+                limit_id: item
+                    .get("limitId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                window_seconds: item.get("windowSeconds").and_then(Value::as_i64),
+                used_percent: item.get("usedPercent").and_then(Value::as_f64),
+                reset_at: item
+                    .get("resetAt")
+                    .and_then(Value::as_str)
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                    .map(|dt| dt.with_timezone(&Utc)),
+                limit_reached: item
+                    .get("limitReached")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            })
+        })
+        .collect();
+    let aggregated =
+        crate::credential::quota::aggregate_quota_pool_samples(&raw_samples, observed_at);
+    project_gemini_quota_windows(&aggregated)
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1631,82 +1710,4 @@ mod tests {
         assert!(!bundle[1].enabled);
         assert_eq!(bundle[1].channel_kind, GeminiChannelKind::Antigravity);
     }
-}
-
-fn project_gemini_quota_windows(samples: &[GeminiQuotaWindowSample]) -> Vec<ProviderQuotaWindow> {
-    samples
-        .iter()
-        .map(|s| {
-            let role = match s.window_seconds {
-                Some(secs) if secs >= 604_800 => Some(
-                    ovload_admin::model::provider_credentials::ProviderQuotaWindowRole::Secondary,
-                ),
-                _ => Some(
-                    ovload_admin::model::provider_credentials::ProviderQuotaWindowRole::Primary,
-                ),
-            };
-            let limit_name = s.limit_id.as_deref().map(|id| match id {
-                "gemini" => "Gemini".to_owned(),
-                "claude_gpt" => "Claude / GPT".to_owned(),
-                other => other.to_owned(),
-            });
-            ProviderQuotaWindow {
-                key: s.key.clone(),
-                group: "antigravity".to_owned(),
-                label: s.label.clone(),
-                limit_id: s.limit_id.clone(),
-                limit_name,
-                role,
-                local_usage_attribution: QuotaLocalUsageAttribution::Unavailable,
-                window_seconds: s.window_seconds.and_then(|v| u64::try_from(v).ok()),
-                used_percent: s.used_percent,
-                reset_at: s.reset_at,
-                limit_reached: s.limit_reached,
-                local_usage: None,
-                provider_data: None,
-            }
-        })
-        .collect()
-}
-
-fn decode_persisted_quota_windows(
-    doc: &Map<String, Value>,
-    observed_at: chrono::DateTime<Utc>,
-) -> Vec<ProviderQuotaWindow> {
-    let Some(items) = doc.get("windows").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let raw_samples: Vec<GeminiQuotaWindowSample> = items
-        .iter()
-        .filter_map(|item| {
-            let key = item.get("key").and_then(Value::as_str)?.to_owned();
-            let label = item
-                .get("label")
-                .and_then(Value::as_str)
-                .unwrap_or(&key)
-                .to_owned();
-            Some(GeminiQuotaWindowSample {
-                key,
-                label,
-                limit_id: item
-                    .get("limitId")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                window_seconds: item.get("windowSeconds").and_then(Value::as_i64),
-                used_percent: item.get("usedPercent").and_then(Value::as_f64),
-                reset_at: item
-                    .get("resetAt")
-                    .and_then(Value::as_str)
-                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                    .map(|dt| dt.with_timezone(&Utc)),
-                limit_reached: item
-                    .get("limitReached")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-            })
-        })
-        .collect();
-    let aggregated =
-        crate::credential::quota::aggregate_quota_pool_samples(&raw_samples, observed_at);
-    project_gemini_quota_windows(&aggregated)
 }

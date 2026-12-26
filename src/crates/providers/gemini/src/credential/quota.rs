@@ -805,8 +805,7 @@ mod available_models_tests {
             crate::config::GATEWAY_USER_AGENT,
         )
         .await
-        .err()
-        .expect("project validation must precede network I/O");
+        .expect_err("project validation must precede network I/O");
         assert_eq!(failure.kind, "project_unavailable");
         assert_eq!(failure.http_status, None);
     }

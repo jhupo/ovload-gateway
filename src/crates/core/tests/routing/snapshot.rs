@@ -2641,7 +2641,10 @@ fn gemini_count_tokens_is_discovered_and_routed_only_for_capable_accounts() {
     struct Catalog(ProviderModelCapabilities);
     impl ProviderCatalogPort for Catalog {
         fn catalog_generations(&self) -> BTreeMap<ProviderKind, ProviderCatalogGeneration> {
-            BTreeMap::new()
+            BTreeMap::from([(
+                ProviderKind::new("gemini").unwrap(),
+                ProviderCatalogGeneration::new(1),
+            )])
         }
 
         fn query_model_capabilities(

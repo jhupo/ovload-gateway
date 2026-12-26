@@ -237,8 +237,8 @@ pub fn stream_attempt(
             Some(project_id)
         };
 
-        if let (Some(project_id), Some(meta_port)) = (&project_id, provider.ports().gemini_metadata()) {
-            if let Err(error) = meta_port
+        if let (Some(project_id), Some(meta_port)) = (&project_id, provider.ports().gemini_metadata())
+            && let Err(error) = meta_port
                 .upsert_fenced(
                     GeminiAccountMetadataRecord {
                         account_id: active_account.id().clone(),
@@ -251,11 +251,10 @@ pub fn stream_attempt(
                     active_account.revision(),
                 )
                 .await
-            {
-                tracing::warn!(provider = "gemini", account_id = %active_account.id(),
-                    request_id = context.request_id().as_str(), operation = "write_inference_project_metadata",
-                    error_kind = ?error.kind(), "Gemini project metadata write failed");
-            }
+        {
+            tracing::warn!(provider = "gemini", account_id = %active_account.id(),
+                request_id = context.request_id().as_str(), operation = "write_inference_project_metadata",
+                error_kind = ?error.kind(), "Gemini project metadata write failed");
         }
 
         let conversation = match &operation {
