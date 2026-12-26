@@ -188,8 +188,28 @@ impl ExecutionService for ModelsExecution {
         matches!(model.as_str(), "model-a" | "model-b")
     }
 
-    fn start(&self, _: StartExecution) -> BoxFuture<'_, Result<StartedExecution, GatewayError>> {
-        Box::pin(async {
+    fn start(&self, request: StartExecution) -> BoxFuture<'_, Result<StartedExecution, GatewayError>> {
+        Box::pin(async move {
+            if let ovload_core::operation::Operation::CountTokens(count) = request.operation {
+                assert_eq!(count.payload().protocol(), "gemini");
+                assert_eq!(request.public_model.as_str(), "gemini-2.5-pro");
+                assert_eq!(count.payload().body().as_ref(), GEMINI_COUNT_REQUEST.as_bytes());
+                assert_eq!(request.metadata.transport, ovload_core::engine::execution::ClientTransport::HttpJson);
+                assert!(matches!(request.metadata.endpoint.as_str(),
+                    "/v1/models/{model}:countTokens" | "/v1beta/models/{model}:countTokens"));
+                let session = super::endpoint::BufferedJsonSession::success(
+                    Bytes::from_static(GEMINI_COUNT_RESPONSE.as_bytes()),
+                    200,
+                    Vec::new(),
+                    Arc::default(),
+                ).with_protocol("gemini");
+                return Ok(StartedExecution {
+                    request_id: ovload_core::engine::ModelRequestId::new("req_count_gemini").unwrap(),
+                    created_at: std::time::SystemTime::now(),
+                    stream: false,
+                    session: Box::new(session),
+                });
+            }
             Err(GatewayError::new(
                 GatewayErrorKind::Internal,
                 "models test must not start a response",
@@ -749,7 +769,10 @@ async fn models_should_authenticate_old_cli_requests() {
 
 #[tokio::test]
 async fn gemini_model_lists_accept_query_keys_on_both_versions() {
-    let router = api_router(ModelsExecution::new()).await;
+    let mut execution = ModelsExecution::new();
+    Arc::get_mut(&mut execution).unwrap().client =
+        super::authenticated_client_for_provider("sk_models_test", "gemini");
+    let router = api_router(execution).await;
     for (uri, expected) in [
         (
             "/v1beta/models?key=sk%5Fmodels_test&pageSize=1000",
@@ -776,7 +799,7 @@ async fn gemini_model_lists_accept_query_keys_on_both_versions() {
             assert_eq!(doc["models"][0]["name"], "models/model-a");
             assert_eq!(
                 doc["models"][0]["supportedGenerationMethods"],
-                serde_json::json!(["generateContent", "streamGenerateContent"])
+                serde_json::json!(["generateContent", "streamGenerateContent", "countTokens"])
             );
         }
     }
@@ -807,10 +830,29 @@ async fn shared_v1_model_list_selects_the_credential_protocol() {
     }
 }
 
+const GEMINI_COUNT_REQUEST: &str = r#"{"contents":[{"parts":[{"text":"Count this"}]}]}"#;
+const GEMINI_COUNT_RESPONSE: &str = r#"{ "totalTokens": 2 }"#;
+
+#[tokio::test]
+async fn gemini_count_tokens_returns_upstream_json_on_both_versions() {
+    let router = api_router(ModelsExecution::new()).await;
+    for version in ["v1", "v1beta"] {
+        let response = router.clone().oneshot(
+            Request::post(format!("/{version}/models/gemini-2.5-pro:countTokens?key=sk_models_test"))
+                .body(Body::from(GEMINI_COUNT_REQUEST))
+                .unwrap(),
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-type"], "application/json");
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert_eq!(body.as_ref(), GEMINI_COUNT_RESPONSE.as_bytes());
+    }
+}
+
 #[tokio::test]
 async fn v1_gemini_post_actions_authenticate_and_validate_the_generate_content_body() {
     let router = api_router(ModelsExecution::new()).await;
-    for action in ["generateContent", "streamGenerateContent"] {
+    for action in ["generateContent", "streamGenerateContent", "countTokens"] {
         let response = router
             .clone()
             .oneshot(
@@ -828,7 +870,11 @@ async fn v1_gemini_post_actions_authenticate_and_validate_the_generate_content_b
         assert_eq!(doc["error"]["status"], "INVALID_ARGUMENT");
         assert_eq!(
             doc["error"]["message"],
-            "invalid GenerateContent JSON request body"
+            if action == "countTokens" {
+                "invalid countTokens JSON request body"
+            } else {
+                "invalid GenerateContent JSON request body"
+            }
         );
     }
 }

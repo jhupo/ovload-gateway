@@ -1,8 +1,5 @@
-//! Gemini Provider 运行配置
+//! Gemini provider configuration.
 
-use std::path::Path;
-
-use crate::credential::model::GeminiChannelKind;
 use serde::{Deserialize, Serialize};
 pub const GATEWAY_USER_AGENT: &str = crate::profile::UA_LINUX_X64;
 pub const AICODE_ACCOUNT_TRACK_HEADER: &str = "x-aicode-account-track";
@@ -59,19 +56,9 @@ impl GeminiConfig {
         if self.oauth_redirect_uri.is_some() {
             return;
         }
-        self.oauth_redirect_uri = url::Url::parse(origin)
+        self.oauth_redirect_uri = parse_endpoint(origin, true)
             .ok()
-            .filter(|url| {
-                (url.scheme() == "https"
-                    || (url.scheme() == "http"
-                        && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))
-                    && url.host_str().is_some()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.query().is_none()
-                    && url.fragment().is_none()
-                    && url.path() == "/"
-            })
+            .filter(|url| url.path() == "/")
             .map(|url| format!("{}/auth/callback", url.origin().ascii_serialization()));
     }
 
@@ -79,23 +66,23 @@ impl GeminiConfig {
         self.oauth_redirect_uri.as_deref()
     }
 
-    pub fn control_plane_origin(&self, _channel: GeminiChannelKind) -> &str {
+    pub fn control_plane_origin(&self) -> &str {
         &self.control_plane.antigravity
     }
     /// Only the built-in Antigravity endpoint family has implicit alternate origins.
-    pub(crate) fn catalog_fallback(&self, channel: GeminiChannelKind) -> Option<&'static str> {
-        (self.control_plane_origin(channel) == DAILY_CLOUDCODE_PA_ORIGIN)
+    pub(crate) fn catalog_fallback(&self) -> Option<&'static str> {
+        (self.control_plane_origin() == DAILY_CLOUDCODE_PA_ORIGIN)
             .then_some(SANDBOX_CLOUDCODE_PA_ORIGIN)
     }
 
-    pub(crate) fn plan_origins(&self, channel: GeminiChannelKind) -> impl Iterator<Item = &str> {
-        let sandbox = self.catalog_fallback(channel);
-        std::iter::once(self.control_plane_origin(channel))
+    pub(crate) fn plan_origins(&self) -> impl Iterator<Item = &str> {
+        let sandbox = self.catalog_fallback();
+        std::iter::once(self.control_plane_origin())
             .chain(sandbox)
             .chain(sandbox.map(|_| PROD_CLOUDCODE_PA_ORIGIN))
     }
 
-    pub(crate) fn inference_origins(&self, _channel: GeminiChannelKind) -> (&str, Option<&str>) {
+    pub(crate) fn inference_origins(&self) -> (&str, Option<&str>) {
         let default_primary = DAILY_CLOUDCODE_PA_ORIGIN;
         let default_secondary = SANDBOX_CLOUDCODE_PA_ORIGIN;
         let primary = self.inference_origin.as_deref().unwrap_or(default_primary);
@@ -106,39 +93,17 @@ impl GeminiConfig {
             .filter(|secondary| *secondary != primary);
         (primary, secondary)
     }
-    pub fn resolve_and_validate(
-        &mut self,
-        _runtime_data_dir: &Path,
-    ) -> Result<(), GeminiConfigError> {
+    pub fn resolve_and_validate(&mut self) -> Result<(), GeminiConfigError> {
         if let Some(redirect) = &self.oauth_redirect_uri {
-            let url = url::Url::parse(redirect).map_err(|_| GeminiConfigError::InvalidOrigin)?;
-            if (url.scheme() != "https"
-                && !(url.scheme() == "http"
-                    && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))
-                || url.host_str().is_none()
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || url.query().is_some()
-                || url.fragment().is_some()
-            {
-                return Err(GeminiConfigError::InvalidOrigin);
-            }
+            parse_endpoint(redirect, true)?;
         }
         for origin in [&mut self.control_plane.antigravity]
             .into_iter()
             .chain(self.inference_origin.iter_mut())
             .chain(self.inference_failover_origin.iter_mut())
         {
-            let parsed =
-                url::Url::parse(origin.as_str()).map_err(|_| GeminiConfigError::InvalidOrigin)?;
-            if parsed.scheme() != "https"
-                || parsed.host_str().is_none()
-                || !parsed.username().is_empty()
-                || parsed.password().is_some()
-                || parsed.query().is_some()
-                || parsed.fragment().is_some()
-                || parsed.path() != "/"
-            {
+            let parsed = parse_endpoint(origin, false)?;
+            if parsed.path() != "/" {
                 return Err(GeminiConfigError::InvalidOrigin);
             }
             *origin = parsed.origin().ascii_serialization();
@@ -151,6 +116,19 @@ impl GeminiConfig {
         }
         Ok(())
     }
+}
+
+fn parse_endpoint(raw: &str, allow_loopback_http: bool) -> Result<url::Url, GeminiConfigError> {
+    let url = url::Url::parse(raw).map_err(|_| GeminiConfigError::InvalidOrigin)?;
+    let valid_scheme = url.scheme() == "https"
+        || (allow_loopback_http && url.scheme() == "http"
+            && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
+    if !valid_scheme || url.host_str().is_none() || !url.username().is_empty()
+        || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
+    {
+        return Err(GeminiConfigError::InvalidOrigin);
+    }
+    Ok(url)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -170,9 +148,8 @@ mod tests {
     #[test]
     fn default_endpoints_preserve_channel_and_operation_boundaries() {
         let config = GeminiConfig::default();
-        let ag = GeminiChannelKind::Antigravity;
         assert_eq!(
-            config.plan_origins(ag).collect::<Vec<_>>(),
+            config.plan_origins().collect::<Vec<_>>(),
             [
                 DAILY_CLOUDCODE_PA_ORIGIN,
                 SANDBOX_CLOUDCODE_PA_ORIGIN,
@@ -180,11 +157,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            config.inference_origins(ag),
+            config.inference_origins(),
             (DAILY_CLOUDCODE_PA_ORIGIN, Some(SANDBOX_CLOUDCODE_PA_ORIGIN))
         );
         assert_eq!(
-            config.catalog_fallback(ag),
+            config.catalog_fallback(),
             Some(SANDBOX_CLOUDCODE_PA_ORIGIN)
         );
     }
@@ -194,19 +171,18 @@ mod tests {
         let mut config = GeminiConfig::default();
         let primary = "https://gateway.example";
         let secondary = "https://backup.example";
-        let channel = GeminiChannelKind::Antigravity;
         config.control_plane.antigravity = primary.into();
         config.inference_origin = Some(primary.into());
-        assert_eq!(config.plan_origins(channel).collect::<Vec<_>>(), [primary]);
-        assert_eq!(config.catalog_fallback(channel), None);
-        assert_eq!(config.inference_origins(channel), (primary, None));
+        assert_eq!(config.plan_origins().collect::<Vec<_>>(), [primary]);
+        assert_eq!(config.catalog_fallback(), None);
+        assert_eq!(config.inference_origins(), (primary, None));
         config.inference_failover_origin = Some(secondary.into());
         assert_eq!(
-            config.inference_origins(channel),
+            config.inference_origins(),
             (primary, Some(secondary))
         );
         config.inference_failover_origin = Some(primary.into());
-        assert_eq!(config.inference_origins(channel), (primary, None));
+        assert_eq!(config.inference_origins(), (primary, None));
     }
 
     #[test]
@@ -215,9 +191,9 @@ mod tests {
             "control_plane": {"antigravity": "https://catalog.example.test/"}
         }))
         .unwrap();
-        config.resolve_and_validate(Path::new(".")).unwrap();
+        config.resolve_and_validate().unwrap();
         assert_eq!(
-            config.control_plane_origin(GeminiChannelKind::Antigravity),
+            config.control_plane_origin(),
             "https://catalog.example.test"
         );
         assert_eq!(
@@ -237,7 +213,7 @@ mod tests {
             "https://catalog.test/?a=b",
         ] {
             config.control_plane.antigravity = invalid.into();
-            assert!(config.resolve_and_validate(Path::new(".")).is_err());
+            assert!(config.resolve_and_validate().is_err());
         }
     }
 }
@@ -254,7 +230,7 @@ mod oauth_origin_tests {
         .unwrap();
         config.configure_oauth_origin("https://gateway.example");
         config
-            .resolve_and_validate(std::path::Path::new("."))
+            .resolve_and_validate()
             .unwrap();
         assert_eq!(
             config.oauth_redirect_uri(),
@@ -269,7 +245,7 @@ mod oauth_origin_tests {
             config.oauth_redirect_uri = Some(invalid.into());
             assert!(
                 config
-                    .resolve_and_validate(std::path::Path::new("."))
+                    .resolve_and_validate()
                     .is_err()
             );
         }

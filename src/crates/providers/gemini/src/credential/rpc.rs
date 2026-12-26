@@ -15,13 +15,22 @@ pub(crate) fn cloudcode_post<T: Serialize + ?Sized>(
     user_agent: &str,
     body: &T,
 ) -> reqwest::RequestBuilder {
+    cloudcode_request(client, reqwest::Method::POST, url, access_token, user_agent).json(body)
+}
+
+pub(crate) fn cloudcode_request(
+    client: &reqwest::Client,
+    method: reqwest::Method,
+    url: &str,
+    access_token: &SecretString,
+    user_agent: &str,
+) -> reqwest::RequestBuilder {
     client
-        .post(url)
+        .request(method, url)
         .bearer_auth(access_token.expose_secret())
         .header(reqwest::header::USER_AGENT, user_agent)
         .header(AICODE_ACCOUNT_TRACK_HEADER, AICODE_ACCOUNT_TRACK_CONSUMER)
         .header(reqwest::header::ACCEPT_ENCODING, "gzip")
-        .json(body)
 }
 
 /// Failure classification that never retains a response body, URL, or credential.

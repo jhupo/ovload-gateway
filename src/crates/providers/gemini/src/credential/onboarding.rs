@@ -1,9 +1,9 @@
-//! `loadCodeAssist` -> `onboardUser` LRO 有界轮询激活 `cloudaicompanionProject`
+//! Cloud Code project discovery and bounded onboarding polls.
 
 use std::time::Duration;
 
 use super::rpc::{RpcFailure, cloudcode_post, read_json};
-use crate::{config::GeminiConfig, credential::model::GeminiChannelKind};
+use crate::config::GeminiConfig;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 
@@ -29,23 +29,21 @@ impl From<OnboardingError> for RpcFailure {
 pub async fn load_account_info(
     client: &reqwest::Client,
     config: &GeminiConfig,
-    channel: GeminiChannelKind,
     access_token: &SecretString,
     user_agent: &str,
 ) -> Result<Value, OnboardingError> {
-    load_account_info_with_origin(client, config, channel, access_token, user_agent)
+    load_account_info_with_origin(client, config, access_token, user_agent)
         .await
         .map(|(_, doc)| doc)
 }
 
-pub(crate) async fn load_account_info_with_origin(
+async fn load_account_info_with_origin(
     client: &reqwest::Client,
     config: &GeminiConfig,
-    channel: GeminiChannelKind,
     access_token: &SecretString,
     user_agent: &str,
 ) -> Result<(String, Value), OnboardingError> {
-    let candidates: Vec<String> = config.plan_origins(channel).map(str::to_owned).collect();
+    let candidates: Vec<String> = config.plan_origins().map(str::to_owned).collect();
     let count = candidates.len();
     for (index, origin) in candidates.into_iter().enumerate() {
         let has_alternate = index + 1 < count;
@@ -94,11 +92,10 @@ pub fn observed_plan(info: &Value) -> Option<String> {
     tier_label(info, "paidTier").or_else(|| tier_label(info, "currentTier"))
 }
 
-/// 若凭据尚未绑定 `cloudaicompanionProject`，按有界轮询（最多 5 轮）激活项目 ID
+/// Resolve the Cloud Code project, allowing at most five onboarding attempts.
 pub async fn resolve_or_onboard_project(
     client: &reqwest::Client,
     config: &GeminiConfig,
-    channel: GeminiChannelKind,
     access_token: &SecretString,
     existing_project: Option<&str>,
     user_agent: &str,
@@ -107,14 +104,17 @@ pub async fn resolve_or_onboard_project(
         return Ok((project.to_owned(), None));
     }
     let (origin, doc) =
-        load_account_info_with_origin(client, config, channel, access_token, user_agent).await?;
+        load_account_info_with_origin(client, config, access_token, user_agent).await?;
     if let Some(project) = extract_project_id(&doc) {
         return Ok((project, Some(doc)));
     }
 
-    let tier_id = doc
+    let tiers = doc
         .get("allowedTiers")
-        .and_then(Value::as_array)
+        .and_then(Value::as_array);
+    let consumer = doc.pointer("/currentTier/id").and_then(Value::as_str) == Some("free-tier")
+        || (doc.get("paidTier").is_some_and(Value::is_object) && tiers.is_none_or(Vec::is_empty));
+    let tier_id = tiers
         .and_then(|arr| {
             arr.iter()
                 .find(|t| t.get("isDefault").and_then(Value::as_bool) == Some(true))
@@ -124,6 +124,10 @@ pub async fn resolve_or_onboard_project(
         .and_then(Value::as_str)
         .unwrap_or("free-tier");
 
+    let transient = |failure: RpcFailure| {
+        failure.transient_read()
+            || matches!(failure.decision_status(), Some(408 | 429 | 500..=599))
+    };
     let onboard_url = format!("{origin}/v1internal:onboardUser");
     let onboard_body = json!({
         "tierId": tier_id,
@@ -141,27 +145,44 @@ pub async fn resolve_or_onboard_project(
         .await;
         let (_, lro): (_, Value) = match read_json("onboardUser", resp).await {
             Ok(parsed) => parsed,
-            Err(_) => break,
+            Err(failure) if transient(failure) => {
+                failure.at_origin(&origin).warn(None);
+                if attempt < 4 {
+                    tokio::time::sleep(Duration::from_secs(1 + attempt)).await;
+                }
+                continue;
+            }
+            Err(failure) => return Err(failure.at_origin(&origin).into()),
         };
         if lro.get("done").and_then(Value::as_bool) == Some(true)
             && let Some(project) = lro.get("response").and_then(extract_project_id)
         {
             let refreshed = if observed_plan(&doc).is_none() {
-                load_account_info(client, config, channel, access_token, user_agent)
-                    .await
-                    .ok()
-                    .unwrap_or(doc)
+                match load_account_info(client, config, access_token, user_agent).await {
+                    Ok(refreshed) => refreshed,
+                    Err(OnboardingError::Upstream(failure)) if transient(failure) => {
+                        failure.warn(None);
+                        doc
+                    }
+                    Err(error) => return Err(error),
+                }
             } else {
                 doc
             };
             return Ok((project, Some(refreshed)));
         }
-        tokio::time::sleep(Duration::from_secs(1 + attempt)).await;
+        if attempt < 4 {
+            tokio::time::sleep(Duration::from_secs(1 + attempt)).await;
+        }
     }
-    Ok((crate::config::CONSUMER_PROJECT_ID.to_owned(), Some(doc)))
+    if consumer {
+        Ok((crate::config::CONSUMER_PROJECT_ID.to_owned(), Some(doc)))
+    } else {
+        Err(OnboardingError::ProjectUnavailable)
+    }
 }
 
-pub(crate) fn extract_project_id(doc: &Value) -> Option<String> {
+fn extract_project_id(doc: &Value) -> Option<String> {
     let field = doc.get("cloudaicompanionProject")?;
     if let Some(s) = field.as_str().filter(|v| !v.trim().is_empty()) {
         return Some(s.to_owned());
@@ -250,7 +271,6 @@ mod plan_tests {
         let (project, account_info) = resolve_or_onboard_project(
             &client,
             &config,
-            GeminiChannelKind::Antigravity,
             &token,
             None,
             GATEWAY_USER_AGENT,
@@ -265,7 +285,6 @@ mod plan_tests {
         let existing = resolve_or_onboard_project(
             &client,
             &config,
-            GeminiChannelKind::Antigravity,
             &token,
             Some(&project),
             GATEWAY_USER_AGENT,
@@ -273,6 +292,93 @@ mod plan_tests {
         .await
         .unwrap();
         assert_eq!(existing, (project, None));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn onboarding_retries_service_errors_but_propagates_rejections() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        for (status, account_info, calls) in [
+            (400, json!({"currentTier":{"id":"free-tier"}}), 1),
+            (401, json!({"currentTier":{"id":"free-tier"}}), 1),
+            (403, json!({"currentTier":{"id":"free-tier"}}), 1),
+            (503, json!({"allowedTiers":[{"id":"pro"}]}), 5),
+            (503, json!({"currentTier":{"id":"free-tier"}}), 5),
+        ] {
+            let server = MockServer::start().await;
+            let mut config = GeminiConfig::default();
+            config.control_plane.antigravity = server.uri();
+            Mock::given(method("POST"))
+                .and(path("/v1internal:loadCodeAssist"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&account_info))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/v1internal:onboardUser"))
+                .respond_with(ResponseTemplate::new(status))
+                .expect(calls)
+                .mount(&server)
+                .await;
+            let client = reqwest::Client::builder().no_proxy().build().unwrap();
+            let result = resolve_or_onboard_project(
+                &client,
+                &config,
+                &SecretString::from("test-fixture".to_owned()),
+                None,
+                crate::profile::UA_LINUX_X64,
+            )
+            .await;
+            if status != 503 {
+                assert!(matches!(result, Err(OnboardingError::Upstream(failure)) if failure.http_status == Some(status)));
+            } else if account_info.get("currentTier").is_some() {
+                assert_eq!(result.unwrap().0, crate::config::CONSUMER_PROJECT_ID);
+            } else {
+                assert!(matches!(result, Err(OnboardingError::ProjectUnavailable)));
+            }
+            server.verify().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn onboarding_propagates_follow_up_permission_denial() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let mut config = GeminiConfig::default();
+        config.control_plane.antigravity = server.uri();
+        Mock::given(method("POST"))
+            .and(path("/v1internal:loadCodeAssist"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1internal:loadCodeAssist"))
+            .respond_with(ResponseTemplate::new(403))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1internal:onboardUser"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "done": true,
+                "response": {"cloudaicompanionProject": "test-project"},
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let token = SecretString::from("test-fixture".to_owned());
+        let result = resolve_or_onboard_project(
+            &client, &config, &token, None, crate::profile::UA_LINUX_X64,
+        ).await;
+        assert!(matches!(result, Err(OnboardingError::Upstream(failure))
+            if failure.rpc == "loadCodeAssist" && failure.decision_status() == Some(403)));
+        server.verify().await;
     }
 
     #[test]

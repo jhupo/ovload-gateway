@@ -2629,6 +2629,122 @@ fn group_mappings_do_not_hide_unmapped_account_models() {
 }
 
 #[test]
+fn gemini_count_tokens_is_discovered_and_routed_only_for_capable_accounts() {
+    use std::collections::BTreeSet;
+
+    use ovload_core::{
+        account::ProviderAccountId,
+        operation::{Operation, RawJsonPayload, TokenCountRequest},
+        routing::AccountGroupId,
+    };
+
+    struct Catalog(ProviderModelCapabilities);
+    impl ProviderCatalogPort for Catalog {
+        fn catalog_generations(&self) -> BTreeMap<ProviderKind, ProviderCatalogGeneration> {
+            BTreeMap::new()
+        }
+
+        fn query_model_capabilities(
+            &self,
+            _: &ProviderKind,
+        ) -> BoxFuture<'_, Result<Vec<ProviderModelCapabilities>, ProviderCatalogUnavailable>> {
+            Box::pin(async { Ok(vec![self.0.clone()]) })
+        }
+    }
+
+    let a = ProviderAccountId::new("acct_a").unwrap();
+    let b = ProviderAccountId::new("acct_b").unwrap();
+    let group_a = AccountGroupId::new("grp_00000000000000000000000000000001").unwrap();
+    let group_b = AccountGroupId::new("grp_00000000000000000000000000000002").unwrap();
+    let key_a = ClientApiKeyId::new("key_a").unwrap();
+    let key_b = ClientApiKeyId::new("key_b").unwrap();
+    let provider = ProviderKind::new("gemini").unwrap();
+    let model = UpstreamModelId::new("gemini-test").unwrap();
+    let public_model = PublicModelId::new(model.as_str()).unwrap();
+    let generate = OperationKind::Generate;
+    let count = OperationKind::CountTokens;
+    let owners = BTreeSet::from([a.clone(), b.clone()]);
+    let capabilities = ProviderModelCapabilities::new(
+        model.clone(),
+        ModelCapabilities::new(BTreeSet::from([generate, count]), None),
+    )
+    .with_catalog_accounts(owners.clone())
+    .with_operation_accounts([(generate, owners), (count, BTreeSet::from([b.clone()]))].into());
+    let facts = SnapshotFacts::new(
+        revision(1),
+        revision(1),
+        super::settings(),
+        vec![
+            SnapshotClientPolicyFacts::new(
+                key_a.clone(),
+                1,
+                vec![group_a.clone()],
+                RateLimits::unlimited(),
+            ),
+            SnapshotClientPolicyFacts::new(
+                key_b.clone(),
+                1,
+                vec![group_b.clone()],
+                RateLimits::unlimited(),
+            ),
+        ],
+        vec![
+            SnapshotAccountGroupFacts::new(group_a.clone(), "A".into(), true),
+            SnapshotAccountGroupFacts::new(group_b.clone(), "B".into(), true),
+        ],
+        vec![
+            SnapshotProviderAccountFacts::new(a.clone(), "gemini"),
+            SnapshotProviderAccountFacts::new(b.clone(), "gemini"),
+        ],
+        vec![
+            SnapshotAccountGroupMemberFacts::new(group_a, a.clone()),
+            SnapshotAccountGroupMemberFacts::new(group_b, b.clone()),
+        ],
+    );
+    let snapshot = block_on(
+        RuntimeSnapshotCompiler::new(
+            Arc::new(TestSnapshotStore::new(Ok(facts))),
+            Arc::new(Catalog(capabilities)),
+        )
+        .compile(),
+    )
+    .unwrap();
+    let scope_a = snapshot.client_policy(&key_a).unwrap().account_scope();
+    let scope_b = snapshot.client_policy(&key_b).unwrap().account_scope();
+    assert!(snapshot.supports_gemini_action(&public_model, scope_a, generate));
+    assert!(!snapshot.supports_gemini_action(&public_model, scope_a, count));
+    assert!(snapshot.supports_gemini_action(&public_model, scope_b, count));
+
+    let operation = Operation::CountTokens(TokenCountRequest::from_raw_json(
+        RawJsonPayload::new(
+            "gemini",
+            bytes::Bytes::from_static(br#"{"contents":[{"parts":[{"text":"Hello"}]}]}"#),
+        )
+        .unwrap(),
+    ));
+    let plan_model = |scope| snapshot.plan(&public_model, &operation, scope, &Default::default());
+    let plan_endpoint = |scope| {
+        snapshot.plan_provider_endpoint(
+            &provider,
+            Some(&model),
+            &operation,
+            scope,
+            &Default::default(),
+        )
+    };
+    assert!(plan_model(Arc::clone(scope_a)).is_err());
+    assert!(plan_endpoint(Arc::clone(scope_a)).is_err());
+    for plan in [
+        plan_model(snapshot.all_account_scope()).unwrap(),
+        plan_endpoint(snapshot.all_account_scope()).unwrap(),
+    ] {
+        let eligible = plan.candidates()[0].account_scope();
+        assert_eq!(eligible.account_provider(&a), None);
+        assert_eq!(eligible.account_provider(&b), Some(&provider));
+    }
+}
+
+#[test]
 fn group_catalog_diagnostics_use_same_alias_account_and_price_gates_as_discovery() {
     use ovload_core::{
         account::ProviderAccountId,

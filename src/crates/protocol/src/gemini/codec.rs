@@ -1,18 +1,29 @@
-//! 原生 `/v1beta/models/{model}:{action}` 路径解析、Usage 提取与 Google RPC 错误信封
+//! Native Gemini action parsing, usage extraction, and Google RPC errors.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{GeminiUsageMetadata, GenerateContentPayload, ProtocolGeminiError};
 
-/// 原生 Gemini 入站动作类型
+/// A native Gemini model action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GeminiNativeAction {
     GenerateContent,
     StreamGenerateContent,
+    CountTokens,
 }
 
-/// 解析 `/v1beta/models/{model}:{action}` 中的模型名与动作
+impl GeminiNativeAction {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::GenerateContent => "generateContent",
+            Self::StreamGenerateContent => "streamGenerateContent",
+            Self::CountTokens => "countTokens",
+        }
+    }
+}
+
+/// Parse the model and action from a native Gemini model route.
 pub fn parse_native_model_action(
     segment: &str,
 ) -> Result<(String, GeminiNativeAction), ProtocolGeminiError> {
@@ -31,17 +42,18 @@ pub fn parse_native_model_action(
     let action = match action_raw {
         "generateContent" => GeminiNativeAction::GenerateContent,
         "streamGenerateContent" => GeminiNativeAction::StreamGenerateContent,
+        "countTokens" => GeminiNativeAction::CountTokens,
         _ => return Err(ProtocolGeminiError::InvalidModelAction),
     };
     Ok((model.to_owned(), action))
 }
 
-/// 解码原生 Gemini `GenerateContent` JSON 请求体并绑定路径模型名
+/// Decode a native GenerateContent request using the model from the path.
 pub fn decode_native_request(
     model: &str,
-    body: &[u8],
+    body: &Value,
 ) -> Result<GenerateContentPayload, ProtocolGeminiError> {
-    let mut payload: GenerateContentPayload = serde_json::from_slice(body)
+    let mut payload = GenerateContentPayload::deserialize(body)
         .map_err(|_| ProtocolGeminiError::InvalidRequest("invalid JSON body"))?;
     payload.model = model.to_owned();
     if payload.contents.is_empty() {
@@ -52,14 +64,30 @@ pub fn decode_native_request(
     Ok(payload)
 }
 
-/// 终态 Usage 观测：缺失时必须诚实报告 `Unknown`，严禁伪造 0（ADR 0028）
+pub fn decode_count_tokens_request(
+    model: &str,
+    body: &Value,
+) -> Result<GenerateContentPayload, ProtocolGeminiError> {
+    if let Some(request) = body.get("generateContentRequest") {
+        if body.get("contents").is_some() {
+            return Err(ProtocolGeminiError::InvalidRequest(
+                "provide contents or generateContentRequest, not both",
+            ));
+        }
+        decode_native_request(model, request)
+    } else {
+        decode_native_request(model, body)
+    }
+}
+
+/// Terminal usage is unknown when the upstream did not report it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamTerminalUsage {
     Observed(GeminiUsageMetadata),
     Unknown,
 }
 
-/// 从 `usageMetadata` JSON 对象严格提取非负整数计数
+/// Extract nonnegative integer counts from `usageMetadata`.
 #[must_use]
 pub fn parse_usage_metadata(value: &Value) -> StreamTerminalUsage {
     let Some(obj) = value.as_object() else {
@@ -80,7 +108,7 @@ pub fn parse_usage_metadata(value: &Value) -> StreamTerminalUsage {
     StreamTerminalUsage::Observed(usage)
 }
 
-/// 标准 Google Cloud RPC JSON 错误信封
+/// Google Cloud RPC JSON error envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GeminiRpcErrorBody {
     pub error: GeminiRpcErrorDetail,

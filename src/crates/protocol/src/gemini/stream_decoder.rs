@@ -1,4 +1,4 @@
-//! 有界内存 Gemini SSE 流式解码器（单帧 8 MiB 硬上限 + 思维签名旁路捕获）
+//! Bounded Gemini SSE decoding with thought signature capture.
 
 use serde_json::Value;
 
@@ -7,10 +7,10 @@ use super::{
     parse_usage_metadata,
 };
 
-/// 单条 SSE 事件硬上限（8 MiB，兼顾生图 `inlineData` 与内存有界保护）
+/// Maximum SSE frame size, including inline image data.
 pub const MAX_SSE_EVENT_BYTES: usize = 8 * 1024 * 1024;
 
-/// 响应流中旁路捕获到的真实 `thoughtSignature`，供 `provider-gemini` 异步写入 Redis
+/// A thought signature captured for provider-side persistence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapturedThoughtSignature {
     pub tool_call_id: Option<String>,
@@ -35,7 +35,7 @@ pub struct DecodedGeminiChunk {
     pub raw_payload: Option<Value>,
 }
 
-/// 有界内存 Gemini SSE 状态机
+/// Bounded Gemini SSE decoder.
 #[derive(Debug)]
 pub struct BoundedGenerateContentStreamDecoder {
     line_buffer: Vec<u8>,
@@ -74,7 +74,7 @@ impl BoundedGenerateContentStreamDecoder {
         self
     }
 
-    /// 增量喂入上游 SSE 字节分片，严格保证缓冲不超过 `max_frame_bytes`
+    /// Feed upstream bytes without buffering more than `max_frame_bytes` per frame.
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<DecodedGeminiChunk>, ProtocolGeminiError> {
         let mut out = Vec::new();
         for segment in bytes.split_inclusive(|byte| *byte == b'\n') {
@@ -110,7 +110,7 @@ impl BoundedGenerateContentStreamDecoder {
         Ok(out)
     }
 
-    /// 流结束时冲洗尾部缓冲并返回最终捕获的 Usage 观测（绝不伪造 0）
+    /// Flush the final frame and report any observed usage.
     pub fn finish(
         &mut self,
     ) -> Result<(Option<DecodedGeminiChunk>, StreamTerminalUsage), ProtocolGeminiError> {
@@ -242,7 +242,8 @@ impl BoundedGenerateContentStreamDecoder {
                 }
             }
         }
-        chunk.raw_payload = Some(response);
+        chunk.raw_payload = (!response.as_object().is_some_and(serde_json::Map::is_empty))
+            .then_some(response);
         Ok(chunk)
     }
     fn decode_part(

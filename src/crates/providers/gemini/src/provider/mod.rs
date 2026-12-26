@@ -1,4 +1,4 @@
-//! Gemini Provider 数据面实现、冷流调度、动态目录缓存与后台监督任务
+//! Gemini provider runtime, model catalog, and background tasks.
 
 pub mod capabilities;
 pub(crate) mod catalog_cache;
@@ -11,7 +11,7 @@ pub mod workers;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use chrono::{TimeDelta, Utc};
+use chrono::Utc;
 use ovload_admin::ports::provider::{ProviderAdminError, ProviderAdminErrorKind};
 use ovload_core::account::{
     AccountErrorReason, AccountStateChange, CredentialCasOutcome, CredentialCasUpdate,
@@ -19,20 +19,19 @@ use ovload_core::account::{
     ProviderAccountUpdate,
 };
 use ovload_core::error::{ProviderError, ProviderErrorKind};
+use ovload_core::operation::OperationKind;
 use ovload_core::provider_ports::{ProviderCooldownScope, ProviderStorePorts};
 use ovload_core::routing::{ProviderKind, UpstreamModelId};
 use ovload_core::upstream::UpstreamSendState;
-use secrecy::ExposeSecret;
 
 use crate::config::GeminiConfig;
 use crate::credential::model::GeminiCredentialEnvelope;
 use crate::credential::oauth::{
-    GOOGLE_OAUTH_TOKEN_URL, OAuthTokenResponse, build_refresh_form,
-    resolve_oauth_client_credentials,
+    compute_refresh_schedule, refresh_grant_rejected, refresh_token, resolve_oauth_client_credentials,
 };
 use crate::credential::refresh::GeminiCredentialRefresher;
 use crate::credential::repository::GeminiCredentialRepository;
-use crate::credential::rpc::{RpcFailure, read_json, response_failure};
+use crate::credential::rpc::RpcFailure;
 use crate::transport::catalog::GeminiCatalogSnapshot;
 use crate::transport::http2::GatewayHttp2Transport;
 
@@ -45,6 +44,7 @@ pub struct GeminiProvider {
     transport: Arc<GatewayHttp2Transport>,
     pub(crate) cli_release: crate::profile::CliReleaseStatus,
     pub(crate) account_catalogs: catalog_cache::AccountCatalogCache,
+    pub(crate) companion: crate::credential::companion::CompanionSync,
 }
 
 impl GeminiProvider {
@@ -65,12 +65,23 @@ impl GeminiProvider {
             transport,
             cli_release: crate::profile::CliReleaseStatus::default(),
             account_catalogs: catalog_cache::AccountCatalogCache::default(),
+            companion: crate::credential::companion::CompanionSync::default(),
         }
     }
 
     #[must_use]
     pub const fn kind(&self) -> &ProviderKind {
         &self.kind
+    }
+
+    pub(crate) async fn active_user_agent(&self) -> &'static str {
+        match self.ports.runtime_policy().load_request_profile(&self.kind).await {
+            Ok(profile) => crate::profile::resolve_user_agent(profile.as_ref()),
+            Err(error) => {
+                tracing::warn!(kind = ?error.kind(), "Could not load the Gemini request profile");
+                crate::profile::UA_LINUX_X64
+            }
+        }
     }
 
     #[must_use]
@@ -86,11 +97,6 @@ impl GeminiProvider {
     #[must_use]
     pub const fn repository(&self) -> &GeminiCredentialRepository {
         &self.repository
-    }
-
-    #[must_use]
-    pub const fn refresher(&self) -> &GeminiCredentialRefresher {
-        &self.refresher
     }
 
     #[must_use]
@@ -137,7 +143,7 @@ impl GeminiProvider {
         account: &ProviderAccount,
         model: &UpstreamModelId,
         effort: Option<&str>,
-        image: bool,
+        operation: OperationKind,
     ) -> Option<ProviderCooldownScope> {
         let observation = self
             .account_catalogs
@@ -149,9 +155,9 @@ impl GeminiProvider {
         };
         let catalog = observation.as_ref().map(|observation| &observation.catalog);
         catalog
-            .and_then(|catalog| cooldown_scope(catalog, model, effort, image))
+            .and_then(|catalog| cooldown_scope(catalog, model, effort, operation))
             .or_else(|| {
-                explicit_rest_model(account, catalog, model, image)
+                explicit_rest_model(account, catalog, model, operation)
                     .then(|| ProviderCooldownScope::upstream_model(model.clone()))
             })
     }
@@ -162,7 +168,7 @@ impl GeminiProvider {
         account: &ProviderAccount,
         model: &UpstreamModelId,
         effort: Option<&str>,
-        image: bool,
+        operation: OperationKind,
     ) -> Option<String> {
         let observation = self
             .account_catalogs
@@ -174,18 +180,10 @@ impl GeminiProvider {
             effort
         };
         catalog
-            .and_then(|catalog| {
-                if image {
-                    catalog
-                        .image_model(model.as_str())
-                        .map(|entry| entry.id.as_str())
-                } else {
-                    catalog.resolve_upstream_model(model.as_str(), effort)
-                }
-            })
-            .map(str::to_owned)
+            .and_then(|catalog| catalog.resolve_for_operation(model.as_str(), effort, operation))
+            .map(|entry| entry.id.clone())
             .or_else(|| {
-                explicit_rest_model(account, catalog, model, image)
+                explicit_rest_model(account, catalog, model, operation)
                     .then(|| model.as_str().to_owned())
             })
     }
@@ -245,6 +243,13 @@ impl GeminiProvider {
         Ok(pair)
     }
 
+    pub(crate) async fn lock_account_refresh(
+        &self,
+        account_id: &ProviderAccountId,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        self.refresher.lock_for_account(account_id).await.lock_owned().await
+    }
+
     async fn refresh_oauth(
         &self,
         account: ProviderAccount,
@@ -257,7 +262,10 @@ impl GeminiProvider {
             .load_refresh_policy()
             .await
             .map(|p| p.margin())
-            .unwrap_or_else(|_| Duration::from_secs(300));
+            .unwrap_or_else(|_| {
+                tracing::warn!(provider = "gemini", account_id = %account.id(), "Gemini refresh policy unavailable; using default refresh margin");
+                Duration::from_secs(300)
+            });
 
         if account.authentication_kind() != "oauth"
             || (!force
@@ -272,8 +280,7 @@ impl GeminiProvider {
             return Ok((account, envelope));
         }
 
-        let lock = self.refresher.lock_for_account(account.id()).await;
-        let _guard = lock.lock().await;
+        let _guard = self.lock_account_refresh(account.id()).await;
 
         let latest = self.repository.get_account(account.id()).await?;
         let mut envelope = self
@@ -315,29 +322,12 @@ impl GeminiProvider {
                     .warn(Some(latest.id().as_str()));
                 ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent)
             })?;
-        let form = build_refresh_form(&client_id, &client_secret, refresh_secret.expose_secret());
-        let resp = client
-            .post(GOOGLE_OAUTH_TOKEN_URL)
-            .form(&form)
-            .send()
-            .await
-            .map_err(|error| {
-                RpcFailure::transport("oauth_automatic_refresh", error)
-                    .warn(Some(latest.id().as_str()));
-                ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent)
-            })?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            let body = read_bounded_text(resp, 64 * 1024).await;
-            let document = serde_json::from_str(&body).ok();
-            response_failure(
-                "oauth_automatic_refresh",
-                status.as_u16(),
-                document.as_ref(),
-            )
-            .warn(Some(latest.id().as_str()));
-            if crate::credential::oauth::refresh_grant_rejected(status.as_u16(), &body) {
+        let refreshed = match refresh_token(
+            &client, "oauth_automatic_refresh", &client_id, &client_secret, &refresh_secret,
+        ).await {
+            Ok(grant) => grant,
+            Err(failure) if refresh_grant_rejected(failure) => {
+                failure.warn(Some(latest.id().as_str()));
                 if let Err(error) = self
                     .ports
                     .accounts()
@@ -356,36 +346,18 @@ impl GeminiProvider {
                         operation = "mark_oauth_expired", error_kind = ?error.kind(),
                         "Gemini credential state write failed");
                 }
-                return Err(ProviderError::new(
-                    ProviderErrorKind::Unauthorized,
-                    UpstreamSendState::NotSent,
-                ));
+                return Err(ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent));
             }
-            return Err(ProviderError::new(
-                ProviderErrorKind::ProviderInfrastructureUnavailable,
-                UpstreamSendState::NotSent,
-            ));
-        }
-
-        let (status, refreshed): (_, OAuthTokenResponse) =
-            read_json("oauth_automatic_refresh", Ok(resp))
-                .await
-                .map_err(|failure| {
-                    failure.warn(Some(latest.id().as_str()));
-                    ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
-                })?;
-        if refreshed.access_token.trim().is_empty() {
-            RpcFailure::new(
-                "oauth_automatic_refresh",
-                Some(status),
-                "invalid_token_grant",
-            )
-            .warn(Some(latest.id().as_str()));
-            return Err(ProviderError::new(
-                ProviderErrorKind::Protocol,
-                UpstreamSendState::NotSent,
-            ));
-        }
+            Err(failure) => {
+                failure.warn(Some(latest.id().as_str()));
+                let kind = match failure.kind {
+                    "timeout" | "connection_failed" | "transport" => ProviderErrorKind::Transport,
+                    "invalid_response" | "invalid_token_grant" => ProviderErrorKind::Protocol,
+                    _ => ProviderErrorKind::ProviderInfrastructureUnavailable,
+                };
+                return Err(ProviderError::new(kind, UpstreamSendState::NotSent));
+            }
+        };
         envelope.access_token = refreshed.access_token;
         if let Some(next_refresh) = refreshed.refresh_token.filter(|v| !v.is_empty()) {
             envelope.refresh_token = Some(next_refresh);
@@ -463,7 +435,7 @@ fn explicit_rest_model(
     account: &ProviderAccount,
     catalog: Option<&GeminiCatalogSnapshot>,
     model: &UpstreamModelId,
-    image: bool,
+    operation: OperationKind,
 ) -> bool {
     catalog.is_none_or(|catalog| {
         !catalog
@@ -475,63 +447,26 @@ fn explicit_rest_model(
         account.model_access(),
         model.as_str(),
     )
-    .is_some_and(|entry| !image || entry.image_generation)
+    .is_some_and(|entry| entry.supports(operation))
 }
 
 fn cooldown_scope(
     catalog: &GeminiCatalogSnapshot,
     model: &UpstreamModelId,
     effort: Option<&str>,
-    image: bool,
+    operation: OperationKind,
 ) -> Option<ProviderCooldownScope> {
-    let record = if image {
-        catalog.image_model(model.as_str())?
-    } else {
-        let exact = catalog.resolve_upstream_model(model.as_str(), effort)?;
-        catalog.models().iter().find(|m| m.id == exact)?
-    };
+    let record = catalog.resolve_for_operation(model.as_str(), effort, operation)?;
     Some(match &record.quota_group {
         Some(group) => ProviderCooldownScope::model_group(group.clone()),
         None => ProviderCooldownScope::upstream_model(model.clone()),
     })
 }
 
-async fn read_bounded_text(mut resp: reqwest::Response, max_bytes: usize) -> String {
-    let mut buf = Vec::new();
-    while let Ok(Some(chunk)) = resp.chunk().await {
-        let remaining = max_bytes.saturating_sub(buf.len());
-        if remaining == 0 {
-            break;
-        }
-        let take = chunk.len().min(remaining);
-        buf.extend_from_slice(&chunk[..take]);
-        if buf.len() >= max_bytes {
-            break;
-        }
-    }
-    String::from_utf8_lossy(&buf).into_owned()
-}
-
-fn compute_refresh_schedule(
-    now: chrono::DateTime<Utc>,
-    expires_in: Option<i64>,
-) -> (Option<chrono::DateTime<Utc>>, Option<chrono::DateTime<Utc>>) {
-    let Some(secs) = expires_in.filter(|&s| s > 0) else {
-        return (None, None);
-    };
-    let clamped = secs.min(365 * 24 * 3600);
-    let expires_at = now + TimeDelta::seconds(clamped);
-    let next_refresh_at = if clamped > 300 {
-        expires_at - TimeDelta::minutes(5)
-    } else {
-        now + TimeDelta::seconds((clamped / 2).max(1))
-    };
-    (Some(expires_at), Some(next_refresh_at))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeDelta;
 
     #[test]
     fn exact_model_uses_its_account_specific_group_or_its_own_scope() {
@@ -546,20 +481,24 @@ mod tests {
                 thinking_level: Some("high".into()),
                 quota_group: group.map(str::to_owned),
                 text_generation: true,
+                count_tokens: true,
                 image_generation: false,
+                model_enum: None,
+                supports_thinking: true,
+                max_output_tokens: None,
             }])
         };
         assert_eq!(
-            cooldown_scope(&catalog(None), &model, None, false),
+            cooldown_scope(&catalog(None), &model, None, OperationKind::Generate),
             Some(ProviderCooldownScope::upstream_model(model.clone()))
         );
         for group in ["pool-a", "pool-b"] {
             assert_eq!(
-                cooldown_scope(&catalog(Some(group)), &model, Some("high"), false),
+                cooldown_scope(&catalog(Some(group)), &model, Some("high"), OperationKind::CountTokens),
                 Some(ProviderCooldownScope::model_group(group))
             );
         }
-        assert!(cooldown_scope(&catalog(Some("pool-a")), &model, Some("low"), false).is_none());
+        assert!(cooldown_scope(&catalog(Some("pool-a")), &model, Some("low"), OperationKind::Generate).is_none());
     }
 
     #[test]

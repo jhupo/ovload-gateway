@@ -18,7 +18,7 @@ use ovload_core::task::WorkerContribution;
 pub use config::{GeminiConfig, GeminiConfigError};
 pub use provider::GeminiProvider;
 
-/// Gemini Provider 初始化后交给组装根的最小能力集
+/// Gemini components returned to the application bootstrap.
 pub struct ProviderBundle {
     core_provider: Arc<dyn Provider>,
     admin_provider: Arc<dyn ProviderAdmin>,
@@ -45,14 +45,6 @@ impl ProviderBundle {
 pub async fn initialize(
     config: GeminiConfig,
     ports: ProviderStorePorts,
-) -> Result<ProviderBundle, GeminiInitializeError> {
-    initialize_with_proxy_probe(config, ports, None).await
-}
-
-pub async fn initialize_with_proxy_probe(
-    config: GeminiConfig,
-    ports: ProviderStorePorts,
-    _proxy_probe: Option<Arc<dyn ovload_admin::ports::proxy::ProxyProbe>>,
 ) -> Result<ProviderBundle, GeminiInitializeError> {
     let provider_kind =
         ProviderKind::new("gemini").map_err(|_| GeminiInitializeError::InvalidProviderKind)?;

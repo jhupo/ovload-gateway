@@ -6,7 +6,7 @@ use futures::future::BoxFuture;
 
 use crate::account::ProviderAccountId;
 use crate::identity::ProviderKind;
-use crate::operation::RawJsonPayload;
+use crate::operation::{OperationKind, RawJsonPayload};
 
 use super::{
     ModelCapabilities, ModelPresentation, PublicModelId, PublicModelProfile, UpstreamModelId,
@@ -76,6 +76,7 @@ pub struct ProviderModelCapabilities {
     capabilities: ModelCapabilities,
     presentation: Option<ModelPresentation>,
     catalog_accounts: Option<BTreeSet<ProviderAccountId>>,
+    operation_accounts: BTreeMap<OperationKind, BTreeSet<ProviderAccountId>>,
     pricing_parent: Option<UpstreamModelId>,
 }
 
@@ -87,6 +88,7 @@ impl ProviderModelCapabilities {
             capabilities,
             presentation: None,
             catalog_accounts: None,
+            operation_accounts: BTreeMap::new(),
             pricing_parent: None,
         }
     }
@@ -120,6 +122,22 @@ impl ProviderModelCapabilities {
     #[must_use]
     pub const fn catalog_accounts(&self) -> Option<&BTreeSet<ProviderAccountId>> {
         self.catalog_accounts.as_ref()
+    }
+
+    /// Restrict individual operations to catalog owners that advertise them.
+    #[must_use]
+    pub fn with_operation_accounts(
+        mut self,
+        accounts: BTreeMap<OperationKind, BTreeSet<ProviderAccountId>>,
+    ) -> Self {
+        self.operation_accounts = accounts;
+        self
+    }
+
+    pub(crate) const fn operation_accounts(
+        &self,
+    ) -> &BTreeMap<OperationKind, BTreeSet<ProviderAccountId>> {
+        &self.operation_accounts
     }
 
     #[must_use]

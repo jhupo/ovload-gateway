@@ -1,4 +1,4 @@
-//! 基于 `ProviderAccountStore` 的真实加密凭据加载、版本围栏读取与解码仓
+//! Encrypted Gemini credential loading and revision checks.
 
 use std::sync::Arc;
 

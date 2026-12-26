@@ -1,28 +1,34 @@
-//! Google OAuth2 授权端点与 Token 刷新契约
+//! Google OAuth authorization and token requests.
 
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
+
+use super::rpc::{RpcFailure, read_json};
 
 pub const GOOGLE_OAUTH_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const GOOGLE_OAUTH_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const GEMINI_CLIENT_ID_ENV: &str = "CPR_GEMINI_OAUTH_CLIENT_ID";
 pub const GEMINI_CLIENT_SECRET_ENV: &str = "CPR_GEMINI_OAUTH_CLIENT_SECRET";
 
-pub(crate) fn refresh_grant_rejected(status: u16, body: &str) -> bool {
-    #[derive(Deserialize)]
-    struct TokenError {
-        error: String,
-    }
-    status == 400
-        && serde_json::from_str::<TokenError>(body).is_ok_and(|e| e.error == "invalid_grant")
+pub(crate) fn refresh_grant_rejected(failure: RpcFailure) -> bool {
+    failure.http_status == Some(400) && failure.upstream_reason == Some("invalid_grant")
 }
 
 #[cfg(test)]
 mod tests {
     use super::refresh_grant_rejected;
+    use crate::credential::rpc::response_failure;
 
     #[test]
     fn client_configuration_errors_do_not_expire_user_grants() {
-        assert!(refresh_grant_rejected(400, r#"{"error":"invalid_grant"}"#));
+        let rejected = |status, body| {
+            let document = serde_json::from_str(body).ok();
+            refresh_grant_rejected(response_failure("refresh", status, document.as_ref()))
+        };
+        assert!(rejected(400, r#"{"error":"invalid_grant"}"#));
         for (status, body) in [
             (401, r#"{"error":"invalid_client"}"#),
             (
@@ -31,7 +37,7 @@ mod tests {
             ),
             (500, "invalid_grant"),
         ] {
-            assert!(!refresh_grant_rejected(status, body));
+            assert!(!rejected(status, body));
         }
     }
 }
@@ -63,9 +69,9 @@ pub fn resolve_oauth_client_credentials() -> Option<(String, String)> {
     Some((client_id, client_secret))
 }
 
-/// 构造 Google OAuth2 授权码交换表单参数
+/// Build the Google OAuth refresh-token form.
 #[must_use]
-pub fn build_refresh_form<'a>(
+fn build_refresh_form<'a>(
     client_id: &'a str,
     client_secret: &'a str,
     refresh_token: &'a str,
@@ -76,4 +82,48 @@ pub fn build_refresh_form<'a>(
         ("refresh_token", refresh_token),
         ("grant_type", "refresh_token"),
     ]
+}
+
+pub(crate) async fn refresh_token(
+    client: &reqwest::Client,
+    rpc: &'static str,
+    client_id: &str,
+    client_secret: &str,
+    refresh_secret: &SecretString,
+) -> Result<OAuthTokenResponse, RpcFailure> {
+    let (status, grant): (_, OAuthTokenResponse) = tokio::time::timeout(Duration::from_secs(20), async {
+        let response = client
+            .post(GOOGLE_OAUTH_TOKEN_URL)
+            .form(&build_refresh_form(client_id, client_secret, refresh_secret.expose_secret()))
+            .send()
+            .await;
+        read_json(rpc, response).await
+    })
+    .await
+    .map_err(|_| RpcFailure::new(rpc, None, "timeout"))??;
+    if grant.access_token.trim().is_empty() {
+        return Err(RpcFailure::new(rpc, Some(status), "invalid_token_grant"));
+    }
+    Ok(grant)
+}
+
+pub(crate) fn compute_refresh_schedule(
+    now: DateTime<Utc>,
+    expires_in: Option<i64>,
+) -> (Option<DateTime<Utc>>, Option<DateTime<Utc>>) {
+    let Some(seconds) = expires_in.filter(|&seconds| seconds > 0) else {
+        return (None, None);
+    };
+    let seconds = seconds.min(365 * 24 * 3600);
+    let expiry = now + TimeDelta::seconds(seconds);
+    (Some(expiry), Some(refresh_before_expiry(now, expiry)))
+}
+
+pub(crate) fn refresh_before_expiry(now: DateTime<Utc>, expiry: DateTime<Utc>) -> DateTime<Utc> {
+    let lifetime = expiry - now;
+    if lifetime > TimeDelta::minutes(5) {
+        expiry - TimeDelta::minutes(5)
+    } else {
+        now + lifetime.max(TimeDelta::zero()) / 2
+    }
 }

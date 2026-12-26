@@ -1,4 +1,4 @@
-//! 公网 IP 锁定防 SSRF / DNS Rebinding 校验与按账号代理拨号器
+//! Public-address validation and account-bound proxy dialing.
 
 use std::net::{IpAddr, SocketAddr};
 
@@ -16,7 +16,7 @@ pub enum ProxyConnectorError {
     DialFailed,
 }
 
-/// 严格拦截 RFC1918 私网、Loopback、Link-Local（含云元数据 `169.254.169.254`）及 IPv6 本地地址
+/// Reject private, loopback, link-local, and other non-public addresses.
 #[must_use]
 pub fn is_public_routable_ip(ip: IpAddr) -> bool {
     match ip {
@@ -47,7 +47,7 @@ pub fn is_public_routable_ip(ip: IpAddr) -> bool {
     }
 }
 
-/// 解析目标域名并锁定已校验的公网 `SocketAddr`，杜绝二次 DNS 解析导致的 Rebinding 窗口
+/// Resolve and pin a validated public address to avoid DNS rebinding.
 pub(crate) async fn resolve_public(
     host: &str,
     port: u16,

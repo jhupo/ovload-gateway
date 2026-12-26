@@ -19,7 +19,7 @@ use super::http2::GatewayHttp2Transport;
 use super::proxy_connector::{ProxyConnectorError, resolve_public};
 
 pub(crate) const API_KEY_HEADER: &str = "x-goog-api-key";
-pub(crate) const REST_USER_AGENT: &str = "reqwest";
+pub(crate) const REST_USER_AGENT: &str = "google-genai-sdk/1.0.0";
 
 pub(crate) async fn account_client(
     transport: &GatewayHttp2Transport,
@@ -69,18 +69,27 @@ pub(crate) fn generation_url(
     model: &str,
     stream: bool,
 ) -> Result<Url, &'static str> {
-    let mut url = models_url(credential)?;
     let method = if stream {
         "streamGenerateContent"
     } else {
         "generateContent"
     };
-    url.path_segments_mut()
-        .map_err(|_| "invalid Gemini base URL")?
-        .push(&format!("{model}:{method}"));
+    let mut url = model_action_url(credential, model, method)?;
     if stream {
         url.query_pairs_mut().append_pair("alt", "sse");
     }
+    Ok(url)
+}
+
+pub(crate) fn model_action_url(
+    credential: &GeminiCredentialEnvelope,
+    model: &str,
+    action: &str,
+) -> Result<Url, &'static str> {
+    let mut url = models_url(credential)?;
+    url.path_segments_mut()
+        .map_err(|_| "invalid Gemini base URL")?
+        .push(&format!("{model}:{action}"));
     Ok(url)
 }
 
@@ -127,7 +136,12 @@ impl RestModel {
             thinking_level: None,
             quota_group: None,
             text_generation: true,
+            count_tokens: self.supported_generation_methods.is_empty()
+                || self.supported_generation_methods.iter().any(|method| method == "countTokens"),
             image_generation: id.split('-').any(|part| part == "image"),
+            model_enum: None,
+            supports_thinking: false,
+            max_output_tokens: None,
         })
     }
 }
@@ -246,6 +260,27 @@ mod tests {
     }
 
     #[test]
+    fn discovery_only_admits_supported_token_counts() {
+        use ovload_core::operation::OperationKind;
+
+        for (methods, supports_count) in [
+            (vec!["generateContent"], false),
+            (vec!["generateContent", "countTokens"], true),
+            (vec![], true),
+        ] {
+            let model = RestModel {
+                name: "models/gemini-test".to_owned(),
+                display_name: None,
+                supported_generation_methods: methods.into_iter().map(str::to_owned).collect(),
+            }.into_catalog_model().unwrap();
+            let catalog = GeminiCatalogSnapshot::from_qualified_models(vec![model]);
+            assert!(catalog.resolve_for_operation("gemini-test", None, OperationKind::Generate).is_some());
+            assert_eq!(catalog.public_models()[0].operations.contains(&OperationKind::CountTokens), supports_count);
+            assert_eq!(catalog.resolve_for_operation("gemini-test", None, OperationKind::CountTokens).is_some(), supports_count);
+        }
+    }
+
+    #[test]
     fn rest_urls_preserve_base_path_and_keep_key_out_of_query() {
         let credential =
             GeminiCredentialEnvelope::for_api_key("test-key", "https://example.test/api/v1/")
@@ -265,6 +300,12 @@ mod tests {
                 .unwrap()
                 .as_str(),
             "https://example.test/api/v1/models/gemini-2.5-pro:generateContent"
+        );
+        assert_eq!(
+            model_action_url(&credential, "gemini-2.5-pro", "countTokens")
+                .unwrap()
+                .as_str(),
+            "https://example.test/api/v1/models/gemini-2.5-pro:countTokens"
         );
         assert!(credential.api_key_header().unwrap().is_sensitive());
         assert!(parse_api_base_url("https://example.test/v1?key=test-key").is_err());

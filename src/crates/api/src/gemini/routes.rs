@@ -20,10 +20,14 @@ use ovload_core::engine::execution::{
 };
 use ovload_core::error::{GatewayError, GatewayErrorKind};
 use ovload_core::event::{ProtocolWireEvent, ProviderEvent};
-use ovload_core::operation::{GenerateRequest, Operation, ProtocolPayload};
+use ovload_core::operation::{
+    GenerateRequest, Operation, OperationKind, ProtocolPayload, RawJsonPayload, TokenCountRequest,
+};
 use ovload_core::routing::{PublicModelId, PublicModelProfile};
 use ovload_protocol::gemini::{
-    GeminiNativeAction, codec::decode_native_request, parse_native_model_action,
+    GeminiNativeAction,
+    codec::{decode_count_tokens_request, decode_native_request},
+    parse_native_model_action,
 };
 use secrecy::ExposeSecret as _;
 use serde_json::{Map, Value, json};
@@ -174,11 +178,21 @@ pub(crate) async fn list_models(
         .into_iter()
         .map(|model| {
             let id = model.as_str();
+            let mut methods = Vec::new();
+            if let Ok(model) = PublicModelId::new(model.clone()) {
+                let snapshot = client.snapshot();
+                if snapshot.supports_gemini_action(&model, scope, OperationKind::Generate) {
+                    methods.extend(["generateContent", "streamGenerateContent"]);
+                }
+                if snapshot.supports_gemini_action(&model, scope, OperationKind::CountTokens) {
+                    methods.push("countTokens");
+                }
+            }
             json!({
                 "name": format!("models/{id}"),
                 "baseModelId": id,
                 "displayName": labels.get(id).map_or(id, String::as_str),
-                "supportedGenerationMethods": ["generateContent", "streamGenerateContent"],
+                "supportedGenerationMethods": methods,
             })
         })
         .collect::<Vec<_>>();
@@ -241,22 +255,43 @@ pub(crate) async fn handle_model_action(
         return google_rpc_error(
             StatusCode::BAD_REQUEST,
             "INVALID_ARGUMENT",
-            "expected a model followed by :generateContent or :streamGenerateContent",
+            "expected a model followed by :generateContent, :streamGenerateContent, or :countTokens",
         );
     };
-    let Ok(decoded) = decode_native_request(&model, &body) else {
-        return google_rpc_error(
+    let invalid_body = || {
+        google_rpc_error(
             StatusCode::BAD_REQUEST,
             "INVALID_ARGUMENT",
-            "invalid GenerateContent JSON request body",
-        );
+            if action == GeminiNativeAction::CountTokens {
+                "invalid countTokens JSON request body"
+            } else {
+                "invalid GenerateContent JSON request body"
+            },
+        )
     };
-    let Ok(original) = serde_json::from_slice::<Map<String, Value>>(&body) else {
-        return google_rpc_error(
-            StatusCode::BAD_REQUEST,
-            "INVALID_ARGUMENT",
-            "invalid GenerateContent JSON request body",
-        );
+    let Ok(original @ Value::Object(_)) = serde_json::from_slice::<Value>(&body) else {
+        return invalid_body();
+    };
+    let operation = if action == GeminiNativeAction::CountTokens {
+        if decode_count_tokens_request(&model, &original).is_err() {
+            return invalid_body();
+        }
+        let Ok(payload) = RawJsonPayload::new(GEMINI_PROTOCOL, body) else {
+            return invalid_body();
+        };
+        Operation::CountTokens(TokenCountRequest::from_raw_json(payload))
+    } else {
+        if decode_native_request(&model, &original).is_err() {
+            return invalid_body();
+        }
+        let Value::Object(original) = original else { unreachable!() };
+        let mut map = original.clone();
+        map.insert("model".to_owned(), Value::String(model.clone()));
+        let Ok(payload) = ProtocolPayload::json_object(GEMINI_PROTOCOL, map) else {
+            return invalid_body();
+        };
+        Operation::Generate(GenerateRequest::from_protocol_payload(payload)
+            .with_http_source(GEMINI_PROTOCOL, original))
     };
     let Ok(public_model) = PublicModelId::from_client_wire(model) else {
         return google_rpc_error(
@@ -265,21 +300,6 @@ pub(crate) async fn handle_model_action(
             "requested model identifier is invalid",
         );
     };
-    let Ok(Value::Object(map)) = serde_json::to_value(&decoded) else {
-        return google_rpc_error(
-            StatusCode::BAD_REQUEST,
-            "INVALID_ARGUMENT",
-            "failed to encode GenerateContent payload",
-        );
-    };
-    let Ok(payload) = ProtocolPayload::json_object(GEMINI_PROTOCOL, map) else {
-        return google_rpc_error(
-            StatusCode::BAD_REQUEST,
-            "INVALID_ARGUMENT",
-            "invalid protocol payload",
-        );
-    };
-
     let stream = matches!(action, GeminiNativeAction::StreamGenerateContent);
     let (client_ip, user_agent) = request_client_context(
         &parts.headers,
@@ -298,10 +318,7 @@ pub(crate) async fn handle_model_action(
             prepared,
             PreparedExecutionRequest {
                 public_model,
-                operation: Operation::Generate(
-                    GenerateRequest::from_protocol_payload(payload)
-                        .with_http_source(GEMINI_PROTOCOL, original),
-                ),
+                operation,
                 metadata: ExecutionRequestMetadata {
                     protocol: GEMINI_PROTOCOL.to_owned(),
                     endpoint: format!(
@@ -311,11 +328,7 @@ pub(crate) async fn handle_model_action(
                         } else {
                             "/v1beta"
                         },
-                        if stream {
-                            "streamGenerateContent"
-                        } else {
-                            "generateContent"
-                        },
+                        action.as_str(),
                     ),
                     transport: if stream {
                         ClientTransport::HttpSse

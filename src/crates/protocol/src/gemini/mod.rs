@@ -1,6 +1,6 @@
-//! 纯 Google Gemini `GenerateContent` 协议中间表示与四向有界转换器
+//! Gemini GenerateContent types and protocol conversions.
 //!
-//! 本模块严禁包含账号凭据、OAuth、`v1internal` 私有包装或网络传输策略（ADR 0011）。
+//! Credential handling, private Cloud Code envelopes, and transport policy belong to providers.
 
 pub mod codec;
 pub mod image;
@@ -20,7 +20,7 @@ pub use stream_decoder::{
     GeminiStreamPart, MAX_SSE_EVENT_BYTES,
 };
 
-/// 纯协议层错误分类
+/// Gemini protocol errors.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProtocolGeminiError {
     #[error("invalid gemini request payload: {0}")]
@@ -35,7 +35,7 @@ pub enum ProtocolGeminiError {
     UpstreamError,
 }
 
-/// 纯净的 Google `GenerateContent` 请求中间表示（不含 `project` / `v1internal` 信封）
+/// A GenerateContent request without a Cloud Code envelope.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateContentPayload {
@@ -148,7 +148,7 @@ pub struct GeminiThinkingConfig {
     pub thinking_level: Option<String>,
 }
 
-/// Gemini 原生 `usageMetadata`，只保存上游实际回报的字段。
+/// Usage counts reported by Gemini.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GeminiUsageMetadata {

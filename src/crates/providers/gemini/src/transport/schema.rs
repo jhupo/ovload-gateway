@@ -1,4 +1,4 @@
-//! 递归剥离 Google `v1internal` 拒绝的 JSON Schema 关键字，同时无损保留 `properties` 字典键名
+//! Clean JSON Schemas for Cloud Code while preserving application property names.
 
 use ovload_protocol::gemini::GenerateContentPayload;
 use serde_json::{Map, Value};
@@ -17,24 +17,17 @@ const UNSUPPORTED_SCHEMA_KEYS: &[&str] = &[
     "default",
 ];
 
-/// 纯函数：清洗 `tools[].functionDeclarations[].parameters`
-#[must_use]
-pub fn sanitize_function_schemas(mut payload: GenerateContentPayload) -> GenerateContentPayload {
-    if let Some(tools) = &mut payload.tools {
-        for tool in tools {
-            if let Some(decls) = tool
-                .get_mut("functionDeclarations")
-                .and_then(Value::as_array_mut)
-            {
-                for decl in decls {
-                    if let Some(params) = decl.get_mut("parameters") {
-                        sanitize_schema_value(params);
-                    }
+/// Sanitize `tools[].functionDeclarations[].parameters`.
+pub(crate) fn sanitize_function_schemas(tools: &mut [Value]) {
+    for tool in tools {
+        if let Some(decls) = tool.get_mut("functionDeclarations").and_then(Value::as_array_mut) {
+            for decl in decls {
+                if let Some(params) = decl.get_mut("parameters") {
+                    sanitize_schema_value(params);
                 }
             }
         }
     }
-    payload
 }
 
 /// Antigravity's GenerateContent endpoint reads the OpenAPI-style responseSchema field.
@@ -95,15 +88,8 @@ fn sanitize_response_schema(node: &mut Value) {
     let Some(object) = node.as_object_mut() else {
         return;
     };
-    for key in UNSUPPORTED_SCHEMA_KEYS {
-        object.remove(*key);
-    }
+    clean_schema_keywords(object);
     object.remove("definitions");
-    if let Some(constant) = object.remove("const") {
-        object
-            .entry("enum")
-            .or_insert_with(|| Value::Array(vec![constant]));
-    }
     if let Some(types) = object.get("type").and_then(Value::as_array)
         && types.len() == 2
         && types.iter().any(|kind| kind == "null")
@@ -114,14 +100,7 @@ fn sanitize_response_schema(node: &mut Value) {
         object.insert("type".to_owned(), kind.clone());
         object.insert("nullable".to_owned(), Value::Bool(true));
     }
-    if let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut) {
-        for property in properties.values_mut() {
-            sanitize_response_schema(property);
-        }
-    }
-    if let Some(items) = object.get_mut("items") {
-        sanitize_response_schema(items);
-    }
+    clean_schema_children(object, sanitize_response_schema);
     if let Some(variants) = object.get_mut("anyOf").and_then(Value::as_array_mut) {
         for variant in variants {
             sanitize_response_schema(variant);
@@ -185,7 +164,7 @@ fn inline_response_refs(
     }
 }
 
-/// 递归清洗单个 JSON Schema 节点（`properties` 下的业务字段名永不被剥离）
+/// Sanitize a function schema without dropping application property names.
 pub fn sanitize_schema_value(node: &mut Value) {
     let Some(obj) = node.as_object_mut() else {
         if let Some(arr) = node.as_array_mut() {
@@ -196,16 +175,9 @@ pub fn sanitize_schema_value(node: &mut Value) {
         return;
     };
 
-    if let Some(const_val) = obj.remove("const") {
-        obj.entry("enum".to_owned())
-            .or_insert_with(|| Value::Array(vec![const_val]));
-    }
+    clean_schema_keywords(obj);
 
-    for key in UNSUPPORTED_SCHEMA_KEYS {
-        obj.remove(*key);
-    }
-
-    // 扁平化简单 anyOf / oneOf（保留首个非 null 分支）
+    // Keep the first non-null branch of simple unions.
     for union_key in ["anyOf", "oneOf"] {
         if let Some(Value::Array(variants)) = obj.remove(union_key)
             && let Some(first_non_null) = variants.into_iter().find(|v| {
@@ -221,20 +193,28 @@ pub fn sanitize_schema_value(node: &mut Value) {
         }
     }
 
-    if let Some(Value::Object(props)) = obj.get_mut("properties") {
-        // properties 的键名是业务参数名（即使叫 "const" 或 "$schema" 也必须完整保留）
-        for prop_schema in props.values_mut() {
-            sanitize_schema_value(prop_schema);
-        }
-    }
+    clean_schema_children(obj, sanitize_schema_value);
 
-    if let Some(items) = obj.get_mut("items") {
-        sanitize_schema_value(items);
-    }
-
-    // 确保所有对象节点若未声明 type 但有 properties 则补全 "object"
+    // Properties imply an object when no type is declared.
     if obj.contains_key("properties") && !obj.contains_key("type") {
         obj.insert("type".to_owned(), Value::String("object".to_owned()));
     }
-    let _ = Map::len(obj);
+}
+
+fn clean_schema_keywords(object: &mut Map<String, Value>) {
+    for key in UNSUPPORTED_SCHEMA_KEYS {
+        object.remove(*key);
+    }
+    if let Some(constant) = object.remove("const") {
+        object.entry("enum").or_insert_with(|| Value::Array(vec![constant]));
+    }
+}
+
+fn clean_schema_children(object: &mut Map<String, Value>, clean: fn(&mut Value)) {
+    if let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut) {
+        properties.values_mut().for_each(clean);
+    }
+    if let Some(items) = object.get_mut("items") {
+        clean(items);
+    }
 }

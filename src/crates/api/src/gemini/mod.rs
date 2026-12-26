@@ -1,4 +1,4 @@
-//! Google Gemini `/v1beta/models/{model}:{action}` 原生入站协议面
+//! Native Google Gemini model routes.
 
 pub mod error_response;
 pub mod routes;

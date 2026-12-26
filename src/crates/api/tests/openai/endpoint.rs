@@ -12,6 +12,7 @@ use ovload_core::error::ProviderError;
 use ovload_core::event::{ProtocolWireEvent, ProviderEvent, ProviderResponseHeader};
 
 pub(super) struct BufferedJsonSession {
+    protocol: &'static str,
     body: Option<Bytes>,
     response_headers: Vec<ProviderResponseHeader>,
     response_status: Option<u16>,
@@ -28,6 +29,7 @@ impl BufferedJsonSession {
         committed_statuses: Arc<Mutex<Vec<u16>>>,
     ) -> Self {
         Self {
+            protocol: "openai",
             body: Some(body),
             response_headers,
             response_status: Some(response_status),
@@ -37,8 +39,14 @@ impl BufferedJsonSession {
         }
     }
 
+    pub(super) fn with_protocol(mut self, protocol: &'static str) -> Self {
+        self.protocol = protocol;
+        self
+    }
+
     pub(super) fn failure(error: ProviderError) -> Self {
         Self {
+            protocol: "openai",
             body: None,
             response_headers: Vec::new(),
             response_status: None,
@@ -61,10 +69,10 @@ impl ExecutionSession for BufferedJsonSession {
             }
             Ok(vec![ProviderEvent::wire(
                 ProtocolWireEvent::raw_json(
-                    "openai",
+                    self.protocol,
                     self.body.take().expect("single buffered JSON response"),
                 )
-                .expect("OpenAI protocol"),
+                .expect("fixture protocol"),
             )])
         })
     }

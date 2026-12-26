@@ -24,6 +24,8 @@ use super::{
 const MAXIMUM_CATALOG_STABILITY_ATTEMPTS: usize = 4;
 
 type ModelCatalogAccounts = BTreeMap<ProviderKind, BTreeMap<String, BTreeSet<ProviderAccountId>>>;
+type ModelOperationAccounts =
+    BTreeMap<ProviderKind, BTreeMap<String, BTreeMap<OperationKind, BTreeSet<ProviderAccountId>>>>;
 
 /// Current stages of generation admission for one account and group.
 #[derive(Debug, serde::Serialize)]
@@ -447,6 +449,7 @@ async fn compile_runtime_snapshot(
     // 目录读取失败不能抹掉已知归属；成功返回空目录则仍是权威的模型撤回
     let mut provider_models = Vec::new();
     let mut catalog_accounts = BTreeMap::new();
+    let mut operation_accounts = ModelOperationAccounts::new();
     let mut pricing_parents = super::pricing::PricingParents::new();
     let mut exhaustive_provider_catalogs = BTreeSet::new();
     for provider in &provider_kinds {
@@ -458,6 +461,9 @@ async fn compile_runtime_snapshot(
         if let Some(previous) = previous.filter(|_| models.is_none()) {
             if let Some(accounts) = previous.model_catalog_accounts.get(provider) {
                 catalog_accounts.insert(provider.clone(), accounts.clone());
+            }
+            if let Some(accounts) = previous.model_operation_accounts.get(provider) {
+                operation_accounts.insert(provider.clone(), accounts.clone());
             }
             if let Some(parents) = previous.pricing_parents.get(provider.as_str()) {
                 pricing_parents.insert(provider.as_str().to_owned(), parents.clone());
@@ -505,6 +511,15 @@ async fn compile_runtime_snapshot(
                     .entry(provider.clone())
                     .or_default()
                     .insert(model.upstream_model().as_str().to_owned(), accounts.clone());
+            }
+            if !model.operation_accounts().is_empty() {
+                operation_accounts
+                    .entry(provider.clone())
+                    .or_default()
+                    .insert(
+                        model.upstream_model().as_str().to_owned(),
+                        model.operation_accounts().clone(),
+                    );
             }
             let compiled = ProviderModel::new(
                 provider.clone(),
@@ -683,6 +698,7 @@ async fn compile_runtime_snapshot(
     .map(|mut snapshot| {
         snapshot.groups = Arc::new(groups);
         snapshot.pricing_parents = Arc::new(pricing_parents);
+        snapshot.model_operation_accounts = Arc::new(operation_accounts);
         snapshot
             .with_account_directory(account_directory)
             .with_exhaustive_provider_catalogs(exhaustive_provider_catalogs)
@@ -705,6 +721,7 @@ pub struct RuntimeSnapshot {
     provider_catalog_generations: Arc<BTreeMap<ProviderKind, ProviderCatalogGeneration>>,
     exhaustive_provider_catalogs: Arc<BTreeSet<ProviderKind>>,
     model_catalog_accounts: Arc<ModelCatalogAccounts>,
+    model_operation_accounts: Arc<ModelOperationAccounts>,
     pricing_parents: Arc<super::pricing::PricingParents>,
     account_directory: Arc<RuntimeAccountDirectory>,
     client_policies: Arc<BTreeMap<ClientApiKeyId, ClientPolicy>>,
@@ -913,6 +930,7 @@ impl RuntimeSnapshot {
             provider_catalog_generations: Arc::new(BTreeMap::new()),
             exhaustive_provider_catalogs: Arc::new(exhaustive_provider_catalogs),
             model_catalog_accounts: Arc::default(),
+            model_operation_accounts: Arc::default(),
             pricing_parents: Arc::default(),
             groups: Arc::default(),
             account_directory: Arc::new(RuntimeAccountDirectory::default()),
@@ -1231,6 +1249,22 @@ impl RuntimeSnapshot {
             == CatalogAdmission::Published
     }
 
+    /// Return whether a scoped Gemini model supports the given native action.
+    #[must_use]
+    pub fn supports_gemini_action(
+        &self,
+        id: &PublicModelId,
+        scope: &FrozenAccountScope,
+        operation: OperationKind,
+    ) -> bool {
+        scope.provider_kinds().iter().filter(|provider| {
+            super::PublicModelProtocol::Gemini.allows_provider(provider)
+        }).any(|provider| matches!(
+            self.catalog_admission(provider, id, scope, Some(operation), &Default::default()),
+            CatalogAdmission::Published | CatalogAdmission::Unpriced
+        ))
+    }
+
     fn catalog_admission(
         &self,
         provider: &ProviderKind,
@@ -1257,10 +1291,6 @@ impl RuntimeSnapshot {
             .provider_models
             .get(provider)
             .and_then(|models| models.get(&upstream));
-        let owners = self
-            .model_catalog_accounts
-            .get(provider)
-            .and_then(|models| models.get(&target));
         let contributed: Vec<_> = self
             .contributed_models()
             .iter()
@@ -1286,6 +1316,7 @@ impl RuntimeSnapshot {
             {
                 continue;
             }
+            let owners = self.catalog_operation_owners(provider, &target, kind);
             let supported = scope
                 .account_ids_for_model(provider, &target)
                 .any(|account| {
@@ -1452,6 +1483,23 @@ impl RuntimeSnapshot {
             })
     }
 
+    fn catalog_operation_owners(
+        &self,
+        provider: &ProviderKind,
+        model: &str,
+        operation: OperationKind,
+    ) -> Option<&BTreeSet<ProviderAccountId>> {
+        self.model_operation_accounts
+            .get(provider)
+            .and_then(|models| models.get(model))
+            .and_then(|operations| operations.get(&operation))
+            .or_else(|| {
+                self.model_catalog_accounts
+                    .get(provider)
+                    .and_then(|models| models.get(model))
+            })
+    }
+
     // Keep scheduling on the same accounts that supplied the native catalog. Adapted
     // accounts have already been filtered against the operation's required features.
     fn catalog_candidate_scope<'a>(
@@ -1459,13 +1507,10 @@ impl RuntimeSnapshot {
         scope: &Arc<FrozenAccountScope>,
         provider: &ProviderKind,
         model: &UpstreamModelId,
+        operation: OperationKind,
         adapted: impl Iterator<Item = &'a ProviderAccountId>,
     ) -> Option<Arc<FrozenAccountScope>> {
-        let Some(owners) = self
-            .model_catalog_accounts
-            .get(provider)
-            .and_then(|models| models.get(model.as_str()))
-        else {
+        let Some(owners) = self.catalog_operation_owners(provider, model.as_str(), operation) else {
             return Some(Arc::clone(scope));
         };
         let eligible: BTreeSet<_> = owners
@@ -1732,6 +1777,9 @@ impl RuntimeSnapshot {
                 Operation::CountTokens(request) if request.payload().protocol() == "openai" => {
                     provider.as_str() == "openai_api"
                 }
+                Operation::CountTokens(request) if request.payload().protocol() == "gemini" => {
+                    provider.as_str() == "gemini"
+                }
                 Operation::ProviderHttp(request) if request.payload().protocol() == "openai" => {
                     match request.endpoint() {
                         "responses-compact" => matches!(provider.as_str(), "openai" | "openai_api"),
@@ -1835,6 +1883,7 @@ impl RuntimeSnapshot {
                     &candidate_scope,
                     provider,
                     &upstream_model,
+                    operation.kind(),
                     contributions.iter().flat_map(|model| model.accounts.iter()),
                 ) else {
                     continue;
@@ -2054,7 +2103,13 @@ impl RuntimeSnapshot {
         }
         let candidate_scope = match upstream_model {
             Some(model) if !realtime_credential => self
-                .catalog_candidate_scope(&account_scope, provider, model, std::iter::empty())
+                .catalog_candidate_scope(
+                    &account_scope,
+                    provider,
+                    model,
+                    operation.kind(),
+                    std::iter::empty(),
+                )
                 .ok_or_else(|| RoutingError::NoCapableProviderEndpoint {
                     provider: provider.as_str().to_owned(),
                 })?,

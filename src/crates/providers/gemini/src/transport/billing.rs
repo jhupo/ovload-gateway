@@ -1,4 +1,4 @@
-//! Gemini `usageMetadata` 高精度十位小数美元定点数计费推导（零 `f64`、严禁重复计费 `thoughtsTokenCount`）
+//! Fixed-point billing from Gemini usage without double-counting thought tokens.
 
 use std::collections::BTreeMap;
 
@@ -222,7 +222,7 @@ pub fn pricing_catalog() -> ProviderPricingCatalog {
         .collect()
 }
 
-/// 推导出的互不重叠（disjoint）可计费 Token 桶
+/// Non-overlapping billable token categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DisjointGeminiTokenBuckets {
     pub uncached_input_tokens: u64,
@@ -231,7 +231,7 @@ pub struct DisjointGeminiTokenBuckets {
     pub thought_output_tokens: u64,
 }
 
-/// 从 Gemini 原生 `usageMetadata` 严格推导互不重叠的可计费分量；若计数矛盾返回 `None`
+/// Derive billable token counts, returning `None` for inconsistent usage.
 #[must_use]
 pub fn derive_disjoint_buckets(usage: &GeminiUsageMetadata) -> Option<DisjointGeminiTokenBuckets> {
     let prompt = usage.prompt_token_count?;
@@ -255,34 +255,6 @@ pub fn derive_disjoint_buckets(usage: &GeminiUsageMetadata) -> Option<DisjointGe
         visible_output_tokens,
         thought_output_tokens: thoughts,
     })
-}
-
-/// 使用 `ovload_core::metering::Decimal` 执行精确十位小数美元结算（每百万 Token 单价，半偶舍入）
-#[must_use]
-pub fn compute_checked_usd_cost(
-    buckets: DisjointGeminiTokenBuckets,
-    input_per_million: Decimal,
-    cached_per_million: Decimal,
-    output_per_million: Decimal,
-    thought_per_million: Decimal,
-) -> Option<Decimal> {
-    const MILLION: u128 = 1_000_000;
-    let term = |tokens: u64, rate: Decimal| -> Option<Decimal> {
-        let numerator = u128::from(tokens).checked_mul(rate.scaled())?;
-        let quotient = numerator / MILLION;
-        let remainder = numerator % MILLION;
-        let rounded = match (remainder * 2).cmp(&MILLION) {
-            std::cmp::Ordering::Greater => quotient.checked_add(1)?,
-            std::cmp::Ordering::Equal if quotient % 2 == 1 => quotient.checked_add(1)?,
-            _ => quotient,
-        };
-        Decimal::from_scaled(rounded).ok()
-    };
-    let c1 = term(buckets.uncached_input_tokens, input_per_million)?;
-    let c2 = term(buckets.cached_input_tokens, cached_per_million)?;
-    let c3 = term(buckets.visible_output_tokens, output_per_million)?;
-    let c4 = term(buckets.thought_output_tokens, thought_per_million)?;
-    c1.checked_add(c2)?.checked_add(c3)?.checked_add(c4)
 }
 
 /// Normalize Gemini native `usageMetadata` into canonical gateway `Usage`.

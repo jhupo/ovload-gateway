@@ -16,10 +16,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     credential::{
         model::{GeminiChannelKind, GeminiCredentialEnvelope},
-        onboarding::{
-            extract_project_id, load_account_info, load_account_info_with_origin, observed_plan,
-            tier_label,
-        },
+        onboarding::{load_account_info, observed_plan, resolve_or_onboard_project, tier_label},
         quota::{GeminiQuotaSyncResult, fetch_available_models_and_credits},
         rpc::{RpcFailure, logical_source},
     },
@@ -112,39 +109,31 @@ impl GeminiProvider {
     async fn fetch_project_catalog(
         &self,
         client: &reqwest::Client,
+        account: &ProviderAccount,
         env: &mut GeminiCredentialEnvelope,
         attempt: &mut CatalogAttempt,
     ) -> Result<GeminiQuotaSyncResult, CatalogFetchError> {
         attempt.project_reference = None;
         attempt.source = None;
         attempt.account_info = None;
-        let channel = env.channel_kind;
         let token = env.access_secret();
-        let user_agent = crate::config::GATEWAY_USER_AGENT;
-        let existing = env
-            .cloudaicompanion_project
-            .as_deref()
-            .filter(|p| !p.trim().is_empty());
-        let project = match existing {
-            Some(project) => Ok(project.to_owned()),
-            None => {
-                load_account_info_with_origin(client, self.config(), channel, &token, user_agent)
-                    .await
-                    .map(|(_, doc)| {
-                        let project = extract_project_id(&doc)
-                            .unwrap_or_else(|| crate::config::CONSUMER_PROJECT_ID.to_owned());
-                        attempt.account_info = Some(doc);
-                        project
-                    })
-            }
-        }
+        let user_agent = self.active_user_agent().await;
+        let (project, account_info) = resolve_or_onboard_project(
+            client,
+            self.config(),
+            &token,
+            env.cloudaicompanion_project.as_deref(),
+            user_agent,
+        )
+        .await
         .map_err(|error| catalog_http_error(error.into()))?;
+        attempt.account_info = account_info;
         attempt.project_reference = self
             .ports()
             .gemini_metadata()
             .map(|store| store.project_reference(&project));
-        let origins: Vec<String> = std::iter::once(self.config().control_plane_origin(channel))
-            .chain(self.config().catalog_fallback(channel))
+        let origins: Vec<String> = std::iter::once(self.config().control_plane_origin())
+            .chain(self.config().catalog_fallback())
             .map(str::to_owned)
             .collect();
         let count = origins.len();
@@ -154,7 +143,6 @@ impl GeminiProvider {
             match fetch_available_models_and_credits(
                 client,
                 &origin,
-                channel,
                 &token,
                 &project,
                 has_alternate.then_some(Duration::from_secs(5)),
@@ -164,6 +152,9 @@ impl GeminiProvider {
             .await
             {
                 Ok(sync) => {
+                    if account.enabled() {
+                        self.companion.spawn_sync_if_due(account.id(), client, &origin, &project, &token, user_agent);
+                    }
                     env.cloudaicompanion_project = Some(project);
                     return Ok(sync);
                 }
@@ -194,7 +185,11 @@ impl GeminiProvider {
                 Err(err) if err.kind() == ovload_core::error::ProviderErrorKind::Unauthorized => {
                     return Err(admin_err(ProviderAdminErrorKind::CredentialRefreshRequired).into());
                 }
-                Err(_) => {
+                Err(err) => {
+                    tracing::warn!(account_id = %account.id(), kind = ?err.kind(), "Gemini OAuth refresh failed during catalog sync");
+                    if account.access_token_expires_at().is_some_and(|expiry| expiry <= std::time::SystemTime::now()) {
+                        return Err(unavailable().into());
+                    }
                     let env = self
                         .repository()
                         .load_envelope(account.id(), account.revision())
@@ -212,7 +207,7 @@ impl GeminiProvider {
             .map_err(|_| unavailable())?;
 
         match self
-            .fetch_project_catalog(&client, &mut active_env, attempt)
+            .fetch_project_catalog(&client, &active_account, &mut active_env, attempt)
             .await
         {
             Ok(sync) => Ok((active_account, active_env, sync)),
@@ -237,7 +232,7 @@ impl GeminiProvider {
                 active_account = refreshed_account;
                 active_env = refreshed_env;
                 let sync = self
-                    .fetch_project_catalog(&client, &mut active_env, attempt)
+                    .fetch_project_catalog(&client, &active_account, &mut active_env, attempt)
                     .await?;
                 Ok((active_account, active_env, sync))
             }
@@ -478,9 +473,8 @@ impl GeminiProvider {
                         load_account_info(
                             &client,
                             self.config(),
-                            env.channel_kind,
                             &env.access_secret(),
-                            crate::config::GATEWAY_USER_AGENT,
+                            self.active_user_agent().await,
                         ),
                     )
                     .await
@@ -575,7 +569,6 @@ impl GeminiProvider {
                         cloudaicompanion_project: Some(project),
                         onboarding_state: "active".to_owned(),
                         google_one_ai_credits_available: sync.google_one_ai_credits_available,
-                        google_one_ai_credit_balance: None,
                         action_required_verify_url: None,
                     },
                     account.revision(),

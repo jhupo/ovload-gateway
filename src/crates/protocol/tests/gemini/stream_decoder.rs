@@ -5,6 +5,19 @@ use ovload_protocol::gemini::{
 };
 
 #[test]
+fn cloud_code_metadata_tail_does_not_emit_an_empty_native_frame() {
+    let mut decoder = BoundedGenerateContentStreamDecoder::default();
+    let frames = decoder.push(concat!(
+        "data: {\"response\":{\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"totalTokenCount\":9}}}\n\n",
+        "data: {\"response\":{},\"traceId\":\"trace\",\"metadata\":{\"safetySignals\":{}}}\n\n",
+    ).as_bytes()).unwrap();
+    assert!(frames[0].raw_payload.is_some());
+    assert!(frames[1].raw_payload.is_none());
+    assert!(matches!(decoder.terminal_usage(), StreamTerminalUsage::Observed(usage)
+        if usage.total_token_count == Some(9)));
+}
+
+#[test]
 fn enforces_max_frame_bytes_and_captures_thought_signatures() {
     let mut tiny = BoundedGenerateContentStreamDecoder::new(16);
     assert!(matches!(

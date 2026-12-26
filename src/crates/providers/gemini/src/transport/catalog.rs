@@ -1,6 +1,4 @@
-//! Gemini 双通道模型目录、思考等级变体归一化、模型组（`ModelGroupKey`）与准入策略
-
-use crate::credential::model::GeminiChannelKind;
+//! Gemini model catalogs, thinking variants, and model-group admission.
 
 const THINKING_EFFORT_SUFFIXES: [&str; 6] =
     ["-minimal", "-low", "-medium", "-high", "-xhigh", "-max"];
@@ -16,7 +14,6 @@ pub(crate) fn native_thinking_level(effort: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-
 #[cfg(test)]
 mod level_tests {
     use super::*;
@@ -75,7 +72,7 @@ mod level_tests {
     }
 }
 
-/// 识别并剥离 Antigravity 模型 ID 尾部的思考等级后缀（如 `claude-opus-5-5-high` -> `("claude-opus-5-5", Some("high"))`）
+/// Split a recognized thinking suffix from an Antigravity model ID.
 #[must_use]
 pub fn split_thinking_effort_suffix(model_id: &str) -> (&str, Option<&str>) {
     let lower = model_id.to_ascii_lowercase();
@@ -98,7 +95,23 @@ pub struct GeminiCatalogModel {
     pub thinking_level: Option<String>,
     pub quota_group: Option<String>,
     pub text_generation: bool,
+    pub count_tokens: bool,
     pub image_generation: bool,
+    pub model_enum: Option<String>,
+    pub supports_thinking: bool,
+    pub max_output_tokens: Option<u32>,
+}
+
+impl GeminiCatalogModel {
+    pub(crate) fn supports(&self, operation: ovload_core::operation::OperationKind) -> bool {
+        use ovload_core::operation::OperationKind;
+        match operation {
+            OperationKind::Generate => self.text_generation,
+            OperationKind::CountTokens => self.count_tokens,
+            OperationKind::GenerateImage => self.image_generation,
+            _ => false,
+        }
+    }
 }
 
 /// Public unified model entry (collapsing thinking-level variants under their base model ID).
@@ -107,6 +120,7 @@ pub struct GeminiPublicCatalogModel {
     pub id: String,
     pub display_name: String,
     pub operations: std::collections::BTreeSet<ovload_core::operation::OperationKind>,
+    pub max_output_tokens: Option<u32>,
 }
 
 /// Exact model IDs the account's selection catalog actually exposes.
@@ -146,7 +160,11 @@ impl GeminiCatalogSnapshot {
                     thinking_level,
                     quota_group: None,
                     text_generation: true,
+                    count_tokens: true,
                     image_generation: false,
+                    model_enum: None,
+                    supports_thinking: false,
+                    max_output_tokens: None,
                 })
             })
             .collect();
@@ -176,22 +194,28 @@ impl GeminiCatalogSnapshot {
         let mut grouped = std::collections::BTreeMap::new();
         for model in &self.models {
             let mut publish = |id: &str, label: &str, operation| {
-                grouped
-                    .entry(id.to_owned())
-                    .or_insert_with(|| GeminiPublicCatalogModel {
-                        id: id.to_owned(),
-                        display_name: label.to_owned(),
-                        operations: Default::default(),
-                    })
-                    .operations
-                    .insert(operation);
+                let entry = grouped.entry(id.to_owned()).or_insert_with(|| GeminiPublicCatalogModel {
+                    id: id.to_owned(),
+                    display_name: label.to_owned(),
+                    operations: Default::default(),
+                    max_output_tokens: model.max_output_tokens,
+                });
+                entry.operations.insert(operation);
+                entry.max_output_tokens = entry.max_output_tokens.zip(model.max_output_tokens)
+                    .map(|(current, limit)| current.min(limit));
             };
             if model.text_generation {
                 if let (Some(parent), Some(_)) = (&model.pricing_parent, &model.thinking_level) {
                     let label = model.family_display_name.as_deref().unwrap_or(parent);
                     publish(parent, label, OperationKind::Generate);
+                    if model.count_tokens {
+                        publish(parent, label, OperationKind::CountTokens);
+                    }
                 } else {
                     publish(&model.id, &model.display_name, OperationKind::Generate);
+                    if model.count_tokens {
+                        publish(&model.id, &model.display_name, OperationKind::CountTokens);
+                    }
                 }
             }
             if model.image_generation {
@@ -201,14 +225,33 @@ impl GeminiCatalogSnapshot {
         grouped.into_values().collect()
     }
 
-    pub(crate) fn image_model(&self, id: &str) -> Option<&GeminiCatalogModel> {
+    pub(crate) fn model(&self, id: &str) -> Option<&GeminiCatalogModel> {
         let index = self
             .models
             .binary_search_by(|model| model.id.as_str().cmp(id))
             .ok()?;
-        self.models
-            .get(index)
-            .filter(|model| model.image_generation)
+        self.models.get(index)
+    }
+
+    pub(crate) fn image_model(&self, id: &str) -> Option<&GeminiCatalogModel> {
+        self.model(id).filter(|model| model.image_generation)
+    }
+
+    pub(crate) fn resolve_for_operation(
+        &self,
+        requested_model: &str,
+        effort: Option<&str>,
+        operation: ovload_core::operation::OperationKind,
+    ) -> Option<&GeminiCatalogModel> {
+        use ovload_core::operation::OperationKind;
+        match operation {
+            OperationKind::GenerateImage => self.image_model(requested_model),
+            OperationKind::Generate | OperationKind::CountTokens => {
+                let id = self.resolve_upstream_model(requested_model, effort)?;
+                self.model(id).filter(|model| model.supports(operation))
+            }
+            _ => None,
+        }
     }
 
     #[must_use]
@@ -278,10 +321,4 @@ impl GeminiCatalogSnapshot {
         }
         family_variants.first().map(|m| m.id.as_str())
     }
-}
-
-/// 判定某模型是否允许经由 Antigravity CLI 通道执行
-#[must_use]
-pub fn channel_supports_model(_channel: GeminiChannelKind, _model: &str) -> bool {
-    true
 }

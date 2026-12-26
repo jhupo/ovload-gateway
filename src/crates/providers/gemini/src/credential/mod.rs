@@ -1,4 +1,4 @@
-//! Gemini 双通道凭据模型、OAuth2 PKCE、LRO 激活、单飞刷新、配额同步与调度选择器
+//! Gemini credentials, OAuth, project onboarding, quotas, and account selection.
 
 pub mod model;
 pub mod oauth;
@@ -8,3 +8,4 @@ pub mod refresh;
 pub mod repository;
 pub mod rpc;
 pub mod scheduler;
+pub(crate) mod companion;

@@ -113,16 +113,7 @@ impl Providers {
         environment.host.report_startup_ready("OpenAI Provider");
         let xai = provider_xai::initialize(ports.clone()).await?;
         environment.host.report_startup_ready("xAI Provider");
-        let gemini = provider_gemini::initialize_with_proxy_probe(
-            gemini_config,
-            ports.clone(),
-            Some(
-                environment
-                    .host
-                    .cached_location_probe(provider_openai::build_reqwest_client_with_custom_ca),
-            ),
-        )
-        .await?;
+        let gemini = provider_gemini::initialize(gemini_config, ports.clone()).await?;
         environment.host.report_startup_ready("Gemini Provider");
         let claude = provider_claude::initialize(ports.clone()).await?;
         environment.host.report_startup_ready("Claude Provider");

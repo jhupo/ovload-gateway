@@ -1,4 +1,4 @@
-//! Gemini 管理面完整适配器（双通道导入、Google OAuth2 PKCE 授权、Token 刷新、实时配额与目录同步）
+//! Gemini account import, OAuth authorization, refresh, and catalog administration.
 
 mod catalog;
 mod oauth_profile;
@@ -47,7 +47,6 @@ use ovload_core::{
     },
     routing::{ProviderKind, UpstreamModelId},
 };
-use secrecy::ExposeSecret;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -57,8 +56,8 @@ use crate::credential::model::{
     parse_api_base_url,
 };
 use crate::credential::oauth::{
-    GOOGLE_OAUTH_AUTH_URL, GOOGLE_OAUTH_TOKEN_URL, OAuthTokenResponse, build_refresh_form,
-    resolve_oauth_client_credentials,
+    GOOGLE_OAUTH_AUTH_URL, GOOGLE_OAUTH_TOKEN_URL, OAuthTokenResponse, compute_refresh_schedule,
+    refresh_before_expiry, refresh_grant_rejected, refresh_token, resolve_oauth_client_credentials,
 };
 use crate::credential::onboarding::{observed_plan, resolve_or_onboard_project};
 use crate::credential::quota::GeminiQuotaWindowSample;
@@ -136,6 +135,14 @@ fn parse_gemini_import_documents(
 struct NoopCommitGuard;
 impl CredentialCommitGuard for NoopCommitGuard {
     fn finish(self: Box<Self>) {}
+}
+
+struct RefreshCommitGuard(tokio::sync::OwnedMutexGuard<()>);
+
+impl CredentialCommitGuard for RefreshCommitGuard {
+    fn finish(self: Box<Self>) {
+        drop(self.0);
+    }
 }
 
 struct PendingOAuthGuard {
@@ -269,27 +276,28 @@ impl GeminiAdminProvider {
             .email
             .filter(|e| userinfo.verified_email && !e.trim().is_empty());
         let access_secret = secrecy::SecretString::from(token_resp.access_token.clone());
-        let user_agent = crate::config::GATEWAY_USER_AGENT;
-        let (project, account_info) = match resolve_or_onboard_project(
+        let user_agent = self.provider.active_user_agent().await;
+        let (project, account_info) = resolve_or_onboard_project(
             &client,
             self.provider.config(),
-            stored.channel,
             &access_secret,
             None,
             user_agent,
         )
         .await
-        {
-            Ok((project, account_info)) => (Some(project), account_info),
-            Err(error) => {
-                RpcFailure::from(error).warn(None);
-                (None, None)
+        .map_err(|error| {
+            let failure = RpcFailure::from(error);
+            failure.warn(None);
+            match failure.decision_status() {
+                Some(401) => admin_err(ProviderAdminErrorKind::CredentialRefreshRequired),
+                Some(403) => admin_err(ProviderAdminErrorKind::UpstreamPermissionDenied),
+                Some(400) => invalid(),
+                _ if failure.transient_read() => unavailable(),
+                _ => bad_gateway(),
             }
-        };
+        })?;
         let plan = account_info.as_ref().and_then(observed_plan);
-        let expires_at = token_resp
-            .expires_in
-            .map(|secs| Utc::now() + TimeDelta::seconds(secs));
+        let (expires_at, next_refresh_at) = compute_refresh_schedule(Utc::now(), token_resp.expires_in);
         let mut envelope = GeminiCredentialEnvelope {
             schema_version: 2,
             channel_kind: stored.channel,
@@ -297,7 +305,7 @@ impl GeminiAdminProvider {
             base_url: None,
             access_token: token_resp.access_token,
             refresh_token: token_resp.refresh_token.clone(),
-            cloudaicompanion_project: project,
+            cloudaicompanion_project: Some(project),
             quota_project_id: None,
             expires_at_ms: expires_at.map(|t| t.timestamp_millis()),
             google_one_ai_credits_available: false,
@@ -321,7 +329,7 @@ impl GeminiAdminProvider {
                     provider_material: envelope_to_document(&envelope)?,
                     has_refresh_token: token_resp.refresh_token.is_some(),
                     access_token_expires_at: expires_at,
-                    next_refresh_at: expires_at.map(|t| t - TimeDelta::minutes(5)),
+                    next_refresh_at,
                     enabled: true,
                     credential_state: CredentialState::Ready,
                     credential_observed_at: Utc::now(),
@@ -350,7 +358,10 @@ impl GeminiAdminProvider {
                             .refresh_oauth_if_needed(account, false)
                             .await
                             .map_err(|_| unavailable())?;
-                        let previous = google_userinfo(&client, &env.access_token).await?.id;
+                        let previous_client = self.provider.transport()
+                            .build_account_reqwest_client(account.outbound_proxy())
+                            .map_err(|_| unavailable())?;
+                        let previous = google_userinfo(&previous_client, &env.access_token).await?.id;
                         (account, env, previous)
                     };
                 if current_env.channel_kind != stored.channel {
@@ -377,7 +388,6 @@ impl GeminiAdminProvider {
                             plan_type: plan.or_else(|| {
                                 account
                                     .plan_type()
-                                    .filter(|p| !matches!(*p, "antigravity" | "geminicli"))
                                     .map(str::to_owned)
                             }),
                             preserve_profile: true,
@@ -385,7 +395,7 @@ impl GeminiAdminProvider {
                             provider_material: envelope_to_document(&envelope)?,
                             has_refresh_token: token_resp.refresh_token.is_some(),
                             access_token_expires_at: expires_at,
-                            next_refresh_at: expires_at.map(|t| t - TimeDelta::minutes(5)),
+                            next_refresh_at,
                         },
                         Box::new(NoopCommitGuard),
                     ),
@@ -424,10 +434,7 @@ async fn fetch_google_userinfo(
 ) -> Result<GoogleUserInfo, RpcFailure> {
     let response = client
         .get("https://www.googleapis.com/oauth2/v2/userinfo")
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::config::GATEWAY_USER_AGENT,
-        )
+        .header(reqwest::header::USER_AGENT, crate::profile::GO_HTTP_CLIENT_UA)
         .bearer_auth(token)
         .send()
         .await;
@@ -528,7 +535,7 @@ fn hash_owner(owner: &AuthorizationOwner) -> String {
 fn oauth_client_credentials() -> Result<(String, String), ProviderAdminError> {
     resolve_oauth_client_credentials().ok_or_else(|| {
         unavailable().with_public_message(
-            "Gemini OAuth credentials are not configured (CPR_GEMINI_OAUTH_CLIENT_ID / CPR_GEMINI_OAUTH_CLIENT_SECRET)",
+            "Gemini OAuth credentials are not configured.",
         )
     })
 }
@@ -1015,14 +1022,12 @@ impl ProviderAdmin for GeminiAdminProvider {
                     .filter(|e| !e.is_empty()),
                 upstream_user_id: None,
                 upstream_account_id: None,
-                plan_type: imported.plan_type.filter(|p| {
-                    !p.trim().is_empty() && !matches!(p.as_str(), "antigravity" | "geminicli")
-                }),
+                plan_type: imported.plan_type.filter(|p| !p.trim().is_empty()),
                 authentication_kind: authentication_kind.to_owned(),
                 provider_material: envelope_to_document(&envelope)?,
                 has_refresh_token: envelope.refresh_token.is_some(),
                 access_token_expires_at: expires_at,
-                next_refresh_at: expires_at.map(|t| t - TimeDelta::minutes(5)),
+                next_refresh_at: expires_at.map(|expiry| refresh_before_expiry(observed_at, expiry)),
                 enabled: imported.enabled,
                 credential_state: CredentialState::Unknown,
                 credential_observed_at: observed_at,
@@ -1256,12 +1261,16 @@ impl ProviderAdmin for GeminiAdminProvider {
         let id = ProviderAccountId::new(command.account.id.clone()).map_err(|_| invalid())?;
         let revision = CredentialRevision::new(command.account.credential_revision.get())
             .map_err(|_| invalid())?;
+        let guard = self.provider.lock_account_refresh(&id).await;
         let account = self
             .provider
             .repository()
             .get_account(&id)
             .await
             .map_err(|_| admin_err(ProviderAdminErrorKind::NotFound))?;
+        if account.revision() != revision {
+            return Err(admin_err(ProviderAdminErrorKind::Conflict));
+        }
         let mut envelope = self
             .provider
             .repository()
@@ -1274,22 +1283,22 @@ impl ProviderAdmin for GeminiAdminProvider {
             .transport()
             .build_account_reqwest_client(account.outbound_proxy())
             .map_err(|_| unavailable())?;
-        let form = build_refresh_form(&client_id, &client_secret, refresh_secret.expose_secret());
-        let response = client.post(GOOGLE_OAUTH_TOKEN_URL).form(&form).send().await;
-        let (_, refreshed): (_, OAuthTokenResponse) = read_json("oauth_manual_refresh", response)
+        let refreshed = refresh_token(&client, "oauth_manual_refresh", &client_id, &client_secret, &refresh_secret)
             .await
             .map_err(|failure| {
                 failure.warn(Some(id.as_str()));
-                bad_gateway()
+                if refresh_grant_rejected(failure) {
+                    admin_err(ProviderAdminErrorKind::CredentialRefreshRequired)
+                } else {
+                    bad_gateway()
+                }
             })?;
 
         envelope.access_token = refreshed.access_token;
         if let Some(next_refresh) = refreshed.refresh_token.filter(|v| !v.is_empty()) {
             envelope.refresh_token = Some(next_refresh);
         }
-        let expires_at = refreshed
-            .expires_in
-            .map(|secs| Utc::now() + TimeDelta::seconds(secs));
+        let (expires_at, next_refresh_at) = compute_refresh_schedule(Utc::now(), refreshed.expires_in);
         envelope.expires_at_ms = expires_at.map(|t| t.timestamp_millis());
 
         Ok(PreparedCredentialRotation::new(
@@ -1306,9 +1315,9 @@ impl ProviderAdmin for GeminiAdminProvider {
                 provider_material: envelope_to_document(&envelope)?,
                 has_refresh_token: envelope.refresh_token.is_some(),
                 access_token_expires_at: expires_at,
-                next_refresh_at: expires_at.map(|t| t - TimeDelta::minutes(5)),
+                next_refresh_at,
             },
-            Box::new(NoopCommitGuard),
+            Box::new(RefreshCommitGuard(guard)),
         ))
     }
 
@@ -1345,7 +1354,6 @@ impl ProviderAdmin for GeminiAdminProvider {
         Ok(ProviderQuota {
             plan_type: account
                 .plan_type()
-                .filter(|p| !matches!(*p, "antigravity" | "geminicli"))
                 .map(str::to_owned),
             observed_at,
             refresh_token_expires_at: None,
@@ -1602,7 +1610,7 @@ mod tests {
                     "id": "acct_2",
                     "name": "acct-b",
                     "enabled": false,
-                    "channel_kind": "gemini_cli",
+                    "channel_kind": "antigravity",
                     "access_token": "tok_b"
                 }
             ]

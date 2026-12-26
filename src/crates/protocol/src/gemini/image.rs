@@ -1,4 +1,4 @@
-//! Imagen 3 / Gemini Flash Image `inlineData` 与宽高比纯转换
+//! Imagen and Gemini image conversions for inline data and aspect ratios.
 
 use super::{GeminiInlineData, GeminiPart, ProtocolGeminiError};
 

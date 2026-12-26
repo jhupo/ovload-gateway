@@ -22,6 +22,27 @@ fn parses_valid_model_actions_and_rejects_invalid_segments() {
     );
     assert!(parse_native_model_action("gemini-2.5-pro:unknownAction").is_err());
     assert!(parse_native_model_action("../bad:generateContent").is_err());
+    assert_eq!(
+        parse_native_model_action("gemini-2.5-pro:countTokens"),
+        Ok(("gemini-2.5-pro".to_owned(), GeminiNativeAction::CountTokens))
+    );
+}
+
+#[test]
+fn count_tokens_accepts_top_level_or_wrapped_contents() {
+    use ovload_protocol::gemini::codec::decode_count_tokens_request;
+    use serde_json::json;
+
+    let contents = json!([{"parts": [{"text": "hello"}]}]);
+    for body in [
+        json!({"contents": contents}),
+        json!({"generateContentRequest": {"model": "ignored", "contents": contents}}),
+    ] {
+        let payload = decode_count_tokens_request("path-model", &body).unwrap();
+        assert_eq!(payload.model, "path-model");
+        assert_eq!(payload.contents[0].parts[0].text.as_deref(), Some("hello"));
+    }
+    assert!(decode_count_tokens_request("model", &json!({"contents": [], "generateContentRequest": {"contents": contents}})).is_err());
 }
 
 #[test]

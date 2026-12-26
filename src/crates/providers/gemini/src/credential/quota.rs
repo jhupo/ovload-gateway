@@ -1,4 +1,4 @@
-//! 模型目录、按渠道同步的配额窗口以及 `GOOGLE_ONE_AI` 积分池探测
+//! Gemini model discovery, quota windows, and credit eligibility.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -8,10 +8,7 @@ use secrecy::SecretString;
 use serde_json::{Value, json};
 
 use super::rpc::{RpcFailure, cloudcode_post, read_json};
-use crate::credential::model::GeminiChannelKind;
-use crate::transport::catalog::{
-    GeminiCatalogSnapshot, channel_supports_model, split_thinking_effort_suffix,
-};
+use crate::transport::catalog::{GeminiCatalogSnapshot, split_thinking_effort_suffix};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeminiQuotaWindowSample {
@@ -27,8 +24,8 @@ pub struct GeminiQuotaWindowSample {
 const FIVE_HOUR_SECONDS: i64 = 18_000;
 const SEVEN_DAY_SECONDS: i64 = 604_800;
 
-/// 将 Antigravity 按模型拆分的配额样本归并到共享配额池（Gemini 池 / Claude·GPT 池），
-/// 并过滤内部 `tab_*` 预览噪声项。
+/// Group Antigravity model quotas into shared Gemini and Claude/GPT pools,
+/// excluding internal `tab_*` preview models.
 pub fn aggregate_quota_pool_samples(
     samples: &[GeminiQuotaWindowSample],
     reference_time: DateTime<Utc>,
@@ -132,7 +129,7 @@ pub struct GeminiQuotaSyncResult {
     pub discovered_models: Vec<String>,
     pub(crate) decisions: Vec<ModelDecision>,
     pub(crate) unrecognized_fields: BTreeSet<&'static str>,
-    /// 聚合后的真实配额窗口列表
+    /// Aggregated upstream quota windows.
     pub quota_windows: Vec<GeminiQuotaWindowSample>,
     pub google_one_ai_credits_available: bool,
 }
@@ -180,6 +177,11 @@ impl Visibility {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawModel {
+    #[serde(rename = "model")]
+    model_enum: Option<String>,
+    #[serde(default)]
+    supports_thinking: bool,
+    max_output_tokens: Option<u32>,
     display_name: Option<String>,
     label: Option<String>,
     quota_info: Option<serde_json::Map<String, Value>>,
@@ -276,7 +278,6 @@ impl ModelDecision {
 impl AvailableModelsResponse {
     fn qualify(
         &self,
-        channel: GeminiChannelKind,
     ) -> (
         GeminiCatalogSnapshot,
         Vec<ModelDecision>,
@@ -425,8 +426,6 @@ impl AvailableModelsResponse {
                 .or(row.selection_exclusion)
             {
                 exclusion
-            } else if !channel_supports_model(channel, id) {
-                "channel_excluded"
             } else if text_generation || image_generation {
                 if text_generation {
                     row.operations.push("generate");
@@ -450,7 +449,11 @@ impl AvailableModelsResponse {
                     thinking_level: row.thinking_level.clone(),
                     quota_group: row.quota_group.clone(),
                     text_generation,
+                    count_tokens: text_generation,
                     image_generation,
+                    model_enum: raw.and_then(|model| model.model_enum.clone()),
+                    supports_thinking: raw.is_some_and(|model| model.supports_thinking),
+                    max_output_tokens: raw.and_then(|model| model.max_output_tokens),
                 });
                 "selectable"
             } else if row.sources.iter().any(|s| {
@@ -514,12 +517,10 @@ impl AvailableModelsResponse {
     }
 }
 
-/// 同步指定账号当前可用模型清单、真实配额窗口并探测 `GOOGLE_ONE_AI` 积分池资格
-#[allow(clippy::too_many_arguments)]
+/// Fetch Cloud Code models, quota windows, and credit eligibility.
 pub async fn fetch_available_models_and_credits(
     client: &reqwest::Client,
     origin: &str,
-    channel: GeminiChannelKind,
     access_token: &SecretString,
     project_id: &str,
     catalog_timeout: Option<Duration>,
@@ -542,7 +543,7 @@ pub async fn fetch_available_models_and_credits(
             .await
             .map_err(|failure| failure.at_origin(origin))?;
 
-    let (catalog, decisions, unrecognized_fields) = doc.qualify(channel);
+    let (catalog, decisions, unrecognized_fields) = doc.qualify();
     let mut credits = false;
     let mut windows_by_base: BTreeMap<String, GeminiQuotaWindowSample> = BTreeMap::new();
 
@@ -797,7 +798,6 @@ mod available_models_tests {
         let failure = fetch_available_models_and_credits(
             &reqwest::Client::new(),
             "https://catalog.example.invalid",
-            GeminiChannelKind::Antigravity,
             &SecretString::from("test-fixture".to_owned()),
             " ",
             None,
@@ -845,13 +845,20 @@ mod available_models_tests {
     #[test]
     fn publishes_only_observed_and_selectable_exact_models() {
         let response: AvailableModelsResponse = serde_json::from_value(json!({
-            "models": {"alpha-low":{}, "alpha-high":{}, "beta":{}, "helper":{}, "internal":{"isInternal":true}, "ordered":{}},
+"models": {"alpha-low":{"model":"MODEL_PLACEHOLDER_M533","supportsThinking":true,"maxOutputTokens":8192}, "alpha-high":{}, "beta":{}, "helper":{}, "internal":{"isInternal":true}, "ordered":{}},
             "groupedModels": {"alpha":{"supportedThinkingLevels":[{"thinkingSuffix":"low"},{"thinkingSuffix":"max"}]},
                               "beta":{}},
             "agentModelSorts":[{"groups":[{"modelIds":["ordered","missing","internal"]}]}]
         })).unwrap();
-        let (catalog, _, _) = response.qualify(GeminiChannelKind::Antigravity);
-        assert_eq!(catalog.models()[0].pricing_parent.as_deref(), Some("alpha"));
+        let (catalog, _, _) = response.qualify();
+        let model = &catalog.models()[0];
+        assert_eq!(model.pricing_parent.as_deref(), Some("alpha"));
+        assert_eq!(model.model_enum.as_deref(), Some("MODEL_PLACEHOLDER_M533"));
+        assert!(model.supports_thinking);
+        assert_eq!(model.max_output_tokens, Some(8192));
+        let public = &catalog.public_models()[0];
+        assert_eq!(public.max_output_tokens, Some(8192));
+        assert!(public.operations.contains(&ovload_core::operation::OperationKind::CountTokens));
         assert!(
             catalog.models()[1..]
                 .iter()
@@ -906,7 +913,7 @@ mod available_models_tests {
             }
         }))
         .unwrap();
-        let (catalog, decisions, unrecognized) = response.qualify(GeminiChannelKind::Antigravity);
+        let (catalog, decisions, unrecognized) = response.qualify();
         let by_id: BTreeMap<_, _> = decisions.iter().map(|row| (row.id.as_str(), row)).collect();
         assert_eq!(
             catalog

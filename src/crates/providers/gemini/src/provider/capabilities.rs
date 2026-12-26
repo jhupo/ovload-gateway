@@ -1,4 +1,4 @@
-//! `ovload_core::engine::provider::Provider` 能力声明实现
+//! Gemini capabilities and request observations.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -109,6 +109,9 @@ fn observe_operation(operation: &Operation) -> ProviderRequestObservation {
     let request_kind = match operation {
         Operation::Generate(_) => Some("turn".to_owned()),
         Operation::GenerateImage(_) => Some("image_generation".to_owned()),
+        Operation::CountTokens(request) if request.payload().protocol() == "gemini" => {
+            Some("count_tokens".to_owned())
+        }
         _ => return ProviderRequestObservation::default(),
     };
     let mut observation = ProviderRequestObservation {
@@ -164,8 +167,8 @@ fn scoped_capabilities(
     struct Sources {
         owners: BTreeSet<ProviderAccountId>,
         labels: BTreeSet<String>,
-        parents: BTreeSet<Option<String>>,
-        operations: BTreeSet<OperationKind>,
+        operation_accounts: BTreeMap<OperationKind, BTreeSet<ProviderAccountId>>,
+        output_limits: BTreeSet<Option<u32>>,
     }
     let mut entries = BTreeMap::<UpstreamModelId, Sources>::new();
     for (account, access, catalog) in catalogs {
@@ -178,33 +181,40 @@ fn scoped_capabilities(
                 let sources = entries.entry(id).or_default();
                 sources.owners.insert(account.clone());
                 sources.labels.insert(model.display_name);
-                sources.parents.insert(None);
-                sources.operations.extend(model.operations);
+                for operation in model.operations {
+                    sources
+                        .operation_accounts
+                        .entry(operation)
+                        .or_default()
+                        .insert(account.clone());
+                }
+                sources.output_limits.insert(model.max_output_tokens);
             }
         }
     }
     entries
         .into_iter()
         .map(|(id, mut sources)| {
-            let capabilities =
-                ModelCapabilities::new(sources.operations, None).with_upstream_feature_validation();
+            let max_output_tokens = if sources.output_limits.contains(&None) {
+                None
+            } else {
+                sources.output_limits.first().copied().flatten().map(u64::from)
+            };
+            let capabilities = ModelCapabilities::new(
+                sources.operation_accounts.keys().copied().collect(),
+                max_output_tokens,
+            )
+            .with_upstream_feature_validation();
             // The capability is provider-wide. Only publish a label shared by every owner.
             let label = if sources.labels.len() == 1 {
                 sources.labels.pop_first()
             } else {
                 None
             };
-            let model = ProviderModelCapabilities::new(id, capabilities)
+            ProviderModelCapabilities::new(id, capabilities)
                 .with_catalog_accounts(sources.owners)
-                .with_presentation(ModelPresentation::new(label, None));
-            if sources.parents.len() == 1
-                && let Some(Some(parent)) = sources.parents.pop_first()
-                && let Ok(parent) = UpstreamModelId::new(parent)
-            {
-                model.with_pricing_parent(parent)
-            } else {
-                model
-            }
+                .with_operation_accounts(sources.operation_accounts)
+                .with_presentation(ModelPresentation::new(label, None))
         })
         .collect()
 }
@@ -333,7 +343,11 @@ mod tests {
                     thinking_level: Some("high".into()),
                     quota_group: None,
                     text_generation: true,
+                    count_tokens: true,
                     image_generation: false,
+                    model_enum: None,
+                    supports_thinking: true,
+                    max_output_tokens: None,
                 },
             ])
         };

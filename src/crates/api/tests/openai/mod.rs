@@ -341,10 +341,12 @@ fn snapshot_with_image_policy(
             )
         }),
     )));
-    let capabilities = ModelCapabilities::new(
-        BTreeSet::from([ovload_core::operation::OperationKind::Generate]),
-        Some(16_000),
-    );
+    use ovload_core::operation::OperationKind;
+    let mut operations = BTreeSet::from([OperationKind::Generate]);
+    if provider_name == "gemini" {
+        operations.insert(OperationKind::CountTokens);
+    }
+    let capabilities = ModelCapabilities::new(operations, Some(16_000));
     RuntimeSnapshot::new(
         ConfigRevision::new(1).expect("revision"),
         ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None),

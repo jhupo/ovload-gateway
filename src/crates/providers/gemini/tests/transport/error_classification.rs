@@ -11,7 +11,6 @@ fn classifies_429_403_validation_and_400_thought_signature() {
         classify_upstream_failure(429, body_429),
         GeminiFailureDisposition::ModelGroupRateLimited {
             cooldown: Duration::from_secs(45),
-            credit_fallback_eligible: true,
         }
     );
 

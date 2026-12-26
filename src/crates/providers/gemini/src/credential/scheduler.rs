@@ -1,4 +1,4 @@
-//! Gemini 双通道 + 模型组冷却隔离账号调度器（支持 Diagnostic 单号钉死与 Attempt 中间件）
+//! Gemini account selection with model-group cooldowns and diagnostic pinning.
 
 use std::sync::Arc;
 
@@ -20,7 +20,6 @@ use ovload_core::{
 };
 
 use crate::provider::GeminiProvider;
-use crate::transport::catalog::channel_supports_model;
 
 pub struct SelectedGeminiAccount {
     pub account: ovload_core::account::ProviderAccount,
@@ -49,6 +48,7 @@ fn validate_operation(operation: &Operation) -> Result<(), ProviderError> {
             })
         }
         Operation::Generate(request) if request.protocol_payload().protocol() == "gemini" => Ok(()),
+        Operation::CountTokens(request) if request.payload().protocol() == "gemini" => Ok(()),
         Operation::GenerateImage(request) => {
             crate::provider::images::request_payload(request, "").map(drop)
         }
@@ -155,7 +155,7 @@ impl GeminiAccountScheduler {
                     &account,
                     model,
                     effort.as_deref(),
-                    matches!(request.operation(), Operation::GenerateImage(_)),
+                    request.operation().kind(),
                 ) else {
                     catalog_mismatch = true;
                     continue;
@@ -188,8 +188,7 @@ impl GeminiAccountScheduler {
                 };
                 let is_api_key =
                     envelope.channel_kind == crate::credential::model::GeminiChannelKind::ApiKey;
-                if !channel_supports_model(envelope.channel_kind, model.as_str())
-                    || is_api_key != (account.authentication_kind() == "api_key")
+                if is_api_key != (account.authentication_kind() == "api_key")
                     || (is_api_key && envelope.api_key_header().is_err())
                 {
                     continue;

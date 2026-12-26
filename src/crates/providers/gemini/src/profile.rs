@@ -9,8 +9,10 @@ use ovload_core::account::OpaqueProviderData;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(crate) const DEFAULT_AGY_CLI_VERSION: &str = "1.6.2";
-const DEFAULT_AGY_CL: &str = "1050352594";
+pub(crate) const DEFAULT_AGY_CLI_VERSION: &str = "1.6.4";
+const DEFAULT_AGY_CL: &str = "1051926885";
+pub(crate) const GO_HTTP_CLIENT_UA: &str = "Go-http-client/1.1";
+pub(crate) const GO_HTTP2_CLIENT_UA: &str = "Go-http-client/2.0";
 const RELEASE_ENDPOINT: &str = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json";
 const MAX_RELEASE_BYTES: usize = 128 * 1024;
 pub(crate) const CLI_RELEASE_POLL_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -41,8 +43,9 @@ impl CliReleaseStatus {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         status.checked_at = Some(Utc::now());
         status.error = result.as_ref().err().copied();
-        if let Ok(version) = result {
-            status.latest_version = Some(version);
+        match result {
+            Ok(version) => status.latest_version = Some(version),
+            Err(error) => tracing::warn!(error, "Antigravity CLI release observation failed"),
         }
     }
 }
@@ -50,10 +53,7 @@ impl CliReleaseStatus {
 async fn fetch_cli_version(client: &reqwest::Client) -> Result<String, &'static str> {
     let response = client
         .get(RELEASE_ENDPOINT)
-        .header(
-            reqwest::header::USER_AGENT,
-            crate::config::GATEWAY_USER_AGENT,
-        )
+        .header(reqwest::header::USER_AGENT, GO_HTTP2_CLIENT_UA)
         .header("accept", "application/json")
         .timeout(Duration::from_secs(30))
         .send()
@@ -93,9 +93,9 @@ fn parse_cli_version(body: &[u8]) -> Result<String, &'static str> {
     Ok(version)
 }
 
-pub(crate) const UA_WINDOWS_X64: &str = "antigravity/cli/1.6.2 (aidev_client; os_type=windows; arch=amd64; cl=1050352594; auth_method=consumer)";
-pub(crate) const UA_MACOS_ARM64: &str = "antigravity/cli/1.6.2 (aidev_client; os_type=darwin; arch=arm64; cl=1050352594; auth_method=consumer)";
-pub(crate) const UA_LINUX_X64: &str = "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=amd64; cl=1050352594; auth_method=consumer)";
+pub(crate) const UA_WINDOWS_X64: &str = "antigravity/cli/1.6.4 (aidev_client; os_type=windows; arch=amd64; cl=1051926885; auth_method=consumer)";
+pub(crate) const UA_MACOS_ARM64: &str = "antigravity/cli/1.6.4 (aidev_client; os_type=darwin; arch=arm64; cl=1051926885; auth_method=consumer)";
+pub(crate) const UA_LINUX_X64: &str = "antigravity/cli/1.6.4 (aidev_client; os_type=linux; arch=amd64; cl=1051926885; auth_method=consumer)";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

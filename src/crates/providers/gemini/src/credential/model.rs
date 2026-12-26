@@ -1,14 +1,13 @@
-//! Gemini Antigravity CLI 凭据信封
+//! Gemini credential envelope types.
 
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
-/// Antigravity CLI 通道标识（兼容历史凭据中的旧值反序列化）
+/// Gemini credential channel.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GeminiChannelKind {
     #[default]
-    #[serde(alias = "gemini_cli", alias = "geminicli")]
     Antigravity,
     ApiKey,
 }
@@ -52,7 +51,7 @@ impl GeminiQuotaProjectId {
     }
 }
 
-/// 存储在 `provider_accounts` 加密凭据信封中的 Gemini 账号材料
+/// Gemini account credentials stored in the encrypted provider account envelope.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct GeminiCredentialEnvelope {
     #[serde(default = "default_schema_version")]

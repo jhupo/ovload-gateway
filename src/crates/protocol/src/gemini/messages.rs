@@ -1,4 +1,4 @@
-//! Anthropic Messages API <-> Gemini `GenerateContentPayload` 显式双向纯转换器
+//! Conversions between Anthropic Messages and Gemini GenerateContent.
 
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -136,7 +136,7 @@ fn valid_cache_hint(block: &Value) -> bool {
     })
 }
 
-/// 将 Anthropic `/v1/messages` 请求 JSON 转换为纯 `GenerateContentPayload`
+/// Convert an Anthropic Messages request to a Gemini payload.
 pub fn request_to_generate_content(
     body: &Value,
 ) -> Result<GenerateContentPayload, ProtocolGeminiError> {

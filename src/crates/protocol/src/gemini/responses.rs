@@ -1,4 +1,4 @@
-//! OpenAI Responses API <-> Gemini `GenerateContentPayload` 显式双向纯转换器
+//! Conversions between OpenAI Responses and Gemini GenerateContent.
 
 use serde_json::{Value, json};
 
@@ -7,7 +7,7 @@ use super::{
     GenerateContentPayload, ProtocolGeminiError,
 };
 
-/// 将 OpenAI `/v1/responses` 请求 JSON 转换为纯 `GenerateContentPayload`
+/// Convert an OpenAI Responses request to a Gemini payload.
 pub fn request_to_generate_content(
     body: &Value,
 ) -> Result<GenerateContentPayload, ProtocolGeminiError> {

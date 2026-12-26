@@ -48,8 +48,8 @@ use crate::transport::envelope::{
 use crate::transport::error_classification::{
     GeminiFailureDisposition, classify_rest_failure, classify_upstream_failure,
 };
-use crate::transport::http2::{EndpointOrigin, H2PoolKey};
-use crate::transport::rest::{API_KEY_HEADER, REST_USER_AGENT, generation_url};
+use crate::transport::http2::{EndpointOrigin, H2DispatchError, H2PoolKey};
+use crate::transport::rest::{API_KEY_HEADER, REST_USER_AGENT, generation_url, model_action_url};
 use crate::transport::signature::SignatureScope;
 use secrecy::ExposeSecret;
 
@@ -92,7 +92,8 @@ impl UpstreamBodyStream {
     async fn collect_error_bytes(&mut self, limit: usize) -> Result<Vec<u8>, Vec<u8>> {
         let mut buf = Vec::new();
         let read = async {
-            while let Some(Ok(chunk)) = self.next_chunk().await {
+            while let Some(chunk) = self.next_chunk().await {
+                let chunk = chunk.map_err(|_| ())?;
                 if buf.len().saturating_add(chunk.len()) > limit {
                     return Err(());
                 }
@@ -119,7 +120,7 @@ fn is_gzip(headers: &http::HeaderMap) -> bool {
         .is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(b"gzip"))
 }
 
-/// 构造惰性冷流：在 `AttemptCoordinator` 首次 `poll_next` 前零网络 I/O、零后台 spawn
+/// Build a lazy attempt stream without starting network or background work.
 pub fn stream_attempt(
     provider: Arc<GeminiProvider>,
     selected: Arc<SelectedGeminiAccount>,
@@ -128,9 +129,17 @@ pub fn stream_attempt(
     operation: Operation,
     middleware_headers: Vec<MiddlewareHeader>,
 ) -> Result<ProviderStream, ProviderError> {
+    let operation_kind = operation.kind();
+    let image_request = matches!(&operation, Operation::GenerateImage(_));
+    let requested_effort = extract_requested_effort(&operation)?;
+    let resolved_model = provider
+        .resolve_upstream_model(&selected.account, &model, requested_effort.as_deref(), operation_kind)
+        .ok_or_else(|| ProviderError::new(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent))?;
     let metadata = ProviderCallMetadata::new(
         provider.kind().clone(),
-        model.clone(),
+        UpstreamModelId::new(resolved_model.clone()).map_err(|_| {
+            ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
+        })?,
         selected.account.id().clone(),
         UpstreamTransport::new("http").map_err(|_| {
             ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
@@ -144,8 +153,8 @@ pub fn stream_attempt(
     let feedback = provider.ports().account_feedback();
     let events = async_stream::try_stream! {
         let started_at = Instant::now();
-        let image_request = matches!(&operation, Operation::GenerateImage(_));
-        let requested_effort = extract_requested_effort(&operation)?;
+        let count_tokens = matches!(&operation, Operation::CountTokens(_));
+        let rpc = if count_tokens { "countTokens" } else { "streamGenerateContent" };
         let (mut active_account, mut active_envelope) = provider
             .refresh_attempt_credential(selected.account.clone(), false).await?;
         let valid_scope = |account: &ovload_core::account::ProviderAccount, revision| {
@@ -155,25 +164,34 @@ pub fn stream_attempt(
             {
                 return Err(ProviderError::new(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent));
             }
-            provider.catalog_cooldown_scope(account, &model, requested_effort.as_deref(), image_request)
+            provider.catalog_cooldown_scope(account, &model, requested_effort.as_deref(), operation_kind)
                 .filter(|scope| scope == &selected.cooldown_scope)
+                .filter(|_| provider.resolve_upstream_model(account, &model, requested_effort.as_deref(), operation_kind)
+                    .as_deref() == Some(resolved_model.as_str()))
                 .ok_or_else(|| ProviderError::new(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent))
         };
         valid_scope(&active_account, active_account.revision())?;
-        let resolved_model = provider
-            .resolve_upstream_model(&active_account, &model, requested_effort.as_deref(), image_request)
-            .ok_or_else(|| ProviderError::new(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent))?;
         let rest = active_account.authentication_kind() == "api_key";
+        let catalog = provider.account_catalogs.published(active_account.id(), active_account.revision());
+        let catalog_model = catalog.as_ref().and_then(|entry| entry.catalog.model(&resolved_model));
         let native_rest = match &operation {
             Operation::Generate(request) if rest => request.protocol_payload().http_source("gemini"),
             _ => None,
         };
-        let payload = if native_rest.is_some() {
+        let payload = if native_rest.is_some() || count_tokens {
             None
         } else {
             let mut payload = operation_to_generate_content(&operation, &resolved_model)?;
             if !image_request {
-                apply_native_thinking(&mut payload, requested_effort.as_deref())?;
+                let supports_thinking = if rest {
+                    rest_supports_thinking_level(&resolved_model)
+                } else {
+                    catalog_model.is_some_and(|model| model.supports_thinking)
+                };
+                let want_thoughts = matches!(&operation, Operation::Generate(request)
+                    if request.protocol_payload().protocol() == "openai"
+                        && (!rest || wants_reasoning_summary(request.protocol_payload().body())));
+                apply_native_thinking(&mut payload, requested_effort.as_deref(), supports_thinking, want_thoughts)?;
             }
             Some(payload)
         };
@@ -193,14 +211,17 @@ pub fn stream_attempt(
         let json_response = rest && !matches!(
             context.client_transport(), ClientTransport::HttpSse | ClientTransport::WebSocket
         );
-        let user_agent = crate::profile::resolve_user_agent(context.request_profile());
-        let project_id = if rest {
+        let user_agent = if !rest && context.request_profile().is_none() {
+            provider.active_user_agent().await
+        } else {
+            crate::profile::resolve_user_agent(context.request_profile())
+        };
+        let project_id = if rest || count_tokens {
             None
         } else {
             let (project_id, _) = resolve_or_onboard_project(
                 &client,
                 provider.config(),
-                active_envelope.channel_kind,
                 &access_secret,
                 active_envelope.cloudaicompanion_project.as_deref(),
                 user_agent,
@@ -225,7 +246,6 @@ pub fn stream_attempt(
                         cloudaicompanion_project: Some(project_id.clone()),
                         onboarding_state: "active".to_owned(),
                         google_one_ai_credits_available: active_envelope.google_one_ai_credits_available,
-                        google_one_ai_credit_balance: None,
                         action_required_verify_url: None,
                     },
                     active_account.revision(),
@@ -252,7 +272,11 @@ pub fn stream_attempt(
         let invalid_request = |_| ProviderError::new(
             ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent,
         );
-        let (mut final_body, injected_signature_keys, cloud_endpoint) = if let Some(original) = native_rest {
+        let mut trajectory_id = None;
+        let (mut final_body, injected_signature_keys, cloud_endpoint) = if let Operation::CountTokens(request) = &operation {
+            let body = encode_count_tokens_body(request.payload().body(), &resolved_model, rest)?;
+            (body, Vec::new(), (!rest).then_some("/v1internal:countTokens"))
+        } else if let Some(original) = native_rest {
             (encode_native_rest_body(original, &resolved_model)?, Vec::new(), None)
         } else if let Some((payload, signature_scope)) = payload.zip(signature_scope.as_ref()) {
             if let Some(project_id) = &project_id {
@@ -265,13 +289,15 @@ pub fn stream_attempt(
                 let wire = rewrite_request(
                     payload,
                     project_id,
-                    context.request_id().as_str(),
+                    context.client_api_key_ref().as_str(),
+                    conversation,
+                    catalog_model.and_then(|model| model.model_enum.as_deref()),
                     signature_scope,
-                    active_envelope.channel_kind,
                     enable_credits,
                     sig_port.as_deref(),
                     native_fields,
                 ).await.map_err(invalid_request)?;
+                trajectory_id = Some(wire.trajectory_id);
                 (wire.body_bytes, wire.injected_signature_keys, Some(wire.endpoint_path))
             } else {
                 let (body, keys) = encode_content(payload, signature_scope, sig_port.as_deref())
@@ -304,34 +330,45 @@ pub fn stream_attempt(
                 headers.insert(name, val);
             }
         }
-        if let Some(privacy) = context.privacy()
-            && let Ok(mut body_json) = serde_json::from_slice::<serde_json::Value>(&final_body)
-        {
+        if let Some(privacy) = context.privacy() {
+            let denied = || ProviderError::new(ProviderErrorKind::RequestPolicyDenied, UpstreamSendState::NotSent);
+            let mut body_json = serde_json::from_slice(&final_body).map_err(|_| denied())?;
             privacy
                 .apply(&mut body_json, &mut headers, &mut None, &|| {
                     context.cancellation().is_cancelled() || context.deadline().is_elapsed()
                 })
-                .map_err(|_| ProviderError::new(ProviderErrorKind::RequestPolicyDenied, UpstreamSendState::NotSent))?;
-            if let Ok(re_encoded) = serde_json::to_vec(&body_json) {
-                final_body = Bytes::from(re_encoded);
-            }
+                .map_err(|_| denied())?;
+            final_body = Bytes::from(serde_json::to_vec(&body_json).map_err(|_| denied())?);
         }
 
-        let (status, http_version, upstream_request_id, retry_after, mut body_stream) = if let (Some(project_id), Some(endpoint)) = (&project_id, cloud_endpoint) {
-            let final_body = gzip_body(&final_body).map_err(|_| ProviderError::new(
-                ProviderErrorKind::Transport, UpstreamSendState::NotSent,
-            ))?;
+        let (status, http_version, upstream_request_id, retry_after, mut body_stream) = if let Some(endpoint) = cloud_endpoint {
             let gzip = http::HeaderValue::from_static("gzip");
+            headers.remove(http::header::ACCEPT);
             headers.remove(http::header::CONTENT_LENGTH);
-            headers.insert(http::header::CONTENT_ENCODING, gzip.clone());
+            headers.remove(http::header::CONTENT_ENCODING);
+            let final_body = if count_tokens {
+                final_body
+            } else {
+                headers.insert(http::header::CONTENT_ENCODING, gzip.clone());
+                gzip_body(&final_body).map_err(|_| ProviderError::new(
+                    ProviderErrorKind::Transport, UpstreamSendState::NotSent,
+                ))?
+            };
             headers.insert(http::header::ACCEPT_ENCODING, gzip);
             let mut attempt = 0u8;
             loop {
                 context.revalidate_model_key().await?;
                 valid_scope(&provider.repository().get_account(active_account.id()).await?, active_account.revision())?;
-                apply_quota_project_header(&mut headers, project_id, active_envelope.quota_project_id.as_ref())
-                    .map_err(|_| ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
-                let (primary, secondary) = provider.config().inference_origins(active_envelope.channel_kind);
+                if let Some(project_id) = &project_id {
+                    apply_quota_project_header(&mut headers, project_id, active_envelope.quota_project_id.as_ref())
+                        .map_err(|_| ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
+                } else {
+                    headers.remove("x-goog-user-project");
+                }
+                let (primary, secondary) = provider.config().inference_origins();
+                if let Some(trajectory_id) = trajectory_id.take().filter(|_| active_account.enabled()) {
+                    provider.companion.spawn_trajectory_acl(active_account.id(), &client, primary, trajectory_id, &access_secret, user_agent);
+                }
                 let (mut st, mut ver, mut req_id, mut stream) = dispatch_single_origin(
                     &provider,
                     &active_account,
@@ -340,6 +377,7 @@ pub fn stream_attempt(
                     proxy_url.as_deref(),
                     EndpointOrigin::Primary,
                     primary,
+                    rpc,
                     endpoint,
                     headers.clone(),
                     final_body.clone(),
@@ -363,6 +401,7 @@ pub fn stream_attempt(
                         proxy_url.as_deref(),
                         EndpointOrigin::Failover,
                         secondary,
+                        rpc,
                         endpoint,
                         headers.clone(),
                         final_body.clone(),
@@ -373,7 +412,7 @@ pub fn stream_attempt(
                 if st == 401 && attempt == 0 && active_account.authentication_kind() == "oauth" {
                     let err_bytes = stream.collect_error_bytes(65_536).await.unwrap_or_else(|prefix| prefix);
                     let document = serde_json::from_slice(&err_bytes).ok();
-                    response_failure("streamGenerateContent", st, document.as_ref())
+                    response_failure(rpc, st, document.as_ref())
                         .warn(Some(active_account.id().as_str()));
                     if matches!(
                         classify_upstream_failure(st, &err_bytes),
@@ -409,7 +448,11 @@ pub fn stream_attempt(
                 break (st, ver, req_id, None, stream);
             }
         } else {
-            let url = generation_url(&active_envelope, &resolved_model, !json_response)
+            let url = if count_tokens {
+                model_action_url(&active_envelope, &resolved_model, rpc)
+            } else {
+                generation_url(&active_envelope, &resolved_model, !json_response)
+            }
                 .map_err(|_| ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
             headers.remove(http::header::AUTHORIZATION);
             headers.remove(http::header::COOKIE);
@@ -454,7 +497,7 @@ pub fn stream_attempt(
             let collected = body_stream.collect_error_bytes(limit).await;
             let err_bytes = if rest { collected.unwrap_or_default() } else { collected.unwrap_or_else(|prefix| prefix) };
             let document = serde_json::from_slice(&err_bytes).ok();
-            response_failure("streamGenerateContent", status, document.as_ref())
+            response_failure(rpc, status, document.as_ref())
                 .warn(Some(active_account.id().as_str()));
             if rest {
                 let http_status = http::StatusCode::from_u16(status)
@@ -523,8 +566,10 @@ pub fn stream_attempt(
                     Err(ProviderError::new(ProviderErrorKind::RateLimited, UpstreamSendState::NotSent))?;
                 }
                 GeminiFailureDisposition::ThoughtSignatureCorrupted => {
-                    if let Some(port) = sig_port.as_deref() {
-                        let _ = port.evict_corrupted_signatures(&injected_signature_keys).await;
+                    if let Some(port) = sig_port.as_deref()
+                        && port.evict_corrupted_signatures(&injected_signature_keys).await.is_err()
+                    {
+                        tracing::warn!("Gemini thought signature eviction failed");
                     }
                     Err(ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
                 }
@@ -550,10 +595,32 @@ pub fn stream_attempt(
                 GeminiFailureDisposition::SameAccountProdFallback => {
                     Err(ProviderError::new(ProviderErrorKind::Unavailable, UpstreamSendState::NotSent))?;
                 }
-                GeminiFailureDisposition::TerminalUpstreamError { .. } => {
+                GeminiFailureDisposition::TerminalUpstreamError => {
                     Err(ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?;
                 }
             }
+        }
+
+        if count_tokens {
+            let protocol_error = || ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::Sent);
+            let mut bytes = Vec::new();
+            while let Some(chunk) = body_stream.next_chunk().await.transpose()? {
+                if bytes.len().saturating_add(chunk.len()) > 512 * 1024 {
+                    Err(protocol_error())?;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            let tokens = parse_total_tokens(&bytes).ok_or_else(protocol_error)?;
+            let wire = ProtocolWireEvent::raw_json("gemini", Bytes::from(bytes)).map_err(|_| protocol_error())?;
+            let meta = ResponseMeta::new(context.request_id().as_str(), &resolved_model);
+            let facts = vec![GatewayEvent::Started(meta.clone()), GatewayEvent::Usage(ovload_core::metering::Usage {
+                input_tokens: Some(tokens),
+                output_tokens: Some(0),
+                total_tokens: Some(tokens),
+                ..Default::default()
+            }), GatewayEvent::Completed(meta.with_finish_reason(FinishReason::Stop))];
+            yield ProviderEvent::canonical_with_wire(facts, wire);
+            return;
         }
 
         let explicit_pricing = context
@@ -654,14 +721,17 @@ pub fn stream_attempt(
                     let ttl = Duration::from_secs(provider.config().thought_signature_ttl_seconds);
                     for sig in &frame.captured_signatures {
                         let lookup = signature_scope.lookup(sig.tool_call_id.as_deref(), sig.thought_text.as_deref());
-                        let _ = port
+                        if port
                             .store_signature(
                                 lookup.tool_call_id.as_deref(),
                                 lookup.session_text_digest.as_deref(),
                                 &sig.signature,
                                 ttl,
                             )
-                            .await;
+                            .await.is_err()
+                        {
+                            tracing::warn!("Gemini thought signature write failed");
+                        }
                     }
                 }
                 let facts = canonical_state.project_frame(&frame);
@@ -831,6 +901,7 @@ async fn dispatch_single_origin(
     proxy_url: Option<&str>,
     origin_kind: EndpointOrigin,
     origin_url: &str,
+    rpc: &'static str,
     path_and_query: &str,
     headers: http::HeaderMap,
     body: Bytes,
@@ -841,11 +912,15 @@ async fn dispatch_single_origin(
             .transport()
             .send_direct_h2_post(pool_key, origin_url, path_and_query, headers, body)
             .await
-            .map_err(|_| {
+            .map_err(|error| {
                 tracing::warn!(provider = "gemini", account_id = %account.id(),
-                    rpc = "streamGenerateContent", source = logical_source(origin_url),
+                    rpc, source = logical_source(origin_url),
                     error_kind = "h2_transport", "Gemini inference transport failed");
-                ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent)
+                ProviderError::new(ProviderErrorKind::Transport, if matches!(error, H2DispatchError::H2Request) {
+                    UpstreamSendState::Ambiguous
+                } else {
+                    UpstreamSendState::NotSent
+                })
             })?;
         let status = resp.status().as_u16();
         let request_id = extract_request_id(resp.headers());
@@ -866,7 +941,7 @@ async fn dispatch_single_origin(
         .send()
         .await
         .map_err(|error| {
-            RpcFailure::transport("streamGenerateContent", error)
+            RpcFailure::transport(rpc, error)
                 .at_origin(origin_url)
                 .warn(Some(account.id().as_str()));
             ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent)
@@ -1151,10 +1226,31 @@ pub(crate) fn extract_requested_effort(
     Ok(effort)
 }
 
+fn rest_supports_thinking_level(model: &str) -> bool {
+    ["gemini-3", "gemini-4", "gemini-helium", "gemini-pro-orchestrator"]
+        .iter().any(|prefix| model.starts_with(prefix))
+        || matches!(model, "helium" | "pro-orchestrator")
+}
+
 fn apply_native_thinking(
     payload: &mut GenerateContentPayload,
     effort: Option<&str>,
+    supports_thinking: bool,
+    want_thoughts: bool,
 ) -> Result<(), ProviderError> {
+    let gemini = !payload.model.starts_with("claude-") && !payload.model.starts_with("gpt-");
+    if !supports_thinking || !gemini {
+        if let Some(config) = payload.generation_config.as_mut()
+            && let Some(thinking) = config.thinking_config.as_mut()
+        {
+            thinking.thinking_level = None;
+            thinking.include_thoughts = None;
+            if thinking.thinking_budget.is_none() {
+                config.thinking_config = None;
+            }
+        }
+        return Ok(());
+    }
     let invalid = || {
         ProviderError::new(
             ProviderErrorKind::InvalidRequest,
@@ -1172,7 +1268,7 @@ fn apply_native_thinking(
         return Err(invalid());
     }
     if let Some(effort) = effort
-        && payload.model.starts_with("gemini-4-")
+        && !payload.model.starts_with("gemini-2.5-")
     {
         let thinking = payload
             .generation_config
@@ -1185,7 +1281,48 @@ fn apply_native_thinking(
         let level = crate::transport::catalog::native_thinking_level(effort).ok_or_else(invalid)?;
         thinking.thinking_level = Some(level.to_owned());
     }
+    if want_thoughts {
+        let thinking = payload.generation_config.get_or_insert_with(Default::default)
+            .thinking_config.get_or_insert_with(Default::default);
+        if thinking.thinking_budget != Some(0) {
+            thinking.include_thoughts.get_or_insert(true);
+        }
+    }
     Ok(())
+}
+
+fn parse_total_tokens(bytes: &[u8]) -> Option<u64> {
+    let json: Value = serde_json::from_slice(bytes).ok()?;
+    if json.get("error").is_some() {
+        return None;
+    }
+    json.get("totalTokens")?.as_u64()
+}
+
+fn encode_count_tokens_body(raw: &[u8], model: &str, rest: bool) -> Result<Bytes, ProviderError> {
+    let invalid = || ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent);
+    let mut document: Value = serde_json::from_slice(raw).map_err(|_| invalid())?;
+    ovload_protocol::gemini::codec::decode_count_tokens_request(model, &document)
+        .map_err(|_| invalid())?;
+    let resource = format!("models/{model}");
+    let body = if rest {
+        let object = document.as_object_mut().ok_or_else(invalid)?;
+        object.remove("model");
+        if let Some(request) = object.get_mut("generateContentRequest") {
+            request.as_object_mut().ok_or_else(invalid)?.insert("model".to_owned(), Value::String(resource));
+        }
+        document
+    } else {
+        let nested = document.as_object_mut().ok_or_else(invalid)?.remove("generateContentRequest");
+        let mut inner = nested.unwrap_or(document);
+        let object = inner.as_object_mut().ok_or_else(invalid)?;
+        object.insert("model".to_owned(), Value::String(resource));
+        if let Some(tools) = object.get_mut("tools").and_then(Value::as_array_mut) {
+            crate::transport::schema::sanitize_function_schemas(tools);
+        }
+        serde_json::json!({"request": inner})
+    };
+    serde_json::to_vec(&body).map(Bytes::from).map_err(|_| invalid())
 }
 
 fn wants_reasoning_summary(body: &serde_json::Map<String, serde_json::Value>) -> bool {
@@ -1229,14 +1366,6 @@ fn operation_to_generate_content(
         requests_image_modality(config.response_modalities.iter().map(String::as_str))
     }) {
         return Err(invalid());
-    }
-    if protocol.protocol() == "openai" && wants_reasoning_summary(protocol.body()) {
-        payload
-            .generation_config
-            .get_or_insert_with(Default::default)
-            .thinking_config
-            .get_or_insert_with(Default::default)
-            .include_thoughts = Some(true);
     }
     payload.model = model.to_owned();
     crate::transport::conversation::normalize(payload).map_err(|_| invalid())
@@ -1343,6 +1472,69 @@ mod stream_completion_tests {
                 .any(|fact| matches!(fact, GatewayEvent::TextDelta(delta) if delta.text == "Hi"))
         );
         assert!(matches!(facts.last(), Some(GatewayEvent::Completed(_))));
+    }
+
+    #[test]
+    fn count_tokens_uses_distinct_rest_and_cloud_code_envelopes() {
+        let raw = br#"{"generateContentRequest":{"model":"models/old","contents":[{"parts":[{"fileData":{"fileUri":"gs://fixture/file","mimeType":"text/plain"}}]}],"cachedContent":"cachedContents/fixture","systemInstruction":{"parts":[{"text":"Count this"}]},"tools":[{"functionDeclarations":[{"name":"example","parameters":{"type":"object","additionalProperties":false}}]}]}}"#;
+        let decode = |rest| -> Value {
+            serde_json::from_slice(&encode_count_tokens_body(raw, "gemini-test", rest).unwrap()).unwrap()
+        };
+        let rest = decode(true);
+        assert_eq!(rest["generateContentRequest"]["model"], "models/gemini-test");
+        let cloud = decode(false);
+        assert_eq!(cloud["request"]["model"], "models/gemini-test");
+        assert_eq!(cloud["request"]["contents"], rest["generateContentRequest"]["contents"]);
+        assert_eq!(cloud["request"]["systemInstruction"], rest["generateContentRequest"]["systemInstruction"]);
+        assert_eq!(cloud.as_object().unwrap().len(), 1);
+        for inner in [&rest["generateContentRequest"], &cloud["request"]] {
+            assert_eq!(inner["cachedContent"], "cachedContents/fixture");
+            assert_eq!(inner["contents"][0]["parts"][0]["fileData"]["fileUri"], "gs://fixture/file");
+        }
+        let parameters = "/tools/0/functionDeclarations/0/parameters";
+        assert_eq!(cloud["request"].pointer(parameters).unwrap(), &serde_json::json!({"type":"object"}));
+        assert_eq!(rest["generateContentRequest"].pointer(parameters).unwrap()["additionalProperties"], false);
+        assert_eq!(parse_total_tokens(br#"{"totalTokens":17}"#), Some(17));
+        assert_eq!(parse_total_tokens(br#"{"totalTokens":17,"error":{}}"#), None);
+    }
+
+    #[test]
+    fn unsupported_models_strip_prepopulated_native_thinking_fields() {
+        for (model, supports_thinking) in [("gemini-test", false), ("claude-test", true)] {
+            for budget in [None, Some(1024)] {
+                let mut payload = serde_json::from_value(serde_json::json!({
+                    "model": model,
+                    "generationConfig": {"thinkingConfig": {
+                        "includeThoughts": true, "thinkingLevel": "HIGH", "thinkingBudget": budget,
+                    }},
+                })).unwrap();
+                apply_native_thinking(&mut payload, None, supports_thinking, true).unwrap();
+                let thinking = payload.generation_config.unwrap().thinking_config;
+                if let Some(budget) = budget {
+                    let thinking = thinking.unwrap();
+                    assert_eq!(thinking.thinking_budget, Some(budget));
+                    assert_eq!(thinking.thinking_level, None);
+                    assert_eq!(thinking.include_thoughts, None);
+                } else {
+                    assert!(thinking.is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reasoning_summary_does_not_enable_thoughts_on_unsupported_models() {
+        use ovload_core::operation::{GenerateRequest, ProtocolPayload};
+        let body = serde_json::json!({"input":"Hello", "reasoning":{"summary":"auto"}});
+        let body = body.as_object().unwrap();
+        let operation = Operation::Generate(GenerateRequest::from_protocol_payload(
+            ProtocolPayload::json_object("openai", body.clone()).unwrap(),
+        ));
+        let mut payload = operation_to_generate_content(&operation, "gemini-test").unwrap();
+        assert!(wants_reasoning_summary(body));
+        apply_native_thinking(&mut payload, None, false, true).unwrap();
+        let document = serde_json::to_value(payload).unwrap();
+        assert!(document.pointer("/generationConfig/thinkingConfig/includeThoughts").is_none());
     }
 
     #[tokio::test]
@@ -1461,7 +1653,7 @@ mod stream_completion_tests {
             model: "gemini-4-hydrogen-high".into(),
             ..Default::default()
         };
-        apply_native_thinking(&mut payload, Some("xhigh")).unwrap();
+        apply_native_thinking(&mut payload, Some("xhigh"), true, true).unwrap();
         let thinking = payload
             .generation_config
             .as_mut()
@@ -1470,14 +1662,15 @@ mod stream_completion_tests {
             .as_mut()
             .unwrap();
         assert_eq!(thinking.thinking_level.as_deref(), Some("EXTRA_HIGH"));
+        assert_eq!(thinking.include_thoughts, Some(true));
         thinking.thinking_budget = Some(128);
-        assert!(apply_native_thinking(&mut payload, Some("xhigh")).is_err());
+        assert!(apply_native_thinking(&mut payload, Some("xhigh"), true, true).is_err());
 
         let mut claude = GenerateContentPayload {
             model: "claude-sonnet-high".into(),
             ..Default::default()
         };
-        apply_native_thinking(&mut claude, Some("high")).unwrap();
+        apply_native_thinking(&mut claude, Some("high"), true, true).unwrap();
         assert!(claude.generation_config.is_none());
     }
 }

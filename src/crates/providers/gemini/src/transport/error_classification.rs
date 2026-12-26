@@ -1,4 +1,4 @@
-//! 三档上游错误分类纯函数（Tier A 沙箱回退 / Tier B 模型组 429 与积分兜底 / Tier C 401/403/400 自愈）
+//! Classify Cloud Code failures for fallback, cooldown, and credential recovery.
 
 use std::time::Duration;
 
@@ -79,27 +79,26 @@ fn rest_rejections_keep_http_semantics_and_retry_after() {
     }
 }
 
-/// 上游错误的结构化处置决策
+/// Recovery action for an upstream failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GeminiFailureDisposition {
-    /// Tier A：503 / 容量耗尽，在 `NotSent` 边界允许同号切换 `cloudcode-pa.googleapis.com`
+    /// Capacity failure eligible for origin fallback before a request is sent.
     SameAccountProdFallback,
-    /// Tier B：429 限流，附带解析出的模型组冷却时长
+    /// Rate limit with a model-group cooldown.
     ModelGroupRateLimited {
         cooldown: Duration,
-        credit_fallback_eligible: bool,
     },
-    /// Tier C-1：401 凭据过期，触发该账号单飞 OAuth 刷新
+    /// Unauthorized response that can trigger an OAuth refresh.
     RefreshOAuthOnce,
-    /// Tier C-2：403 `VALIDATION_REQUIRED`，CAS 降级为 `ActionRequired` 并留存 `verify_url`
+    /// Verification required; record the verification URL and update account status.
     AccountActionRequired { verify_url: Option<String> },
-    /// Tier C-3：400 `THOUGHT_SIGNATURE_INVALID`，原子驱逐污染 Redis 签名缓存
+    /// Invalid thought signature; evict the cached signature.
     ThoughtSignatureCorrupted,
-    /// 其他不可重试的客户端或协议错误
-    TerminalUpstreamError { status: u16 },
+    /// Other non-retryable client or protocol failures.
+    TerminalUpstreamError,
 }
 
-/// 纯函数：将 HTTP 状态码与 Google RPC 错误体映射为精准的处置动作
+/// Classify an HTTP status and Google RPC error body.
 #[must_use]
 pub fn classify_upstream_failure(status: u16, body: &[u8]) -> GeminiFailureDisposition {
     let text = String::from_utf8_lossy(body);
@@ -109,11 +108,7 @@ pub fn classify_upstream_failure(status: u16, body: &[u8]) -> GeminiFailureDispo
         502..=504 => GeminiFailureDisposition::SameAccountProdFallback,
         429 => {
             let cooldown = extract_retry_delay(parsed.as_ref()).unwrap_or(Duration::from_secs(60));
-            let is_capacity = text.contains("MODEL_CAPACITY_EXHAUSTED");
-            GeminiFailureDisposition::ModelGroupRateLimited {
-                cooldown,
-                credit_fallback_eligible: !is_capacity,
-            }
+            GeminiFailureDisposition::ModelGroupRateLimited { cooldown }
         }
         401 => GeminiFailureDisposition::RefreshOAuthOnce,
         403 => {
@@ -121,7 +116,7 @@ pub fn classify_upstream_failure(status: u16, body: &[u8]) -> GeminiFailureDispo
                 let verify_url = extract_validation_url(parsed.as_ref());
                 GeminiFailureDisposition::AccountActionRequired { verify_url }
             } else {
-                GeminiFailureDisposition::TerminalUpstreamError { status }
+                GeminiFailureDisposition::TerminalUpstreamError
             }
         }
         400 => {
@@ -129,10 +124,10 @@ pub fn classify_upstream_failure(status: u16, body: &[u8]) -> GeminiFailureDispo
             if lower.contains("thought_signature") || lower.contains("thoughtsignature") {
                 GeminiFailureDisposition::ThoughtSignatureCorrupted
             } else {
-                GeminiFailureDisposition::TerminalUpstreamError { status }
+                GeminiFailureDisposition::TerminalUpstreamError
             }
         }
-        _ => GeminiFailureDisposition::TerminalUpstreamError { status },
+        _ => GeminiFailureDisposition::TerminalUpstreamError,
     }
 }
 
