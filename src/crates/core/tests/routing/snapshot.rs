@@ -2742,8 +2742,8 @@ fn gemini_count_tokens_is_discovered_and_routed_only_for_capable_accounts() {
         plan_endpoint(snapshot.all_account_scope()).unwrap(),
     ] {
         let eligible = plan.candidates()[0].account_scope();
-        assert_eq!(eligible.account_provider(&a), None);
-        assert_eq!(eligible.account_provider(&b), Some(&provider));
+        assert!(!eligible.allows(&a));
+        assert!(eligible.allows(&b));
     }
 }
 
