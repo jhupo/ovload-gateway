@@ -2312,7 +2312,13 @@ mod tests {
                     revision,
                     None,
                 )
-                .with_account_state(CredentialState::Ready, now, None, None),
+                .with_account_facts(
+                    true,
+                    CredentialState::Ready,
+                    ovload_core::account::QuotaState::allowed(now),
+                    None,
+                    None,
+                ),
                 signals: AccountRuntimeSignals {
                     in_flight: u32::from(name == "busy"),
                     last_started_at: None,
