@@ -75,9 +75,11 @@ export function UsageBillingCell({
   const standardAmount = parseUsdAmount(billing?.standardAmountDisplay)
   const retailAmount = record.retailChargeUsd == null ? null : Number(record.retailChargeUsd)
   const userMultiplier =
-    retailAmount != null && Number.isFinite(retailAmount) && retailAmount > 0 && standardAmount != null && standardAmount > 0
-      ? `${(retailAmount / standardAmount).toFixed(2)}x`
-      : (billing?.multiplierDisplay ?? '1.00x')
+    billing?.standardAmountDisplay && retailText === billing.standardAmountDisplay
+      ? '1.00x'
+      : retailAmount != null && Number.isFinite(retailAmount) && retailAmount > 0 && standardAmount != null && standardAmount > 0
+        ? `${(retailAmount / standardAmount).toFixed(2)}x`
+        : (billing?.multiplierDisplay ?? '1.00x')
   const amount = hasRetail ? retailText : (billing?.totalAmountDisplay ?? retailText)
   const amountNode = (
     <div className='min-w-0 flex-1 space-y-0.5 text-left font-mono leading-none tabular-nums'>

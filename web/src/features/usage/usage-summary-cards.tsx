@@ -77,7 +77,7 @@ export function UsageSummaryCards({
     },
     {
       key: 'cost',
-      label: t('usage.cost'),
+      label: data?.retailChargeUsd != null ? t('usage.charge') : t('usage.cost'),
       icon: Coins,
       tone: 'bg-amber-500/10 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400',
       value: primaryCostDisplay,
