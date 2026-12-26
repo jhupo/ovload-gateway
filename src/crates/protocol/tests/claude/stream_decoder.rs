@@ -70,6 +70,7 @@ fn decodes_thinking_signature_text_and_tool_use_sse_and_reconstructs_message() {
 fn zero_argument_tool_call_translates_through_to_chat() {
     let mut decoder = ClaudeNativeSseDecoder::new("claude");
     let mut responses = ClaudeToResponsesTranslator::new("claude", 1);
+    let mut sse = SseEventDecoder::default();
     let mut chat = ChatStreamConverter::new("public-model".to_owned(), false);
     let mut output = Vec::new();
     for payload in [
@@ -83,7 +84,9 @@ fn zero_argument_tool_call_translates_through_to_chat() {
             .push(format!("data: {payload}\n\n").as_bytes())
             .unwrap()
         {
-            output.extend(chat.push(&responses.push(&event).unwrap()).unwrap());
+            for frame in sse.push_frames(&responses.push(&event).unwrap()) {
+                output.extend(chat.push(frame.raw()).unwrap());
+            }
         }
     }
     decoder.finish().unwrap();

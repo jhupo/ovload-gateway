@@ -66,6 +66,7 @@ async fn account_capabilities_advertise_only_xai_oauth_quota_operations() {
         ovload_admin::model::accounts::ProviderAccountCapabilities {
             quota: true,
             quota_refresh: true,
+            profile: true,
             ..Default::default()
         }
     );

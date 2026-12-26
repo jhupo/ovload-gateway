@@ -552,11 +552,11 @@ fn observe_operation(operation: &Operation) -> ProviderRequestObservation {
         }
     });
     let is_openai = payload.protocol() == "openai";
-    let semantics = is_openai
-        .then(|| {
-            ovload_protocol::openai::codex_responses_request_semantics(body, payload.context())
-        })
-        .unwrap_or_default();
+    let semantics = if is_openai {
+        ovload_protocol::openai::codex_responses_request_semantics(body, payload.context())
+    } else {
+        Default::default()
+    };
     ProviderRequestObservation {
         reasoning_effort: if is_openai {
             semantics.reasoning_effort.or(reasoning_effort)

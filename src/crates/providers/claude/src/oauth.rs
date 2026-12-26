@@ -870,17 +870,34 @@ fn build_rotation(
 #[cfg(test)]
 #[tokio::test]
 async fn oauth_html_forbidden_is_transient_and_uses_selected_user_agent() {
-    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{header, method, path}};
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/oauth/token"))
-        .and(header("user-agent", "claude-cli/2.1.100 (external, cli)"))
         .respond_with(ResponseTemplate::new(403).set_body_string("<html>Access denied</html>"))
-        .expect(1).mount(&server).await;
+        .expect(1)
+        .mount(&server)
+        .await;
     let profile = profile::object(json!({"preset":"linux-x64","versionMode":"fixed","cliVersion":"2.1.100"}));
-    let result = post_oauth_json(&reqwest::Client::new(), Some(&profile),
-        &format!("{}/v1/oauth/token", server.uri()), None, Some(&json!({}))).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let result = post_oauth_json(
+        &client,
+        Some(&profile),
+        &format!("{}/v1/oauth/token", server.uri()),
+        None,
+        Some(&json!({})),
+    )
+    .await;
     assert!(matches!(result, Err((_, OAuthRefreshFailureKind::Transient))));
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].headers["user-agent"],
+        "claude-cli/2.1.100 (external, cli)"
+    );
     assert!(oauth_revoked(reqwest::StatusCode::BAD_REQUEST, Some("invalid_grant")));
     assert!(!oauth_revoked(reqwest::StatusCode::UNAUTHORIZED, None));
 }

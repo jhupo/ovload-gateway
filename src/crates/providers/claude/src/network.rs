@@ -297,9 +297,14 @@ fn classify_error(
         .and_then(|timestamp| std::time::UNIX_EPOCH.checked_add(Duration::from_secs(timestamp)))
         .and_then(|reset| reset.duration_since(std::time::SystemTime::now()).ok());
     let mut failure = if status.as_u16() == 529 || code == Some("overloaded_error") {
-        err(ProviderErrorKind::UpstreamCapacityUnavailable, UpstreamSendState::Sent)
+        let failure = err(ProviderErrorKind::UpstreamCapacityUnavailable, UpstreamSendState::Sent)
             .with_status(529)
-            .with_retry_after(Duration::from_secs(10))
+            .with_retry_after(Duration::from_secs(10));
+        if http_rejection && matches!(status.as_u16(), 401 | 403 | 429 | 529) {
+            failure.with_replay_safe()
+        } else {
+            failure
+        }
     } else {
         let delay = if status.as_u16() == 429 {
             Some(reset_delay.max(retry_after).filter(|delay| !delay.is_zero())
@@ -454,7 +459,7 @@ mod tests {
         use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 
         let server = MockServer::start().await;
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
         for (index, (status, body, retry_after, kind, delay, cooldown)) in [
             (401, "", "", ProviderErrorKind::Unauthorized, None, None),
             (403, "", "", ProviderErrorKind::PermissionDenied, None, None),
@@ -478,6 +483,14 @@ mod tests {
             (502, "", "", ProviderErrorKind::Unavailable, None, None),
             (503, "", "", ProviderErrorKind::Unavailable, None, None),
             (504, "", "", ProviderErrorKind::Unavailable, None, None),
+            (
+                529,
+                r#"{"error":{"type":"overloaded_error","message":"Overloaded"}}"#,
+                "",
+                ProviderErrorKind::UpstreamCapacityUnavailable,
+                Some(10),
+                None,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -496,12 +509,26 @@ mod tests {
                 .send()
                 .await
                 .unwrap();
+            assert_eq!(response.status().as_u16(), status);
             let error = status_error(response).await;
             assert_eq!(error.send_state(), UpstreamSendState::Sent);
-            assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429));
+            assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429 | 529));
             assert_eq!(error.kind(), kind);
             assert_eq!(error.retry_after(), delay.map(Duration::from_secs));
             assert_eq!(error.relay_cooldown(), cooldown.map(Duration::from_secs));
+        }
+    }
+
+    #[test]
+    fn in_band_stream_rejections_are_not_replay_safe() {
+        for code in [
+            "authentication_error",
+            "permission_error",
+            "rate_limit_error",
+            "overloaded_error",
+        ] {
+            let event = serde_json::json!({"type":"error","error":{"type":code}});
+            assert!(!stream_error(&event, &HeaderMap::new()).replay_is_safe());
         }
     }
 

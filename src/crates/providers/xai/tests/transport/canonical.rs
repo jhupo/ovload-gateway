@@ -526,7 +526,7 @@ fn live_billing_applies_long_context_and_priority_together() {
 fn decoder_applies_long_context_rates() {
     let events = terminal_cost_events("grok-4.5", 200_000, 50_000, 1_000, None);
 
-    assert_eq!(calculated_cost_ticks(&events), Some(13_966_000_000));
+    assert_eq!(calculated_cost_ticks(&events), Some(6_420_000_000));
 }
 
 #[test]

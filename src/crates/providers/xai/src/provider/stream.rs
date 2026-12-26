@@ -106,9 +106,12 @@ struct GrokExecutionError {
     observation: Option<ProviderResponseObservation>,
 }
 
-impl From<ProviderError> for GrokExecutionError {
+impl From<ProviderError> for Box<GrokExecutionError> {
     fn from(error: ProviderError) -> Self {
-        Self { error, observation: None }
+        Box::new(GrokExecutionError {
+            error,
+            observation: None,
+        })
     }
 }
 
@@ -117,7 +120,7 @@ async fn execute_grok_request(
     transport: &dyn GrokInferenceTransport,
     egress: GrokRequestEgress<'_>,
     mut request: GrokRetryRequest<'_>,
-) -> Result<(GrokInferenceResponse, bool), GrokExecutionError> {
+) -> Result<(GrokInferenceResponse, bool), Box<GrokExecutionError>> {
     let GrokRequestEgress { profile, credential_recovery, url, middleware_headers, model,
         session_id, context, session } = egress;
     let mut retried = false;
@@ -167,7 +170,7 @@ async fn execute_grok_request(
         let error = map_continuation_failure(context, map_transport_error_for_context(error, context));
         let error = recover_or_record_failure(selector, credential_recovery, session, error,
             credential_failure, context.credential_recovery_attempted()).await;
-        return Err(GrokExecutionError { error, observation });
+        return Err(Box::new(GrokExecutionError { error, observation }));
     }
 }
 
@@ -238,7 +241,8 @@ pub(super) fn cold_compaction_http_sse_stream(
             GrokRetryRequest::Compaction(&mut request),
         ).await {
             Ok(accepted) => accepted,
-            Err(GrokExecutionError { error, observation }) => {
+            Err(failure) => {
+                let GrokExecutionError { error, observation } = *failure;
                 if let Some(observation) = observation {
                     yield ProviderEvent::observation(observation);
                 }
@@ -462,7 +466,8 @@ pub(super) fn cold_http_sse_stream(
             GrokRetryRequest::Responses(&mut request),
         ).await {
             Ok(accepted) => accepted,
-            Err(GrokExecutionError { error, observation }) => {
+            Err(failure) => {
+                let GrokExecutionError { error, observation } = *failure;
                 if let Some(observation) = observation {
                     yield ProviderEvent::observation(observation);
                 }

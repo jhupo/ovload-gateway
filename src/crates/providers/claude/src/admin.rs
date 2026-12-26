@@ -387,10 +387,10 @@ impl ProviderAdmin for ClaudeProvider {
                 return Err(admin_invalid());
             }
             let is_oauth = imported.oauth.is_some();
-            if let Some(kind) = imported.authentication_kind.as_deref() {
-                if is_oauth && kind != "oauth" || !is_oauth && kind != "api_key" {
-                    return Err(admin_invalid());
-                }
+            if let Some(kind) = imported.authentication_kind.as_deref()
+                && kind != if is_oauth { "oauth" } else { "api_key" }
+            {
+                return Err(admin_invalid());
             }
             let email = imported
                 .email

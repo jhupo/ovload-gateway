@@ -386,9 +386,13 @@ fn redact_error_body(body: &[u8], api_key: &str) -> String {
                 *text = text.replace(api_key, "[REDACTED]");
                 true
             }
-            Value::Array(items) => items.iter_mut().fold(false, |changed, item| {
-                redact(item, api_key) || changed
-            }),
+            Value::Array(items) => {
+                let mut changed = false;
+                for item in items {
+                    changed |= redact(item, api_key);
+                }
+                changed
+            }
             Value::Object(fields) => {
                 let mut changed = false;
                 for value in fields.values_mut() {
@@ -1035,12 +1039,16 @@ impl XaiApiScheduler {
                     .collect()
             }
         };
-        let preferred = context.preferred_cache_account(request.operation(), account_ids.iter());
+        let pin_custom_voice = context.required_account().is_none()
+            && uses_custom_voice(request.operation());
+        let preferred = if pin_custom_voice {
+            None
+        } else {
+            context.preferred_cache_account(request.operation(), account_ids.iter())
+        };
         let mut affinity_wait = context
             .account_selection_policy()
             .preferred_account_wait(context.deadline());
-        let pin_custom_voice = context.required_account().is_none()
-            && uses_custom_voice(request.operation());
         let mut voice_owner = None;
         'refresh: loop {
             let mut accounts = Vec::new();
@@ -1132,15 +1140,11 @@ impl XaiApiScheduler {
                         .insert(candidate.account.id().clone());
                 }
             }
-            if pin_custom_voice {
-                // Once chosen, keep the voice on the same upstream team across lease waits.
-                if voice_owner.is_none() {
-                    voice_owner = first_custom_voice_account(&candidates, &selection_context);
-                }
-                candidates.retain(|candidate| voice_owner.as_ref() == Some(candidate.account.id()));
+            if let Some(owner) = &voice_owner {
+                candidates.retain(|candidate| candidate.account.id() == owner);
             }
             loop {
-                let selection = match context
+                let mut selection = match context
                     .select_account(
                         &self.provider.kind,
                         model.map(UpstreamModelId::as_str),
@@ -1158,6 +1162,24 @@ impl XaiApiScheduler {
                     }
                     Err(_) => return Err(denied_req()),
                 };
+                if pin_custom_voice && voice_owner.is_none() {
+                    let policy_choice = selection.filter(|choice| choice.is_policy_choice());
+                    voice_owner = policy_choice
+                        .map(|choice| choice.candidate().account.id().clone())
+                        .or_else(|| first_custom_voice_account(&candidates, &selection_context));
+                    if let Some(owner) = &voice_owner {
+                        // Keep the chosen team across lease waits and retries.
+                        selection_context.excluded_accounts.extend(
+                            candidates
+                                .iter()
+                                .map(|candidate| candidate.account.id())
+                                .filter(|id| *id != owner)
+                                .cloned(),
+                        );
+                        selection = policy_choice
+                            .or_else(|| AccountSelector.select(&candidates, &selection_context));
+                    }
+                }
                 let preferred_busy = AccountSelector.preferred_concurrency_blocked(
                     &candidates,
                     &selection_context,
@@ -2289,7 +2311,8 @@ mod tests {
                     "api_key".to_owned(),
                     revision,
                     None,
-                ),
+                )
+                .with_account_state(CredentialState::Ready, now, None, None),
                 signals: AccountRuntimeSignals {
                     in_flight: u32::from(name == "busy"),
                     last_started_at: None,
@@ -2301,7 +2324,7 @@ mod tests {
                 },
             }
         });
-        let context = AccountSelectionContext {
+        let mut context = AccountSelectionContext {
             policy: AccountSelectionPolicy::new(RotationStrategy::Smart, std::num::NonZeroU32::MIN),
             now,
             excluded_accounts: [ProviderAccountId::new("acct_excluded").unwrap()].into(),
@@ -2316,6 +2339,13 @@ mod tests {
         assert_eq!(
             first_custom_voice_account(&candidates, &context),
             Some(ProviderAccountId::new("acct_voice_a").unwrap()),
+        );
+        context
+            .excluded_accounts
+            .insert(ProviderAccountId::new("acct_voice_a").unwrap());
+        assert_eq!(
+            first_custom_voice_account(&candidates, &context),
+            Some(ProviderAccountId::new("acct_voice_b").unwrap()),
         );
     }
 
@@ -2552,7 +2582,7 @@ mod tests {
         use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 
         let server = MockServer::start().await;
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
         for (index, (status, body, retry_after, kind, delay, cooldown)) in [
             (401, "", "", ProviderErrorKind::Unauthorized, None, None),
             (403, "", "", ProviderErrorKind::PermissionDenied, None, None),
@@ -2594,6 +2624,7 @@ mod tests {
                 .send()
                 .await
                 .unwrap();
+            assert_eq!(response.status().as_u16(), status);
             let error = status_error(response, "test-key").await;
             assert_eq!(error.send_state(), UpstreamSendState::Sent);
             assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429));
