@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type {
   OnChangeFn,
@@ -36,7 +36,7 @@ export function useCommercePage<S extends CommerceScope>(
 ) {
   const session = useIdentitySession((s) => s.session)
   const key = JSON.stringify([session?.id, scope, filters])
-  const [page, setPage] = useState({ key, pageIndex: 0, pageSize, total: 0 })
+  const [page, setPage] = useState({ key, pageIndex: 0, pageSize })
   const [sorting, setSorting] = useState<SortingState>(
     scope === 'plans' ? [{ id: 'sort', desc: false }] : []
   )
@@ -64,26 +64,17 @@ export function useCommercePage<S extends CommerceScope>(
     refetchInterval:
       scope === 'subscriptions' || scope === 'records' ? 30000 : false,
   })
-  const total = query.data?.total ?? (page.key === key ? page.total : 0)
+  const total = query.data?.total ?? 0
   const lastPageIndex = Math.max(0, Math.ceil(total / page.pageSize) - 1)
-  const pageIndex = query.data
-    ? Math.min(requestedPageIndex, lastPageIndex)
-    : requestedPageIndex
+  const pageIndex = Math.min(requestedPageIndex, lastPageIndex)
   const pagination = { pageIndex, pageSize: page.pageSize }
-  useEffect(() => {
-    if (page.key !== key || page.total !== total || page.pageIndex !== pageIndex) {
-      setPage((current) =>
-        current === page ? { ...page, key, total, pageIndex } : current
-      )
-    }
-  }, [key, page, pageIndex, total])
   const onPaginationChange: OnChangeFn<PaginationState> = (change) => {
     const next = typeof change === 'function' ? change(pagination) : change
-    setPage({ key, ...next, total })
+    setPage({ key, ...next })
   }
   const onSortingChange: OnChangeFn<SortingState> = (change) => {
     setSorting(change)
-    setPage({ ...pagination, key, total, pageIndex: 0 })
+    setPage({ ...pagination, key, pageIndex: 0 })
   }
   return {
     ...(query.data ?? emptyPages[scope]),

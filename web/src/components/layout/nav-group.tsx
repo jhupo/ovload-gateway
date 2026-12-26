@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
 import { motion } from 'motion/react'
@@ -129,15 +129,13 @@ function SidebarMenuCollapsible({
 }) {
   const { setOpenMobile } = useSidebar()
   const active = checkIsActive(href, item, true)
-  const [open, setOpen] = useState(item.defaultOpen || active)
-  useEffect(() => {
-    if (active) setOpen(true)
-  }, [active, href])
+  const [manual, setManual] = useState<{ href: string; open: boolean } | null>(null)
+  const open = manual?.href === href ? manual.open : Boolean(item.defaultOpen || active)
   return (
     <Collapsible
       asChild
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => setManual({ href, open: next })}
       className='group/collapsible'
     >
       <SidebarMenuItem>

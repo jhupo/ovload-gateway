@@ -71,7 +71,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
       pending.current?.reject(new Error(stepUpCopy(t).cancelled))
       pending.current = null
     }
-  }, [t]
+  }, [t])
 
   const close = (error?: Error) => {
     const request = pending.current
