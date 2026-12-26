@@ -45,7 +45,6 @@ import {
   DataTablePagination,
 } from '@/components/data-table'
 import { MetricList } from '@/components/data-table/metric-list'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { AnnouncementContent } from './content'
 import { type Announcement, announcementStatus } from './data'
@@ -314,7 +313,6 @@ export function Announcements() {
   }
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'

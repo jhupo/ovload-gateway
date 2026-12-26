@@ -7,8 +7,24 @@ import { ApiError } from './errors'
 import { platformRequest } from './platform-client'
 
 const uint = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
-const u32 = uint.max(4_294_967_295)
-export const usageRetentionDaysLimits = { min: 1, max: 365 } as const
+const u32Max = 4_294_967_295
+const u32 = uint.max(u32Max)
+export const gatewayNumericFields = {
+  refreshMarginSeconds: { min: 1, max: Number.MAX_SAFE_INTEGER },
+  refreshConcurrency: { min: 0, max: u32Max },
+  maxAccountRotations: { min: 0, max: 31 },
+  openaiAffinityConcurrencyWaitSeconds: { min: 0, max: 10 },
+  usageRetentionDays: { min: 1, max: 365 },
+  opsEventRetentionDays: { min: 1, max: u32Max },
+  auditRetentionDays: { min: 1, max: u32Max },
+  accountAutoFreezeThreshold: { min: 2, max: 1000 },
+  accountAutoFreezeWindowSeconds: { min: 60, max: 3600 },
+  accountAutoFreezeDurationSeconds: { min: 300, max: 604800 },
+} as const
+const gatewayNumber = (field: keyof typeof gatewayNumericFields) => {
+  const { min, max } = gatewayNumericFields[field]
+  return z.number().int().min(min).max(max)
+}
 export const retryableHttpStatusesSchema = z
   .array(z.number().int().min(400).max(599))
   .max(20)
@@ -45,16 +61,16 @@ export const gatewaySettingsSchema = z.object({
   codexPrivacyPolicy: privacyPolicySchema.refine(safeJsonNumbers),
   requestLocationEnabled: z.boolean(),
   requestLocation: requestLocationSchema,
-  refreshMarginSeconds: uint.positive(),
-  refreshConcurrency: u32,
+  refreshMarginSeconds: gatewayNumber('refreshMarginSeconds'),
+  refreshConcurrency: gatewayNumber('refreshConcurrency'),
   maxConcurrentPerAccount: u32,
   maxWaitingPerKey: u32.max(1000),
   maxWaitingPerAccount: u32.max(1000),
   concurrencyWaitTimeoutSeconds: u32.min(1).max(120),
   openaiGuardianReservedConcurrency: u32,
   openaiAccountAffinity: z.enum(['relaxed', 'preferred', 'strict']),
-  openaiAffinityConcurrencyWaitSeconds: u32.max(10).default(3),
-  maxAccountRotations: u32.max(31),
+  openaiAffinityConcurrencyWaitSeconds: gatewayNumber('openaiAffinityConcurrencyWaitSeconds').default(3),
+  maxAccountRotations: gatewayNumber('maxAccountRotations'),
   retryableHttpStatuses: retryableHttpStatusesSchema.default([]),
   openaiSessionAffinityTtlHours: u32.min(1).max(720),
   responsesMaxDecompressedBodyBytes: uint.positive(),
@@ -63,15 +79,13 @@ export const gatewaySettingsSchema = z.object({
   smartScheduling: smartSchedulingSchema,
   smartSchedulingDefaults: smartSchedulingSchema.optional(),
   providerRequestProfiles: z.record(z.string(), requestProfileSchema),
-  usageRetentionDays: u32
-    .min(usageRetentionDaysLimits.min)
-    .max(usageRetentionDaysLimits.max),
-  opsEventRetentionDays: u32.positive(),
-  auditRetentionDays: u32.positive(),
+  usageRetentionDays: gatewayNumber('usageRetentionDays'),
+  opsEventRetentionDays: gatewayNumber('opsEventRetentionDays'),
+  auditRetentionDays: gatewayNumber('auditRetentionDays'),
   accountAutoFreezeEnabled: z.boolean(),
-  accountAutoFreezeThreshold: u32.min(2).max(1000),
-  accountAutoFreezeWindowSeconds: uint.min(60).max(3600),
-  accountAutoFreezeDurationSeconds: uint.min(300).max(604800),
+  accountAutoFreezeThreshold: gatewayNumber('accountAutoFreezeThreshold'),
+  accountAutoFreezeWindowSeconds: gatewayNumber('accountAutoFreezeWindowSeconds'),
+  accountAutoFreezeDurationSeconds: gatewayNumber('accountAutoFreezeDurationSeconds'),
   accountAutoFreezeProbeEnabled: z.boolean(),
   accountAutoFreezeProbeModel: z.string().nullable(),
   accountAutoFreezeAdaptiveConcurrency: z.boolean(),

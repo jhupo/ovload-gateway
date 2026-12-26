@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type {
   OnChangeFn,
@@ -40,24 +40,11 @@ export function useCommercePage<S extends CommerceScope>(
   const [sorting, setSorting] = useState<SortingState>(
     scope === 'plans' ? [{ id: 'sort', desc: false }] : []
   )
-  if (page.key !== key)
-    setPage({ key, pageIndex: 0, pageSize: page.pageSize, total: 0 })
-  const pagination = {
-    pageIndex: page.key === key ? page.pageIndex : 0,
-    pageSize: page.pageSize,
-  }
-  const onPaginationChange: OnChangeFn<PaginationState> = (change) => {
-    const next = typeof change === 'function' ? change(pagination) : change
-    setPage({ key, ...next, total: page.total })
-  }
-  const onSortingChange: OnChangeFn<SortingState> = (change) => {
-    setSorting(typeof change === 'function' ? change(sorting) : change)
-    setPage({ ...page, key, pageIndex: 0 })
-  }
+  const requestedPageIndex = page.key === key ? page.pageIndex : 0
   const params = new URLSearchParams({
     ...filters,
-    page: String(pagination.pageIndex + 1),
-    size: String(pagination.pageSize),
+    page: String(requestedPageIndex + 1),
+    size: String(page.pageSize),
   })
   if (sorting[0]) {
     params.set('sort', sorting[0].id)
@@ -78,11 +65,25 @@ export function useCommercePage<S extends CommerceScope>(
       scope === 'subscriptions' || scope === 'records' ? 30000 : false,
   })
   const total = query.data?.total ?? (page.key === key ? page.total : 0)
-  if (query.data && page.key === key) {
-    const lastPage = Math.max(0, Math.ceil(total / pagination.pageSize) - 1)
-    const pageIndex = Math.min(page.pageIndex, lastPage)
-    if (total !== page.total || pageIndex !== page.pageIndex)
-      setPage({ ...page, total, pageIndex })
+  const lastPageIndex = Math.max(0, Math.ceil(total / page.pageSize) - 1)
+  const pageIndex = query.data
+    ? Math.min(requestedPageIndex, lastPageIndex)
+    : requestedPageIndex
+  const pagination = { pageIndex, pageSize: page.pageSize }
+  useEffect(() => {
+    if (page.key !== key || page.total !== total || page.pageIndex !== pageIndex) {
+      setPage((current) =>
+        current === page ? { ...page, key, total, pageIndex } : current
+      )
+    }
+  }, [key, page, pageIndex, total])
+  const onPaginationChange: OnChangeFn<PaginationState> = (change) => {
+    const next = typeof change === 'function' ? change(pagination) : change
+    setPage({ key, ...next, total })
+  }
+  const onSortingChange: OnChangeFn<SortingState> = (change) => {
+    setSorting(change)
+    setPage({ ...pagination, key, total, pageIndex: 0 })
   }
   return {
     ...(query.data ?? emptyPages[scope]),

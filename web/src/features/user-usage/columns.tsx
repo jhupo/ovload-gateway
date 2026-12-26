@@ -3,6 +3,7 @@ import { Eye } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CustomerUsageRecord } from '@/api/customer-usage'
 import { DataTableColumnHeader } from '@/components/data-table'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useUsageFormat } from './format'
 import { CustomerChargeCell, CustomerLatencyCell, CustomerTokenCell } from './metric-cells'
@@ -83,6 +84,22 @@ export function useUsageColumns(
       cell: ({ getValue }) => (
         <span className='text-xs'>{getValue<string>()}</span>
       ),
+    },
+    {
+      accessorKey: 'outcome',
+      header: tr('outcome'),
+      meta: { label: tr('outcome') },
+      cell: ({ row }) => (
+        <Badge variant={row.original.outcome === 'succeeded' ? 'success' : row.original.outcome === 'failed' ? 'destructive' : 'secondary'}>
+          {tr('outcomes.' + row.original.outcome)}
+        </Badge>
+      ),
+    },
+    {
+      accessorKey: 'retail_state',
+      header: t('usage.billingState'),
+      meta: { label: t('usage.billingState') },
+      cell: ({ row }) => row.original.retail_state ? tr('billingStates.' + row.original.retail_state) : '\u2014',
     },
     {
       accessorKey: 'total_tokens',

@@ -14,7 +14,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { ActiveRequests } from './components/active-requests'
@@ -151,7 +150,6 @@ function MonitoringContent() {
 
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main id='content' className='flex flex-1 flex-col max-sm:gap-3 max-sm:pt-3 max-sm:[&>[data-slot=page-heading]]:pb-3'>
         <div
           data-slot='page-heading'

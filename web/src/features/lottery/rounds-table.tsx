@@ -96,7 +96,7 @@ export function RoundsTable({ rounds, loading }: { rounds: LotteryRound[]; loadi
       empty={rounds.length ? undefined : (
         <EmptyState
           title={t('data_table.no_results')}
-          description={i18n.language.startsWith('en') ? 'Completed and cancelled rounds appear here.' : '已完成和已取消的轮次将显示在这里。'}
+          description={t('lottery.roundsEmpty')}
         />
       )}
       testId='lottery-rounds'

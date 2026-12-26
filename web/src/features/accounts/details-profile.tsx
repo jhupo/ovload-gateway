@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { type AccountPersonalInfo, type UpstreamAccount } from '@/api/upstream-accounts'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -78,12 +79,15 @@ export function Profile({
       )}
       <div className='grid items-center gap-4 rounded-lg bg-muted/30 p-4 xl:grid-cols-[minmax(180px,1fr)_3fr]'>
         <div className='flex min-w-0 items-center gap-3'>
-          <span
-            className='flex size-12 shrink-0 items-center justify-center rounded-full bg-muted text-lg font-medium'
-            aria-hidden='true'
-          >
-            {(profile?.displayName || account.name).slice(0, 1)}
-          </span>
+          <Avatar className='size-12 text-lg font-medium' aria-hidden='true'>
+            {account.capabilities.avatar && (
+              <AvatarImage
+                alt=''
+                src={`/api/admin/accounts/profile-avatar?${new URLSearchParams({ accountId: account.id })}`}
+              />
+            )}
+            <AvatarFallback>{(profile?.displayName || account.name).slice(0, 1)}</AvatarFallback>
+          </Avatar>
           <div className='min-w-0'>
             <AccountIdentity
               account={profileEmail ? { ...account, email: profileEmail } : account}
@@ -346,6 +350,7 @@ export function Profile({
               ['created', f.date(account.addedAt)],
               ['updated', f.date(account.updatedAt)],
               ['expires', f.date(account.accessTokenExpiresAt)],
+              ['nextRefresh', account.nextRefreshAtDisplay ?? f.unknown],
               ['lastUsed', f.date(account.usage.lastUsedAt)],
             ].map(([key, value]) => (
               <div key={key} className='min-w-0 space-y-1'>

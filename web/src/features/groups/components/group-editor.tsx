@@ -387,7 +387,7 @@ export function GroupEditor({
                 />
               </section>
               {invalid && (
-                <span id='channel-group-validation' className='sr-only'>
+                <span id='channel-group-validation' className='text-xs text-destructive'>
                   {tr('invalid')}
                 </span>
               )}
@@ -408,7 +408,8 @@ export function GroupEditor({
         onOpenChange={setDiscard}
         title={tr('discard')}
         desc={<span className='sr-only'>{tr('discardWarning')}</span>}
-        confirmText={tr('discard')}
+        confirmText={t('common.discard')}
+        destructive
         handleConfirm={onClose}
       />
     </>

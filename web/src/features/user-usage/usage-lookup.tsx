@@ -88,6 +88,7 @@ export function UsageLookup({
                   [tr('model'), row.public_model_id ?? '—'],
                   [tr('charge'), format.money(row.retail_charge_usd)],
                   [tr('duration'), format.duration(row.latency_ms)],
+                  [tr('outcome'), tr('outcomes.' + row.outcome)],
                 ]} />
                 <h3 className='border-t pt-3 text-sm font-semibold'>{t('usage.ingress')}</h3>
                 <MetricRows className={fieldsClass} entries={[
@@ -120,6 +121,7 @@ export function UsageLookup({
                 <h3 className='border-t pt-3 text-sm font-semibold'>{tr('chargeDetails')}</h3>
                 <MetricRows className={fieldsClass} entries={[
                   [tr('billingMode'), billingMode(row.context?.funding)],
+                  [t('usage.billingState'), row.retail_state ? tr('billingStates.' + row.retail_state) : '\u2014'],
                 ]} />
               </>
             )}

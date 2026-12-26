@@ -10,7 +10,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 
 export function PaymentField({
   name,
@@ -91,33 +90,5 @@ export function PaymentSelect({
         </SelectContent>
       </Select>
     </FieldLayout>
-  )
-}
-export function PaymentToggle({
-  name,
-  value,
-  onChange,
-  disabled = false,
-}: {
-  name: string
-  value: boolean
-  onChange: (value: boolean) => void
-  disabled?: boolean
-}) {
-  const { t } = useTranslation()
-  return (
-    <div className='flex min-h-9 items-center justify-between gap-4'>
-      <span className='text-sm font-medium'>
-        {t('paymentSettings.' + name)}
-      </span>
-      <SwitchLabeled
-        size='sm'
-        containedMotion
-        checked={value}
-        disabled={disabled}
-        onCheckedChange={onChange}
-        aria-label={t('paymentSettings.' + name)}
-      />
-    </div>
   )
 }

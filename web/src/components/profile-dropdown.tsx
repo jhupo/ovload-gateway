@@ -1,8 +1,11 @@
+import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
-import useDialogState from '@/hooks/use-dialog-state'
+import { canOpenManagementPath } from '@/lib/route-authority'
+import { useIdentitySession } from '@/stores/identity-session'
 import { useUserWorkspace } from '@/hooks/use-user-workspace'
 import { useWorkspaceProfile } from '@/hooks/use-workspace-profile'
+import { useWorkspaceVisibility } from '@/hooks/use-workspace-settings'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -11,17 +14,21 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { SignOutDialog } from '@/components/sign-out-dialog'
 import { ProfileAvatar } from '@/components/profile-avatar'
 
 export function ProfileDropdown() {
-  const [open, setOpen] = useDialogState()
+  const [open, setOpen] = useState(false)
   const { t } = useTranslation()
   const { profile: previewProfile } = useWorkspaceProfile()
   const user = useUserWorkspace()
+  const visibility = useWorkspaceVisibility()
+  useIdentitySession((state) => state.grants)
+  const showOrders = user
+    ? visibility.data?.recharge
+    : canOpenManagementPath('/orders/records')
 
   return (
     <>
@@ -59,35 +66,31 @@ export function ProfileDropdown() {
             <DropdownMenuItem asChild>
               <Link to={user ? '/user/settings' : '/settings'}>
                 {t('profile_dropdown.profile')}
-                <DropdownMenuShortcut>⇧⌘P</DropdownMenuShortcut>
               </Link>
             </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link to={user ? '/user/orders' : '/orders/records'}>
-                {t('userWorkspace.orders')}
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild={user} disabled={!user}>
-              {user ? (
+            {showOrders && (
+              <DropdownMenuItem asChild>
+                <Link to={user ? '/user/orders' : '/orders/records'}>
+                  {t('userWorkspace.orders')}
+                </Link>
+              </DropdownMenuItem>
+            )}
+            {user && (
+              <DropdownMenuItem asChild>
                 <Link to='/user/api-keys'>
                   {t('profile_dropdown.model_keys')}
                 </Link>
-              ) : (
-                t('profile_dropdown.model_keys')
-              )}
-            </DropdownMenuItem>
+              </DropdownMenuItem>
+            )}
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant='destructive' onClick={() => setOpen(true)}>
             {t('profile_dropdown.sign_out')}
-            <DropdownMenuShortcut className='text-current'>
-              ⇧⌘Q
-            </DropdownMenuShortcut>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <SignOutDialog open={!!open} onOpenChange={setOpen} />
+      <SignOutDialog open={open} onOpenChange={setOpen} />
     </>
   )
 }

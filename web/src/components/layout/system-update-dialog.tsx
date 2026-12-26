@@ -16,6 +16,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import {
   systemUpdateApi,
+  systemUpdateChannels,
   type SystemUpdateChannel,
   type SystemUpdateEvent,
 } from '@/api/system-update'
@@ -30,6 +31,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 
 type Action = 'update' | 'rollback' | 'restart'
 type Confirmation =
@@ -74,9 +82,10 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
     t('systemUpdate.' + key, options)
   const queryClient = useQueryClient()
   const versionKey = ['system-update', sessionId, 'version']
-  const detailKey = ['system-update', sessionId, 'detail']
   const statusKey = ['system-update', sessionId, 'status']
   const [open, setOpen] = useState(false)
+  const [channel, setChannel] = useState<SystemUpdateChannel>()
+  const detailKey = ['system-update', sessionId, 'detail', channel] as const
   const [copiedCommand, setCopiedCommand] = useState(false)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const [acceptedId, setAcceptedId] = useState<string | null>(null)
@@ -95,7 +104,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
   })
   const detailQuery = useQuery({
     queryKey: detailKey,
-    queryFn: ({ signal }) => systemUpdateApi.detail({ signal }),
+    queryFn: ({ signal }) => systemUpdateApi.detail({ channel, signal }),
     enabled: open,
     staleTime: 30_000,
     retry: false,
@@ -124,15 +133,19 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
     (awaitingResult && operation?.operationId !== acceptedId) ||
     operation?.status === 'running'
   const isDocker = version?.deploymentMode === 'docker'
-  const supported = !isDocker && Boolean(detail?.updateSupported)
+  const supported = Boolean(detail?.updateSupported)
   const restartBlocked = !supported || statusQuery.isError || !status || running
   const dockerUpgradeCommand = 'docker compose pull && docker compose up -d'
 
   const refresh = useMutation({
     onError: undefined,
-    mutationFn: () => systemUpdateApi.detail({ refresh: true }),
-    onSuccess: (fresh) => {
-      queryClient.setQueryData(detailKey, fresh)
+    mutationFn: (selected: SystemUpdateChannel | undefined) =>
+      systemUpdateApi.detail({ channel: selected, refresh: true }),
+    onSuccess: (fresh, selected) => {
+      queryClient.setQueryData(
+        ['system-update', sessionId, 'detail', selected],
+        fresh
+      )
       void versionQuery.refetch()
       void statusQuery.refetch()
     },
@@ -239,9 +252,13 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
     detailQuery.error ??
     versionQuery.error
   const showPending = running || submit.isPending
-  const hasUpdate = Boolean(detail?.hasUpdate ?? version?.hasUpdate)
-  const currentVersion = version?.version ?? detail?.currentVersion
-  const latestVersion = detail?.latestVersion ?? version?.latestVersion
+  const updateAvailable = detail?.hasUpdate ?? (channel ? undefined : version?.hasUpdate)
+  const hasUpdate = Boolean(updateAvailable)
+  const currentVersion =
+    status?.currentVersion ?? detail?.currentVersion ?? version?.version
+  const latestVersion =
+    detail?.latestVersion ?? (channel ? undefined : version?.latestVersion)
+  const channelLabel = tr('channel')
   const gitSha = shortSha(version?.gitSha)
   const checking = refresh.isPending || detailQuery.isFetching
   const showProgress =
@@ -277,9 +294,9 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
         </Button>
       </DialogTrigger>
 
-      <DialogContent fixedHeight className='h-[min(85dvh,30rem)] gap-0 p-0 sm:max-w-xl'>
-        <DialogHeader className='flex-row items-center justify-between gap-3 border-b px-5 py-3.5 pe-14 text-start'>
-          <div className='flex min-w-0 items-center gap-2.5'>
+      <DialogContent className='flex h-[min(85dvh,30rem)] flex-col gap-0 p-0 sm:max-w-xl'>
+        <DialogHeader className='flex-row flex-wrap items-center justify-between gap-3 border-b px-5 py-3.5 pe-14 text-start'>
+          <div className='flex min-w-0 flex-wrap items-center gap-2.5'>
             <DialogTitle className='text-base font-semibold'>
               {tr('title')}
             </DialogTitle>
@@ -296,11 +313,11 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
                 <span className='size-1.5 rounded-full bg-current' />
                 {tr('newVersionBadge')}
               </span>
-            ) : (
+            ) : updateAvailable === false ? (
               <span className='inline-flex items-center rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground'>
                 {tr('upToDate')}
               </span>
-            )}
+            ) : null}
           </div>
           <Button
             type='button'
@@ -308,7 +325,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
             size='sm'
             className='h-8 gap-1.5 px-2.5 text-xs'
             disabled={checking || showPending}
-            onClick={() => refresh.mutate()}
+            onClick={() => refresh.mutate(channel)}
           >
             <RefreshCw
               className={cn('size-3.5', checking && 'animate-spin')}
@@ -319,6 +336,36 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
         </DialogHeader>
 
         <div className='min-h-24 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <Select
+              value={channel ?? detail?.policy.channel ?? ''}
+              disabled={
+                refresh.isPending || showPending || busy || confirmation !== null
+              }
+              onValueChange={(value) => {
+                const next = systemUpdateChannels.find((option) => option === value)
+                if (!next) return
+                refresh.reset()
+                setChannel(next)
+              }}
+            >
+              <SelectTrigger size='sm' aria-label={channelLabel}>
+                <SelectValue placeholder={channelLabel} />
+              </SelectTrigger>
+              <SelectContent>
+                {systemUpdateChannels.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    {option}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {status?.needRestart && (
+              <span role='status' className='text-xs font-medium text-muted-foreground'>
+                {tr('restartRequired')}
+              </span>
+            )}
+          </div>
           {/* Hero Version Card */}
           <div className='rounded-xl border border-border bg-muted/40 p-4'>
             {hasUpdate ? (
@@ -367,9 +414,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
                       {tr('deployment')}
                     </div>
                     <div className='mt-1 inline-flex items-center rounded-md border border-border bg-card px-2 py-0.5 text-xs font-medium'>
-                      {version.deploymentMode === 'docker'
-                        ? 'Docker · GHCR'
-                        : version.deploymentModeLabel}
+                      {version.deploymentModeLabel}
                     </div>
                   </div>
                 )}
@@ -380,9 +425,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
               <div className='mt-3 flex flex-wrap items-center gap-2 border-t border-border/80 pt-2.5 text-xs text-muted-foreground'>
                 {version?.deploymentModeLabel && (
                   <span className='rounded-md border border-border bg-card px-2 py-0.5'>
-                    {version.deploymentMode === 'docker'
-                      ? 'Docker · GHCR'
-                      : version.deploymentModeLabel}
+                    {version.deploymentModeLabel}
                   </span>
                 )}
                 {gitSha && (
@@ -525,7 +568,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
 
           {operation?.error && !lastEvent?.terminal && <RequestErrorToast message={operation.error} />}
           {detail?.warning && <RequestErrorToast warning message={detail.warning} />}
-          {detail && isDocker && (
+          {detail && isDocker && !supported && (
             <section className='overflow-hidden rounded-xl border border-border'>
               <div className='flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs'>
                 <span className='font-medium'>{tr('dockerCommand')}</span>
@@ -553,7 +596,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
               </pre>
             </section>
           )}
-          {detail && !isDocker && !supported && detail.unsupportedReason && (
+          {detail && !supported && detail.unsupportedReason && (
             <p role='status' className='text-xs text-muted-foreground'>
               {detail.unsupportedReason}
             </p>
@@ -611,8 +654,7 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
           )}
         </div>
 
-        {/* Structured Action Footer (binary deployments only) */}
-        {!isDocker && (
+        {(!isDocker || supported) && (
           <div className='flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/40 px-5 py-3.5'>
             <div className='flex flex-wrap items-center gap-2'>
               <Button
@@ -648,9 +690,11 @@ function SystemUpdate({ sessionId }: { sessionId: string }) {
               <Download className='size-3.5' aria-hidden='true' />
               {showPending
                 ? tr('updating')
-                : detail?.hasUpdate
+                : checking
+                  ? tr('checking')
+                  : detail?.hasUpdate
                   ? tr('updateTo', { version: detail.latestVersion })
-                  : tr('upToDate')}
+                  : tr(detail ? 'upToDate' : 'update')}
             </Button>
           </div>
         )}

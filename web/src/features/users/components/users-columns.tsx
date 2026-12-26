@@ -4,14 +4,15 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { DataTableColumnHeader } from '@/components/data-table'
 import { UserIdentity } from '@/components/user-identity'
 import { type User } from '../data/schema'
-import { UserActions } from './user-actions'
+import { UserActions, type OpenUserAction } from './user-actions'
 import { UserBalance } from './user-balance'
 import { UserStatusLabel } from './user-labels'
 import { UserTimes } from './user-times'
 
 export function useUsersColumns(
   canSortBalance: boolean,
-  canMail: boolean
+  canMail: boolean,
+  onOpenAction: OpenUserAction
 ): ColumnDef<User>[] {
   const { t } = useTranslation()
   const selection: ColumnDef<User> = {
@@ -102,7 +103,7 @@ export function useUsersColumns(
     {
       id: 'actions',
       header: () => <span className='sr-only'>{t('users.actions')}</span>,
-      cell: ({ row }) => <UserActions user={row.original} />,
+      cell: ({ row }) => <UserActions user={row.original} onOpen={onOpenAction} />,
       enableHiding: false,
       enableSorting: false,
       meta: {

@@ -120,6 +120,12 @@ function groupColumns(t: TFunction, language: string): ColumnDef<AccountGroup>[]
       meta: { label: t('groups.accounts'), className: 'min-w-24' },
     },
     {
+      accessorKey: 'clientKeyCount',
+      header: t('groups.clientKeyCount'),
+      enableSorting: false,
+      cell: ({ row }) => <span className='tabular-nums'>{row.original.clientKeyCount}</span>,
+    },
+    {
       id: 'capacity',
       header: t('groups.capacity'),
       enableSorting: false,

@@ -3,13 +3,13 @@ import {
   type ColumnDef,
   type VisibilityState,
   getCoreRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table'
 import { Copy, Download, MoreHorizontal, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { useMoneyFormat } from '@/hooks/use-money-format'
+import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { useClockValue } from '@/hooks/use-clock'
 import { useCommerceCommand } from '@/hooks/use-commerce'
 import { exportCommercePages } from '@/api/commerce'
@@ -41,7 +41,6 @@ import {
 import { DataTableBulkActions } from '@/components/data-table/bulk-actions'
 import { MetricList } from '@/components/data-table/metric-list'
 import type { ServerFilters } from '@/components/data-table/server-state'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
 import type { RedemptionCode } from '@/api/contracts/commerce'
@@ -64,6 +63,8 @@ function CodeStatusBadge({ code }: { code: RedemptionCode }) {
 
 export function RedemptionCodes() {
   const { t, i18n } = useTranslation()
+  const timeZone = useSiteTimezone()
+  const money = useMoneyFormat()
   const tr = (key: string) => t(`redemption.${key}`)
   const [filters, setFilters] = useState<ServerFilters>({ search: '', columns: [] })
   const filterValue = (id: string) =>
@@ -104,6 +105,7 @@ export function RedemptionCodes() {
   const data = records
   const date = (v: string) =>
     new Intl.DateTimeFormat(i18n.language, {
+      timeZone,
       month: '2-digit',
       day: '2-digit',
       year: 'numeric',
@@ -113,11 +115,7 @@ export function RedemptionCodes() {
     }).format(new Date(v))
   const benefit = (r: RedemptionCode) =>
     r.type === 'balance'
-      ? new Intl.NumberFormat(i18n.language, {
-          style: 'currency',
-          currency: 'USD',
-          currencyDisplay: 'narrowSymbol',
-        }).format(r.value / 100)
+      ? money(r.value)
       : r.type === 'subscription'
         ? r.planName
         : r.type === 'concurrency'
@@ -331,8 +329,6 @@ export function RedemptionCodes() {
     onRowSelectionChange: setSelection,
     getRowId: (r) => r.id,
     getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
   })
   const selected = table.getSelectedRowModel().rows.map((r) => r.original)
   const exportCodes = async (signal: AbortSignal) => {
@@ -354,7 +350,6 @@ export function RedemptionCodes() {
   const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'

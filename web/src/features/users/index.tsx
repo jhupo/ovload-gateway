@@ -1,7 +1,6 @@
 import { getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { useIdentitySession } from '@/stores/identity-session'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { UsersPrimaryButtons } from './components/users-primary-buttons'
 import { UsersTable } from './components/users-table'
@@ -17,7 +16,6 @@ export function Users() {
   const owner = session?.audience === 'management' ? session.id : undefined
   return (
     <UsersProvider key={owner ?? 'signed-out'} owner={owner}>
-      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'

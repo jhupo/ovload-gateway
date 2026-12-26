@@ -15,7 +15,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { FieldLayout } from '@/components/field-layout'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { MobileSettingsActions } from '@/components/settings-actions'
 import { RequestErrorToast } from '@/components/request-error-toast'
@@ -169,7 +168,6 @@ function GeneralSettingsPage({
   )
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
@@ -377,12 +375,10 @@ function GeneralSettingsPage({
                           else if (key === 'defaultConcurrency')
                             patchPolicy({
                               default_user_concurrency: Number(value),
-                              default_customer_concurrency: Number(value),
                             })
                           else
                             patchPolicy({
                               default_user_rpm: Number(value),
-                              default_customer_rpm: Number(value),
                             })
                         }}
                       />

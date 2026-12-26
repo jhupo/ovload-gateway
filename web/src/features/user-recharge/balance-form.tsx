@@ -19,16 +19,14 @@ import { BalanceCheckout } from './balance-checkout'
 import { PaymentMethods } from './payment-methods'
 import type { PaymentOrderState } from './use-payment-order'
 
-function validateAmount(raw: string, isEn: boolean): string | null {
+function validateAmount(raw: string, t: (key: string) => string): string | null {
   const trimmed = raw.trim()
   if (!trimmed) return null
   if (/^\d+\.\d{3,}$/.test(trimmed)) {
-    return isEn ? 'Up to 2 decimal places allowed.' : '金额最多保留两位小数'
+    return t('userRecharge.validation.decimalPlaces')
   }
   if (!paymentAmount.safeParse(trimmed).success) {
-    return isEn
-      ? 'Enter a valid amount (up to 2 decimal places).'
-      : '请输入有效的充值金额（最多两位小数）'
+    return t('userRecharge.validation.invalidAmount')
   }
   return null
 }
@@ -40,7 +38,7 @@ export function BalanceForm({
   config: PaymentConfig
   checkout: PaymentOrderState
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const tr = (key: string) => t(`userRecharge.${key}`)
   const owner = useIdentitySession((s) => s.session?.id)
   const { intent, pending, submitIntent } = checkout
@@ -73,7 +71,7 @@ export function BalanceForm({
           ? t('userRecharge.minimum', limits)
           : ''
   const error =
-    validateAmount(trimmed, i18n.language.startsWith('en')) ??
+    validateAmount(trimmed, (key) => t(key)) ??
     (trimmed && !inRange(Number(trimmed)) ? range : null)
   useErrorToast(touched ? error : null, 'recharge-amount')
   const valid = !!trimmed && !error

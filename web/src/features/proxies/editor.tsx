@@ -257,7 +257,6 @@ export function ProxyEditor({
           <SelectTrigger
             id='proxy-ip-family'
             className='w-full'
-            aria-describedby='proxy-ip-family-help'
           >
             <SelectValue />
           </SelectTrigger>
@@ -269,9 +268,6 @@ export function ProxyEditor({
             ))}
           </SelectContent>
         </Select>
-        <p id='proxy-ip-family-help' className='text-xs text-muted-foreground'>
-          {t('proxyDesign.ipFamilyHelp')}
-        </p>
       </div>
     </fieldset>
   )

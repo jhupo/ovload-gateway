@@ -3,6 +3,7 @@ import { KeyRound, Link, Grid2X2, Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { UpstreamAccount } from '@/api/upstream-accounts'
 import { accountProviderLabel } from '@/lib/upstream-platforms'
+import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { formatUsd } from '@/lib/usd'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -94,18 +95,29 @@ const statusVariants = {
   disabled: 'neutral',
 } as const
 
+export function canRecoverAccount(account: UpstreamAccount) {
+  return account.status === 'frozen' || account.status === 'rate_limited' ||
+    !!account.quota.rateLimitedUntil || account.quota.recoveryProbeRequired
+}
+
 export function AccountStatus({ account }: { account: UpstreamAccount }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const timezone = useSiteTimezone()
+  const { quota } = account
+  const status = quota.rateLimitReason === 'capacity_freeze' ? 'frozen' : account.status
+  const recovery = quota.rateLimitedUntil
+    ? new Intl.DateTimeFormat(i18n.language, { dateStyle: 'short', timeStyle: 'short', timeZone: timezone })
+        .format(new Date(quota.rateLimitedUntil))
+    : quota.rateLimitRecoveryDisplay
   return (
-    <Badge
-      variant={
-        statusVariants[account.status as keyof typeof statusVariants] ??
-        'neutral'
-      }
-    >
-      <span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
-      {t(`upstreamAccounts.statuses.${account.status}`)}
-    </Badge>
+    <div className='flex flex-col items-start gap-1'>
+      <Badge variant={status === 'frozen' ? 'warning' : statusVariants[status as keyof typeof statusVariants] ?? 'neutral'}>
+        <span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
+        {t(`upstreamAccounts.statuses.${status}`)}
+      </Badge>
+      {recovery && <span className='text-xs text-muted-foreground'>{t('upstreamAccounts.recoveryAt', { date: recovery })}</span>}
+      {quota.recoveryProbeRequired && <span className='text-xs text-muted-foreground'>{t('upstreamAccounts.probeRequired')}</span>}
+    </div>
   )
 }
 

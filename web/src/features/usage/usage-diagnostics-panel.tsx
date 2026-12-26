@@ -23,6 +23,7 @@ export function UsageDiagnosticsPanel({ diagnostics, diagnosticsLoading, dimensi
     { value: 'apiKey', label: t('usage.credential') },
     { value: 'transport', label: t('usage.insights.transport') },
     { value: 'status', label: t('usage.status') },
+    { value: 'failureClass', label: t('usage.insights.failureClass') },
   ]
   const activeDimLabel =
     dimensions.find((d) => d.value === dimension)?.label ?? t('usage.model')
@@ -30,7 +31,6 @@ export function UsageDiagnosticsPanel({ diagnostics, diagnosticsLoading, dimensi
   return (
     <InsightPanel
       title={t('usage.insights.diagnostics')}
-      description={t('usage.insights.diagnosticsDescription', { dimension: activeDimLabel })}
       actions={(
         <Tabs className='min-w-0 max-w-full'
           value={dimension}

@@ -65,6 +65,7 @@ export function useIntegrationSettings<T>(
         if (useIdentitySession.getState().session?.id !== session?.id) return
         client.setQueryData(key, result)
         setEditing(null)
+        void client.invalidateQueries({ queryKey: ['workspace-visibility'] })
       } finally {
         setPending(false)
       }

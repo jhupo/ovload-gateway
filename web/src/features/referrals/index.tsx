@@ -34,7 +34,6 @@ import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { DataTableColumnHeader, DataTableFrame } from '@/components/data-table'
 import { RecordFields } from '@/components/record-summary'
 import { ReferralOverview, ReferralTabList, type ReferralTotals } from './overview'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { DateFilter } from '@/components/date-filter'
 import { MetricCard } from '@/components/metric-card'
@@ -412,7 +411,6 @@ export function ReferralPage({ kind }: { kind: RecordKind }) {
   }
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0 gap-3'>
         <div data-slot='page-heading' className='flex items-center gap-2'>
           <h1 ref={heading} tabIndex={-1} className='text-lg font-semibold min-[360px]:text-xl sm:text-2xl'>

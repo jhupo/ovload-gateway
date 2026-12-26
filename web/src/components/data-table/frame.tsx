@@ -185,7 +185,7 @@ function LocalTableFrame<T extends IdentifiedRow>({
 function TableFrameLayout<T>({
   frameRef,
   table,
-  label = 'Data table',
+  label: labelProp,
   searchPlaceholder,
   searchKey,
   rowTestId,
@@ -208,6 +208,7 @@ function TableFrameLayout<T>({
   onResetFilters,
 }: ConfiguredTableProps<T>) {
   const { t } = useTranslation()
+  const label = labelProp ?? t('common.dataTable')
   const compact = useIsMobile(1024)
   const scrollRef = useRef<HTMLDivElement>(null)
   const {
@@ -248,7 +249,7 @@ function TableFrameLayout<T>({
   const hasRows = rows.length > 0
   const emptyState = empty ?? t('data_table.no_results')
   const showEmpty = !hasRows && !loading && !error
-  const statusClassName = 'sticky left-0 flex min-h-24 items-center justify-center p-4 text-sm sm:min-h-48 sm:p-6'
+  const statusClassName = 'sticky start-0 flex min-h-24 items-center justify-center p-4 text-sm sm:min-h-48 sm:p-6'
   const status = (
     <div className={cn(statusClassName, 'flex-1 text-muted-foreground')} role='status'>
       {emptyState}

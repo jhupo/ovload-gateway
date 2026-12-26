@@ -14,7 +14,6 @@ import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { MobileSettingsActions } from '@/components/settings-actions'
 import { RequestErrorToast } from '@/components/request-error-toast'
@@ -312,7 +311,6 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
   )
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main id='content' fixed>
         <div
           data-slot='page-heading'

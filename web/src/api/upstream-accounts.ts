@@ -89,6 +89,7 @@ export type UpstreamAccount = {
   errorReason: string | null
   errorMessage: string | null
   accessTokenExpiresAt: string | null
+  nextRefreshAtDisplay: string | null
   addedAt: string
   updatedAt: string
   capabilities: {
@@ -101,6 +102,11 @@ export type UpstreamAccount = {
     consumeResetCredit: boolean
   }
   quota: {
+    limitReached: boolean
+    rateLimitedUntil: string | null
+    rateLimitRecoveryDisplay: string | null
+    rateLimitReason: 'capacity_freeze' | 'upstream_rate_limit' | null
+    recoveryProbeRequired: boolean
     gemini?: GeminiQuotaObservation | null
     refreshedAt: string | null
     refreshedAtRelative: RelativeTimeView | null
@@ -126,6 +132,11 @@ export type UpstreamAccount = {
   usage: {
     retailChargeUsd?: string | null
     requestCount: number | null
+    imageRequestCount: number | null
+    imageRequestFailedCount: number | null
+    imageInputTokens: number | null
+    imageOutputTokens: number | null
+    partialCostCount: number | null
     inputTokens: number | null
     outputTokens: number | null
     cachedInputTokens: number | null
@@ -375,11 +386,13 @@ export const upstreamAccounts = {
       method: 'POST',
       body: { configRevision, accountIds, ...changes },
     }),
-  remove: (account: UpstreamAccount) =>
+  removeMany: (provider: string, accountIds: string[]) =>
     platformRequest('/accounts/delete', {
       method: 'POST',
-      body: { provider: account.provider, accountIds: [account.id] },
+      body: { provider, accountIds },
     }),
+  recover: (accountId: string) =>
+    platformRequest('/accounts/recover', { method: 'POST', body: { accountId } }),
   refresh: (id: string) =>
     platformRequest('/accounts/refresh', {
       method: 'POST',

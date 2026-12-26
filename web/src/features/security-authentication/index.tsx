@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react'
-import { useBlocker } from '@tanstack/react-router'
 import {
   KeyRound,
   Copy,
@@ -25,8 +24,10 @@ import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
+import { QueryState } from '@/components/query-state'
+import { SettingsDiscardDialog } from '@/components/settings-discard-dialog'
+import { SettingsToggle } from '@/components/settings-toggle'
 import { MobileSettingsActions } from '@/components/settings-actions'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { SettingsControlCard } from '@/components/settings-control-card'
@@ -35,7 +36,7 @@ import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { useAuthPolicy } from '../auth/use-auth-policy'
 import { useAuthSettings } from '../general-settings/use-auth-settings'
 import { QuickLoginConfiguration } from './quick-login-configuration'
-import { useSecuritySettings } from './use-security-settings'
+import { securityNumericLimits, useSecuritySettings } from './use-security-settings'
 
 type Tab = 'basic' | 'quickLogin'
 
@@ -96,37 +97,16 @@ function SecurityWorkspace() {
   const pending = settings.pending || authSettings.pending
   const [rotate, setRotate] = useState(false)
   const [revoke, setRevoke] = useState(false)
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty || pending,
-    enableBeforeUnload: dirty,
-    withResolver: true,
-  })
   const values = settings.values
-  if (!values)
-    return (
-      <>
-        <Header fixed />
-        <Main>
-          <h1 className='text-2xl font-semibold'>{tr('title')}</h1>
-          {settings.query.isError && (
-            <RequestErrorToast message={settings.query.error.message} />
-          )}
-        </Main>
-      </>
-    )
-  const quickLogin = {
-    identityBindingEnabled: values.identityBindingEnabled,
-    providers: values.providers,
-  }
   const policy = authSettings.draft
   async function save() {
     if (settings.dirty && !(await settings.save())) return
     if (authSettings.dirty) await authSettings.save()
   }
-  const tabContent: Record<Tab, ReactNode> = {
+  const tabContent: Record<Tab, ReactNode> | undefined = values && {
     quickLogin: (
       <QuickLoginConfiguration
-        value={quickLogin}
+        value={{ identityBindingEnabled: values.identityBindingEnabled, providers: values.providers }}
         onChange={settings.patch}
         errors={{}}
         secrets={settings.secrets}
@@ -217,8 +197,8 @@ function SecurityWorkspace() {
                 settings.patch({ accessTokenMinutes: value })
               }
               label={tr('accessTokenLifetime')}
-              min={0}
-              max={43200}
+              min={securityNumericLimits.accessTokenMinutes[0]}
+              max={securityNumericLimits.accessTokenMinutes[1]}
               suffix={tr('minutes')}
             />
             <NumberField
@@ -226,9 +206,17 @@ function SecurityWorkspace() {
               value={values.refreshTokenDays}
               onChange={(value) => settings.patch({ refreshTokenDays: value })}
               label={tr('refreshTokenLifetime')}
-              min={1}
-              max={365}
+              min={securityNumericLimits.refreshTokenDays[0]}
+              max={securityNumericLimits.refreshTokenDays[1]}
               suffix={tr('days')}
+            />
+            <NumberField
+              id='pending-identity-hours'
+              value={values.pendingIdentityHours}
+              onChange={(pendingIdentityHours) => settings.patch({ pendingIdentityHours })}
+              label={tr('pendingIdentityHours')}
+              min={securityNumericLimits.pendingIdentityHours[0]}
+              max={securityNumericLimits.pendingIdentityHours[1]}
             />
           </div>
           <Separator />
@@ -246,14 +234,7 @@ function SecurityWorkspace() {
         </ConfigurationSection>
         <ConfigurationSection title={tr('captchaProtection')}>
           <SettingsControlCard
-            title={
-              <span className='space-y-1'>
-                <span className='block'>{tr('enableHumanVerification')}</span>
-                <span className='block text-xs font-normal text-muted-foreground'>
-                  {tr('humanVerificationDescription')}
-                </span>
-              </span>
-            }
+            title={tr('enableHumanVerification')}
             compact
           >
             <SwitchLabeled
@@ -279,14 +260,13 @@ function SecurityWorkspace() {
                 }
               />
               <p className='text-xs text-muted-foreground'>
-                {tr('captchaSiteKeyHelp')}{' '}
                 <a
                   href='https://dash.cloudflare.com/?to=/:account/turnstile'
                   target='_blank'
                   rel='noreferrer'
                   className='text-primary underline-offset-4 hover:underline'
                 >
-                  Cloudflare Dashboard
+                  {tr('cloudflareDashboard')}
                 </a>
               </p>
             </div>
@@ -302,30 +282,43 @@ function SecurityWorkspace() {
                 onChange={(e) => settings.setSecret('captcha', e.target.value)}
                 placeholder={
                   settings.query.data?.hasSecrets.captcha
-                    ? '已配置，留空保留'
+                    ? t('integrationSettings.secretSaved')
                     : ''
                 }
               />
-              <p className='text-xs text-muted-foreground'>
-                {tr('captchaSecretKeyHelp')}
-              </p>
             </div>
           </div>
         </ConfigurationSection>
-        <SettingsControlCard title={tr('abuseProtection')} compact>
-          <SwitchLabeled
-            size='sm'
-            containedMotion
-            aria-label={tr('abuseProtection')}
-            checked={values.invalidAuthProtection || values.accessBlock}
-            onCheckedChange={(value) =>
-              settings.patch({
-                invalidAuthProtection: value,
-                accessBlock: value,
-              })
-            }
+        <ConfigurationSection title={tr('abuseProtection')}>
+          <SettingsToggle
+            label={tr('invalidAuthProtection')}
+            checked={values.invalidAuthProtection}
+            onCheckedChange={(invalidAuthProtection) => settings.patch({ invalidAuthProtection })}
           />
-        </SettingsControlCard>
+          <SettingsToggle
+            label={tr('accessBlock')}
+            checked={values.accessBlock}
+            onCheckedChange={(accessBlock) => settings.patch({ accessBlock })}
+          />
+          <div className='grid gap-4 @lg/security:grid-cols-2'>
+            {([
+              ['authRateLimit', 'authRateLimit', 'perMinute'],
+              ['invalidAuthThreshold', 'invalidAuthThreshold', 'attempts'],
+              ['invalidAuthBlockMinutes', 'invalidAuthBlock', 'minutes'],
+            ] as const).map(([key, label, suffix]) => (
+              <NumberField
+                key={key}
+                id={key}
+                value={values[key]}
+                onChange={(value) => settings.patch({ [key]: value })}
+                label={tr(label)}
+                min={securityNumericLimits[key][0]}
+                max={securityNumericLimits[key][1]}
+                suffix={tr(suffix)}
+              />
+            ))}
+          </div>
+        </ConfigurationSection>
       </div>
     ),
   }
@@ -345,7 +338,6 @@ function SecurityWorkspace() {
   )
   return (
     <>
-      <Header fixed className='bg-background' />
       <ConfirmDialog
         open={revoke}
         onOpenChange={setRevoke}
@@ -378,14 +370,11 @@ function SecurityWorkspace() {
           void settings.regenerate()
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === 'blocked'}
-        onOpenChange={(open) => {
-          if (!open) blocker.reset?.()
-        }}
-        title='放弃未保存的修改？'
-        desc='离开后，未保存的修改将丢失。'
-        handleConfirm={() => blocker.proceed?.()}
+      <SettingsDiscardDialog
+        dirty={dirty || pending}
+        title={t('generalSettings.discard')}
+        cancelText={t('common.cancel')}
+        confirmText={t('common.discard')}
       />
       <Dialog
         open={!!settings.key}
@@ -465,7 +454,11 @@ function SecurityWorkspace() {
               disabled={pending || !settings.canManage}
               className='min-w-0'
             >
-              {tabContent[tab]}
+              {tabContent ? tabContent[tab] : settings.canManage ? (
+                <QueryState variant='form' error={settings.query.error} retry={settings.query.refetch} busy={settings.query.isFetching} />
+              ) : (
+                <RequestErrorToast persistent message={t('identity.permissionRequired')} />
+              )}
             </fieldset>
           </div>
         </TabsVertical>

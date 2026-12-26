@@ -15,6 +15,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -177,7 +178,7 @@ function ConfigForm({
     setSaving(true)
     onBusy(true)
     try {
-      await monitoringApi.saveConfig({ ...draft, enabled: true })
+      await monitoringApi.saveConfig(draft)
       toast.success(t('monitoring.systemLogs.saved'))
       onSaved()
     } catch (e) {
@@ -189,6 +190,10 @@ function ConfigForm({
   }
   return (
     <div className='space-y-4'>
+      <div className='flex items-center justify-between gap-3'>
+        <Label htmlFor='log-enabled'>{tr('loggingEnabled')}</Label>
+        <SwitchLabeled id='log-enabled' checked={draft.enabled} disabled={saving} onCheckedChange={(enabled) => setDraft({ ...draft, enabled })} />
+      </div>
       <div className='grid grid-cols-2 gap-3'>
         <div className='space-y-2'>
           <Label htmlFor='log-level'>{tr('level')}</Label>

@@ -46,7 +46,7 @@ export function MetricStrip({
 
 export function InsightPanel({ title, description, actions, children }: {
   title: string
-  description: string
+  description?: string
   actions?: ReactNode
   children: ReactNode
 }) {
@@ -55,7 +55,7 @@ export function InsightPanel({ title, description, actions, children }: {
       <div className='flex flex-wrap items-start justify-between gap-2'>
         <div className='min-w-0'>
           <h2 className='text-sm font-semibold wrap-anywhere'>{title}</h2>
-          <p className='text-xs text-muted-foreground wrap-anywhere'>{description}</p>
+          {description && <p className='text-xs text-muted-foreground wrap-anywhere'>{description}</p>}
         </div>
         {actions}
       </div>

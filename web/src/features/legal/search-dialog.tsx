@@ -2,12 +2,12 @@ import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'r
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { Search } from 'lucide-react'
+import type { TFunction } from 'i18next'
 import type { LegalLocale, LegalSearchEntry } from '@/api/legal'
 import { QueryState } from '@/components/query-state'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import type { LegalCopy } from './copy'
 import type { LegalLocationSearch } from './location'
 import { legalQueries } from './query'
 import { excerpt, findLegalSections, normalizeLegalSearch } from './search-text'
@@ -18,9 +18,9 @@ function Highlight({ text, query, clip = false }: { text: string; query: string;
   return <>{before}{hit && <mark>{hit}</mark>}{after}</>
 }
 
-export function LegalSearch({ locale, copy, search, revision }: {
+export function LegalSearch({ locale, t, search, revision }: {
   locale: LegalLocale
-  copy: LegalCopy
+  t: TFunction
   search: LegalLocationSearch
   revision?: number
 }) {
@@ -48,9 +48,9 @@ export function LegalSearch({ locale, copy, search, revision }: {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button type='button' variant='ghost' className='legal-tool min-h-11 min-w-11' aria-label={copy.search}>
+        <Button type='button' variant='ghost' className='legal-tool min-h-11 min-w-11' aria-label={t('legal.search')}>
           <Search aria-hidden='true' />
-          <span className='legal-search-label'>{copy.search}</span>
+          <span className='legal-search-label'>{t('legal.search')}</span>
         </Button>
       </DialogTrigger>
       <DialogContent
@@ -79,15 +79,15 @@ export function LegalSearch({ locale, copy, search, revision }: {
         }}
       >
         <DialogHeader className='pe-7'>
-          <DialogTitle>{copy.search}</DialogTitle>
-          <DialogDescription>{copy.searchHint}</DialogDescription>
+          <DialogTitle>{t('legal.search')}</DialogTitle>
+          <DialogDescription>{t('legal.searchHint')}</DialogDescription>
         </DialogHeader>
-        <label className='sr-only' htmlFor={inputId}>{copy.searchPlaceholder}</label>
+        <label className='sr-only' htmlFor={inputId}>{t('legal.searchPlaceholder')}</label>
         <Input
           ref={input}
           id={inputId}
           type='search'
-          placeholder={copy.searchPlaceholder}
+          placeholder={t('legal.searchPlaceholder')}
           maxLength={160}
           value={inputValue}
           onChange={(event) => setInputValue(event.currentTarget.value)}
@@ -97,7 +97,7 @@ export function LegalSearch({ locale, copy, search, revision }: {
         ) : term && (
           <>
             <p className='text-sm text-muted-foreground' role='status'>
-              {results.length ? copy.searchResults(results.length) : copy.searchEmpty}
+              {results.length ? t('legal.searchResults', { count: results.length }) : t('legal.searchEmpty')}
             </p>
             <ul className='legal-search-results min-h-0 overflow-y-auto overscroll-contain'>
               {results.map(({ entry }) => (

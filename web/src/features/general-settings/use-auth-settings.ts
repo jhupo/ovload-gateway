@@ -96,8 +96,8 @@ export function useAuthSettings(canManage: boolean) {
       )
       return
     }
-    const allowed_domains = parseEmailWhitelist(whitelist)!.sort()
-    return (notify = true) => save({ ...draft, allowed_domains }, notify)
+    const allowedDomains = parseEmailWhitelist(whitelist)!.sort()
+    return (notify = true) => save({ ...draft, allowed_domains: allowedDomains }, notify)
   }
 
   async function save(next: AuthSettings, notify: boolean) {

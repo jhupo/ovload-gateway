@@ -53,7 +53,7 @@ export default function TabsVertical({
     >
       <div
         className={cn(
-          'shrink-0 md:w-48 md:self-stretch md:border-r md:border-border md:pr-4',
+          'shrink-0 md:w-48 md:self-stretch md:border-e md:border-border md:pe-4',
           navigationClassName
         )}
       >
@@ -94,7 +94,7 @@ export default function TabsVertical({
                       <motion.div
                         data-slot='tabs-active-indicator'
                         layoutId={id + '-indicator'}
-                        className='pointer-events-none absolute top-1/4 bottom-1/4 left-0 z-10 w-1 rounded-r-full bg-primary'
+                        className='pointer-events-none absolute start-0 top-1/4 bottom-1/4 z-10 w-1 rounded-e-full bg-primary'
                         initial={false}
                         transition={
                           reduced

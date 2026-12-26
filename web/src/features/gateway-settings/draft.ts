@@ -1,30 +1,18 @@
 import {
   retryableHttpStatusesSchema,
   smartSchedulingSchema,
-  usageRetentionDaysLimits,
+  gatewayNumericFields as numericFields,
   type GatewaySettingsSnapshot,
   type GatewaySettingsUpdate,
 } from '@/api/gateway-settings'
 
-const u32Max = 4_294_967_295
 const disabledConcurrencySettings = {
   maxConcurrentPerAccount: 0,
   maxWaitingPerKey: 0,
   maxWaitingPerAccount: 0,
   concurrencyWaitTimeoutSeconds: 30,
 }
-export const numericFields = {
-  refreshMarginSeconds: { min: 1, max: Number.MAX_SAFE_INTEGER },
-  refreshConcurrency: { min: 0, max: u32Max },
-  maxAccountRotations: { min: 0, max: 31 },
-  openaiAffinityConcurrencyWaitSeconds: { min: 0, max: 10 },
-  usageRetentionDays: usageRetentionDaysLimits,
-  opsEventRetentionDays: { min: 1, max: u32Max },
-  auditRetentionDays: { min: 1, max: u32Max },
-  accountAutoFreezeThreshold: { min: 2, max: 1000 },
-  accountAutoFreezeWindowSeconds: { min: 60, max: 3600 },
-  accountAutoFreezeDurationSeconds: { min: 300, max: 604800 },
-} as const
+export { numericFields }
 export type NumericField = keyof typeof numericFields
 type TextField = 'accountAutoFreezeProbeModel' | 'retryableHttpStatuses'
 export type GatewayFieldName =

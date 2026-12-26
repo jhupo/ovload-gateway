@@ -88,7 +88,7 @@ const SwitchLabeled = ({
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 4 }}
                 transition={{ duration: reduced ? 0 : 0.15 }}
-                className='ml-auto text-xs font-medium tracking-wide text-foreground uppercase'
+                className='ms-auto text-xs font-medium tracking-wide text-foreground uppercase'
               >
                 {offLabel}
               </motion.span>
@@ -108,7 +108,7 @@ const SwitchLabeled = ({
             animate={
               containedMotion
                 ? {
-                    left: checked
+                    insetInlineStart: checked
                       ? `calc(100% - ${size === 'sm' ? 20 : 28}px)`
                       : '4px',
                   }
@@ -117,7 +117,7 @@ const SwitchLabeled = ({
             style={
               containedMotion
                 ? { position: 'absolute' }
-                : { marginLeft: checked ? 'auto' : 0 }
+                : { marginInlineStart: checked ? 'auto' : 0 }
             }
             className={cn(
               'relative z-10 flex size-6 shrink-0 items-center justify-center rounded-full bg-background shadow-sm',

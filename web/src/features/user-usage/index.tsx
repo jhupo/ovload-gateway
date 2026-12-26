@@ -28,7 +28,7 @@ import {
 import { downloadBlob } from '@/lib/download'
 import { useIdentitySession } from '@/stores/identity-session'
 import { calendarDate, calendarDayStart } from '@/lib/calendar'
-import { useSiteTimezone } from '@/hooks/use-site-timezone'
+import { useSiteIdentity } from '@/hooks/use-site-identity'
 import { DataTableFrame } from '@/components/data-table'
 import { Badge } from '@/components/ui/badge'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -101,20 +101,24 @@ function Action({
 }
 
 export function UserUsage() {
-  const timeZone = useSiteTimezone()
-  return <UserUsageContent key={timeZone} timeZone={timeZone} />
-}
-function UserUsageContent({ timeZone }: { timeZone: string }) {
   const format = useUsageFormat()
   const { t } = useTranslation()
   const tr = (key: string) => t(`liveUsage.${key}`)
   const sessionId = useIdentitySession((state) => state.session?.id)
+  const siteIdentity = useSiteIdentity()
+  const timeZone = siteIdentity.data?.timezone ?? 'Asia/Shanghai'
+  const enabled = !!sessionId && !siteIdentity.isPending
   const [range, setRange] = useState<Range>('today')
-  const [filter, setFilter] = useState<CustomerUsageFilter>(() =>
+  const [savedFilter, setFilter] = useState<CustomerUsageFilter>(() =>
     windowFor('today', Date.now(), timeZone)
   )
+  const filter = {
+    ...savedFilter,
+    ...windowFor(range, Date.parse(savedFilter.to), timeZone),
+  }
   const hourly = range === 'today' || range === '24h'
-  const [cursors, setCursors] = useState<string[]>([])
+  const [cursorPage, setCursorPage] = useState<{ from: string; cursors: string[] }>()
+  const cursors = cursorPage?.from === filter.from ? cursorPage.cursors : []
   const [limit, setLimit] = useState(50)
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(
     () => {
@@ -155,27 +159,27 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
   const choices = useQuery({
     queryKey: ['customer-usage-options', sessionId, filter.from, filter.to],
     queryFn: ({ signal }) => getUsageOptions(filter.from, filter.to, signal),
-    enabled: !!sessionId,
+    enabled,
     retry: false,
   })
   const cursor = cursors.at(-1)
   const list = useQuery({
     queryKey: ['customer-usage', sessionId, filter, cursor, limit],
     queryFn: ({ signal }) => listCustomerUsage(filter, cursor, limit, signal),
-    enabled: !!sessionId,
+    enabled,
     retry: false,
   })
   const summary = useQuery({
     queryKey: ['customer-usage-summary', sessionId, filter],
     queryFn: ({ signal }) => getCustomerUsageSummary(filter, signal),
-    enabled: !!sessionId,
+    enabled,
     retry: false,
   })
   const trend = useQuery({
     queryKey: ['customer-usage-trend', sessionId, filter, hourly],
     queryFn: ({ signal }) =>
       getCustomerUsageTrend(filter, signal, hourly ? 'hour' : 'day'),
-    enabled: !!sessionId,
+    enabled,
     retry: false,
   })
   const route = getRouteApi('/_authenticated/user/usage')
@@ -198,14 +202,14 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
   })
   const updateFilter = (next: CustomerUsageFilter) => {
     setFilter(next)
-    setCursors([])
+    setCursorPage(undefined)
   }
   const resetFilters = () => updateFilter(windowFor(range, Date.now(), timeZone))
   const refresh = () => {
     const next = { ...filter, ...windowFor(range, Date.now(), timeZone) }
     updateFilter(next)
   }
-  const error = list.error ?? choices.error ?? summary.error ?? trend.error
+  const error = choices.error ?? summary.error ?? trend.error
   const busy = list.isFetching || summary.isFetching || trend.isFetching
   const options = choices.data
   const labels = (values: string[]) =>
@@ -386,7 +390,11 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
         facetedFilters={primaryFacets}
         onResetFilters={resetFilters}
         loading={list.isPending}
-        error={list.isError}
+        error={
+          list.isError && (
+            <QueryState error={list.error} retry={refresh} busy={busy} />
+          )
+        }
         empty={tr('empty')}
         toolbarLeading={
           <UsageLookup id={request} owner={sessionId} openRequest={openRequest} />
@@ -438,7 +446,9 @@ function UserUsageContent({ timeZone }: { timeZone: string }) {
           <CursorPagination
             cursors={cursors}
             nextCursor={list.data?.next_cursor}
-            onCursorsChange={setCursors}
+            onCursorsChange={(next) =>
+              setCursorPage({ from: filter.from, cursors: next })
+            }
             pageSize={limit}
             pageSizeOptions={[10, 25, 50, 100]}
             onPageSizeChange={setLimit}

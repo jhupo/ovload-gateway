@@ -204,7 +204,6 @@ export function UsagePerformancePanel({ perf, overviewLoading }: {
   return (
     <InsightPanel
       title={t('usage.insights.performance')}
-      description={t('usage.insights.performanceDescription')}
       actions={(
         <Tabs className='min-w-0 max-w-full'
           value={perfMetric}

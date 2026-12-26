@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { Rocket } from 'lucide-react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '@/api/errors'
 import { type LegalLocale, type LegalRelease } from '@/api/legal'
@@ -10,7 +11,6 @@ import { Button } from '@/components/ui/button'
 import { useSiteIdentity } from '@/hooks/use-site-identity'
 import { LegalArticle } from './article'
 import { LegalDesktopContents, LegalMobileContents } from './contents'
-import { legalCopy, type LegalCopy } from './copy'
 import { DocumentDetails, LegalDate } from './document-details'
 import { resolveLegalLocale, type LegalLocationSearch } from './location'
 import { currentLegalDocument, isInvalidLegalRoute, legalQueries } from './query'
@@ -21,10 +21,10 @@ import './reader.css'
 
 type PageProps = { slug?: string; releaseId?: string; pathname: string; search: LegalLocationSearch }
 
-function ReleaseArticle({ release, current, copy, search, support, selectSection, backToTop }: {
+function ReleaseArticle({ release, current, t, search, support, selectSection, backToTop }: {
   release: LegalRelease
   current?: string
-  copy: LegalCopy
+  t: TFunction
   search: LegalLocationSearch
   support?: string
   selectSection: (section: string) => void
@@ -33,7 +33,7 @@ function ReleaseArticle({ release, current, copy, search, support, selectSection
   const body = useRef<HTMLElement>(null)
   const { active, progress, atTop } = useReadingPosition(body, release)
   const isCurrent = current === release.release_id
-  const contents = { sections: release.sections, active, progress, copy, onSelect: selectSection }
+  const contents = { sections: release.sections, active, progress, t, onSelect: selectSection }
 
   return (
     <div className='legal-reading-layout'>
@@ -42,27 +42,27 @@ function ReleaseArticle({ release, current, copy, search, support, selectSection
         <header className='legal-heading'>
           <h1 id='_legal-title' tabIndex={-1}>{release.title}</h1>
           <dl className='legal-metadata'>
-            <div><dt>{copy.version}</dt><dd>{release.version}</dd></div>
-            <div><dt>{copy.published}</dt><dd><LegalDate value={release.published_at} locale={release.locale} /></dd></div>
-            <div><dt>{copy.effective}</dt><dd><LegalDate value={release.effective_at} locale={release.locale} /></dd></div>
+            <div><dt>{t('legal.version')}</dt><dd>{release.version}</dd></div>
+            <div><dt>{t('legal.published')}</dt><dd><LegalDate value={release.published_at} locale={release.locale} /></dd></div>
+            <div><dt>{t('legal.effective')}</dt><dd><LegalDate value={release.effective_at} locale={release.locale} /></dd></div>
           </dl>
           {current && (
             <div className='legal-version-state'>
-              <span>{isCurrent ? copy.current : copy.archived}</span>
+              <span>{isCurrent ? t('legal.current') : t('legal.archived')}</span>
               {!isCurrent && (
                 <Link to='/legal/$slug' params={{ slug: release.slug }} search={search} resetScroll={false} className='legal-text-link'>
-                  {copy.viewCurrent}
+                  {t('legal.viewCurrent')}
                 </Link>
               )}
             </div>
           )}
         </header>
-        <DocumentDetails release={release} current={current} copy={copy} search={search} support={support} />
+        <DocumentDetails release={release} current={current} t={t} search={search} support={support} />
         <LegalArticle sections={release.sections} />
       </article>
       <div className='legal-reader-actions'>
         <LegalMobileContents {...contents} />
-        <Button type='button' variant='outline' size='icon' className='legal-back-to-top size-11 rounded-full' aria-label={copy.backToTop} title={copy.backToTop} hidden={atTop} onClick={backToTop}>
+        <Button type='button' variant='outline' size='icon' className='legal-back-to-top size-11 rounded-full' aria-label={t('legal.backToTop')} title={t('legal.backToTop')} hidden={atTop} onClick={backToTop}>
           <Rocket aria-hidden='true' />
         </Button>
       </div>
@@ -78,9 +78,9 @@ export function LegalDocumentPage({ slug, releaseId, pathname, search }: PagePro
     select: (location) => location.pathname.replace(/\/$/, '') === pathname.replace(/\/$/, '') ? location.hash : '',
   })
   const locale = resolveLegalLocale(search.lang, i18n.resolvedLanguage)
+  const t = i18n.getFixedT(locale)
   const viewSearch = { lang: locale, from: search.from }
-  const copy = legalCopy[locale]
-  const brand = identity.data?.name || 'Ovload Gateway'
+  const brand = identity.data?.name || t('app.title')
   const catalog = useQuery(legalQueries.catalog(locale))
   const documents = catalog.data?.items ?? []
   const current = currentLegalDocument(documents, slug)
@@ -114,11 +114,11 @@ export function LegalDocumentPage({ slug, releaseId, pathname, search }: PagePro
 
   useEffect(() => {
     const oldTitle = document.title
-    const title = release?.title ?? current?.title ?? copy.center
+    const title = release?.title ?? current?.title ?? t('legal.center')
     const archived = release && current && release.release_id !== current.release_id
     document.title = `${title}${archived ? ` (${release.version})` : ''} · ${brand}`
     return () => { document.title = oldTitle }
-  }, [brand, copy.center, current, release])
+  }, [brand, current, release, t])
 
   function visit(lang: LegalLocale, section: string, replace = false) {
     const search = { lang, from: viewSearch.from }
@@ -152,14 +152,14 @@ export function LegalDocumentPage({ slug, releaseId, pathname, search }: PagePro
       <a href='#_legal-main' className='legal-skip' onClick={(event) => {
         event.preventDefault()
         focusLegalHeading(release ? '_legal-title' : '_legal-main')
-      }}>{copy.skip}</a>
+      }}>{t('legal.skip')}</a>
       <LegalTopbar
         brand={brand}
         logo={identity.data?.logo_url}
         documents={documents}
         slug={activeSlug}
         search={viewSearch}
-        copy={copy}
+        t={t}
         revision={catalog.data?.revision}
         changeLocale={(next) => {
           if (locale === next) return false
@@ -170,15 +170,15 @@ export function LegalDocumentPage({ slug, releaseId, pathname, search }: PagePro
       <main className='legal-main' id='_legal-main' tabIndex={-1}>
         {notFound || empty ? (
           <div className='legal-message'>
-            <h1>{empty ? copy.indexEmpty : copy.missing}</h1>
-            {!empty && <Link to='/legal' search={viewSearch} resetScroll={false} className='legal-text-link'>{copy.backToCenter}</Link>}
+            <h1>{empty ? t('legal.indexEmpty') : t('legal.missing')}</h1>
+            {!empty && <Link to='/legal' search={viewSearch} resetScroll={false} className='legal-text-link'>{t('legal.backToCenter')}</Link>}
           </div>
         ) : release ? (
           <ReleaseArticle
             key={`${release.slug}:${release.release_id}:${release.locale}`}
             release={release}
             current={current?.release_id}
-            copy={copy}
+            t={t}
             search={viewSearch}
             support={identity.data?.support}
             selectSection={selectSection}

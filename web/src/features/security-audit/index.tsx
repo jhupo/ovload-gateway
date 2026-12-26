@@ -26,15 +26,9 @@ import { useSettingsGroups } from '@/hooks/use-settings-options'
 import { featureSettingsQuery } from '@/api/workspace-settings'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import { useWorkspaceVisibility } from '@/hooks/use-workspace-settings'
-import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogCancel,
-} from '@/components/ui/alert-dialog'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -60,7 +54,6 @@ import {
 } from '@/components/data-table'
 import { DataTableRows } from '@/components/data-table/rows'
 import { TableViewport } from '@/components/data-table/viewport'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { MetricCard } from '@/components/metric-card'
 import { QueryState } from '@/components/query-state'
@@ -72,6 +65,8 @@ const highest = (record: AuditRecord) =>
     : null
 
 export function SecurityAudit() {
+  const compact = useIsMobile()
+  const timeZone = useSiteTimezone()
   const state = useEngagement<AuditRecord[]>('audit')
   const records = state.data ?? []
   const isInitialLoading = state.isPending && !state.data
@@ -113,7 +108,7 @@ export function SecurityAudit() {
   const date = useCallback(
     (value: string) =>
       new Intl.DateTimeFormat(i18n.language, {
-        timeZone: 'Asia/Shanghai',
+        timeZone,
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
@@ -122,7 +117,7 @@ export function SecurityAudit() {
         second: '2-digit',
         hour12: false,
       }).format(new Date(value)),
-    [i18n.language]
+    [i18n.language, timeZone]
   )
   const score = useCallback(
     (value: number) =>
@@ -388,7 +383,6 @@ export function SecurityAudit() {
   }, [table, pageIndex])
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
@@ -408,7 +402,7 @@ export function SecurityAudit() {
               icon={<ShieldCheck />}
             />
             <MetricCard
-              label='API Key'
+              label={t('usage.credential')}
               value={isInitialLoading
                 ? <Skeleton className='h-6 w-12' />
                 : new Set(records.map((record) => record.keyId ?? record.keyName)).size}
@@ -475,7 +469,8 @@ export function SecurityAudit() {
               ref={tableViewport}
               className='@container min-h-56 flex-none rounded-xl border-border/70 shadow-sm lg:min-h-0 lg:flex-1'
             >
-              <div className='md:hidden'>
+              {compact ? (
+              <div>
                 {isInitialLoading ? (
                   <div className='space-y-3 p-3' role='status'>
                     <span className='sr-only'>{t('common.loading')}</span>
@@ -512,10 +507,10 @@ export function SecurityAudit() {
                   </p>
                 )}
               </div>
+              ) : (
               <DataTableRows
                 table={table}
                 label={tr('records')}
-                containerClassName='hidden md:block'
                 className='table-fixed border-separate border-spacing-0'
                 style={{ minWidth: visibleColumns.reduce((sum, column) => sum + column.getSize(), 0) }}
                 fixedColumnWidths
@@ -544,6 +539,7 @@ export function SecurityAudit() {
                   )
                 }
               />
+              )}
             </TableViewport>
             <DataTablePagination table={table} className='shrink-0' />
           </section>
@@ -688,49 +684,30 @@ export function SecurityAudit() {
           )}
         </DialogContent>
       </Dialog>
-      <AlertDialog
+      <ConfirmDialog
         open={!!removing}
-        onOpenChange={(open) => {
-          if (!open) setRemoving(null)
+        onOpenChange={(open) => { if (!open && !state.busy) setRemoving(null) }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          if (returnFocus.current?.isConnected) returnFocus.current.focus()
+          else toolbarRef.current?.querySelector('input')?.focus()
         }}
-      >
-        <AlertDialogContent
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            if (returnFocus.current?.isConnected) returnFocus.current.focus()
-            else toolbarRef.current?.querySelector('input')?.focus()
-          }}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>{tr('deleteSample')}</AlertDialogTitle>
-            <AlertDialogDescription className='sr-only'>
-              {removing?.id}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <Button
-              variant='destructive'
-              disabled={state.busy}
-              onClick={async () => {
-                if (!removing) return
-                try {
-                  await state.execute({
-                    op: 'delete_audit',
-                    ids: [removing.id],
-                  })
-                  setRemoving(null)
-                  setSelected(null)
-                } catch {
-                  /* The request hook displays the error. */
-                }
-              }}
-            >
-              {tr('delete')}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={tr('deleteSample')}
+        desc={removing?.id ?? ''}
+        confirmText={tr('delete')}
+        destructive
+        isLoading={state.busy}
+        handleConfirm={async () => {
+          if (!removing) return
+          try {
+            await state.execute({ op: 'delete_audit', ids: [removing.id] })
+            setRemoving(null)
+            setSelected(null)
+          } catch {
+            /* The request hook displays the error. */
+          }
+        }}
+      />
     </>
   )
 }

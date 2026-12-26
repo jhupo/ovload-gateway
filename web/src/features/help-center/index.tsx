@@ -3,7 +3,6 @@ import { Check, Copy, KeyRound, Layers, ShieldAlert, Terminal } from 'lucide-rea
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useSiteIdentity } from '@/hooks/use-site-identity'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -124,8 +123,6 @@ export function HelpCenter({ customer = false }: { customer?: boolean } = {}) {
 
   return (
     <>
-      {!customer && <Header />}
-
       <Main className='flex min-w-0 flex-1 flex-col gap-6 [&_[data-slot=card]]:min-w-0'>
         <div className='space-y-1'>
           <h1 className='text-2xl font-bold tracking-tight'>

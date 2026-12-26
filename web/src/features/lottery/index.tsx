@@ -18,7 +18,6 @@ import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
 import { EmptyState } from '@/components/empty-state'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
 import { RoundsTable } from './rounds-table'
@@ -53,7 +52,6 @@ export function Lottery() {
     }
   }
   const { t, i18n } = useTranslation()
-  const english = i18n.language.startsWith('en')
   const user = useUserWorkspace()
   const tr = (key: string) => t(`lottery.${key}`)
   const reward = (cents: number) =>
@@ -69,9 +67,6 @@ export function Lottery() {
     }).format(new Date(value))
   return (
     <>
-      {!user && (
-        <Header fixed className='bg-background' />
-      )}
       <Main id='content' className='@container/lottery flex-1'>
         <div
           data-slot='page-heading'
@@ -100,7 +95,7 @@ export function Lottery() {
                 {state.isPending ? <QueryState /> : state.data && (
                   <EmptyState
                     title={tr('noActiveRound')}
-                    description={english ? 'Check this page for the next round.' : '下一轮活动开始后可在此查看。'}
+                    description={t('lottery.nextRoundEmpty')}
                   />
                 )}
               </div>
@@ -203,7 +198,7 @@ export function Lottery() {
                 <li className='py-10'>
                   <EmptyState
                     title={t('data_table.no_results')}
-                    description={english ? 'Winners appear here after a draw.' : '开奖后，中奖名单会显示在这里。'}
+                    description={t('lottery.winnersEmpty')}
                   />
                 </li>
               )}
@@ -254,7 +249,7 @@ export function Lottery() {
               <li className='col-span-full py-8'>
                 <EmptyState
                   title={t('data_table.no_results')}
-                  description={english ? 'Your awards appear here after a successful draw.' : '中奖后，奖励记录会显示在这里。'}
+                  description={t('lottery.awardsEmpty')}
                 />
               </li>
             )}

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { ModelKey, ModelKeyGroup, ModelKeyInput } from '@/api/model-keys'
 import { hasIdentitySession } from '@/stores/identity-session'
+import { DateTimePicker } from '@/components/date-time-picker'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -215,11 +216,11 @@ export function KeyEditor({
               ))}
             </div>
             <FieldLayout id='live-key-expires' label={tr('expires')} error={errorFor('expires')}>
-              <Input
+              <DateTimePicker
                 {...fieldProps('expires')}
-                type='datetime-local'
+                label={tr('expires')}
                 value={draft.expires}
-                onChange={(event) => change('expires', event.target.value)}
+                onChange={(value) => change('expires', value)}
               />
             </FieldLayout>
           </form>
@@ -243,7 +244,7 @@ export function KeyEditor({
         }}
         title={tr('discard')}
         desc={<span className='sr-only'>{tr('discard')}</span>}
-        confirmText={tr('discard')}
+        confirmText={t('common.discard')}
         destructive
         handleConfirm={() => {
           if (blocker.status === 'blocked') blocker.proceed()

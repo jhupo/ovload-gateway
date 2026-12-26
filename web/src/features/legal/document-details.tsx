@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import type { TFunction } from 'i18next'
 import type { LegalLocale, LegalRelease } from '@/api/legal'
 import { QueryState } from '@/components/query-state'
 import { Button } from '@/components/ui/button'
-import type { LegalCopy } from './copy'
 import { formatLegalDate } from './date'
 import type { LegalLocationSearch } from './location'
 import { legalQueries } from './query'
@@ -20,7 +20,7 @@ function readingTime(release: LegalRelease) {
   return Math.max(1, Math.ceil(han / 400 + words / 220))
 }
 
-function LegalHistory({ release, current, copy, search }: DetailsProps) {
+function LegalHistory({ release, current, t, search }: DetailsProps) {
   const { data, error, isFetching, isFetchNextPageError, hasNextPage, fetchNextPage, refetch } = useInfiniteQuery(
     legalQueries.history(release.slug, release.locale)
   )
@@ -45,16 +45,16 @@ function LegalHistory({ release, current, copy, search }: DetailsProps) {
                 <span className='font-medium'>{version.version}</span>
                 <span className='text-xs text-muted-foreground'>
                   <LegalDate value={version.published_at} locale={release.locale} />
-                  {version.release_id === current && <span> · {copy.current}</span>}
+                  {version.release_id === current && <span> · {t('legal.current')}</span>}
                 </span>
               </Link>
             </li>
           ))}
         </ul>
-      ) : <p className='text-sm text-muted-foreground'>{copy.noHistory}</p>}
+      ) : <p className='text-sm text-muted-foreground'>{t('legal.noHistory')}</p>}
       {isFetchNextPageError ? <QueryState error={error} retry={() => fetchNextPage()} busy={isFetching} /> : hasNextPage && (
         <Button size='sm' variant='outline' disabled={isFetching} onClick={() => void fetchNextPage()}>
-          {copy.moreHistory}
+          {t('legal.moreHistory')}
         </Button>
       )}
     </div>
@@ -64,7 +64,7 @@ function LegalHistory({ release, current, copy, search }: DetailsProps) {
 type DetailsProps = {
   release: LegalRelease
   current?: string
-  copy: LegalCopy
+  t: TFunction
   search: LegalLocationSearch
   support?: string
 }
@@ -74,26 +74,26 @@ function supportLink(support: string) {
   if (/^https?:\/\/\S+$/i.test(support)) return support
 }
 
-export function DocumentDetails({ release, current, copy, search, support }: DetailsProps) {
+export function DocumentDetails({ release, current, t, search, support }: DetailsProps) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const contact = support?.trim()
   const contactLink = contact && supportLink(contact)
 
   return (
-    <aside className='legal-details text-sm' aria-label={copy.details}>
-      <h2 className='mb-2 font-semibold'>{copy.details}</h2>
-      <p>{copy.readingTime(readingTime(release))}</p>
+    <aside className='legal-details text-sm' aria-label={t('legal.details')}>
+      <h2 className='mb-2 font-semibold'>{t('legal.details')}</h2>
+      <p>{t('legal.readingTime', { minutes: readingTime(release) })}</p>
       <dl className='mt-3'>
-        <dt className='text-xs text-muted-foreground'>{copy.category}</dt>
-        <dd>{copy.categories[release.category]}</dd>
+        <dt className='text-xs text-muted-foreground'>{t('legal.category')}</dt>
+        <dd>{t('legal.categories.' + release.category)}</dd>
       </dl>
       <details className='mt-4 border-t pt-3' onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
-        <summary className='cursor-pointer font-medium'>{copy.history}</summary>
-        {historyOpen && <LegalHistory release={release} current={current} copy={copy} search={search} />}
+        <summary className='cursor-pointer font-medium'>{t('legal.history')}</summary>
+        {historyOpen && <LegalHistory release={release} current={current} t={t} search={search} />}
       </details>
       {contact && (
         <div className='mt-4 border-t pt-3'>
-          <h3 className='font-medium'>{copy.help}</h3>
+          <h3 className='font-medium'>{t('legal.help')}</h3>
           {contactLink ? <a href={contactLink} className='legal-text-link'>{contact}</a> : <p>{contact}</p>}
         </div>
       )}

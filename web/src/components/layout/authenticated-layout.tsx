@@ -14,6 +14,7 @@ import { AppSidebar } from '@/components/layout/app-sidebar'
 import { SkipToMain } from '@/components/skip-to-main'
 import { QueryState } from '@/components/query-state'
 import { Main } from './main'
+import { Header } from './header'
 
 type AuthenticatedLayoutProps = {
   pending?: boolean
@@ -45,6 +46,7 @@ export function AuthenticatedLayout({ children, pending = false }: Authenticated
               'lg:peer-data-[variant=inset]:has-data-[layout=fixed]:h-[calc(100svh-(var(--spacing)*4))]'
             )}
           >
+            {pending ? <HeaderSkeleton /> : <Header fixed />}
             <div
               data-slot='workspace-route'
               className='flex min-h-0 flex-1 flex-col'
@@ -69,14 +71,6 @@ export function PendingWorkspaceLayout() {
 function WorkspacePending() {
   return (
     <>
-      <div aria-hidden='true' className='border-b pt-[env(safe-area-inset-top,0px)]'>
-        <div className='flex h-16 items-center justify-end gap-3 px-4 sm:px-6'>
-          <Skeleton className='me-auto size-7 lg:hidden' />
-          <Skeleton className='size-6 rounded-full' />
-          <Skeleton className='size-6 rounded-full' />
-          <Skeleton className='size-9 rounded-full' />
-        </div>
-      </div>
       <Main fixed>
         <div data-slot='page-heading' className='flex h-15 items-center justify-between'>
           <Skeleton className='h-7 w-1/3 max-w-44' />
@@ -91,6 +85,19 @@ function WorkspacePending() {
         </div>
       </Main>
     </>
+  )
+}
+
+function HeaderSkeleton() {
+  return (
+    <div aria-hidden='true' className='border-b pt-[env(safe-area-inset-top,0px)]'>
+      <div className='flex h-16 items-center justify-end gap-3 px-4 sm:px-6'>
+        <Skeleton className='me-auto size-7 lg:hidden' />
+        <Skeleton className='size-6 rounded-full' />
+        <Skeleton className='size-6 rounded-full' />
+        <Skeleton className='size-9 rounded-full' />
+      </div>
+    </div>
   )
 }
 

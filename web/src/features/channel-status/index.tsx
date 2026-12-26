@@ -4,13 +4,11 @@ import { Layers } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useIdentitySession } from '@/stores/identity-session'
 import { accountProviderLabel } from '@/lib/upstream-platforms'
-import { useUserWorkspace } from '@/hooks/use-user-workspace'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/empty-state'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import {
@@ -23,7 +21,6 @@ import { StatusCard } from './status-card'
 
 export function ChannelStatus() {
   const { t, i18n } = useTranslation()
-  const user = useUserWorkspace()
   const session = useIdentitySession((state) => state.session)
   const [window, setWindow] = useState<StatusWindow>('90m')
   const windowButtonsRef = useRef<(HTMLButtonElement | null)[]>([])
@@ -68,9 +65,6 @@ export function ChannelStatus() {
 
   return (
     <>
-      {!user && (
-        <Header fixed className='bg-background' />
-      )}
       <Main id='content' className='flex-1'>
         <div
           data-slot='page-heading'
@@ -157,7 +151,7 @@ export function ChannelStatus() {
             <div className='rounded-lg border bg-card px-4 py-12'>
               <EmptyState
                 title={t('channelStatus.noMonitoredGroups')}
-                description={i18n.language.startsWith('en') ? 'Channel health appears here when monitoring starts.' : '启用监控后，渠道健康状态将显示在这里。'}
+                description={t('channelStatus.monitoringEmpty')}
               />
             </div>
           )}

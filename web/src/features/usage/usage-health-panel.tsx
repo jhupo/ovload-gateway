@@ -12,18 +12,6 @@ export function UsageHealthPanel({ overview, overviewLoading }: {
   const { t, i18n } = useTranslation()
   const health = overview?.health
 
-  const granularityLabel: Record<string, string> = {
-    '15m': t('usage.insights.quarterHour'),
-    '1h': t('usage.insights.hourly'),
-    '1d': t('usage.insights.daily'),
-    hour: t('usage.insights.hourly'),
-    day: t('usage.insights.daily'),
-  }
-  const healthSubtitle =
-    overview?.granularity && granularityLabel[overview.granularity]
-      ? `${t('usage.insights.healthDescription')} · ${granularityLabel[overview.granularity]}`
-      : t('usage.insights.healthDescription')
-
   const healthPoints = health?.points ?? []
   const hasHealthData = healthPoints.some((p) => p.totalRequests > 0)
 
@@ -35,7 +23,7 @@ export function UsageHealthPanel({ overview, overviewLoading }: {
         type: 'bar' as const,
         stack: 'outcome',
         barMaxWidth: 22,
-        itemStyle: { color: '#10b981', borderRadius: [0, 0, 0, 0] },
+        itemStyle: { color: palette.colors[1] },
         data: healthPoints.map((p) => p.successRequests),
       },
       {
@@ -44,7 +32,7 @@ export function UsageHealthPanel({ overview, overviewLoading }: {
         type: 'bar' as const,
         stack: 'outcome',
         barMaxWidth: 22,
-        itemStyle: { color: '#ef4444' },
+        itemStyle: { color: palette.colors[5] },
         data: healthPoints.map((p) => p.failedRequests),
       },
       {
@@ -53,7 +41,7 @@ export function UsageHealthPanel({ overview, overviewLoading }: {
         type: 'bar' as const,
         stack: 'outcome',
         barMaxWidth: 22,
-        itemStyle: { color: '#3b82f6' },
+        itemStyle: { color: palette.colors[0] },
         data: healthPoints.map((p) => p.cancelledRequests),
       },
       {
@@ -62,7 +50,7 @@ export function UsageHealthPanel({ overview, overviewLoading }: {
         type: 'bar' as const,
         stack: 'outcome',
         barMaxWidth: 22,
-        itemStyle: { color: '#f59e0b' },
+        itemStyle: { color: palette.colors[3] },
         data: healthPoints.map((p) => p.callerErrorRequests),
       },
     ]
@@ -93,7 +81,6 @@ export function UsageHealthPanel({ overview, overviewLoading }: {
   return (
     <InsightPanel
       title={t('usage.insights.health')}
-      description={healthSubtitle}
     >
       {hasHealthData && health && (
         <MetricStrip

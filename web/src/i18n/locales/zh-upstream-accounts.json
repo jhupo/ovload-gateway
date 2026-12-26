@@ -155,7 +155,8 @@
     "quota_exhausted": "配额耗尽",
     "rate_limited": "限流中",
     "disabled": "已停用",
-    "error": "异常"
+    "error": "异常",
+    "frozen": "已冻结"
   },
   "policies": {
     "all": "全部模型",
@@ -252,5 +253,22 @@
   "reasoningLow": "低思考",
   "reasoningMedium": "中思考",
   "reasoningHigh": "高思考",
-  "reasoningXhigh": "极高思考"
+  "reasoningXhigh": "极高思考",
+  "testGeneratingImage": "正在生成图片…",
+  "testAwaitingResponse": "正在测试响应…",
+  "testImageComplete": "生成完成",
+  "testResponseComplete": "响应完成",
+  "testImagePreview": "图片预览",
+  "testDownloadImage": "下载图片",
+  "testDrawingImage": "模型正在绘制图片，请稍候…",
+  "testViewImage": "查看大图",
+  "testImageReady": "点击「{{action}}」生成预览图片",
+  "testAwaitingFirstToken": "等待模型首字返回…",
+  "testUpstreamBody": "上游响应",
+  "testInvalidResponse": "连接测试响应无效",
+  "deleteManyConfirmation": "删除选中的 {{count}} 个账号？",
+  "recoveryAt": "恢复时间：{{date}}",
+  "probeRequired": "需要恢复探测",
+  "recover": "恢复",
+  "nextRefresh": "下次刷新"
 }

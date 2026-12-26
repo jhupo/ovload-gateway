@@ -1,7 +1,9 @@
 import { Link } from '@tanstack/react-router'
 import { Menu, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { managementHomePath } from '@/lib/route-authority'
 import { cn } from '@/lib/utils'
+import { useIdentitySession } from '@/stores/identity-session'
 import { useErrorToast } from '@/hooks/use-error-toast'
 import { useSiteIdentity } from '@/hooks/use-site-identity'
 import { useUserWorkspace } from '@/hooks/use-user-workspace'
@@ -17,6 +19,7 @@ export function AppTitle() {
   const { t } = useTranslation()
   const { setOpenMobile } = useSidebar()
   const user = useUserWorkspace()
+  useIdentitySession((state) => state.grants)
   const identity = useSiteIdentity()
   useErrorToast(
     identity.isError ? t('siteIdentity.unavailable') : undefined,
@@ -32,7 +35,7 @@ export function AppTitle() {
         >
           <div>
             <Link
-              to={user ? '/user/dashboard' : '/dashboard'}
+              to={user ? '/user/dashboard' : managementHomePath()}
               onClick={() => setOpenMobile(false)}
               className='flex min-w-0 flex-1 items-center gap-2 text-start text-sm leading-tight'
               title={identity.data?.name}
@@ -81,6 +84,7 @@ function ToggleSidebar({
   ...props
 }: React.ComponentProps<typeof Button>) {
   const { toggleSidebar } = useSidebar()
+  const { t } = useTranslation()
 
   return (
     <Button
@@ -97,7 +101,9 @@ function ToggleSidebar({
     >
       <X className='lg:hidden' />
       <Menu className='max-lg:hidden' />
-      <span className='sr-only'>Toggle Sidebar</span>
+      <span className='sr-only'>
+        {t('common.toggleSidebar')}
+      </span>
     </Button>
   )
 }

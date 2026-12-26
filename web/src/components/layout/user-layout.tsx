@@ -5,16 +5,10 @@ import { useSiteIdentity } from '@/hooks/use-site-identity'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Link, Outlet } from '@tanstack/react-router'
-import { Header } from './header'
 
 export function UserLayout() {
   return (
     <>
-      <Header
-        fixed
-        className='bg-background'
-        data-testid='user-workspace-header'
-      />
       <Outlet />
       <SupportButton />
     </>

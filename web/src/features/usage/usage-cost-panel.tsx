@@ -132,7 +132,6 @@ export function UsageCostPanel({ cost, successRequests, overviewLoading }: {
   return (
     <InsightPanel
       title={t('usage.insights.cost')}
-      description={t('usage.insights.costDescription')}
       actions={(
         <Tabs className='min-w-0 max-w-full'
           value={costMetric}

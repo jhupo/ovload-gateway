@@ -2,7 +2,14 @@ import { z } from 'zod'
 import { platformRequest } from './platform-client'
 import { sessionPort } from './session-port'
 
-const channel = z.enum(['stable', 'rc', 'beta', 'alpha', 'exp'])
+export const systemUpdateChannels = [
+  'stable',
+  'rc',
+  'beta',
+  'alpha',
+  'exp',
+] as const
+const channel = z.enum(systemUpdateChannels)
 const version = z.object({
   version: z.string(),
   gitSha: z.string(),
@@ -32,6 +39,8 @@ const operation = z.object({
   error: z.string().nullable(),
 })
 const status = z.object({
+  needRestart: z.boolean().optional(),
+  currentVersion: z.string().nullable().optional(),
   previousVersion: z.string().nullable(),
   operation,
 })
@@ -64,11 +73,25 @@ export type SystemUpdateChannel = z.infer<typeof channel>
 export const systemUpdateApi = {
   version: async (signal?: AbortSignal) =>
     version.parse(await platformRequest<unknown>('/system/version', { signal, timeoutMs: 40_000 })),
-  detail: async ({ refresh = false, signal }: { refresh?: boolean; signal?: AbortSignal } = {}) =>
-    detail.parse(await platformRequest<unknown>(
-      refresh ? '/system/update/detail?refresh=true' : '/system/update/detail',
-      { signal, timeoutMs: 40_000 }
-    )),
+  detail: async ({
+    channel,
+    refresh = false,
+    signal,
+  }: {
+    channel?: SystemUpdateChannel
+    refresh?: boolean
+    signal?: AbortSignal
+  } = {}) => {
+    const params = new URLSearchParams()
+    if (channel) params.set('channel', channel)
+    if (refresh) params.set('refresh', 'true')
+    return detail.parse(
+      await platformRequest<unknown>(
+        params.size ? `/system/update/detail?${params}` : '/system/update/detail',
+        { signal, timeoutMs: 40_000 }
+      )
+    )
+  },
   status: async (signal?: AbortSignal) =>
     status.parse(await platformRequest<unknown>('/system/update/status', { signal })),
   update: async (targetVersion: string, channel: SystemUpdateChannel) =>

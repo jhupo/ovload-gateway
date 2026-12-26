@@ -39,7 +39,6 @@ export function QuickLoginConfiguration({
   onProviderChange: (provider: LoginProvider, enabled: boolean) => void
 }) {
   const { t } = useTranslation()
-  const names = { github: 'GitHub', google: 'Google', linuxdo: 'LinuxDo' }
   return (
     <ConfigurationSection title={t('generalSettings.quickLogin')}>
       <SettingsControlCard title={t('generalSettings.identityBinding')} compact>
@@ -56,6 +55,7 @@ export function QuickLoginConfiguration({
       <Separator />
       <div className='grid gap-3'>
         {loginProviders.map((key) => {
+          const name = t(`securityAuthentication.providers.${key}`)
           const provider = value.providers[key]
           const callbackUrl = oauthCallbackUrl(key, provider.callbackUrl)
           const enabled = enabledProviders.includes(key)
@@ -70,12 +70,12 @@ export function QuickLoginConfiguration({
           return (
             <ConfigurationSection
               key={key}
-              title={names[key]}
+              title={name}
               action={
                 <SwitchLabeled
                   size='sm'
                   containedMotion
-                  aria-label={names[key] + ' ' + t('generalSettings.quickLogin')}
+                  aria-label={name + ' ' + t('generalSettings.quickLogin')}
                   checked={enabled}
                   disabled={
                     providersDisabled || (!enabled && !availableProviders.includes(key))
@@ -87,7 +87,7 @@ export function QuickLoginConfiguration({
             >
               <div className='grid gap-4 @lg/provider:grid-cols-2'>
                 <div className='min-w-0 space-y-2'>
-                  <Label htmlFor={key + '-client-id'}>Client ID</Label>
+                  <Label htmlFor={key + '-client-id'}>{t('securityAuthentication.clientId')}</Label>
                   <Input
                     id={key + '-client-id'}
                     name={key + '-client-id'}
@@ -112,7 +112,7 @@ export function QuickLoginConfiguration({
                   )}
                 </div>
                 <div className='min-w-0 space-y-2'>
-                  <Label htmlFor={key + '-secret'}>Client Secret</Label>
+                  <Label htmlFor={key + '-secret'}>{t('securityAuthentication.clientSecret')}</Label>
                   <Input
                     id={key + '-secret'}
                     type='password'
@@ -120,7 +120,7 @@ export function QuickLoginConfiguration({
                     value={secrets[key] ?? ''}
                     onChange={(e) => onSecretChange?.(key, e.target.value)}
                     placeholder={
-                      hasSecrets[key] ? '已配置，留空保留' : 'Client Secret'
+                      hasSecrets[key] ? t('integrationSettings.secretSaved') : undefined
                     }
                   />
                 </div>
@@ -128,7 +128,7 @@ export function QuickLoginConfiguration({
               <div className='flex items-center gap-2'>
                 <Input
                   id={key + '-callback'}
-                  aria-label={`${names[key]} ${t('generalSettings.callbackUrl')}`}
+                  aria-label={`${name} ${t('generalSettings.callbackUrl')}`}
                   value={callbackUrl}
                   readOnly
                 />
@@ -136,7 +136,7 @@ export function QuickLoginConfiguration({
                   type='button'
                   variant='outline'
                   size='icon'
-                  aria-label={`${t('common.copy')} ${names[key]} ${t('generalSettings.callbackUrl')}`}
+                  aria-label={`${t('common.copy')} ${name} ${t('generalSettings.callbackUrl')}`}
                   title={t('common.copy')}
                   onClick={async () => {
                     try {

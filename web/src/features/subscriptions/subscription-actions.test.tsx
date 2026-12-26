@@ -18,7 +18,6 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
   }),
 }))
 
-vi.mock('@/components/layout/header', () => ({ Header: () => null }))
 vi.mock('@/components/profile-dropdown', () => ({ ProfileDropdown: () => null }))
 
 const plan = { ...newPlan(), id: 'plan-test', name: 'Standard', dailyCents: 100 }

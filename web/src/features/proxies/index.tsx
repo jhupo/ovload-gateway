@@ -37,7 +37,6 @@ import { DataTableRows } from '@/components/data-table/rows'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTableBulkActions, DataTableToolbar } from '@/components/data-table'
 import { TableViewport } from '@/components/data-table/viewport'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { ProxyAccounts } from './accounts'
@@ -108,6 +107,7 @@ function ProxyDirectory() {
       'proxy-assign-accounts',
       'upstream-accounts',
       'account-proxy-options',
+      'audit-proxy-options',
     ])
       void client.invalidateQueries({ queryKey: [key, owner] })
   }
@@ -393,7 +393,6 @@ function ProxyDirectory() {
     .rows.map((row) => row.original)
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'

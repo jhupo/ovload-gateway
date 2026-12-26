@@ -24,15 +24,8 @@ import {
   pricingProviderLabel,
   pricingProviderOptions,
 } from '@/lib/upstream-platforms'
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { TableViewport } from '@/components/data-table/viewport'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -84,18 +77,21 @@ function PriceEditor({
   providers: string[]
   pending: boolean
   available: boolean
-  onApply: (entry: PricingEntry) => Promise<void>
+  onApply: (entry: PricingEntry, action: 'replace' | 'multiplier') => Promise<void>
   onClose: () => void
   onRestoreFocus: () => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string) => t('modelPricing.' + key)
   const [draft, setDraft] = useState(() => structuredClone(entry))
+  const [multiplier, setMultiplier] = useState(() => String(entry.multiplierBps / 10_000))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const formRef = useRef<HTMLFormElement>(null)
   const id = useId()
   const existing = entries.some((item) => item.id === entry.id)
-  const dirty = JSON.stringify(draft) !== JSON.stringify(entry)
+  const dirty =
+    multiplier !== String(entry.multiplierBps / 10_000) ||
+    JSON.stringify(draft) !== JSON.stringify(entry)
   const patch = (next: Partial<PricingEntry>) => {
     setDraft((current) => ({ ...current, ...next }))
     setErrors({})
@@ -108,7 +104,11 @@ function PriceEditor({
         item.model === draft.model &&
         item.knownModel
     )
-    const issues = pricingErrors(draft, knownModel)
+    const multiplierBps = /^\d+(?:\.\d{0,4})?$/.test(multiplier.trim())
+      ? Math.round(Number(multiplier) * 10_000)
+      : NaN
+    const next = { ...draft, multiplierBps }
+    const issues = pricingErrors(next, knownModel)
     if (!providers.includes(draft.provider)) issues.provider = 'providerError'
     if (
       !existing &&
@@ -133,7 +133,9 @@ function PriceEditor({
       )
       return
     }
-    await onApply(draft)
+    const multiplierOnly = existing && next.multiplierBps !== entry.multiplierBps &&
+      JSON.stringify(normalizedPrice(draft)) === JSON.stringify(normalizedPrice(entry))
+    await onApply(next, multiplierOnly ? 'multiplier' : 'replace')
   }
   const field = (
     path: string,
@@ -157,7 +159,7 @@ function PriceEditor({
         aria-describedby={errors[path] ? id + path + '-error' : undefined}
       />
       {errors[path] && (
-        <span id={id + path + '-error'} className='sr-only'>
+        <span id={id + path + '-error'} className='text-xs text-destructive'>
           {t('procurementPricing.' + errors[path])}
         </span>
       )}
@@ -221,7 +223,7 @@ function PriceEditor({
                 }}
               />
               {errors.provider && (
-                <span id={id + 'provider-error'} className='sr-only'>
+                <span id={id + 'provider-error'} className='text-xs text-destructive'>
                   {t('procurementPricing.providerError')}
                 </span>
               )}
@@ -250,6 +252,10 @@ function PriceEditor({
               )
             )}
           </div>
+          {field('multiplierBps', t('procurementPricing.multiplier'), multiplier, (value) => {
+            setMultiplier(value)
+            setErrors({})
+          }, true)}
           {draft.provider === 'openai' && (
             <div className='space-y-3'>
               <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
@@ -263,7 +269,6 @@ function PriceEditor({
                   )
                 )}
               </div>
-              <p className='text-sm text-muted-foreground'>{t('procurementPricing.operationFeesHint')}</p>
             </div>
           )}
           <DialogFooter>
@@ -344,7 +349,7 @@ export function PricingSettings({
   )
   async function write(
     entry: PricingEntry,
-    action: 'replace' | 'reset' | 'delete'
+    action: 'replace' | 'multiplier' | 'reset' | 'delete'
   ) {
     if (unavailable || query.isFetching) return
     setPending(true)
@@ -354,11 +359,9 @@ export function PricingSettings({
           ? await procurementPricingApi.remove(entry.provider, entry.model)
           : action === 'reset'
             ? await procurementPricingApi.reset(entry.provider, entry.model)
-            : await procurementPricingApi.replace(
-                entry.provider,
-                entry.model,
-                normalizedPrice(entry)
-              )
+            : action === 'multiplier'
+              ? await procurementPricingApi.setMultiplier(entry.provider, entry.model, entry.multiplierBps)
+              : await procurementPricingApi.replace(entry.provider, entry.model, normalizedPrice(entry))
       if (!result.saved) throw new Error(t('gatewayModels:saveFailed'))
       setEditor(null)
       setRemoving(null)
@@ -448,6 +451,20 @@ export function PricingSettings({
           ),
         })
       ),
+      {
+        id: 'multiplierBps',
+        accessorFn: (row) => row.effective.multiplierBps,
+        header: t('procurementPricing.multiplier'),
+        cell: ({ row }) => t('procurementPricing.multiplierValue', {
+          value: row.original.effective.multiplierBps / 10_000,
+        }),
+      },
+      {
+        id: 'searchCallUsd',
+        accessorFn: (row) => row.effective.searchCallUsd,
+        header: t('procurementPricing.searchCallShort'),
+        cell: ({ row }) => row.original.effective.searchCallUsd ?? '\u2014',
+      },
       {
         id: 'realtimeSessionUsd',
         accessorFn: (row) => row.effective.realtimeSessionUsd,
@@ -628,11 +645,12 @@ export function PricingSettings({
           retry={() => void query.refetch()}
         />
       )}
-      <div
-        ref={scrollRef}
-        data-testid='model-pricing-table-scroll'
-        className='min-h-0 flex-1 overflow-auto overscroll-contain rounded-md border bg-card [&>[data-slot=table-container]]:overflow-visible'
-      >
+      {query.data?.syncedAtDisplay && (
+        <p className='text-xs text-muted-foreground'>
+          {t('procurementPricing.syncedAt', { date: query.data.syncedAtDisplay })}
+        </p>
+      )}
+      <TableViewport ref={scrollRef} data-testid='model-pricing-table-scroll'>
         <DataTableRows
           table={table}
           label={tr('catalog')}
@@ -646,7 +664,7 @@ export function PricingSettings({
             </div>
           }
         />
-      </div>
+      </TableViewport>
       <DataTablePagination table={table} className='shrink-0' />
       {syncOpen && query.data && (
         <PricingSyncDialog
@@ -677,61 +695,32 @@ export function PricingSettings({
             if (!pending) setEditor(null)
           }}
           onRestoreFocus={restoreFocus}
-          onApply={(entry) => write(entry, 'replace')}
+          onApply={write}
         />
       )}
-      <AlertDialog
+      <ConfirmDialog
         open={!!removing}
         onOpenChange={(open) => {
           if (!open && !pending) setRemoving(null)
         }}
-      >
-        <AlertDialogContent
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            restoreFocus()
-          }}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t(
-                removalAction === 'delete'
-                  ? 'gatewayModels:delete'
-                  : 'procurementPricing.reset'
-              )}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(
-                removalAction === 'delete'
-                  ? 'gatewayModels:deleteConfirm'
-                  : 'procurementPricing.resetConfirm',
-                { model: removing?.model }
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={pending}>
-              {t('common.cancel')}
-            </AlertDialogCancel>
-            <Button
-              type='button'
-              variant='destructive'
-              disabled={pending}
-              onClick={() => {
-                if (!removing) return
-                trigger.current = addRef.current
-                void write(removing, removalAction)
-              }}
-            >
-              {t(
-                removalAction === 'delete'
-                  ? 'gatewayModels:delete'
-                  : 'procurementPricing.reset'
-              )}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          restoreFocus()
+        }}
+        title={t(removalAction === 'delete' ? 'gatewayModels:delete' : 'procurementPricing.reset')}
+        desc={t(
+          removalAction === 'delete' ? 'gatewayModels:deleteConfirm' : 'procurementPricing.resetConfirm',
+          { model: removing?.model }
+        )}
+        confirmText={t(removalAction === 'delete' ? 'gatewayModels:delete' : 'procurementPricing.reset')}
+        destructive
+        isLoading={pending}
+        handleConfirm={() => {
+          if (!removing) return
+          trigger.current = addRef.current
+          void write(removing, removalAction)
+        }}
+      />
     </ConfigurationSection>
   )
 }

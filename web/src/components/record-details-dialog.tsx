@@ -43,7 +43,7 @@ export function RecordDetailsDialog({
           restoreFocus()
         }}
       >
-        <DialogHeader className='border-b px-5 py-4 text-left'>
+        <DialogHeader className='border-b px-5 py-4 text-start'>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className='sr-only'>{description}</DialogDescription>
         </DialogHeader>

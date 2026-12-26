@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 
 export function OrderShell({
@@ -17,7 +16,6 @@ export function OrderShell({
   const { t } = useTranslation()
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main fixed={fixed} id='content' className='min-h-0'>
         <div
           data-slot='page-heading'

@@ -30,6 +30,15 @@ type Document = {
   values: SecurityValues
   hasSecrets: Record<string, boolean>
 }
+export const securityNumericLimits = {
+  accessTokenMinutes: [0, 43200],
+  refreshTokenDays: [1, 365],
+  authRateLimit: [1, 10000],
+  invalidAuthThreshold: [1, 1000],
+  invalidAuthBlockMinutes: [1, 1440],
+  pendingIdentityHours: [1, 168],
+} as const
+
 export function useSecuritySettings() {
   const { t } = useTranslation()
   const owner = useIdentitySession((s) => s.session?.id)
@@ -72,21 +81,19 @@ export function useSecuritySettings() {
   }
   async function save() {
     if (!values || !query.data || pending || !canManage) return false
-    const pendingIdentityHours = values.pendingIdentityHours || 1
-    const limits = {
-      accessTokenMinutes: [0, 43200],
-      refreshTokenDays: [1, 365],
-      authRateLimit: [1, 10000],
-      invalidAuthThreshold: [1, 1000],
-      invalidAuthBlockMinutes: [1, 1440],
-      pendingIdentityHours: [1, 168],
-    } as const
-    for (const name of Object.keys(limits) as (keyof typeof limits)[]) {
-      const value =
-        name === 'pendingIdentityHours' ? pendingIdentityHours : values[name]
-      const range = limits[name]
+    for (const name of Object.keys(securityNumericLimits) as (keyof typeof securityNumericLimits)[]) {
+      const value = values[name]
+      const range = securityNumericLimits[name]
       if (!Number.isInteger(value) || value < range[0] || value > range[1]) {
-        toast.error(`请输入 ${range[0]} 至 ${range[1]} 之间的整数`)
+        const label = {
+          accessTokenMinutes: 'accessTokenLifetime',
+          refreshTokenDays: 'refreshTokenLifetime',
+          invalidAuthBlockMinutes: 'invalidAuthBlock',
+        } as const
+        const field = name in label ? label[name as keyof typeof label] : name
+        toast.error(t('securityAuthentication.numberError', {
+          field: t(`securityAuthentication.${field}`), min: range[0], max: range[1],
+        }))
         return false
       }
     }
@@ -101,7 +108,6 @@ export function useSecuritySettings() {
           body: {
             values: {
               ...values,
-              pendingIdentityHours,
               providers: Object.fromEntries(
                 loginProviders.map((key) => [
                   key,
@@ -123,11 +129,11 @@ export function useSecuritySettings() {
       client.setQueryData(['security-settings', owner], result.data)
       setDraft(null)
       setSecrets({})
-      toast.success('安全认证设置已保存')
+      toast.success(t('securityAuthentication.saveSuccess'))
       void client.invalidateQueries({ queryKey: ['registration-policy'] })
       return true
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '保存失败')
+      toast.error(e instanceof Error ? e.message : t('securityAuthentication.saveError'))
       return false
     } finally {
       setPending(false)
@@ -147,7 +153,7 @@ export function useSecuritySettings() {
         await adminKey.refetch()
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '生成失败')
+      toast.error(e instanceof Error ? e.message : t('securityAuthentication.keyGenerateFailed'))
     } finally {
       setPending(false)
     }

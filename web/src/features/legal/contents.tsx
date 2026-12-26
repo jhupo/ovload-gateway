@@ -1,21 +1,21 @@
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
 import { List } from 'lucide-react'
+import type { TFunction } from 'i18next'
 import type { LegalSection } from '@/api/legal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
-import type { LegalCopy } from './copy'
 import { normalizeLegalSearch } from './search-text'
 
 type ContentsProps = {
   sections: LegalSection[]
   active: string
   progress: number
-  copy: LegalCopy
+  t: TFunction
   onSelect: (id: string) => void
 }
 
-function SectionList({ sections, active, progress, copy, onSelect }: ContentsProps) {
+function SectionList({ sections, active, progress, t, onSelect }: ContentsProps) {
   const inputId = useId()
   const [filter, setFilter] = useState('')
   const term = normalizeLegalSearch(filter.trim())
@@ -29,15 +29,15 @@ function SectionList({ sections, active, progress, copy, onSelect }: ContentsPro
 
   return (
     <div className='legal-section-list'>
-      <label className='sr-only' htmlFor={inputId}>{copy.filter}</label>
+      <label className='sr-only' htmlFor={inputId}>{t('legal.filter')}</label>
       <Input
         id={inputId}
         type='search'
-        placeholder={copy.filter}
+        placeholder={t('legal.filter')}
         value={filter}
         onChange={(event) => setFilter(event.currentTarget.value)}
       />
-      <nav aria-label={copy.contents} className='legal-section-scroll'>
+      <nav aria-label={t('legal.contents')} className='legal-section-scroll'>
         {visible.length ? (
           <ul>
             {visible.map(({ id, title, level }) => (
@@ -54,10 +54,10 @@ function SectionList({ sections, active, progress, copy, onSelect }: ContentsPro
               </li>
             ))}
           </ul>
-        ) : <p className='py-3 text-sm text-muted-foreground'>{copy.noSections}</p>}
+        ) : <p className='py-3 text-sm text-muted-foreground'>{t('legal.noSections')}</p>}
       </nav>
       <div className='legal-progress'>
-        <span>{copy.progress}</span>
+        <span>{t('legal.progress')}</span>
         <span className='tabular-nums'>{progress}%</span>
         <div className='legal-progress-track' aria-hidden='true'>
           <div className='legal-progress-fill' style={{ transform: `scaleX(${progress / 100})` }} />
@@ -72,14 +72,14 @@ export function LegalDesktopContents(props: ContentsProps) {
 
   return (
     <aside className='legal-desktop-contents'>
-      <h2 className='mb-3 text-sm font-semibold'>{props.copy.contents}</h2>
+      <h2 className='mb-3 text-sm font-semibold'>{props.t('legal.contents')}</h2>
       <SectionList {...props} />
     </aside>
   )
 }
 
 export function LegalMobileContents(props: ContentsProps) {
-  const { sections, active, copy, onSelect } = props
+  const { sections, active, t, onSelect } = props
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
@@ -103,7 +103,7 @@ export function LegalMobileContents(props: ContentsProps) {
       <SheetTrigger ref={trigger} asChild>
         <Button type='button' variant='ghost' className='legal-mobile-contents min-h-11'>
           <List aria-hidden='true' />
-          {copy.contentsForHeading(activeIndex, sections.length)}
+          {t('legal.contentsForHeading', { active: activeIndex, total: sections.length })}
         </Button>
       </SheetTrigger>
       <SheetContent
@@ -129,8 +129,8 @@ export function LegalMobileContents(props: ContentsProps) {
         }}
       >
         <SheetHeader className='pe-12 pb-0'>
-          <SheetTitle>{copy.contents}</SheetTitle>
-          <SheetDescription>{copy.contentsHint}</SheetDescription>
+          <SheetTitle>{t('legal.contents')}</SheetTitle>
+          <SheetDescription>{t('legal.contentsHint')}</SheetDescription>
         </SheetHeader>
         <SectionList {...props} onSelect={(id) => { selected.current = id; setOpen(false) }} />
       </SheetContent>

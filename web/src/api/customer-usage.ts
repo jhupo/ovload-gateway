@@ -6,6 +6,7 @@ export type RetailBillingState =
   | 'settled'
   | 'released'
   | 'reconciliation_required'
+export type CustomerUsageOutcome = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'incomplete'
 export type CustomerUsageFilter = {
   from: string
   to: string
@@ -16,6 +17,8 @@ export type CustomerUsageFilter = {
   compact?: string
   transport?: string
   funding?: string
+  outcome?: CustomerUsageOutcome
+  billing_unit?: 'per_1m_tokens' | 'per_request' | 'per_image' | 'per_call' | 'per_audio_second' | 'mixed'
 }
 type TokenFacts = {
   input_tokens: number | null
@@ -50,6 +53,7 @@ export type CustomerUsageRecord = TokenFacts &
       >
     >
     operation: string
+    outcome: CustomerUsageOutcome
     client_status_code: number | null
     started_at: string
     completed_at: string | null
@@ -111,6 +115,8 @@ function query(filter: CustomerUsageFilter) {
     'group_id',
     'transport',
     'funding',
+    'outcome',
+    'billing_unit',
     'compact',
     'sort',
   ] as const) {

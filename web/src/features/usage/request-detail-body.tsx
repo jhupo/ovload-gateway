@@ -70,6 +70,7 @@ function KeyValueList({
   rows: [string, ReactNode, string?][]
   onCopy?: (value: string) => void
 }) {
+  const { t } = useTranslation()
   if (!rows.length) {
     return (
       <p className='px-3.5 py-4 text-xs text-muted-foreground'>—</p>
@@ -93,7 +94,7 @@ function KeyValueList({
               size='icon-xs'
               variant='ghost'
               className='size-5 shrink-0 transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100'
-              aria-label={`Copy ${label}`}
+              aria-label={t('usage.requestFields.copy', { label })}
               onClick={() => onCopy(copyVal)}
             >
               <Copy className='size-3' />
@@ -112,6 +113,7 @@ function StatusCodeBadge({
   code: number | null | undefined
   outcome?: string
 }) {
+  const { t } = useTranslation()
   const isOk =
     code != null
       ? code >= 200 && code < 300
@@ -127,7 +129,7 @@ function StatusCodeBadge({
       <span className={`size-2 shrink-0 rounded-full ${dot}`} />
       <span>{code ?? '—'}</span>
       {outcome && (
-        <span className='text-muted-foreground'>({outcome})</span>
+        <span className='text-muted-foreground'>({t(`adminObservability.outcomes.${outcome}`, { defaultValue: outcome })})</span>
       )}
     </span>
   )
@@ -211,45 +213,40 @@ export function RequestDetailBody({
     value == null ? dash : new Intl.NumberFormat(i18n.language).format(value)
   const milliseconds = (value: number | null | undefined) =>
     value == null ? dash : `${number(value)} ms`
-  const outcomeLabel = (value: string | undefined) =>
-    value
-      ? t(`adminObservability.outcomes.${value}`, { defaultValue: value })
-      : dash
-
   const clientGeneral: [string, ReactNode, string?][] = [
-    ['Request URL', r.route || dash, r.route || undefined],
-    ['Protocol', r.protocol || dash, r.protocol || undefined],
-    ['HTTP Version', r.httpVersion || dash, r.httpVersion || undefined],
+    [t('usage.requestFields.requestUrl'), r.route || dash, r.route || undefined],
+    [t('usage.requestFields.protocol'), r.protocol || dash, r.protocol || undefined],
+    [t('usage.requestFields.httpVersion'), r.httpVersion || dash, r.httpVersion || undefined],
     [
-      'Status Code',
+      t('usage.requestFields.statusCode'),
       <StatusCodeBadge
         key='client-status'
         code={r.clientStatusCode ?? r.statusCode}
-        outcome={outcomeLabel(r.logicalOutcome)}
+        outcome={r.logicalOutcome}
       />,
     ],
-    ['Transport', r.clientTransport || dash, r.clientTransport || undefined],
+    [t('usage.transport'), r.clientTransport || dash, r.clientTransport || undefined],
     ...(r.requestHost ? ([[t('liveUsage.host'), r.requestHost, r.requestHost]] as [string, ReactNode, string?][]) : []),
-    ['Request ID', r.requestId || r.id, r.requestId || r.id],
-    ['Recorded At', r.createdAtDisplay, r.createdAtDisplay],
+    [t('liveUsage.requestId'), r.requestId || r.id, r.requestId || r.id],
+    [t('usage.requestFields.recordedAt'), r.createdAtDisplay, r.createdAtDisplay],
   ]
 
   const clientHeaders: [string, ReactNode, string?][] = [
-    ...(r.clientIp ? ([['Remote-Address', r.clientIp, r.clientIp]] as [string, ReactNode, string?][]) : []),
-    ...(r.userAgent ? ([['User-Agent', r.userAgent, r.userAgent]] as [string, ReactNode, string?][]) : []),
+    ...(r.clientIp ? ([[t('usage.requestFields.remoteAddress'), r.clientIp, r.clientIp]] as [string, ReactNode, string?][]) : []),
+    ...(r.userAgent ? ([[t('liveUsage.user_agent'), r.userAgent, r.userAgent]] as [string, ReactNode, string?][]) : []),
     [
-      'X-Client-User',
+      t('usage.user'),
       r.userName ?? r.userEmail ?? r.userId ?? dash,
       r.userEmail ?? r.userName ?? r.userId ?? undefined,
     ],
     ...(r.clientApiKeyId
-      ? ([['X-API-Key-ID', r.clientApiKeyId, r.clientApiKeyId]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.apiKeyId'), r.clientApiKeyId, r.clientApiKeyId]] as [string, ReactNode, string?][])
       : []),
-    ['X-Routing-Scope', r.routingScope || dash, r.routingScope || undefined],
+    [t('usage.requestFields.routingScope'), r.routingScope || dash, r.routingScope || undefined],
     ...(r.routingGroupNamesSnapshot.length
       ? ([
           [
-            'X-Routing-Groups',
+            t('usage.requestFields.routingGroups'),
             r.routingGroupNamesSnapshot.join(', '),
             r.routingGroupNamesSnapshot.join(', '),
           ],
@@ -259,38 +256,38 @@ export function RequestDetailBody({
 
   const clientPayload: [string, ReactNode, string?][] = [
     [
-      'model',
+      t('usage.model'),
       r.requestedModel ?? r.model ?? dash,
       r.requestedModel ?? r.model ?? undefined,
     ],
-    ['operation', r.kind || dash, r.kind || undefined],
+    [t('liveUsage.operation'), r.kind || dash, r.kind || undefined],
     ...(r.requestKind
-      ? ([['request_kind', r.requestKind, r.requestKind]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.requestKind'), r.requestKind, r.requestKind]] as [string, ReactNode, string?][])
       : []),
     ...(r.serviceTier
-      ? ([['service_tier', r.serviceTier, r.serviceTier]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.serviceTier'), r.serviceTier, r.serviceTier]] as [string, ReactNode, string?][])
       : []),
     ...(r.reasoningEffort
-      ? ([['reasoning_effort', r.reasoningEffort, r.reasoningEffort]] as [string, ReactNode, string?][])
+      ? ([[t('liveUsage.reasoning_effort'), r.reasoningEffort, r.reasoningEffort]] as [string, ReactNode, string?][])
       : []),
     ...(r.reasoningPreset
-      ? ([['reasoning_preset', r.reasoningPreset, r.reasoningPreset]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.reasoningPreset'), r.reasoningPreset, r.reasoningPreset]] as [string, ReactNode, string?][])
       : []),
     ...(r.subagentKind
-      ? ([['subagent_kind', r.subagentKind, r.subagentKind]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.subagentKind'), r.subagentKind, r.subagentKind]] as [string, ReactNode, string?][])
       : []),
     ...(r.compact != null
-      ? ([['compact', String(r.compact)]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.compact'), String(r.compact)]] as [string, ReactNode, string?][])
       : []),
     ...(r.imageGenerationRequested
       ? ([
           [
-            'image_generation',
+            t('usage.requestFields.imageGeneration'),
             r.imageGenerationSucceeded === true
-              ? 'requested (succeeded)'
+              ? t('usage.requestFields.imageSucceeded')
               : r.imageGenerationSucceeded === false
-                ? 'requested (failed)'
-                : 'requested',
+                ? t('usage.requestFields.imageFailed')
+                : t('usage.requestFields.imageRequested'),
           ],
         ] as [string, ReactNode, string?][])
       : []),
@@ -298,46 +295,51 @@ export function RequestDetailBody({
 
   const clientResponse: [string, ReactNode, string?][] = [
     ...(r.responseId
-      ? ([['response_id', r.responseId, r.responseId]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.responseId'), r.responseId, r.responseId]] as [string, ReactNode, string?][])
       : []),
-    ['ttft / total', `${milliseconds(r.firstTokenLatencyMs)} / ${milliseconds(r.latencyMs)}`],
+    [t('usage.requestFields.ttftTotal'), `${milliseconds(r.firstTokenLatencyMs)} / ${milliseconds(r.latencyMs)}`],
     [
-      'usage.tokens',
-      `in ${number(r.tokenDetails.inputTokens)} · out ${number(r.tokenDetails.outputTokens)} · cache ${number(r.tokenDetails.cachedInputTokens)} · total ${number(r.tokenDetails.totalTokens)}`,
+      t('liveUsage.tokens'),
+      t('usage.requestFields.tokenSummary', {
+        input: number(r.tokenDetails.inputTokens),
+        output: number(r.tokenDetails.outputTokens),
+        cache: number(r.tokenDetails.cachedInputTokens),
+        total: number(r.tokenDetails.totalTokens),
+      }),
     ],
-    ...(r.message ? ([['message', r.message, r.message]] as [string, ReactNode, string?][]) : []),
+    ...(r.message ? ([[t('usage.requestFields.message'), r.message, r.message]] as [string, ReactNode, string?][]) : []),
   ]
 
   const upstreamGeneral: [string, ReactNode, string?][] = [
-    ['Provider', providerLabel(r.provider, dash)],
+    [t('usage.provider'), providerLabel(r.provider, dash)],
     [
-      'Account',
+      t('usage.account'),
       r.accountName ?? r.accountEmail ?? r.accountId ?? dash,
       r.accountId ?? r.accountEmail ?? r.accountName ?? undefined,
     ],
     ...(r.authenticationKind
-      ? ([['Auth-Kind', r.authenticationKind, r.authenticationKind]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.authKind'), r.authenticationKind, r.authenticationKind]] as [string, ReactNode, string?][])
       : []),
     [
-      'Upstream-Model',
+      t('adminObservability.upstreamModel'),
       r.upstreamModel ?? r.model ?? dash,
       r.upstreamModel ?? r.model ?? undefined,
     ],
     [
-      'Transport',
+      t('usage.transport'),
       r.upstreamTransport ?? upstreamAttempt?.transport ?? dash,
       r.upstreamTransport ?? upstreamAttempt?.transport ?? undefined,
     ],
     ...(r.websocketPool
-      ? ([['WebSocket-Pool', r.websocketPool.kind]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.websocketPool'), r.websocketPool.kind]] as [string, ReactNode, string?][])
       : []),
     [
-      'Status Code',
+      t('usage.requestFields.statusCode'),
       <StatusCodeBadge
         key='upstream-status'
         code={r.upstreamStatusCode ?? upstreamAttempt?.statusCode}
         outcome={
-          upstreamAttempt ? outcomeLabel(upstreamAttempt.outcome) : undefined
+          upstreamAttempt?.outcome
         }
       />,
     ],
@@ -345,47 +347,47 @@ export function RequestDetailBody({
 
   const upstreamHeaders: [string, ReactNode, string?][] = [
     ...(r.upstreamRequestId
-      ? ([['x-request-id', r.upstreamRequestId, r.upstreamRequestId]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.upstreamRequestId'), r.upstreamRequestId, r.upstreamRequestId]] as [string, ReactNode, string?][])
       : []),
     ...(r.responseId
-      ? ([['x-response-id', r.responseId, r.responseId]] as [string, ReactNode, string?][])
+      ? ([[t('usage.requestFields.responseId'), r.responseId, r.responseId]] as [string, ReactNode, string?][])
       : []),
-    ['attempt-count', number(r.attemptCount)],
+    [t('usage.attempts'), number(r.attemptCount)],
     ...(upstreamAttempt?.sendState
-      ? ([['send-state', upstreamAttempt.sendState]] as [string, ReactNode, string?][])
+      ? ([[t('adminObservability.sendState'), upstreamAttempt.sendState]] as [string, ReactNode, string?][])
       : []),
   ]
-  if (errorCode) upstreamHeaders.push(['error-code', errorCode, errorCode])
+  if (errorCode) upstreamHeaders.push([t('usage.errorCode'), errorCode, errorCode])
   if (errorMessage)
-    upstreamHeaders.push(['error-message', errorMessage, errorMessage])
+    upstreamHeaders.push([t('usage.error'), errorMessage, errorMessage])
   if (errorDetails)
     upstreamHeaders.push([
-      'error-details',
+      t('usage.errorDetails'),
       <span className='whitespace-pre-wrap'>{errorDetails}</span>,
       errorDetails,
     ])
 
   const upstreamTimingRows: [string, ReactNode, string?][] = [
     ...(r.latencyDetails.wsConnectMs !== undefined
-      ? ([['connect', milliseconds(r.latencyDetails.wsConnectMs)]] as [string, ReactNode, string?][])
+      ? ([[t('adminObservability.latencyMetrics.wsConnectMs'), milliseconds(r.latencyDetails.wsConnectMs)]] as [string, ReactNode, string?][])
       : []),
     ...(r.latencyDetails.upstreamHeadersMs !== undefined
-      ? ([['headers', milliseconds(r.latencyDetails.upstreamHeadersMs)]] as [string, ReactNode, string?][])
+      ? ([[t('adminObservability.latencyMetrics.upstreamHeadersMs'), milliseconds(r.latencyDetails.upstreamHeadersMs)]] as [string, ReactNode, string?][])
       : []),
     ...(r.latencyDetails.firstEventMs !== undefined
-      ? ([['first-event', milliseconds(r.latencyDetails.firstEventMs)]] as [string, ReactNode, string?][])
+      ? ([[t('adminObservability.latencyMetrics.firstEventMs'), milliseconds(r.latencyDetails.firstEventMs)]] as [string, ReactNode, string?][])
       : []),
     ...(r.latencyDetails.openaiProcessingMs !== undefined
-      ? ([['provider-processing', milliseconds(r.latencyDetails.openaiProcessingMs)]] as [string, ReactNode, string?][])
+      ? ([[t('adminObservability.latencyMetrics.openaiProcessingMs'), milliseconds(r.latencyDetails.openaiProcessingMs)]] as [string, ReactNode, string?][])
       : []),
     ...(r.latencyDetails.upstreamResponseMs !== undefined
-      ? ([['upstream-response', milliseconds(r.latencyDetails.upstreamResponseMs)]] as [string, ReactNode, string?][])
+      ? ([[t('adminObservability.latencyMetrics.upstreamResponseMs'), milliseconds(r.latencyDetails.upstreamResponseMs)]] as [string, ReactNode, string?][])
       : []),
     ...(r.latencyDetails.upstreamApiOverheadMs !== undefined
-      ? ([['api-overhead', milliseconds(r.latencyDetails.upstreamApiOverheadMs)]] as [string, ReactNode, string?][])
+      ? ([[t('adminObservability.latencyMetrics.upstreamApiOverheadMs'), milliseconds(r.latencyDetails.upstreamApiOverheadMs)]] as [string, ReactNode, string?][])
       : []),
     ...(r.latencyDetails.upstreamEngineMs !== undefined
-      ? ([['engine', milliseconds(r.latencyDetails.upstreamEngineMs)]] as [string, ReactNode, string?][])
+      ? ([[t('adminObservability.latencyMetrics.upstreamEngineMs'), milliseconds(r.latencyDetails.upstreamEngineMs)]] as [string, ReactNode, string?][])
       : []),
   ]
 
@@ -497,7 +499,7 @@ export function RequestDetailBody({
                   </h4>
                   <StatusCodeBadge
                     code={attempt.statusCode}
-                    outcome={outcomeLabel(attempt.outcome)}
+                    outcome={attempt.outcome}
                   />
                 </div>
                 <Fields

@@ -59,6 +59,15 @@ export function grantKeyGroup(tenant: string, user: string, group: string, reaso
   })
 }
 
+export function revokeKeyGroup(tenant: string, user: string, group: string, reason: string) {
+  const query = new URLSearchParams({ tenant_id: tenant })
+  return apiRequest<void>(
+    'management',
+    `/users/${encodeURIComponent(user)}/group-grants/${encodeURIComponent(group)}?${query}`,
+    { method: 'DELETE', body: { reason } }
+  )
+}
+
 export const modelKeys = {
   list: (params: URLSearchParams, signal?: AbortSignal) =>
     apiRequest<{ items: ListedModelKey[]; total: number; page: number }>(

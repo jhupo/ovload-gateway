@@ -21,7 +21,6 @@ import {
 import { downloadBlob } from '@/lib/download'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
 import { MobileSettingsActions } from '@/components/settings-actions'
@@ -136,7 +135,6 @@ function BackupWorkspace() {
       : '\u2014'
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main id='content' fixed className={permitted ? 'pb-24 md:pb-6' : undefined}>
         <div
           data-slot='page-heading'

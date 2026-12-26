@@ -11,8 +11,6 @@ import { toast } from 'sonner'
 import { ApiError } from '@/api/errors'
 import { useIdentitySession } from '@/stores/identity-session'
 import { handleServerError } from '@/lib/handle-server-error'
-import { DirectionProvider } from './context/direction-provider'
-import { FontProvider } from './context/font-provider'
 import { ThemeProvider } from './context/theme-provider'
 import { StepUpProvider } from './components/security-step-up'
 // Generated Routes
@@ -88,6 +86,7 @@ window.addEventListener('vite:preloadError', (event) => {
 })
 
 // Render the app
+document.documentElement.classList.add('font-inter')
 const rootElement = document.getElementById('root')!
 if (!rootElement.innerHTML) {
   const root = ReactDOM.createRoot(rootElement)
@@ -99,13 +98,9 @@ if (!rootElement.innerHTML) {
       >
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
-            <FontProvider>
-              <DirectionProvider>
-                <StepUpProvider>
-                  <RouterProvider router={router} />
-                </StepUpProvider>
-              </DirectionProvider>
-            </FontProvider>
+            <StepUpProvider>
+              <RouterProvider router={router} />
+            </StepUpProvider>
           </ThemeProvider>
         </QueryClientProvider>
       </MotionConfig>

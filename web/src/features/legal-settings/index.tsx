@@ -172,7 +172,7 @@ function DocumentCard({ item, locale, settings, disabled }: {
         <FieldLayout id={`${id}-slug`} label={tr('slug')} error={slugError && tr(slugError)}>
           <div className='flex h-9 items-center overflow-hidden rounded-md border border-input bg-transparent shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 has-aria-invalid:border-destructive'>
             <span className='flex h-full items-center border-r bg-muted/40 px-3 font-mono text-xs text-muted-foreground select-none'>/legal/</span>
-            <input {...fieldControlProps(`${id}-slug`, slugError)} className='h-full min-w-0 flex-1 px-3 font-mono text-sm outline-none'
+            <Input {...fieldControlProps(`${id}-slug`, slugError)} className='h-full min-w-0 flex-1 rounded-none border-0 px-3 font-mono shadow-none focus-visible:ring-0'
               value={slug} maxLength={80} readOnly={settings.isPersisted(item.id)} spellCheck={false}
               onChange={(event) => settings.update({ ...item, slug: event.target.value })} />
           </div>

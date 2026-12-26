@@ -10,7 +10,7 @@ import {
 } from '@/api/customer-usage'
 import { useIdentitySession } from '@/stores/identity-session'
 import { addCalendarDays, calendarDate, calendarDayStart } from '@/lib/calendar'
-import { useSiteTimezone } from '@/hooks/use-site-timezone'
+import { useSiteIdentity } from '@/hooks/use-site-identity'
 import { useWallet } from '@/hooks/use-wallet'
 import { Main } from '@/components/layout/main'
 import { OverviewCards } from './overview-cards'
@@ -26,12 +26,9 @@ function windowFor(days: number, now: number, timeZone: string) {
 }
 
 export function UserDashboard() {
-  const timeZone = useSiteTimezone()
-  return <DashboardContent key={timeZone} timeZone={timeZone} />
-}
-
-function DashboardContent({ timeZone }: { timeZone: string }) {
   const { t } = useTranslation()
+  const siteIdentity = useSiteIdentity()
+  const timeZone = siteIdentity.data?.timezone ?? 'Asia/Shanghai'
   const session = useIdentitySession((state) => state.session)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -40,10 +37,11 @@ function DashboardContent({ timeZone }: { timeZone: string }) {
   }, [])
   const wallet = useWallet()
   const enabled = session?.audience === 'customer'
+  const windowEnabled = enabled && !siteIdentity.isPending
   const options = { enabled, retry: false }
   const summary = useQuery({
     ...options,
-    queryKey: ['customer-overview', session?.id, timeZone],
+    queryKey: ['customer-overview', session?.id],
     queryFn: ({ signal }) => getCustomerOverview(signal),
     staleTime: 30_000,
     refetchInterval: 60_000,
@@ -54,6 +52,7 @@ function DashboardContent({ timeZone }: { timeZone: string }) {
   )
   const recent = useQuery<Awaited<ReturnType<typeof listCustomerUsage>>>({
     ...options,
+    enabled: windowEnabled,
     queryKey: ['customer-usage-recent', session?.id, recentFilter],
     placeholderData: (previous, query) => query?.queryKey[1] === session?.id ? previous : undefined,
     queryFn: ({ signal }) =>
@@ -62,6 +61,7 @@ function DashboardContent({ timeZone }: { timeZone: string }) {
   const filter = useMemo(() => windowFor(1, now, timeZone), [now, timeZone])
   const trend = useQuery({
     ...options,
+    enabled: windowEnabled,
     queryKey: ['customer-usage-trend', session?.id, 'today', timeZone, filter],
     queryFn: ({ signal }) => getCustomerUsageTrend(filter, signal, 'hour'),
     placeholderData: (previous, query) =>
@@ -80,7 +80,7 @@ function DashboardContent({ timeZone }: { timeZone: string }) {
   function refresh() {
     const next = Date.now()
     setNow(next)
-    if (next === now) {
+    if (next === now && windowEnabled) {
       void recent.refetch()
       void trend.refetch()
     }

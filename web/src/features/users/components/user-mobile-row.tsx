@@ -10,12 +10,12 @@ import {
 } from '@/components/ui/collapsible'
 import { UserIdentity } from '@/components/user-identity'
 import { type User } from '../data/schema'
-import { UserActions } from './user-actions'
+import { UserActions, type OpenUserAction } from './user-actions'
 import { UserBalance } from './user-balance'
 import { UserStatusLabel } from './user-labels'
 import { UserTimes } from './user-times'
 
-export function UserMobileRow({ row }: { row: Row<User> }) {
+export function UserMobileRow({ row, onOpenAction }: { row: Row<User>; onOpenAction: OpenUserAction }) {
   const { t } = useTranslation()
   const user = row.original
   const visible = new Set(row.getVisibleCells().map((cell) => cell.column.id))
@@ -61,7 +61,7 @@ export function UserMobileRow({ row }: { row: Row<User> }) {
                 />
               </Button>
             </CollapsibleTrigger>
-            <UserActions user={user} />
+            <UserActions user={user} onOpen={onOpenAction} />
           </div>
         </div>
         <CollapsibleContent className='ps-12 pt-3'>

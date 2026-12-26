@@ -21,6 +21,7 @@ import {
   AccountIdentity,
   AccountPlan,
   AccountStatus,
+  canRecoverAccount,
   QuotaSummary,
   AccountProvider,
 } from './presentation'
@@ -54,7 +55,7 @@ export function accountColumns({
   onReauthorize: (account: UpstreamAccount) => void
   onDetail: (account: UpstreamAccount, panel: AccountPanel) => void
   onDelete: (account: UpstreamAccount) => void
-  send: (action: 'toggle' | 'refresh' | 'quota', account: UpstreamAccount) => void
+  send: (action: 'toggle' | 'refresh' | 'quota' | 'recover', account: UpstreamAccount) => void
 }): ColumnDef<UpstreamAccount>[] {
   return [
     ...(canManage
@@ -229,6 +230,11 @@ export function accountColumns({
               {canManage && (
                 <>
                   <DropdownMenuSeparator />
+                  {canRecoverAccount(a) && (
+                    <DropdownMenuItem disabled={pending} onSelect={() => send('recover', a)}>
+                      {tr('recover')}
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onSelect={() => onTest(a)}>
                     {tr('testConnection')}
                   </DropdownMenuItem>

@@ -18,8 +18,7 @@ import { PaymentMethodIcon } from './payment-methods'
 import type { PaymentOrderState } from './use-payment-order'
 
 export function PaymentOrder({ checkout }: { checkout: PaymentOrderState }) {
-  const { t, i18n } = useTranslation()
-  const isEn = i18n.language.toLowerCase().startsWith('en')
+  const { t } = useTranslation()
   const tr = (key: string) => t(`userRecharge.${key}`)
   const { date } = useRecordFormat()
   const {
@@ -162,9 +161,7 @@ export function PaymentOrder({ checkout }: { checkout: PaymentOrderState }) {
                   message={
                     current.planName
                       ? tr('planExpired')
-                      : isEn
-                        ? 'Create a new order to continue recharging.'
-                        : '如需继续充值，请创建新订单。'
+                      : tr('expiredRecharge')
                   }
                 />
               )}

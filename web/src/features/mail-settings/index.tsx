@@ -10,7 +10,6 @@ import { Separator } from '@/components/ui/separator'
 import { QueryState } from '@/components/query-state'
 import { ConfigurationSection } from '@/components/configuration-section'
 import { FieldLayout, fieldControlProps } from '@/components/field-layout'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { MobileSettingsActions } from '@/components/settings-actions'
 import { SettingsDiscardDialog } from '@/components/settings-discard-dialog'
@@ -175,7 +174,6 @@ export function MailSettings() {
   )
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
@@ -285,11 +283,7 @@ export function MailSettings() {
                           value={smtpPassword ?? ''}
                           onChange={setSmtpPassword}
                           type='password'
-                          help={
-                            settings.hasSecrets.smtpPassword
-                              ? t('integrationSettings.secretSaved')
-                              : tr('secretHelp')
-                          }
+                          help={settings.hasSecrets.smtpPassword ? t('integrationSettings.secretSaved') : undefined}
                           maxLength={1024}
                           action={
                             settings.hasSecrets.smtpPassword && (

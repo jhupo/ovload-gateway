@@ -224,6 +224,7 @@ export function Campaigns() {
       enableHiding: false,
       cell: ({ row }) => (
         <button
+          type='button'
           className='block w-full truncate text-start font-medium hover:underline'
           onClick={() => setDetail(row.original.id)}
         >
@@ -326,6 +327,7 @@ export function Campaigns() {
           <div className='space-y-2 text-sm'>
             <div className='flex items-center justify-between gap-2'>
               <button
+                type='button'
                 className='min-w-0 truncate font-medium'
                 onClick={() => setDetail(row.id)}
               >

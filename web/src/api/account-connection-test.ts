@@ -1,20 +1,34 @@
+import { z } from 'zod'
 import i18n from '@/i18n'
 import { sessionPort } from './session-port'
 import { ApiError } from './errors'
 import { transportRequest } from './transport'
 
+const diagnosticSchema = z.object({
+  probeId: z.string().nullish(),
+  source: z.string().nullish(),
+  upstreamStatus: z.number().int().nullish(),
+  sendState: z.string().nullish(),
+  gatewayErrorCode: z.string().nullish(),
+  providerErrorCode: z.string().nullish(),
+  providerErrorType: z.string().nullish(),
+  upstreamBody: z.string().nullish(),
+  upstreamContentType: z.string().nullish(),
+})
+const errorResponseSchema = diagnosticSchema.extend({ message: z.string().optional() })
+const eventSchema = z.discriminatedUnion('type', [
+  diagnosticSchema.extend({ type: z.literal('error'), error: z.string() }),
+  z.object({ type: z.literal('test_start'), probeId: z.string() }),
+  z.object({ type: z.literal('request') }),
+  z.object({ type: z.literal('content'), text: z.string() }),
+  z.object({ type: z.literal('image'), image_url: z.string() }),
+  z.object({ type: z.literal('test_complete'), success: z.boolean() }),
+])
+
 export class AccountConnectionTestError extends Error {
   constructor(
     message: string,
-    readonly diagnostic: {
-      probeId?: string
-      source?: string
-      upstreamStatus?: number
-      sendState?: string
-      gatewayErrorCode?: string
-      providerErrorCode?: string
-      providerErrorType?: string
-    }
+    readonly diagnostic: z.infer<typeof diagnosticSchema>
   ) {
     super(message)
     this.name = 'AccountConnectionTestError'
@@ -71,13 +85,18 @@ export async function testAccountConnection(
     !response.body ||
     !response.headers.get('content-type')?.includes('text/event-stream')
   ) {
-    const body = (await response.json().catch(() => null)) as {
-      message?: string
-    } | null
+    const body = errorResponseSchema.safeParse(await response.json().catch(() => null))
+    if (body.success) {
+      const { message, ...diagnostic } = body.data
+      throw new AccountConnectionTestError(
+        message || response.statusText || i18n.t('upstreamAccounts.testFailed'),
+        diagnostic
+      )
+    }
     throw new ApiError(
       response.status,
       'platform.connection_test',
-      body?.message ?? response.statusText
+      response.statusText || i18n.t('upstreamAccounts.testFailed')
     )
   }
   const reader = response.body.getReader()
@@ -102,34 +121,24 @@ export async function testAccountConnection(
           .map((line) => line.slice(5).trimStart())
           .join('\n')
         if (!data) continue
-        const event = JSON.parse(data) as {
-          type: string
-          text?: string
-          image_url?: string
-          success?: boolean
-          error?: string
-          probeId?: string
-          source?: string
-          upstreamStatus?: number | null
-          sendState?: string | null
-          gatewayErrorCode?: string
-          providerErrorCode?: string | null
-          providerErrorType?: string | null
+        let payload: unknown
+        try {
+          payload = JSON.parse(data)
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error
+          throw new AccountConnectionTestError(i18n.t('upstreamAccounts.testInvalidResponse'), { probeId })
         }
-        if (typeof event.probeId === 'string') probeId = event.probeId
+        const result = eventSchema.safeParse(payload)
+        if (!result.success)
+          throw new AccountConnectionTestError(i18n.t('upstreamAccounts.testInvalidResponse'), { probeId })
+        const event = result.data
+        if (event.type === 'test_start') probeId = event.probeId
         if (event.type !== 'content') options?.onEvent?.(event.type)
         if (event.type === 'error') {
+          const { type: _type, error, ...diagnostic } = event
           throw new AccountConnectionTestError(
-            event.error || i18n.t('upstreamAccounts.testFailed'),
-            {
-              probeId,
-              source: event.source,
-              upstreamStatus: event.upstreamStatus ?? undefined,
-              sendState: event.sendState ?? undefined,
-              gatewayErrorCode: event.gatewayErrorCode,
-              providerErrorCode: event.providerErrorCode ?? undefined,
-              providerErrorType: event.providerErrorType ?? undefined,
-            }
+            error || i18n.t('upstreamAccounts.testFailed'),
+            { ...diagnostic, probeId: diagnostic.probeId ?? probeId }
           )
         }
         if (event.type === 'content' && event.text) onContent(event.text)

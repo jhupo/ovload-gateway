@@ -22,40 +22,25 @@ type PendingVerification = {
   reject: (error: Error) => void
 }
 
-function stepUpCopy(language: string) {
-  const isEn = language.toLowerCase().startsWith('en')
-  return isEn
-    ? {
-        expired: 'Session expired. Please sign in again.',
-        changed: 'Sign-in session changed.',
-        cancelled: 'Verification cancelled.',
-        failed: 'Verification failed. Check your password or try again later.',
-        networkError: 'Unable to complete verification. Please try again later.',
-        genericFailed: 'Verification failed.',
-        title: 'Verify your identity',
-        description:
-          'Enter your current password to continue sensitive operations for the next 10 minutes.',
-        passwordLabel: 'Password',
-        submit: 'Verify and continue',
-      }
-    : {
-        expired: '登录状态已过期',
-        changed: '登录状态已变化',
-        cancelled: '已取消验证',
-        failed: '验证失败，请检查密码或稍后重试',
-        networkError: '无法完成身份验证，请稍后重试',
-        genericFailed: '验证失败',
-        title: '验证身份',
-        description: '请输入当前登录密码，验证后十分钟内可进行敏感操作。',
-        passwordLabel: '登录密码',
-        submit: '验证并继续',
-      }
+function stepUpCopy(t: (key: string) => string) {
+  const key = (name: string) => t('securityAuthentication.stepUp.' + name)
+  return {
+    expired: key('expired'),
+    changed: key('changed'),
+    cancelled: key('cancelled'),
+    failed: key('failed'),
+    networkError: key('networkError'),
+    genericFailed: key('genericFailed'),
+    title: key('title'),
+    description: key('description'),
+    passwordLabel: key('passwordLabel'),
+    submit: key('submit'),
+  }
 }
-
 /** Owns sensitive-operation verification UI; the transport only sees a handler. */
 export function StepUpProvider({ children }: { children: ReactNode }) {
-  const { i18n } = useTranslation()
-  const copy = stepUpCopy(i18n.language)
+  const { t } = useTranslation()
+  const copy = stepUpCopy(t)
   const [open, setOpen] = useState(false)
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -63,7 +48,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const uninstall = installStepUpHandler(() => {
-      const currentCopy = stepUpCopy(i18n.language)
+      const currentCopy = stepUpCopy(t)
       const session = sessionPort().getSession()
       if (session?.audience !== 'management' || !session.csrf_token)
         return Promise.reject(
@@ -83,10 +68,10 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
     })
     return () => {
       uninstall()
-      pending.current?.reject(new Error(stepUpCopy(i18n.language).cancelled))
+      pending.current?.reject(new Error(stepUpCopy(t).cancelled))
       pending.current = null
     }
-  }, [i18n])
+  }, [t]
 
   const close = (error?: Error) => {
     const request = pending.current

@@ -10,17 +10,9 @@ import {
 import { Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   Dialog,
   DialogContent,
@@ -317,7 +309,7 @@ export function SettingsSelectionTable({
                         setOpen(false)
                       }}
                     >
-                      {tr('apply')}
+                      {tr('addSelected')}
                     </Button>
                   </DialogFooter>
                 </DialogContent>
@@ -397,48 +389,29 @@ export function SettingsSelectionTable({
           <FieldError id={id + '-error'}>{error}</FieldError>
         )}
       </ConfigurationSection>
-      <AlertDialog
+      <ConfirmDialog
         open={!!removing}
         onOpenChange={(next) => {
           if (!next) setRemoving(null)
         }}
-      >
-        <AlertDialogContent
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            const target = removeTrigger.current?.isConnected
-              ? removeTrigger.current
-              : addRef.current
-            target?.focus()
-          }}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('settingsSelection.removeConfirm', {
-                name: removing?.name,
-              })}
-            </AlertDialogTitle>
-            <AlertDialogDescription className='sr-only'>
-              {title}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <Button
-              type='button'
-              variant='destructive'
-              onClick={() => {
-                if (!removing) return
-                onChange(selected.filter((item) => item !== removing.id))
-                removeTrigger.current = null
-                setRemoving(null)
-              }}
-            >
-              {tr('removeAction')}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('settingsSelection.removeConfirm', { name: removing?.name })}
+        desc={<span className='sr-only'>{title}</span>}
+        destructive
+        confirmText={tr('removeAction')}
+        handleConfirm={() => {
+          if (!removing) return
+          onChange(selected.filter((item) => item !== removing.id))
+          removeTrigger.current = null
+          setRemoving(null)
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          const target = removeTrigger.current?.isConnected
+            ? removeTrigger.current
+            : addRef.current
+          target?.focus()
+        }}
+      />
     </section>
   )
 }

@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react'
-import { useBlocker } from '@tanstack/react-router'
 import { CreditCard, Gift, Save, Settings2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -10,8 +9,9 @@ import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfigurationSection } from '@/components/configuration-section'
-import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Header } from '@/components/layout/header'
+import { FieldError } from '@/components/field-layout'
+import { SettingsDiscardDialog } from '@/components/settings-discard-dialog'
+import { SettingsToggle } from '@/components/settings-toggle'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
 import { MobileSettingsActions } from '@/components/settings-actions'
@@ -29,7 +29,7 @@ import {
   type PaymentDraft,
   type PaymentErrors,
 } from './draft'
-import { PaymentField, PaymentSelect, PaymentToggle } from './fields'
+import { PaymentField, PaymentSelect } from './fields'
 import { RechargeOffers } from './offers'
 
 export function PaymentSettings() {
@@ -53,11 +53,6 @@ export function PaymentSettings() {
   const dirty =
     JSON.stringify(saved) !== JSON.stringify(draft) ||
     Object.values(secrets).some((v) => v !== '')
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty || offerEditorDirty,
-    enableBeforeUnload: dirty || offerEditorDirty,
-    withResolver: true,
-  })
   function update<K extends keyof PaymentDraft>(
     key: K,
     value: PaymentDraft[K]
@@ -107,7 +102,7 @@ export function PaymentSettings() {
         id={'payment-' + name}
         className='resize-y font-mono text-xs'
         aria-invalid={!!errors[name]}
-        aria-description={errors[name] && tr(errors[name]!)}
+        aria-describedby={errors[name] ? 'payment-' + name + '-error' : undefined}
         autoComplete='off'
         spellCheck={false}
         maxLength={16384}
@@ -119,6 +114,11 @@ export function PaymentSettings() {
             : name === 'wechatApiV3Key' ? tr('wechatKeyLength') : '-----BEGIN ... KEY-----'
         }
       />
+      {errors[name] && (
+        <FieldError hidden={false} id={'payment-' + name + '-error'} className='block text-xs text-destructive'>
+          {tr(errors[name]!)}
+        </FieldError>
+      )}
       {settings.hasSecrets[name] && (
         <Button
           type='button'
@@ -163,7 +163,6 @@ export function PaymentSettings() {
   )
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
@@ -177,9 +176,7 @@ export function PaymentSettings() {
         {saveError ? (
           <QueryState error={saveError} retry={save} busy={settings.pending} />
         ) : null}
-        {!settings.ready ? (
-          <QueryState variant='form' error={settings.error} retry={settings.refetch} busy={settings.fetching} />
-        ) : <TabsVertical
+        <TabsVertical
           value={tab}
           onValueChange={setTab}
           label={tr('title')}
@@ -195,19 +192,22 @@ export function PaymentSettings() {
               <h2 className='text-base font-semibold'>{tr(tab)}</h2>
             </div>
             <Separator />
+            {!settings.ready ? (
+              <QueryState variant='form' error={settings.error} retry={settings.refetch} busy={settings.fetching} />
+            ) : (
             <fieldset disabled={settings.blocked} className='min-w-0 space-y-6'>
               {tab === 'basic' && (
                 <>
                   <ConfigurationSection title={tr('paymentService')}>
-                    <PaymentToggle
-                      name='balanceEnabled'
-                      value={draft.balanceEnabled}
-                      onChange={(value) => update('balanceEnabled', value)}
+                    <SettingsToggle
+                      label={tr('balanceEnabled')}
+                      checked={draft.balanceEnabled}
+                      onCheckedChange={(value) => update('balanceEnabled', value)}
                     />
-                    <PaymentToggle
-                      name='subscriptionEnabled'
-                      value={draft.subscriptionEnabled}
-                      onChange={(value) => update('subscriptionEnabled', value)}
+                    <SettingsToggle
+                      label={tr('subscriptionEnabled')}
+                      checked={draft.subscriptionEnabled}
+                      onCheckedChange={(value) => update('subscriptionEnabled', value)}
                     />
                   </ConfigurationSection>
                   <ConfigurationSection title={tr('amountLimits')}>
@@ -282,10 +282,10 @@ export function PaymentSettings() {
                   <SwitchLabeled size='sm' containedMotion checked={draft.wechatEnabled}
                     onCheckedChange={(value) => update('wechatEnabled', value)} aria-label={tr('wechatEnabled')} />
                 }>
-                  <PaymentToggle
-                    name='wechatH5'
-                    value={draft.wechatH5}
-                    onChange={(value) => update('wechatH5', value)}
+                  <SettingsToggle
+                    label={tr('wechatH5')}
+                    checked={draft.wechatH5}
+                    onCheckedChange={(value) => update('wechatH5', value)}
                   />
                   <div className='grid min-w-0 grid-cols-1 gap-4 @xl/payment:grid-cols-2'>
                     {(['wechatAppId', 'wechatMchId', 'wechatMerchantSerial', 'wechatPublicKeyId'] as const).map(name => (
@@ -307,19 +307,16 @@ export function PaymentSettings() {
                 />
               )}
             </fieldset>
+            )}
           </div>
-        </TabsVertical>}
+        </TabsVertical>
       </Main>
       <MobileSettingsActions>{actions}</MobileSettingsActions>
-      <ConfirmDialog
-        open={blocker.status === 'blocked'}
-        onOpenChange={(open) => {
-          if (!open) blocker.reset?.()
-        }}
+      <SettingsDiscardDialog
+        dirty={dirty || offerEditorDirty || settings.pending}
         title={tr('discardTitle')}
-        desc={tr('discardDescription')}
-        confirmText={tr('discard')}
-        handleConfirm={() => blocker.proceed?.()}
+        cancelText={t('common.cancel')}
+        confirmText={t('common.discard')}
       />
     </>
   )

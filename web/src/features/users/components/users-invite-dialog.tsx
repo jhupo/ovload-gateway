@@ -37,9 +37,9 @@ export function UsersInviteDialog({
   const copyText = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text)
-      toast.success(t('usage.copied', { defaultValue: '已复制' }))
+      toast.success(t('usage.copied'))
     } catch {
-      toast.error(t('usage.copyFailed', { defaultValue: '复制失败' }))
+      toast.error(t('usage.copyFailed'))
     }
   }
 
@@ -57,10 +57,11 @@ export function UsersInviteDialog({
       })
       setResult(data)
       void queryClient.invalidateQueries({ queryKey: ['customers'] })
+      void queryClient.invalidateQueries({ queryKey: ['settings-customer-options'] })
       toast.success(
         data.email_sent
-          ? '邀请已发送，并已创建用户账号'
-          : '用户账号已创建，请复制下方凭证发送给对方'
+          ? t('users.inviteSent')
+          : t('users.inviteCreatedOffline')
       )
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('auth.error'))
@@ -99,7 +100,7 @@ export function UsersInviteDialog({
             {result ? (
               <>
                 <CheckCircle2 className='size-4 text-emerald-500' />
-                邀请已创建
+                {t('users.inviteCreated')}
               </>
             ) : (
               t('users.invite')
@@ -117,13 +118,13 @@ export function UsersInviteDialog({
                 {result.user.email}
               </span>
               <Badge variant={result.email_sent ? 'success' : 'secondary'}>
-                {result.email_sent ? '已发邮件' : '未配置发信'}
+                {result.email_sent ? t('users.inviteEmailSent') : t('users.inviteEmailUnavailable')}
               </Badge>
             </div>
             <div className='space-y-3 rounded-lg border p-3.5 text-xs'>
               <div className='flex items-center justify-between gap-2'>
                 <div className='min-w-0'>
-                  <p className='text-[11px] text-muted-foreground'>登录地址</p>
+                  <p className='text-[11px] text-muted-foreground'>{t('users.inviteSignInUrl')}</p>
                   <p className='mt-0.5 truncate font-mono text-foreground'>
                     {signInUrl}
                   </p>
@@ -132,7 +133,7 @@ export function UsersInviteDialog({
                   type='button'
                   size='icon-xs'
                   variant='ghost'
-                  aria-label='复制登录地址'
+                  aria-label={t('users.inviteCopySignIn')}
                   onClick={() => void copyText(signInUrl)}
                 >
                   <Copy className='size-3.5' />
@@ -141,7 +142,7 @@ export function UsersInviteDialog({
               <div className='flex items-center justify-between gap-2 border-t pt-3'>
                 <div className='min-w-0'>
                   <p className='text-[11px] text-muted-foreground'>
-                    临时初始密码
+                    {t('users.inviteTemporaryPassword')}
                   </p>
                   <p className='mt-0.5 font-mono font-semibold text-foreground'>
                     {result.temporary_password}
@@ -151,7 +152,7 @@ export function UsersInviteDialog({
                   type='button'
                   size='icon-xs'
                   variant='ghost'
-                  aria-label='复制临时密码'
+                  aria-label={t('users.inviteCopyPassword')}
                   onClick={() => void copyText(result.temporary_password)}
                 >
                   <Copy className='size-3.5' />
@@ -164,12 +165,16 @@ export function UsersInviteDialog({
                 variant='outline'
                 onClick={() =>
                   void copyText(
-                    `登录地址：${signInUrl}\n邮箱：${result.user.email}\n初始密码：${result.temporary_password}`
+                    t('users.inviteCredentials', {
+                      url: signInUrl,
+                      email: result.user.email,
+                      password: result.temporary_password,
+                    })
                   )
                 }
               >
                 <Copy className='size-3.5' />
-                复制全部信息
+                {t('users.inviteCopyAll')}
               </Button>
               <Button type='button' onClick={onClose}>
                 {t('common.done')}
@@ -195,13 +200,13 @@ export function UsersInviteDialog({
             </div>
             <div className='space-y-2'>
               <Label htmlFor='invite-display-name'>
-                {t('users.username', { defaultValue: '用户名' })}
+                {t('users.username')}
               </Label>
               <Input
                 id='invite-display-name'
                 name='display_name'
                 autoComplete='off'
-                placeholder='留空默认取邮箱前缀'
+                placeholder={t('users.inviteNamePlaceholder')}
                 disabled={submitting}
                 value={displayName}
                 onChange={(event) => setDisplayName(event.target.value)}

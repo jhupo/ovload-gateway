@@ -20,6 +20,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Trash2,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -45,7 +46,6 @@ import {
 } from '@/components/data-table'
 import { DataTableRows } from '@/components/data-table/rows'
 import { MetricContent } from '@/components/metric-card'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
 import { AccountBatchEditor } from './batch-editor'
@@ -68,11 +68,11 @@ import {
 } from './presentation'
 import { invalidateAccountQueries } from './query-cache'
 
-type Command = {
-  action: 'toggle' | 'delete' | 'refresh' | 'quota'
-  account: UpstreamAccount
-  owner: string
-}
+type AccountAction = 'toggle' | 'refresh' | 'quota' | 'recover'
+type Command = { owner: string } & (
+  | { action: AccountAction; account: UpstreamAccount }
+  | { action: 'delete'; accounts: UpstreamAccount[] }
+)
 const route = getRouteApi('/_authenticated/accounts/')
 
 function focusAccount(id?: string) {
@@ -136,7 +136,7 @@ function AccountsContent() {
     accounts: UpstreamAccount[]
     revision: number
   } | null>(null)
-  const [deleting, setDeleting] = useState<UpstreamAccount | null>(null)
+  const [deleting, setDeleting] = useState<UpstreamAccount[]>([])
   const params = new URLSearchParams({
     page: String(pagination.pageIndex + 1),
     pageSize: String(pagination.pageSize),
@@ -172,12 +172,26 @@ function AccountsContent() {
     : undefined
   const refresh = () => invalidateAccountQueries(client, owner)
   const mutation = useMutation({
-    mutationFn: (command: Command) => {
+    mutationFn: async (command: Command) => {
       if (useIdentitySession.getState().session?.id !== command.owner)
         throw new Error(tr('sessionChanged'))
       switch (command.action) {
-        case 'delete':
-          return upstreamAccounts.remove(command.account)
+        case 'delete': {
+          const byProvider = new Map<string, string[]>()
+          for (const { provider, id } of command.accounts) {
+            const ids = byProvider.get(provider)
+            if (ids) ids.push(id)
+            else byProvider.set(provider, [id])
+          }
+          for (const [provider, ids] of byProvider) {
+            if (useIdentitySession.getState().session?.id !== command.owner)
+              throw new Error(tr('sessionChanged'))
+            await upstreamAccounts.removeMany(provider, ids)
+          }
+          return
+        }
+        case 'recover':
+          return upstreamAccounts.recover(command.account.id)
         case 'refresh':
           return upstreamAccounts.refresh(command.account.id)
         case 'quota':
@@ -198,21 +212,29 @@ function AccountsContent() {
       if (useIdentitySession.getState().session?.id !== command.owner) return
       await invalidateAccountQueries(client, command.owner)
       if (useIdentitySession.getState().session?.id !== command.owner) return
-      setDeleting(null)
-      if (command.action === 'delete') focusAccount()
+      if (command.action === 'delete') {
+        setDeleting([])
+        setRowSelection({})
+        focusAccount()
+      }
       toast.success(tr('saved'))
     },
     onError: (error, command) => {
-      if (useIdentitySession.getState().session?.id === command.owner)
-        toast.error(
-          error instanceof ApiError && error.status === 409
-            ? tr('conflict')
-            : error.message,
-          { id: 'upstream-account-command' }
-        )
+      if (useIdentitySession.getState().session?.id !== command.owner) return
+      if (command.action === 'delete') {
+        setDeleting([])
+        setRowSelection({})
+        void invalidateAccountQueries(client, command.owner)
+      }
+      toast.error(
+        error instanceof ApiError && error.status === 409
+          ? tr('conflict')
+          : error.message,
+        { id: 'upstream-account-command' }
+      )
     },
   })
-  const send = (action: Command['action'], account: UpstreamAccount) => {
+  const send = (action: AccountAction, account: UpstreamAccount) => {
     if (owner && !mutation.isPending && !directory.isRefetchError)
       mutation.mutate({ action, account, owner })
   }
@@ -257,7 +279,7 @@ function AccountsContent() {
     onTest: setTesting,
     onReauthorize: (account) => setOnboarding({ account }),
     onDetail: showDetail,
-    onDelete: setDeleting,
+    onDelete: (account) => setDeleting([account]),
     send,
   })
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -313,7 +335,6 @@ function AccountsContent() {
   })
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'
@@ -436,20 +457,19 @@ function AccountsContent() {
               pagination={
                 <DataTablePagination table={table} className='shrink-0' />
               }
-              renderRows={() => (
-              <>
+              renderRows={() => !compact ? (
                 <DataTableRows
                   table={table}
                   label={tr('title')}
                   loading={directory.isPending}
-                  containerClassName='hidden xl:block'
                   className='min-w-full'
                   stickyHeader
                   headClassName='h-10 bg-card px-2.5 text-xs'
                   cellClassName='px-2.5 py-2.5 whitespace-nowrap'
                   rowClassName='bg-card hover:bg-muted data-[state=selected]:bg-muted'
                 />
-                <div className='divide-y xl:hidden'>
+              ) : (
+                <div className='divide-y'>
                   {directory.isPending && <QueryState />}
                   {table.getRowModel().rows.map((row) => (
                     <article
@@ -524,7 +544,6 @@ function AccountsContent() {
                     </article>
                   ))}
                 </div>
-              </>
               )}
             />
             {canManage && directory.data && !directory.isRefetchError && (
@@ -546,6 +565,16 @@ function AccountsContent() {
                   {t('upstreamAccounts.batchCount', {
                     count: table.getSelectedRowModel().rows.length,
                   })}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='destructive'
+                  className='h-8'
+                  onClick={() => setDeleting(table.getSelectedRowModel().rows.map((row) => row.original))}
+                >
+                  <Trash2 className='size-3.5' />
+                  {tr('delete')}
                 </Button>
               </DataTableBulkActions>
             )}
@@ -635,16 +664,20 @@ function AccountsContent() {
           />
         )}
         <ConfirmDialog
-          open={!!deleting}
+          open={deleting.length > 0}
           onOpenChange={(open) => {
-            if (!open && !mutation.isPending) setDeleting(null)
+            if (!open && !mutation.isPending) setDeleting([])
           }}
           title={tr('delete')}
-          desc={tr('deleteConfirmation')}
+          desc={deleting.length > 1
+            ? t('upstreamAccounts.deleteManyConfirmation', { count: deleting.length })
+            : tr('deleteConfirmation')}
+          confirmText={tr('delete')}
           destructive
           isLoading={mutation.isPending}
           handleConfirm={() => {
-            if (deleting) send('delete', deleting)
+            if (deleting.length && owner && canManage && !mutation.isPending && !directory.isRefetchError)
+              mutation.mutate({ action: 'delete', accounts: deleting, owner })
           }}
         />
       </Main>

@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useCommerceCommand } from '@/hooks/use-commerce'
-import { Input } from '@/components/ui/input'
+import { DateTimePicker } from '@/components/date-time-picker'
 import { localDateInput } from '@/features/announcements/data'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -264,8 +264,12 @@ export function PlanEditor({
         </div>
         <div className='space-y-2 rounded-lg border bg-muted/20 p-3'>
           <Label htmlFor={id + '-sale'}>{t('workspaceUi.until')}</Label>
-          <Input type='datetime-local' id={id + '-sale'} value={draft.saleEndsAt}
-            onChange={(e) => update('saleEndsAt', e.target.value)} />
+          <DateTimePicker
+            id={id + '-sale'}
+            label={t('workspaceUi.until')}
+            value={draft.saleEndsAt}
+            onChange={(value) => update('saleEndsAt', value)}
+          />
           <p className='text-xs text-muted-foreground'>{t('workspaceUi.optional')}</p>
         </div>
         <div className='flex items-center justify-between'>

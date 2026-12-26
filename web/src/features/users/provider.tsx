@@ -47,7 +47,10 @@ export function UsersProvider({
           'identity.unauthorized',
           i18n.t('identity.errors.unauthorized')
         )
-      await queries.invalidateQueries({ queryKey: ['customers', owner] })
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: ['customers', owner] }),
+        queries.invalidateQueries({ queryKey: ['settings-customer-options', owner] }),
+      ])
     } finally {
       locked.current = false
       if (currentOwner()) setPending(false)

@@ -442,6 +442,7 @@ export type DiagnosticDimension =
   | 'provider'
   | 'transport'
   | 'status'
+  | 'failureClass'
 export type DiagnosticItem = {
   key: string
   name: string

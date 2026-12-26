@@ -3,8 +3,6 @@ import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { UserRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useUserWorkspace } from '@/hooks/use-user-workspace'
-import { Button } from '@/components/ui/button'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { TabsUnderlineNav } from '@/components/shadcn-space/tabs/tabs-05'
 import { SettingsActionTargetContext } from './action-target'
@@ -22,9 +20,6 @@ export function Settings() {
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null)
   return (
     <SettingsActionTargetContext value={actionTarget}>
-      {!user && (
-        <Header fixed className='bg-background' />
-      )}
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
@@ -40,22 +35,9 @@ export function Settings() {
             className='ms-auto flex shrink-0 gap-2 empty:hidden max-sm:[&>button]:px-2 max-sm:[&>button_svg]:hidden'
           />
         </div>
-        <div className='flex min-h-0 min-w-0 flex-1 flex-col gap-4 @4xl/content:flex-row @4xl/content:gap-8'>
+        <div className='flex min-h-0 min-w-0 flex-1 flex-col gap-4'>
           {user ? (
             <>
-              <nav
-                className='hidden w-52 shrink-0 flex-col gap-1 border-e pe-4 @4xl/content:flex'
-                aria-label={t('personalProfile.settingsTitle')}
-              >
-                {userSettingsItems.map(({ id, label, url, icon: Icon }) => (
-                  <Button key={id} asChild variant={id === active.id ? 'secondary' : 'ghost'} className='justify-start'>
-                    <Link to={url} aria-current={id === active.id ? 'page' : undefined}>
-                      <Icon aria-hidden='true' />
-                      {label}
-                    </Link>
-                  </Button>
-                ))}
-              </nav>
               <TabsUnderlineNav
                 className='shrink-0 @4xl/content:hidden'
                 value={active.id}

@@ -50,6 +50,11 @@ export const procurementPricingApi = {
         change: { action: 'replace', pricing },
       },
     }),
+  setMultiplier: (provider: string, model: string, multiplierBps: number) =>
+    platformRequest<{ saved: boolean }>('/settings/pricing/update', {
+      method: 'POST',
+      body: { provider, models: [model], change: { action: 'multiplier', multiplierBps } },
+    }),
   reset: (provider: string, model: string) =>
     platformRequest<{ saved: boolean }>('/settings/pricing/update', {
       method: 'POST',

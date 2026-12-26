@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Languages, Menu, Moon, Sun } from 'lucide-react'
+import type { TFunction } from 'i18next'
 import { legalLocaleSchema, type LegalLocale, type LegalReleaseSummary } from '@/api/legal'
 import { Logo } from '@/assets/logo'
 import { TabsUnderlineNav } from '@/components/shadcn-space/tabs/tabs-05'
@@ -18,17 +19,16 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useTheme } from '@/context/theme-provider'
-import type { LegalCopy } from './copy'
 import type { LegalLocationSearch } from './location'
 import { LegalSearch } from './search-dialog'
 
-export function LegalTopbar({ brand, logo, documents, slug, search, copy, revision, changeLocale }: {
+export function LegalTopbar({ brand, logo, documents, slug, search, t, revision, changeLocale }: {
   brand: string
   logo?: string | null
   documents: LegalReleaseSummary[]
   slug?: string
   search: LegalLocationSearch & { lang: LegalLocale }
-  copy: LegalCopy
+  t: TFunction
   revision?: number
   changeLocale: (locale: LegalLocale) => boolean
 }) {
@@ -45,8 +45,8 @@ export function LegalTopbar({ brand, logo, documents, slug, search, copy, revisi
       const language = legalLocaleSchema.safeParse(value)
       if (language.success) chapterWillReceiveFocus.current = changeLocale(language.data)
     }}>
-      <DropdownMenuRadioItem value='zh' lang='zh' className='min-h-11'>简体中文</DropdownMenuRadioItem>
-      <DropdownMenuRadioItem value='en' lang='en' className='min-h-11'>English</DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value='zh' lang='zh' className='min-h-11'>{t('legal.languageZh')}</DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value='en' lang='en' className='min-h-11'>{t('legal.languageEn')}</DropdownMenuRadioItem>
     </DropdownMenuRadioGroup>
   )
 
@@ -61,7 +61,7 @@ export function LegalTopbar({ brand, logo, documents, slug, search, copy, revisi
           <TabsUnderlineNav
             className='legal-topbar-nav border-b-0'
             value={slug}
-            label={copy.documents}
+            label={t('legal.documents')}
             items={documents.map((document) => ({ id: document.slug, label: document.title }))}
             renderLink={(item, children, selected) => (
               <Link
@@ -83,11 +83,11 @@ export function LegalTopbar({ brand, logo, documents, slug, search, copy, revisi
           />
         )}
         <div className='legal-header-tools'>
-          <LegalSearch locale={search.lang} search={search} copy={copy} revision={revision} />
+          <LegalSearch locale={search.lang} search={search} t={t} revision={revision} />
           <div className='legal-desktop-tools'>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant='ghost' size='icon' className='size-11' aria-label={copy.language} title={copy.language}>
+                <Button variant='ghost' size='icon' className='size-11' aria-label={t('legal.language')} title={t('legal.language')}>
                   <Languages aria-hidden='true' />
                 </Button>
               </DropdownMenuTrigger>
@@ -98,17 +98,17 @@ export function LegalTopbar({ brand, logo, documents, slug, search, copy, revisi
           <div className='legal-mobile-tools'>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant='ghost' size='icon' className='size-11' aria-label={copy.menu}>
+                <Button variant='ghost' size='icon' className='size-11' aria-label={t('legal.menu')}>
                   <Menu aria-hidden='true' />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align='end' onCloseAutoFocus={restoreMenuFocus} className='legal-mobile-menu motion-reduce:animate-none'>
                 <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className='min-h-11'><Languages />{copy.language}</DropdownMenuSubTrigger>
+                  <DropdownMenuSubTrigger className='min-h-11'><Languages />{t('legal.language')}</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent className='motion-reduce:animate-none'>{languageItems}</DropdownMenuSubContent>
                 </DropdownMenuSub>
                 <DropdownMenuItem className='min-h-11' onSelect={() => setTheme(dark ? 'light' : 'dark')}>
-                  <ThemeIcon />{dark ? copy.light : copy.dark}
+                  <ThemeIcon />{dark ? t('legal.light') : t('legal.dark')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

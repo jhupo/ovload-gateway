@@ -6,6 +6,11 @@ import { AccountQuotaCell, QuotaWindows } from './presentation'
 
 // The server returns both windows as shortTerm; duration establishes their order.
 const quota: UpstreamAccount['quota'] = {
+  limitReached: false,
+  rateLimitedUntil: null,
+  rateLimitRecoveryDisplay: null,
+  rateLimitReason: null,
+  recoveryProbeRequired: false,
   refreshedAt: '2026-11-18T15:00:00Z',
   refreshedAtRelative: null,
   credits: null,
@@ -14,7 +19,7 @@ const quota: UpstreamAccount['quota'] = {
       key: 'weekly',
       group: 'shortTerm',
       windowSeconds: 604_800,
-      labelDisplay: '周额度',
+      labelDisplay: 'Weekly quota',
       usedPercent: 31,
       resetAtDisplay: '2026-11-21 22:39:39',
     },
@@ -22,7 +27,7 @@ const quota: UpstreamAccount['quota'] = {
       key: 'five-hour',
       group: 'shortTerm',
       windowSeconds: 18_000,
-      labelDisplay: '5小时额度',
+      labelDisplay: 'Five-hour quota',
       usedPercent: 100,
       resetAtDisplay: '2026-11-19 01:31:36',
     },
@@ -32,18 +37,18 @@ const quota: UpstreamAccount['quota'] = {
 test('renders both real quota percentages and reset times in the usage detail', async () => {
   const screen = await render(<QuotaWindows account={{ quota }} columns />)
   await expect
-    .element(screen.getByRole('progressbar', { name: /5小时额度/ }))
+    .element(screen.getByRole('progressbar', { name: /Five-hour quota/ }))
     .toHaveAttribute('aria-valuenow', '100')
   await expect
-    .element(screen.getByRole('progressbar', { name: /周额度/ }))
+    .element(screen.getByRole('progressbar', { name: /Weekly quota/ }))
     .toHaveAttribute('aria-valuenow', '31')
   await expect.element(screen.getByText('100%', { exact: true })).toBeVisible()
   await expect.element(screen.getByText('31%', { exact: true })).toBeVisible()
   await expect.element(screen.getByText('2026-11-19 01:31:36')).toBeVisible()
   await expect.element(screen.getByText('2026-11-21 22:39:39')).toBeVisible()
   const progress = screen.container.querySelectorAll('[role=progressbar]')
-  expect(progress[0].getAttribute('aria-label')).toContain('5小时额度')
-  expect(progress[1].getAttribute('aria-label')).toContain('周额度')
+  expect(progress[0].getAttribute('aria-label')).toContain('Five-hour quota')
+  expect(progress[1].getAttribute('aria-label')).toContain('Weekly quota')
 })
 
 test('keeps extra reported quota windows in the table summary popover', async () => {
@@ -58,7 +63,7 @@ test('keeps extra reported quota windows in the table summary popover', async ()
             {
               key: 'monthly',
               windowSeconds: 2_592_000,
-              labelDisplay: '月额度',
+              labelDisplay: 'Monthly quota',
               usedPercent: 18,
               resetAtDisplay: '2026-12-21 22:39:39',
             },
@@ -79,13 +84,13 @@ test('keeps extra reported quota windows in the table summary popover', async ()
   await expect.element(details.getByText('5H', { exact: true })).toBeVisible()
   await expect.element(details.getByText('7D', { exact: true })).toBeVisible()
   await expect
-    .element(details.getByRole('progressbar', { name: /5小时额度/ }))
+    .element(details.getByRole('progressbar', { name: /Five-hour quota/ }))
     .toHaveAttribute('aria-valuenow', '100')
   await expect
-    .element(details.getByRole('progressbar', { name: /周额度/ }))
+    .element(details.getByRole('progressbar', { name: /Weekly quota/ }))
     .toHaveAttribute('aria-valuenow', '31')
   await expect
-    .element(details.getByRole('progressbar', { name: /月额度/ }))
+    .element(details.getByRole('progressbar', { name: /Monthly quota/ }))
     .toHaveAttribute('aria-valuenow', '18')
   await expect
     .element(details.getByText('2026-11-19 01:31:36'))
@@ -94,7 +99,7 @@ test('keeps extra reported quota windows in the table summary popover', async ()
     .element(details.getByText('2026-11-21 22:39:39'))
     .toBeVisible()
   await expect
-    .element(details.getByText('1日额度', { exact: true }))
+    .element(details.getByText('One-day quota', { exact: true }))
     .not.toBeInTheDocument()
 })
 
@@ -110,10 +115,10 @@ test('keeps unavailable usage indeterminate rather than claiming zero percent', 
     />
   )
   await expect
-    .element(screen.getByRole('progressbar', { name: /周额度/ }))
+    .element(screen.getByRole('progressbar', { name: /Weekly quota/ }))
     .not.toHaveAttribute('aria-valuenow')
   await expect
-    .element(screen.getByRole('progressbar', { name: /周额度/ }))
+    .element(screen.getByRole('progressbar', { name: /Weekly quota/ }))
     .toHaveAttribute('aria-valuetext', 'Unknown')
   expect(screen.container.textContent).not.toContain('0%')
 })

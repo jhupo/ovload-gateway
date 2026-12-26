@@ -62,6 +62,7 @@ export function AccountConnectionTest({
   const [mode, setMode] = useState<'regular' | 'compact'>('regular')
   const [reasoningEffort, setReasoningEffort] = useState<string>('default')
   const [failureMessage, setFailureMessage] = useState('')
+  const [diagnostic, setDiagnostic] = useState<AccountConnectionTestError['diagnostic']>()
   const [started, setStarted] = useState<number | null>(null)
   const [finished, setFinished] = useState<number | null>(null)
   const [syncing, setSyncing] = useState(false)
@@ -129,6 +130,7 @@ export function AccountConnectionTest({
     controller.current = abort
     setPending(true)
     setFailureMessage('')
+    setDiagnostic(undefined)
     setStarted(Date.now())
     setFinished(null)
     setOutput('')
@@ -154,6 +156,7 @@ export function AccountConnectionTest({
       if (!abort.signal.aborted) {
         if (error instanceof AccountConnectionTestError) {
           const { diagnostic } = error
+          setDiagnostic(diagnostic)
           const fields = [
             [tr('requestId'), diagnostic.probeId],
             [tr('testFailureSource'), diagnostic.source],
@@ -370,18 +373,18 @@ export function AccountConnectionTest({
                   {pending ? (
                     <>
                       <Loader2 className='size-3.5 animate-spin text-primary' />
-                      <span>{imageTest ? '正在生成图片…' : '正在测试响应…'}</span>
+                      <span>{imageTest ? tr('testGeneratingImage') : tr('testAwaitingResponse')}</span>
                     </>
                   ) : failureMessage ? (
                     <Badge variant='destructive' className='h-5 text-[11px]'>
-                      测试失败
+                      {tr('testFailed')}
                     </Badge>
                   ) : images.length > 0 || output ? (
                     <Badge variant='success' className='h-5 text-[11px]'>
-                      {imageTest ? '生成完成' : '响应完成'}
+                      {imageTest ? tr('testImageComplete') : tr('testResponseComplete')}
                     </Badge>
                   ) : (
-                    <span>{imageTest ? '图片预览' : tr('testOutput')}</span>
+                    <span>{imageTest ? tr('testImagePreview') : tr('testOutput')}</span>
                   )}
                 </div>
                 <div className='flex items-center gap-1.5'>
@@ -409,8 +412,8 @@ export function AccountConnectionTest({
                         type='button'
                         size='icon-xs'
                         variant='ghost'
-                        title='下载图片'
-                        aria-label='下载图片'
+                        title={tr('testDownloadImage')}
+                        aria-label={tr('testDownloadImage')}
                         asChild
                       >
                         <a href={images[0]} download={`${selected || 'image'}.png`}>
@@ -432,7 +435,7 @@ export function AccountConnectionTest({
                   {pending && images.length === 0 ? (
                     <div className='flex h-52 flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed bg-muted/25 text-xs text-muted-foreground'>
                       <Loader2 className='size-6 animate-spin text-primary/70' />
-                      <span>模型正在绘制图片，请稍候…</span>
+                      <span>{tr('testDrawingImage')}</span>
                     </div>
                   ) : images.length > 0 ? (
                     <div className='space-y-3'>
@@ -465,7 +468,7 @@ export function AccountConnectionTest({
                             />
                             <span className='pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground opacity-0 shadow-xs backdrop-blur-xs transition-opacity group-hover:opacity-100'>
                               <Expand className='size-3' />
-                              查看大图
+                              {tr('testViewImage')}
                             </span>
                           </button>
                         ))}
@@ -488,7 +491,7 @@ export function AccountConnectionTest({
                   ) : (
                     <div className='flex h-44 flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/20 text-xs text-muted-foreground'>
                       <ImageIcon className='size-6 text-muted-foreground/50' />
-                      <span>点击「{tr('startTest')}」生成预览图片</span>
+                      <span>{t('upstreamAccounts.testImageReady', { action: tr('startTest') })}</span>
                     </div>
                   )}
                 </div>
@@ -505,7 +508,7 @@ export function AccountConnectionTest({
                     <div className='text-destructive'>{failureMessage}</div>
                   ) : (
                     <span className='text-muted-foreground/60'>
-                      {pending ? '等待模型首字返回…' : tr('testReadyHint')}
+                      {pending ? tr('testAwaitingFirstToken') : tr('testReadyHint')}
                     </span>
                   )}
                   {output && failureMessage && (
@@ -516,6 +519,19 @@ export function AccountConnectionTest({
                 </div>
               )}
             </div>
+            {diagnostic?.upstreamBody && (
+              <details className='min-w-0 rounded-md border p-3 text-sm'>
+                <summary className='cursor-pointer font-medium'>{tr('testUpstreamBody')}</summary>
+                {diagnostic.upstreamContentType && (
+                  <p className='mt-2 break-all text-xs text-muted-foreground'>
+                    {diagnostic.upstreamContentType}
+                  </p>
+                )}
+                <pre className='mt-2 max-h-48 overflow-auto break-all whitespace-pre-wrap text-xs' tabIndex={0}>
+                  {diagnostic.upstreamBody}
+                </pre>
+              </details>
+            )}
           </form>
           <DialogFooter>
             <Button variant='outline' onClick={close}>

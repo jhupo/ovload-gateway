@@ -126,7 +126,7 @@ test('catalog projection shows four providers and preserves sparse overrides', (
   expect(openai.source).toBe('override')
   expect(normalizedPrice(openai)).toEqual({ multiplierBps: 12_500, bands: {} })
   const editor = priceEditorEntry(openai)
-  expect(editor.multiplierBps).toBe(10_000)
+  expect(editor.multiplierBps).toBe(12_500)
   expect(editor.bands.standard?.input).toBe('4')
   expect(Object.keys(editor.bands)).toEqual(['standard'])
   editor.bands.standard!.input = '7'

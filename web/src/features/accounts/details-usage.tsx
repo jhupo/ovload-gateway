@@ -9,7 +9,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { TokenCount } from '@/components/token-count'
-import { QuotaSummary, QuotaWindows, AccountCost } from './presentation'
+import { QuotaSummary, QuotaWindows, AccountCost, AccountStatus } from './presentation'
 import { useAccountFormat } from './details-format'
 
 export function Usage({ account }: { account: UpstreamAccount }) {
@@ -25,6 +25,8 @@ export function Usage({ account }: { account: UpstreamAccount }) {
     ['cacheWrite', account.usage.cacheWriteInputTokens],
     ['reasoning', account.usage.reasoningOutputTokens],
     ['read', account.usage.cachedInputTokens],
+    ['imageInput', account.usage.imageInputTokens],
+    ['imageOutput', account.usage.imageOutputTokens],
   ] as const
   return (
     <div className='space-y-4'>
@@ -42,6 +44,19 @@ export function Usage({ account }: { account: UpstreamAccount }) {
           </span>
         </div>
       </div>
+      <AccountStatus account={account} />
+      <dl className='grid grid-cols-2 gap-3 text-sm sm:grid-cols-3'>
+        {([
+          ['imageRequests', account.usage.imageRequestCount],
+          ['imageFailures', account.usage.imageRequestFailedCount],
+          ['partialCosts', account.usage.partialCostCount],
+        ] as const).map(([key, value]) => (
+          <div key={key}>
+            <dt className='text-xs text-muted-foreground'>{t(`accounts.${key}`)}</dt>
+            <dd className='tabular-nums'>{f.number(value)}</dd>
+          </div>
+        ))}
+      </dl>
       {account.quota.windows.length > 0 && (
         <QuotaWindows account={account} columns />
       )}

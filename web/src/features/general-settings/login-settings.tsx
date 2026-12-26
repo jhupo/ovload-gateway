@@ -1,7 +1,7 @@
-import { useRef } from 'react'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import {
   Tooltip,
@@ -50,7 +50,6 @@ export function RegistrationSettings({
   mailAvailable: boolean
 }) {
   const { t } = useTranslation()
-  const input = useRef<HTMLInputElement>(null)
   const tags = emailWhitelistTags(value.emailWhitelist)
   const updateTags = (next: string[]) =>
     onChange({ ...value, emailWhitelist: next.join('\n') })
@@ -93,32 +92,26 @@ export function RegistrationSettings({
         ))}
       </div>
       <Separator />
-      <div
-        className={cn(
-          'flex min-h-9 w-full flex-wrap items-center gap-1.5 rounded-md border border-input bg-transparent px-2.5 py-1.5 text-sm shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30',
-          errors.emailWhitelist &&
-            'border-destructive focus-within:border-destructive focus-within:ring-destructive/20'
-        )}
-        onClick={() => input.current?.focus()}
-      >
+      <div className='flex flex-wrap items-center gap-2'>
         {tags.map((tag) => (
           <span
             key={tag}
             className='inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs font-medium text-foreground'
           >
             <span className='break-all'>{tag}</span>
-            <button
+            <Button
               type='button'
+              variant='ghost'
+              size='icon-xs'
               aria-label={t('settingsSelection.remove', { name: tag })}
-              className='shrink-0 rounded-sm p-0.5 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50'
+              className='size-6 shrink-0'
               onClick={() => updateTags(tags.filter((entry) => entry !== tag))}
             >
               <X aria-hidden='true' className='size-3' />
-            </button>
+            </Button>
           </span>
         ))}
-        <input
-          ref={input}
+        <Input
           id='registration-email-whitelist'
           name='emailWhitelist'
           autoComplete='off'
@@ -132,7 +125,7 @@ export function RegistrationSettings({
               ? 'registration-email-whitelist-error'
               : undefined
           }
-          className='min-w-32 flex-1 scroll-mt-24 scroll-mb-24 bg-transparent text-sm outline-none placeholder:text-muted-foreground disabled:opacity-50'
+          className='min-w-32 flex-1 scroll-mt-24 scroll-mb-24'
           onChange={(event) => onWhitelistInputChange(event.target.value)}
           onBlur={(event) => {
             if (event.currentTarget.value) commit(event.currentTarget.value)
@@ -163,7 +156,7 @@ export function RegistrationSettings({
           }}
         />
         {errors.emailWhitelist && (
-          <p id='registration-email-whitelist-error' className='sr-only'>
+          <p id='registration-email-whitelist-error' className='w-full text-xs text-destructive'>
             {errors.emailWhitelist}
           </p>
         )}

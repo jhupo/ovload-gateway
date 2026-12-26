@@ -7,7 +7,6 @@ import { useIdentitySession } from '@/stores/identity-session'
 import { useFeatureSettings } from '@/hooks/use-workspace-settings'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import TabsVertical from '@/components/shadcn-space/tabs/tabs-06'
 import { QueryState } from '@/components/query-state'
@@ -95,7 +94,6 @@ function FeatureSettingsContent() {
   )
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main id='content' fixed className='pb-24 md:pb-6'>
         <div
           data-slot='page-heading'
@@ -107,7 +105,7 @@ function FeatureSettingsContent() {
           <div className='ms-auto hidden gap-2 md:flex'>{actions}</div>
         </div>
         {settings.saveError ? <QueryState error={settings.saveError} retry={saveDraft} busy={saving} /> : null}
-        {!settings.ready ? <QueryState variant='form' error={settings.error} retry={settings.refetch} busy={settings.fetching} /> : <TabsVertical
+        <TabsVertical
           value={tab}
           onValueChange={setTab}
           label={t('featureSettings.title')}
@@ -130,6 +128,9 @@ function FeatureSettingsContent() {
             </h2>
             <Separator />
 
+            {!settings.ready ? (
+              <QueryState variant='form' error={settings.error} retry={settings.refetch} busy={settings.fetching} />
+            ) : (
             <fieldset
               disabled={settings.blocked}
               aria-busy={settings.busy}
@@ -170,8 +171,9 @@ function FeatureSettingsContent() {
                 />
               )}
             </fieldset>
+            )}
           </div>
-        </TabsVertical>}
+        </TabsVertical>
       </Main>
       <MobileSettingsActions>{actions}</MobileSettingsActions>
       <SettingsDiscardDialog

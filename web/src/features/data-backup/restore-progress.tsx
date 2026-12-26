@@ -2,10 +2,19 @@ import { RequestErrorToast } from '@/components/request-error-toast'
 import { useEffect, useState } from 'react'
 import { LogIn, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { z } from 'zod'
 import type { RestoreAccepted } from '@/api/backups'
 import { useIdentitySession } from '@/stores/identity-session'
 import { Button } from '@/components/ui/button'
 import { clearDatabaseRestore } from '@/lib/database-restore'
+
+const restoreStatusSchema = z.object({
+  data: z.object({
+    id: z.string(),
+    status: z.enum(['queued', 'restoring', 'completed', 'failed']),
+    message: z.string(),
+  }),
+})
 
 export function DatabaseRestoreProgress({ job }: { job: RestoreAccepted }) {
   const { t } = useTranslation()
@@ -35,9 +44,14 @@ export function DatabaseRestoreProgress({ job }: { job: RestoreAccepted }) {
           setMessage(t('dataBackup.restoreExpired'))
           terminal = true
         } else if (response.ok) {
-          const envelope = (await response.json()) as {
-            data: { status: string; message: string }
+          const result = restoreStatusSchema.safeParse(await response.json().catch(() => null))
+          if (controller.signal.aborted) return
+          if (!result.success || result.data.data.id !== job.id) {
+            setState('failed')
+            setMessage(t('dataBackup.restoreInvalidStatus'))
+            return
           }
+          const envelope = result.data
           if (['completed', 'failed'].includes(envelope.data.status)) {
             setState(envelope.data.status)
             setMessage(envelope.data.message)

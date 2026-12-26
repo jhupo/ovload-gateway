@@ -19,7 +19,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import {
@@ -85,7 +84,6 @@ function DashboardContent() {
   useErrorToast(metrics.error?.message, 'dashboard-metrics')
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main
         fixed
         className='gap-3 pt-3 [&>[data-slot=page-heading]]:pb-3 lg:overflow-y-auto lg:pt-4 lg:pb-3'

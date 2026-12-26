@@ -18,16 +18,20 @@ export function Header({
   fixed = true,
   ...props
 }: HeaderProps) {
-  const [offset, setOffset] = useState(0)
+  const [scrolled, setScrolled] = useState(false)
   const { t } = useTranslation()
 
   useEffect(() => {
     const onScroll = () => {
-      setOffset(document.body.scrollTop || document.documentElement.scrollTop)
+      const scrollTop =
+        document.body.scrollTop || document.documentElement.scrollTop
+      const next = scrollTop > 10
+      setScrolled((prev) => (prev === next ? prev : next))
     }
 
     // Add scroll listener to the body
     document.addEventListener('scroll', onScroll, { passive: true })
+    onScroll()
 
     // Clean up the event listener on unmount
     return () => document.removeEventListener('scroll', onScroll)
@@ -38,9 +42,9 @@ export function Header({
       className={cn(
         'z-50 min-h-16 shrink-0 border-b border-border/80 pt-[env(safe-area-inset-top,0px)]',
         fixed && 'header-fixed peer/header sticky top-0 w-full',
-        offset > 10 && fixed ? 'shadow-sm' : 'shadow-none',
-        className,
-        'bg-background/95 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80'
+        scrolled && fixed ? 'shadow-sm' : 'shadow-none',
+        'bg-background/95 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80',
+        className
       )}
       {...props}
     >

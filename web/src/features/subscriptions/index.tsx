@@ -29,7 +29,6 @@ import {
   DataTableFrame,
 } from '@/components/data-table'
 import type { ServerFilters } from '@/components/data-table/server-state'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
@@ -521,7 +520,6 @@ function SubscriptionWorkspace({
   const warning = error && <QueryState error={error} retry={refresh} busy={fetching} />
   return (
     <PlanPublicationContext.Provider value={{ pendingPublished, ready: ready && !error, toggle: togglePublished }}>
-      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'

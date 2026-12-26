@@ -22,7 +22,6 @@ import { modelKeyGroupsKey } from '@/api/model-keys'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
 import { GroupEditor } from './components/group-editor'
@@ -149,6 +148,8 @@ function GroupsContent() {
         queryKey: ['account-group-options', command.owner],
       })
       void queryClient.invalidateQueries({ queryKey: modelKeyGroupsKey })
+      for (const key of ['settings-group-options', 'announcement-groups'])
+        void queryClient.invalidateQueries({ queryKey: [key] })
       toast.success(tr('saved'))
     },
     onError: (error, command) => {
@@ -168,7 +169,6 @@ function GroupsContent() {
   }
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main fixed id='content' className='min-h-0'>
         <div
           data-slot='page-heading'

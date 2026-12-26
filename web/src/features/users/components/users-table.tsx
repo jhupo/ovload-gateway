@@ -31,6 +31,7 @@ import {
 import { CampaignEditor } from '@/features/mail-settings/campaign-editor'
 import { useUsersActions } from '../context'
 import { type User, statusValues } from '../data/schema'
+import { UserActionDialogs, type UserActionSelection } from './user-actions'
 import { UserMobileRow } from './user-mobile-row'
 import { useUsersColumns } from './users-columns'
 
@@ -70,7 +71,9 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
       readTenants.every((tenant) => allows('billing.read', tenant)))
   const canMail = canSendMail()
   const [recipients, setRecipients] = useState<Recipient[]>()
-  const columns = useUsersColumns(canSortBalance, canMail)
+  const [action, setAction] = useState<UserActionSelection>()
+  const columns = useUsersColumns(canSortBalance, canMail, setAction)
+  const permissionScope = grants.map(({ id, revision }) => `${id}:${revision}`).sort().join(',')
   const viewportRef = useRef<HTMLDivElement>(null)
   const [sorting, setSorting] = useState<SortingState>([])
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
@@ -121,7 +124,7 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
       : {}),
   }
   const query = useQuery({
-    queryKey: ['customers', owner, grants, input],
+    queryKey: ['customers', owner, permissionScope, input],
     queryFn: ({ signal }) => customersApi.list(input, signal),
     enabled: canRead,
     retry: false,
@@ -231,7 +234,7 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
             {loading ? <QueryState /> : table.getRowModel().rows.length ? (
               <ul aria-label={t('users.title')} className='divide-y'>
                 {table.getRowModel().rows.map((row) => (
-                  <UserMobileRow key={row.id} row={row} />
+                  <UserMobileRow key={row.id} row={row} onOpenAction={setAction} />
                 ))}
               </ul>
             ) : (
@@ -284,6 +287,7 @@ export function UsersTable({ search, navigate }: UsersTableProps) {
           </Button>
         </DataTableBulkActions>
       )}
+      {action && <UserActionDialogs selection={action} onClose={() => setAction(undefined)} />}
       {recipients && canMail && (
         <CampaignEditor
           users={recipients}

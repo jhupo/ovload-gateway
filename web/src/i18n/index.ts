@@ -7,17 +7,20 @@ import enGatewayProfiles from './locales/en-gateway-profiles.json'
 import enRetailPricing from './locales/en-retail-pricing.json'
 import enUpstreamAccounts from './locales/en-upstream-accounts.json'
 import en from './locales/en.json'
+import enLegal from './locales/en-legal.json'
 import zhChannelGroups from './locales/zh-channel-groups.json'
 import zhGatewayModels from './locales/zh-gateway-models.json'
 import zhGatewayProfiles from './locales/zh-gateway-profiles.json'
 import zhRetailPricing from './locales/zh-retail-pricing.json'
 import zhUpstreamAccounts from './locales/zh-upstream-accounts.json'
 import zh from './locales/zh.json'
+import zhLegal from './locales/zh-legal.json'
 
 const resources = {
   en: {
     translation: {
       ...en,
+      legal: enLegal,
       upstreamAccounts: enUpstreamAccounts,
       channelGroups: enChannelGroups,
     },
@@ -28,6 +31,7 @@ const resources = {
   zh: {
     translation: {
       ...zh,
+      legal: zhLegal,
       upstreamAccounts: zhUpstreamAccounts,
       channelGroups: zhChannelGroups,
     },

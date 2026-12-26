@@ -1,20 +1,11 @@
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Ban, Ellipsis, History, Mail, Pencil, UserCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { customersApi } from '@/api/customers'
 import { allows, useIdentitySession } from '@/stores/identity-session'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,55 +25,27 @@ import { UserBalanceDialog } from './user-balance'
 import { UserEditor } from './user-editor'
 import { UserGroupGrant } from './user-group-grant'
 
-export function UserActions({ user }: { user: User }) {
+type UserPanel = 'edit' | 'status' | 'history' | 'group' | 'mail'
+export type UserActionSelection = {
+  user: User
+  panel: UserPanel
+  restoreFocus: () => void
+}
+export type OpenUserAction = (selection: UserActionSelection) => void
+
+export function UserActions({ user, onOpen }: { user: User; onOpen: OpenUserAction }) {
   const { t } = useTranslation()
-  const [panel, setPanel] = useState<
-    'edit' | 'status' | 'history' | 'group' | 'mail' | null
-  >(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const dialogPending = useRef(false)
+  const handingOffFocus = useRef(false)
   const actions = useUsersActions()
-  const userId = user.id
-  const tenantId = user.tenantId
-  const profile = useQuery({
-    queryKey: ['customer-lifecycle', actions.owner, tenantId, userId],
-    queryFn: ({ signal }) =>
-      customersApi.get({ id: userId, tenant_id: tenantId }, signal),
-    enabled: panel === 'status' && actions.canManage(user.tenantId),
-    retry: false,
-    gcTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  })
-  const status =
-    panel === 'status' && !profile.isFetching
-      ? (profile.data?.data.status ?? user.status)
-      : user.status
+  const { status, tenantId } = user
   const disabled = status === 'suspended'
   const statusAction = t(disabled ? 'users.enable' : 'users.disable')
   const StatusIcon = disabled ? UserCheck : Ban
-  const restoreFocus = () => {
-    dialogPending.current = false
-    trigger.current?.focus()
-  }
-  async function lifecycle() {
-    if (
-      actions.pending ||
-      profile.isFetching ||
-      !profile.data?.etag ||
-      status === 'revoked'
-    )
-      return
-    const owner = actions.owner
-    try {
-      await actions.setActive(profile.data.data, profile.data.etag, disabled)
-      if (useIdentitySession.getState().session?.id !== owner) return
-      setPanel(null)
-      toast.success(t('identity.saved'))
-    } catch (error) {
-      if (useIdentitySession.getState().session?.id !== owner) return
-      toast.error(error instanceof Error ? error.message : t('auth.error'))
-    }
+  function select(panel: UserPanel) {
+    handingOffFocus.current = true
+    const button = trigger.current
+    onOpen({ user, panel, restoreFocus: () => button?.focus() })
   }
   return (
     <div className='flex justify-end'>
@@ -102,25 +65,22 @@ export function UserActions({ user }: { user: User }) {
           align='end'
           className='w-40'
           onCloseAutoFocus={(event) => {
-            if (dialogPending.current) event.preventDefault()
+            if (handingOffFocus.current) {
+              event.preventDefault()
+              handingOffFocus.current = false
+            }
           }}
         >
           <DropdownMenuItem
             disabled={actions.pending || !actions.canManage(user.tenantId)}
-            onSelect={() => {
-              dialogPending.current = true
-              setPanel('edit')
-            }}
+            onSelect={() => select('edit')}
           >
             <Pencil className='size-4' />
             {t('users.edit')}
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={!allows('billing.read', user.tenantId)}
-            onSelect={() => {
-              dialogPending.current = true
-              setPanel('history')
-            }}
+            onSelect={() => select('history')}
           >
             <History className='size-4' />
             {t('users.credit_history')}
@@ -128,10 +88,7 @@ export function UserActions({ user }: { user: User }) {
           {allows('identity.keys.manage', tenantId) && (
             <DropdownMenuItem
               disabled={status !== 'active'}
-              onSelect={() => {
-                dialogPending.current = true
-                setPanel('group')
-              }}
+              onSelect={() => select('group')}
             >
               {t('liveKeys.grantGroup')}
             </DropdownMenuItem>
@@ -139,10 +96,7 @@ export function UserActions({ user }: { user: User }) {
           {canSendMail() && (
             <DropdownMenuItem
               disabled={status !== 'active'}
-              onSelect={() => {
-                dialogPending.current = true
-                setPanel('mail')
-              }}
+              onSelect={() => select('mail')}
             >
               <Mail className='size-4' />
               {t('campaign.sendUser')}
@@ -156,100 +110,87 @@ export function UserActions({ user }: { user: User }) {
               !actions.canManage(user.tenantId)
             }
             variant={disabled ? 'default' : 'destructive'}
-            onSelect={() => {
-              dialogPending.current = true
-              setPanel('status')
-            }}
+            onSelect={() => select('status')}
           >
             <StatusIcon className='size-4' />
             {statusAction}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {panel === 'mail' && (
-        <CampaignEditor
-          users={[{ id: user.id, email: user.email, name: user.username }]}
-          onClose={() => setPanel(null)}
-          restoreFocus={restoreFocus}
-        />
-      )}
-      {panel === 'edit' && (
-        <UserEditor
-          user={user}
-          onClose={() => setPanel(null)}
-          restoreFocus={restoreFocus}
-        />
-      )}
-      {panel === 'group' && (
-        <UserGroupGrant
-          user={user}
-          onClose={() => setPanel(null)}
-          restoreFocus={restoreFocus}
-        />
-      )}
-      {panel === 'history' && (
-        <UserBalanceDialog
-          user={user}
-          onClose={() => setPanel(null)}
-          restoreFocus={restoreFocus}
-        />
-      )}
-      <AlertDialog
-        open={panel === 'status'}
-        onOpenChange={(open) => {
-          if (!open && !actions.pending) setPanel(null)
-        }}
-      >
-        <AlertDialogContent
-          className='sm:max-w-md'
-          onEscapeKeyDown={(event) => event.preventDefault()}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            restoreFocus()
-          }}
-        >
-          <AlertDialogHeader className='text-start'>
-            <AlertDialogTitle className='flex items-center gap-3'>
-              {statusAction}
-            </AlertDialogTitle>
-            <AlertDialogDescription className='sr-only'>
-              {statusAction} · {user.username}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className='rounded-lg border p-3'>
-            <UserIdentity user={user} />
-          </div>
-          {profile.isError && (
-            <RequestErrorToast
-              message={profile.error.message}
-              retry={() => void profile.refetch()}
-            />
-          )}
-          {profile.isPending && (
-            <Skeleton role='status' aria-label={t('identity.loading')} className='h-5 w-2/3' />
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={actions.pending}>
-              {t('common.cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={
-                actions.pending ||
-                profile.isFetching ||
-                !profile.data?.etag ||
-                status === 'revoked' ||
-                !actions.canManage(user.tenantId)
-              }
-              onClick={(event) => {
-                event.preventDefault()
-                void lifecycle()
-              }}
-            >
-              {statusAction}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
+  )
+}
+
+export function UserActionDialogs({ selection, onClose }: { selection: UserActionSelection; onClose: () => void }) {
+  const { user, panel, restoreFocus } = selection
+  switch (panel) {
+    case 'mail':
+      return <CampaignEditor users={[{ id: user.id, email: user.email, name: user.username }]} onClose={onClose} restoreFocus={restoreFocus} />
+    case 'edit':
+      return <UserEditor user={user} onClose={onClose} restoreFocus={restoreFocus} />
+    case 'group':
+      return <UserGroupGrant user={user} onClose={onClose} restoreFocus={restoreFocus} />
+    case 'history':
+      return <UserBalanceDialog user={user} onClose={onClose} restoreFocus={restoreFocus} />
+    case 'status':
+      return <UserStatusDialog user={user} onClose={onClose} restoreFocus={restoreFocus} />
+  }
+}
+
+function UserStatusDialog({ user, onClose, restoreFocus }: { user: User; onClose: () => void; restoreFocus: () => void }) {
+  const { t } = useTranslation()
+  const actions = useUsersActions()
+  const { id: userId, tenantId } = user
+  const profile = useQuery({
+    queryKey: ['customer-lifecycle', actions.owner, tenantId, userId],
+    queryFn: ({ signal }) =>
+      customersApi.get({ id: userId, tenant_id: tenantId }, signal),
+    enabled: actions.canManage(user.tenantId),
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  const status =
+    !profile.isFetching
+      ? (profile.data?.data.status ?? user.status)
+      : user.status
+  const disabled = status === 'suspended'
+  const statusAction = t(disabled ? 'users.enable' : 'users.disable')
+  async function lifecycle() {
+    if (
+      actions.pending ||
+      profile.isFetching ||
+      !profile.data?.etag ||
+      status === 'revoked'
+    )
+      return
+    const owner = actions.owner
+    try {
+      await actions.setActive(profile.data.data, profile.data.etag, disabled)
+      if (useIdentitySession.getState().session?.id !== owner) return
+      onClose()
+      toast.success(t('identity.saved'))
+    } catch (error) {
+      if (useIdentitySession.getState().session?.id !== owner) return
+      toast.error(error instanceof Error ? error.message : t('auth.error'))
+    }
+  }
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => { if (!open && !actions.pending) onClose() }}
+      onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus() }}
+      title={statusAction}
+      desc={<UserIdentity user={user} />}
+      confirmText={statusAction}
+      destructive={!disabled}
+      isLoading={actions.pending}
+      disabled={profile.isFetching || !profile.data?.etag || status === 'revoked' || !actions.canManage(tenantId)}
+      handleConfirm={() => void lifecycle()}
+    >
+      {profile.isError && <RequestErrorToast message={profile.error.message} retry={profile.refetch} />}
+      {profile.isPending && <Skeleton role='status' aria-label={t('identity.loading')} className='h-5 w-2/3' />}
+    </ConfirmDialog>
   )
 }

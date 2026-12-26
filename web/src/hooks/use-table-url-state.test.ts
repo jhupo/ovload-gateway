@@ -156,7 +156,7 @@ describe('useTableUrlState', () => {
 
     expect(applyLastSearchFn(navigate, { page: 2, filter: 'hello' })).toEqual({
       page: undefined,
-      filter: 'next',
+      filter: '  next  ',
     })
   })
 
@@ -167,7 +167,7 @@ describe('useTableUrlState', () => {
         search: { filter: 'x' },
         navigate,
         pagination: { defaultPage: 1, defaultPageSize: 10 },
-        globalFilter: { enabled: true, key: 'filter' },
+        globalFilter: { enabled: true, key: 'filter', trim: true },
       })
     )
 

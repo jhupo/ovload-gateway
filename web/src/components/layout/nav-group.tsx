@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
 import { motion } from 'motion/react'
@@ -43,7 +43,7 @@ const pillTransition = {
 
 export function NavGroup({ title, items }: NavGroupProps) {
   const { state, isMobile } = useSidebar()
-  const href = useLocation({ select: (location) => location.href })
+  const href = useLocation({ select: (location) => location.pathname })
   return (
     <SidebarGroup>
       <SidebarGroupLabel>{title}</SidebarGroupLabel>
@@ -83,7 +83,7 @@ function ActivePill() {
         layoutId='sidebar-active-indicator'
         aria-hidden='true'
         transition={pillTransition}
-        className='pointer-events-none absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full bg-primary group-data-[collapsible=icon]:hidden'
+        className='pointer-events-none absolute start-0 top-1.5 bottom-1.5 w-[3px] rounded-e-full bg-primary group-data-[collapsible=icon]:hidden'
       />
     </>
   )
@@ -128,10 +128,16 @@ function SidebarMenuCollapsible({
   href: string
 }) {
   const { setOpenMobile } = useSidebar()
+  const active = checkIsActive(href, item, true)
+  const [open, setOpen] = useState(item.defaultOpen || active)
+  useEffect(() => {
+    if (active) setOpen(true)
+  }, [active, href])
   return (
     <Collapsible
       asChild
-      defaultOpen={item.defaultOpen || checkIsActive(href, item, true)}
+      open={open}
+      onOpenChange={setOpen}
       className='group/collapsible'
     >
       <SidebarMenuItem>
@@ -253,7 +259,7 @@ function SidebarMenuCollapsedDropdown({
 }
 
 function checkIsActive(href: string, item: NavItem, mainNav = false) {
-  const path = href.split(/[?#]/)[0].replace(/\/$/, '') || '/'
+  const path = href.replace(/\/$/, '') || '/'
   const pages = item.items ?? item.pages
   return (
     path === item.url ||

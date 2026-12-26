@@ -80,7 +80,7 @@ export function priceEditorEntry(row: PricingRow): PricingEntry {
     id: row.id,
     provider: row.provider,
     model: row.model,
-    multiplierBps: 10_000,
+    multiplierBps: row.effective.multiplierBps,
     bands: standardBands(row.effective.bands.standard),
     searchCallUsd: row.effective.searchCallUsd,
     realtimeSessionUsd: row.effective.realtimeSessionUsd,

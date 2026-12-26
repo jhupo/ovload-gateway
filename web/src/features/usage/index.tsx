@@ -18,10 +18,6 @@ import { Download, Eye, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
-  listAccountGroupOptions,
-  type AccountGroupOption,
-} from '@/api/account-groups'
-import {
   observability,
   observationWindow,
   type DiagnosticDimension,
@@ -35,7 +31,9 @@ import {
   accountProviders as usageProviders,
 } from '@/lib/upstream-platforms'
 import { useErrorToast } from '@/hooks/use-error-toast'
+import { useSettingsGroups } from '@/hooks/use-settings-options'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
+import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -46,7 +44,6 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DataTableFrame, DataTablePagination } from '@/components/data-table'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
 import { DateFilter } from '@/components/date-filter'
@@ -89,6 +86,7 @@ function UsageContent() {
   const [from, setFrom] = useState(() => calendarDate(Date.now(), timeZone))
   const [to, setTo] = useState(from)
   const [search, setSearch] = useState('')
+  const [recordFilters, setRecordFilters] = useState({ model: '', accountName: '', clientApiKeyName: '' })
   const [filters, setFilters] = useState<ColumnFiltersState>([])
   const [visibility, setVisibility] = useState<VisibilityState>({
     id: false,
@@ -137,23 +135,7 @@ function UsageContent() {
   const filterValue = (id: string) =>
     (filters.find((f) => f.id === id)?.value as string[] | undefined)?.[0] ??
     'all'
-  const groups = useQuery({
-    queryKey: ['usage-group-options', session?.id],
-    queryFn: async ({ signal }) => {
-      const items: AccountGroupOption[] = []
-      for (let page = 1; ; page++) {
-        const result = await listAccountGroupOptions(
-          { page, pageSize: 100 },
-          signal
-        )
-        items.push(...result.items)
-        if (page >= result.page.totalPages) return items
-      }
-    },
-    enabled: canRead && allows('provider_accounts.read'),
-    retry: false,
-  })
-  useErrorToast(groups.error?.message, 'usage-group-options')
+  const groups = useSettingsGroups(canRead)
   const summaryParams = new URLSearchParams(time)
   if (provider) summaryParams.set('provider', provider)
   const rankingParams = new URLSearchParams(summaryParams)
@@ -173,6 +155,9 @@ function UsageContent() {
   params.set('currentPage', String(pagination.pageIndex + 1))
   params.set('pageSize', String(pagination.pageSize))
   if (search.trim()) params.set('userEmail', search.trim())
+  for (const [key, value] of Object.entries(recordFilters)) {
+    if (value.trim()) params.set(key, value.trim())
+  }
   if (filterValue('group') !== 'all')
     params.set('groupId', filterValue('group'))
   if (filterValue('billing') !== 'all')
@@ -495,7 +480,6 @@ function UsageContent() {
   })
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main id='content'>
         <div
           data-slot='page-heading'
@@ -672,6 +656,21 @@ function UsageContent() {
                   </TabsContent>
                   <TabsContent value={tab === 'errors' ? 'errors' : 'requests'}>
                     <div className='relative flex min-h-0 flex-col gap-4 [&_td]:px-2.5 [&_td]:py-2.5 [&_th]:px-2.5'>
+                      <div className='grid gap-2 sm:grid-cols-3'>
+                        {([['model', 'model'], ['accountName', 'account'], ['clientApiKeyName', 'credential']] as const).map(([key, label]) => (
+                          <Input
+                            key={key}
+                            aria-label={tr(label)}
+                            placeholder={tr(label)}
+                            maxLength={128}
+                            value={recordFilters[key]}
+                            onChange={(event) => {
+                              setRecordFilters({ ...recordFilters, [key]: event.target.value })
+                              resetPage()
+                            }}
+                          />
+                        ))}
+                      </div>
                       <DataTableFrame
                         table={table}
                         label={tr(tab === 'errors' ? 'errorDetails' : 'requestDetails')}
@@ -683,7 +682,7 @@ function UsageContent() {
                         facetedFilters={[
                           {
                             columnId: 'group', title: tr('group'), selectionMode: 'single',
-                            options: (groups.data ?? []).map((g) => ({ value: g.id, label: g.name })),
+                            options: groups.map((g) => ({ value: g.id, label: g.name })),
                           },
                           {
                             columnId: 'billing', title: tr('billingMode'), selectionMode: 'single',

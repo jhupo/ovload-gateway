@@ -75,7 +75,7 @@ function SheetContent({
         <SheetPrimitive.Close className="absolute inset-e-3 top-3 inline-flex size-8 touch-manipulation items-center justify-center rounded-md text-muted-foreground opacity-80 ring-offset-background transition-[color,background-color,opacity] duration-150 before:absolute before:-inset-1.5 before:content-[''] hover:bg-accent hover:text-accent-foreground hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none">
           <XIcon className='size-4' />
           <span className='sr-only'>
-            {t('common.close', { defaultValue: '关闭' })}
+            {t('common.close')}
           </span>
         </SheetPrimitive.Close>
       </SheetPrimitive.Content>
@@ -87,7 +87,7 @@ function SheetHeader({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot='sheet-header'
-      className={cn('flex flex-col gap-1.5 p-4', className)}
+      className={cn('flex flex-col gap-1.5 p-4 pe-12', className)}
       {...props}
     />
   )

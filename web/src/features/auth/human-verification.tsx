@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { z } from 'zod'
+import i18n from '@/i18n'
 import { toast } from 'sonner'
 import { setHumanToken } from '@/lib/human-verification'
 import { RequestErrorToast } from '@/components/request-error-toast'
@@ -26,16 +28,17 @@ function load() {
       script.onload = () => resolve()
       script.onerror = () => {
         pending = undefined
-        reject(new Error('验证码加载失败'))
+        reject(new Error(i18n.t('auth.verificationScriptFailed')))
       }
       document.head.append(script)
     })
   return pending
 }
-type SecurityPolicy = {
-  humanVerification: boolean
-  siteKey: string
-}
+const securityPolicy = z.object({
+  humanVerification: z.boolean(),
+  siteKey: z.string(),
+})
+type SecurityPolicy = z.infer<typeof securityPolicy>
 
 const SECURITY_POLICY_CACHE_KEY = 'ovload.security-policy.v1'
 
@@ -43,13 +46,8 @@ function readCachedSecurityPolicy(): SecurityPolicy | undefined {
   try {
     const raw = localStorage.getItem(SECURITY_POLICY_CACHE_KEY)
     if (!raw) return undefined
-    const parsed = JSON.parse(raw) as Partial<SecurityPolicy>
-    if (typeof parsed?.humanVerification === 'boolean') {
-      return {
-        humanVerification: parsed.humanVerification,
-        siteKey: typeof parsed.siteKey === 'string' ? parsed.siteKey : '',
-      }
-    }
+    const parsed = securityPolicy.safeParse(JSON.parse(raw))
+    return parsed.success ? parsed.data : undefined
   } catch {
     /* ignore storage errors */
   }
@@ -60,12 +58,15 @@ export function HumanVerification() {
   const ref = useRef<HTMLDivElement>(null)
   const query = useQuery({
     queryKey: ['public-security-policy'],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const r = await fetch('/api/v1/auth/security-policy', {
         cache: 'no-store',
+        signal,
       })
-      if (!r.ok) throw new Error('验证码设置加载失败')
-      const value = (await r.json()) as SecurityPolicy
+      if (!r.ok) throw new Error(i18n.t('auth.verificationPolicyFailed'))
+      const result = securityPolicy.safeParse(await r.json().catch(() => null))
+      if (!result.success) throw new Error(i18n.t('auth.verificationPolicyFailed'))
+      const value = result.data
       try {
         localStorage.setItem(SECURITY_POLICY_CACHE_KEY, JSON.stringify(value))
       } catch {
@@ -105,7 +106,7 @@ export function HumanVerification() {
       })
       .catch(() => {
         if (!disposed)
-          toast.error('验证码加载失败，请稍后重试', {
+          toast.error(i18n.t('auth.verificationScriptRetry'), {
             id: 'human-verification-script',
           })
       })

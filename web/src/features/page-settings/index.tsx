@@ -8,7 +8,6 @@ import { usePageSettings } from '@/hooks/use-workspace-settings'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { SettingsDiscardDialog } from '@/components/settings-discard-dialog'
-import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { MobileSettingsActions } from '@/components/settings-actions'
 import { SettingsControlCard } from '@/components/settings-control-card'
@@ -64,7 +63,6 @@ function PageSettingsContent() {
   )
   return (
     <>
-      <Header fixed className='bg-background' />
       <Main id='content' fixed className='pb-24 md:pb-6'>
         <div
           data-slot='page-heading'
@@ -78,7 +76,7 @@ function PageSettingsContent() {
         {settings.saveError && (
           <QueryState error={settings.saveError} retry={saveDraft} busy={settings.saving} />
         )}
-        {!settings.ready ? <QueryState variant='form' error={settings.error} retry={settings.refetch} busy={settings.fetching} /> : <TabsVertical
+        <TabsVertical
           value={tab}
           onValueChange={setTab}
           label={t('pageSettings.title')}
@@ -99,6 +97,9 @@ function PageSettingsContent() {
             </h2>
             <Separator />
 
+            {!settings.ready ? (
+              <QueryState variant='form' error={settings.error} retry={settings.refetch} busy={settings.fetching} />
+            ) : (
             <fieldset
               disabled={settings.blocked}
               aria-busy={settings.busy}
@@ -154,8 +155,9 @@ function PageSettingsContent() {
                 </>
               )}
             </fieldset>
+            )}
           </div>
-        </TabsVertical>}
+        </TabsVertical>
       </Main>
       <MobileSettingsActions>{actions}</MobileSettingsActions>
       <SettingsDiscardDialog
