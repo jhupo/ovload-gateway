@@ -4050,7 +4050,7 @@ async fn successful_compaction_clears_reasoning_replay_for_the_session() {
     assert_eq!(
         requests[1].headers().iter()
             .find(|header| header.name() == "x-grok-turn-idx")
-            .map(|header| header.value()),
+            .map(|header| header.value().as_ref()),
         Some(b"2".as_slice()),
     );
     let body: serde_json::Value =
