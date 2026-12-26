@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! xAI 测试共用的客户端画像、目录服务与本地端点策略
+//! Shared xAI profile, catalog, and endpoint test fixtures.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -348,7 +348,7 @@ impl ProviderAccountStore for MemoryProviderAccountStore {
         if self.fail_provider_listing.load(Ordering::SeqCst) {
             return Err(invalid());
         }
-        // 与 Postgres 实现的调度列表语义一致：停用账号不进入常规候选
+        // Match the production scheduler, which excludes disabled accounts.
         Ok(lock(&self.accounts)
             .values()
             .filter(|stored| {
@@ -498,10 +498,11 @@ impl ProviderAccountStore for MemoryProviderAccountStore {
             return Ok(QuotaWriteOutcome::Conflict);
         }
         let quota = observation.state;
+        let plan_type = observation.plan_type.clone().or_else(|| stored.account.plan_type().map(str::to_owned));
         stored.quota = Some(observation);
         stored.account = rebuild_account(
             &stored.account,
-            AccountReplacement::preserving(&stored.account).with_quota(quota),
+            AccountReplacement { plan_type, ..AccountReplacement::preserving(&stored.account).with_quota(quota) },
         );
         Ok(QuotaWriteOutcome::Updated)
     }
@@ -721,15 +722,6 @@ impl GrokCredentialCatalogCache for MemoryGrokCatalogCache {
         Ok(lock(&self.entries).get(scope).cloned())
     }
 
-    async fn observed_model_support(
-        &self,
-        scope: &GrokCatalogScope,
-        model: &str,
-    ) -> Result<Option<bool>, GrokCatalogCacheError> {
-        Ok(lock(&self.entries)
-            .get(scope)
-            .map(|catalog| catalog.seed().permits(model)))
-    }
 }
 
 pub fn account_id(suffix: &str) -> ProviderAccountId {
@@ -996,10 +988,19 @@ impl ProviderCooldownPort for MemoryCooldownPort {
 
     fn clear_after_success<'a>(
         &'a self,
-        _account_id: &'a ProviderAccountId,
-        _through_revision: ovload_core::account::CredentialRevision,
+        account_id: &'a ProviderAccountId,
+        through_revision: CredentialRevision,
     ) -> futures::future::BoxFuture<'a, Result<(), ProviderStoreError>> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            let mut cooldowns = lock(&self.cooldowns);
+            if cooldowns.get(account_id).is_some_and(|cooldown| {
+                cooldown.credential_revision() <= through_revision
+                    && cooldown.kind() == ovload_core::provider_ports::ProviderCooldownKind::RateLimit
+            }) {
+                cooldowns.remove(account_id);
+            }
+            Ok(())
+        })
     }
 
     fn capacity_peak_in_flight<'a>(
@@ -1062,4 +1063,16 @@ fn conflict() -> StoreError {
 
 fn invalid() -> StoreError {
     StoreError::new(StoreErrorKind::InvalidData)
+}
+
+pub struct RejectingTokenVerifier;
+
+impl provider_xai::TokenVerifier for RejectingTokenVerifier {
+    fn verify<'a>(
+        &'a self,
+        _context: provider_xai::TokenVerificationContext<'a>,
+        _candidate: provider_xai::TokenCandidate<'a>,
+    ) -> provider_xai::VerificationFuture<'a> {
+        Box::pin(async { Err(provider_xai::VerificationFailure::Unavailable) })
+    }
 }

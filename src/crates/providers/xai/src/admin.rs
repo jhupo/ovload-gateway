@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! xAI 管理边界：Provider preparation 与 Redis OAuth pending 适配
+//! xAI administration, credential preparation, and OAuth pending flows.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -57,7 +57,7 @@ use crate::credential::{
     RotateManagedGrokCredential, SecretValue, VerifiedGrokAccount, VerifiedTokenSet,
 };
 use crate::transport::profile::{GrokCliReleaseSnapshot, GrokCliReleaseStatus};
-use crate::transport::{GROK_CLI_BASE_URL, XAI_PROVIDER_NAME, grok_billing_breakdown_with_tier};
+use crate::transport::{GROK_CLI_BASE_URL, XAI_PROVIDER_NAME};
 
 const PENDING_SCHEMA_VERSION: u64 = 3;
 const PENDING_TTL: TimeDelta = TimeDelta::minutes(30);
@@ -320,6 +320,41 @@ impl XaiAdminProvider {
     }
 }
 
+impl XaiAdminProvider {
+    fn describe_wire_profile(&self, profile: crate::XaiWireProfile) -> Option<DashboardWireProfile> {
+        let release = dashboard_cli_release(&profile.client_version, self.cli_release.snapshot());
+        Some(DashboardWireProfile {
+            provider: self.provider_kind.as_str().to_owned(),
+            product: "Grok Build".to_owned(),
+            version: profile.client_version.clone(),
+            build: None,
+            target: DashboardWireTarget {
+                os_type: profile.target_os.clone(),
+                os_version: "—".to_owned(),
+                arch: profile.target_arch.clone(),
+                terminal: profile.client_mode.clone(),
+            },
+            user_agent: profile.user_agent(),
+            attributes: vec![
+                DashboardWireAttribute {
+                    key: "client_identifier".to_owned(),
+                    value: profile.client_identifier,
+                },
+                DashboardWireAttribute {
+                    key: "client_mode".to_owned(),
+                    value: profile.client_mode,
+                },
+                DashboardWireAttribute {
+                    key: "token_auth".to_owned(),
+                    value: "xai-grok-cli".to_owned(),
+                },
+            ],
+            verified_at: Some(profile.verified_at),
+            release: Some(release),
+        })
+    }
+}
+
 #[async_trait]
 impl ProviderAdmin for XaiAdminProvider {
     fn account_capabilities(
@@ -370,7 +405,7 @@ impl ProviderAdmin for XaiAdminProvider {
     }
 
     async fn account_unavailable(&self, account_id: &ProviderAccountId) {
-        // 删除/禁用账号：清除该账号全部 account/model scoped cooldown key
+        // Clear account and model cooldowns when the account becomes unavailable.
         let _ = self.cooldowns.clear_all(account_id).await;
     }
 
@@ -396,37 +431,12 @@ impl ProviderAdmin for XaiAdminProvider {
     }
 
     fn dashboard_wire_profile(&self) -> Option<DashboardWireProfile> {
-        let profile = self.wire_profile.snapshot();
-        let release = dashboard_cli_release(&profile.client_version, self.cli_release.snapshot());
-        Some(DashboardWireProfile {
-            provider: self.provider_kind.as_str().to_owned(),
-            product: "Grok Build".to_owned(),
-            version: profile.client_version.clone(),
-            build: None,
-            target: DashboardWireTarget {
-                os_type: profile.target_os.clone(),
-                os_version: "—".to_owned(),
-                arch: profile.target_arch.clone(),
-                terminal: profile.client_mode.clone(),
-            },
-            user_agent: profile.user_agent(),
-            attributes: vec![
-                DashboardWireAttribute {
-                    key: "client_identifier".to_owned(),
-                    value: profile.client_identifier,
-                },
-                DashboardWireAttribute {
-                    key: "client_mode".to_owned(),
-                    value: profile.client_mode,
-                },
-                DashboardWireAttribute {
-                    key: "token_auth".to_owned(),
-                    value: "xai-grok-cli".to_owned(),
-                },
-            ],
-            verified_at: Some(profile.verified_at),
-            release: Some(release),
-        })
+        self.describe_wire_profile(self.wire_profile.snapshot())
+    }
+
+    fn configured_wire_profile(&self, configuration: &ovload_core::account::OpaqueProviderData) -> Option<DashboardWireProfile> {
+        let profile = crate::transport::client_profile::GrokClientProfileSelection::parse(configuration).ok()?.resolve(&self.wire_profile).ok()?;
+        self.describe_wire_profile(profile)
     }
 
     fn calculated_billing(
@@ -480,13 +490,13 @@ impl ProviderAdmin for XaiAdminProvider {
         .map_err(|_| provider_error(ProviderAdminErrorKind::Invalid))?;
         let mut subjects = BTreeSet::new();
         let mut credentials = Vec::new();
-        // 逐条目独立成败：verify 会真实轮换 RT，后续条目的任何失败都不得
-        // 丢弃已轮换成功的凭据（旧 RT 已被上游作废，丢弃即不可逆报废）
-        // 失败条目跳过；仅当没有任何条目成功时返回首个失败
-        // 响应只携带
-        // 成功计数，每个被跳过的条目在此逐条留日志——尤其 verify 成功后
-        // 才失败/被去重的条目，其源文件里的 RT 已被轮换作废，运维只能从
-        // 日志得知需要重新授权
+        // Process entries independently because verification may rotate refresh tokens.
+        // Keep every successfully rotated credential even if a later entry fails.
+        // Return the first failure only when no entries succeed.
+        // The response contains only a success count.
+        // Log each skipped item so operators can identify lost credentials.
+        // A post-verification failure may have invalidated the refresh token in the source file.
+        // Such an account may need reauthorization.
         let mut first_failure: Option<ProviderAdminError> = None;
         for entry in document.into_entries() {
             let model_access = entry.model_access().cloned();
@@ -508,19 +518,19 @@ impl ProviderAdmin for XaiAdminProvider {
                         target: "xai_admin",
                         account = name.as_str(),
                         class = ?error.class(),
-                        "导入条目验证失败，已跳过"
+                        "Skipped import entry after verification failed"
                     );
                     first_failure.get_or_insert_with(|| map_failure_class(error.class()));
                     continue;
                 }
             };
-            // 同一账号的另一份 grant：账号已由更早条目入册，本条目跳过；
-            // 本条目若经历了 refresh，其源文件 RT 已作废
+            // A prior entry already imported this account.
+            // This entry may have rotated its original refresh token.
             if !subjects.insert(tokens.evidence().subject().to_owned()) {
                 tracing::warn!(
                     target: "xai_admin",
                     account = name.as_str(),
-                    "导入条目与更早条目属同一账号，已跳过；该条目的 refresh token 可能已被轮换作废"
+                    "Skipped duplicate account import; its refresh token may have been rotated"
                 );
                 continue;
             }
@@ -540,7 +550,7 @@ impl ProviderAdmin for XaiAdminProvider {
                     tracing::warn!(
                         target: "xai_admin",
                         account = account.name.as_str(),
-                        "已验证条目本地入册失败，已跳过；其 refresh token 已被轮换，需重新授权该账号"
+                        "Skipped verified account after local preparation failed; reauthorize it because its refresh token was rotated"
                     );
                     first_failure.get_or_insert_with(|| map_repository_error(error));
                     continue;
@@ -557,7 +567,7 @@ impl ProviderAdmin for XaiAdminProvider {
                     tracing::warn!(
                         target: "xai_admin",
                         account = account.name.as_str(),
-                        "已验证条目序列化失败，已跳过；其 refresh token 已被轮换，需重新授权该账号"
+                        "Skipped verified account after serialization failed; reauthorize it because its refresh token was rotated"
                     );
                     first_failure.get_or_insert(error);
                 }
@@ -581,7 +591,7 @@ impl ProviderAdmin for XaiAdminProvider {
         if pending.provider_kind() != &self.provider_kind {
             return Err(provider_error(ProviderAdminErrorKind::Invalid));
         }
-        if let AuthorizationMutationTarget::Reauthorize { account_id } = pending.target() {
+        let outbound_proxy = if let AuthorizationMutationTarget::Reauthorize { account_id } = pending.target() {
             let current = self
                 .accounts
                 .load_current_credential(account_id)
@@ -590,10 +600,13 @@ impl ProviderAdmin for XaiAdminProvider {
             if current.account.provider() != &self.provider_kind {
                 return Err(provider_error(ProviderAdminErrorKind::NotFound));
             }
-        }
+            current.account.outbound_proxy().or(pending.outbound_proxy()).cloned()
+        } else {
+            pending.outbound_proxy().cloned()
+        };
         let discovery = self
             .oauth
-            .with_outbound_proxy(pending.outbound_proxy().cloned())
+            .with_outbound_proxy(outbound_proxy)
             .discover()
             .await
             .map_err(map_oauth_error)?;
@@ -787,12 +800,11 @@ impl ProviderAdmin for XaiAdminProvider {
         let models = catalog
             .seed()
             .models()
-            .iter()
             .map(|model| {
                 Ok(ProviderModel {
-                    id: UpstreamModelId::new(model.clone())
+                    id: UpstreamModelId::new(model)
                         .map_err(|_| provider_error(ProviderAdminErrorKind::Internal))?,
-                    name: model.clone(),
+                    name: model.to_owned(),
                 })
             })
             .collect::<Result<Vec<_>, ProviderAdminError>>()?;
@@ -1194,7 +1206,7 @@ fn project_quota(
         ProviderQuotaWindow {
             key: "free-rolling-24h".to_owned(),
             group: "shortTerm".to_owned(),
-            label: "日限额".to_owned(),
+            label: "Daily limit".to_owned(),
             limit_id: None,
             limit_name: None,
             role: None,
@@ -1228,22 +1240,22 @@ const fn quota_group(kind: GrokQuotaPeriodKind) -> &'static str {
 
 fn xai_quota_window_label(kind: GrokQuotaPeriodKind, window_seconds: Option<u64>) -> String {
     match kind {
-        GrokQuotaPeriodKind::Weekly => "周限额".to_owned(),
-        GrokQuotaPeriodKind::Monthly => "月限额".to_owned(),
+        GrokQuotaPeriodKind::Weekly => "Weekly limit".to_owned(),
+        GrokQuotaPeriodKind::Monthly => "Monthly limit".to_owned(),
         GrokQuotaPeriodKind::Other => custom_quota_window_label(window_seconds),
     }
 }
 
 fn custom_quota_window_label(window_seconds: Option<u64>) -> String {
     let Some(seconds) = window_seconds.filter(|seconds| *seconds > 0) else {
-        return "额度".to_owned();
+        return "Quota".to_owned();
     };
     if seconds % 86_400 == 0 {
-        format!("{}日限额", seconds / 86_400)
+        format!("{}-day limit", seconds / 86_400)
     } else if seconds % 3_600 == 0 {
-        format!("{}小时限额", seconds / 3_600)
+        format!("{}-hour limit", seconds / 3_600)
     } else {
-        format!("{}分钟限额", seconds.div_ceil(60))
+        format!("{}-minute limit", seconds.div_ceil(60))
     }
 }
 
@@ -1384,39 +1396,19 @@ pub(crate) fn reconstruct_calculated_billing(
     };
     let cached = input.cached_input_tokens.unwrap_or_default();
     let tier = input.service_tier.as_deref();
-    let standard = || {
-        crate::transport::canonical::grok_billing_breakdown_with_override(
-            &input.upstream_model_id,
-            input_tokens,
-            output_tokens,
-            cached,
-            input.cache_write_input_tokens.unwrap_or_default(),
-            tier,
-            None,
-        )
-    };
-    let historical = || {
-        grok_billing_breakdown_with_tier(
-            &input.upstream_model_id,
-            input_tokens,
-            output_tokens,
-            cached,
-            tier,
-        )
-    };
+    let breakdown = crate::transport::canonical::grok_billing_breakdown_with_override(
+        &input.upstream_model_id, input_tokens, output_tokens, cached,
+        input.cache_write_input_tokens.unwrap_or_default(), tier, None,
+    );
     // Use the stored total to verify any reconstructed breakdown.
-    let matches_total = |breakdown: &ovload_core::metering::CalculatedCostBreakdown| {
+    let Some(breakdown) = breakdown.filter(|breakdown| {
         currency_cost(breakdown.total_amount()).is_ok_and(|total| total == input.total)
-    };
-    let Some(breakdown) = standard()
-        .filter(matches_total)
-        .or_else(|| historical().filter(matches_total))
-    else {
+    }) else {
         return Ok(None);
     };
     let total_amount = input.total.clone();
     Ok(Some(CalculatedBillingBreakdown {
-        // 历史总额只能核对费用拆分，不能证明当时保存过长上下文标记
+        // Historical totals verify amounts but do not establish a stored long-context flag.
         long_context_billing_applied: false,
         image: None,
         custom_multiplier_bps: breakdown.custom_multiplier_bps(),
@@ -1484,22 +1476,22 @@ fn map_failure_class(class: FailureClass) -> ProviderAdminError {
     let (kind, message) = match class {
         FailureClass::Transient => (
             Kind::Unavailable,
-            "xAI 授权服务暂不可用，请检查出站连接后重试",
+            "xAI authorization is temporarily unavailable. Check the outbound connection and retry.",
         ),
         FailureClass::Ambiguous => (
             Kind::Ambiguous,
-            "xAI 授权结果未知，请先核对账号状态，不要立即重复提交",
+            "The xAI authorization result is unknown. Check the account status before retrying.",
         ),
-        FailureClass::CredentialPermanent => (Kind::Invalid, "xAI 拒绝了当前凭据，请检查账号授权"),
+        FailureClass::CredentialPermanent => (Kind::Invalid, "xAI rejected the credentials. Check the account authorization."),
         FailureClass::ConfigurationPermanent => {
-            (Kind::Invalid, "xAI 授权配置无效，请检查客户端与授权配置")
+            (Kind::Invalid, "Invalid xAI authorization configuration. Check the client settings.")
         }
-        FailureClass::UserActionRequired => (Kind::Invalid, "xAI 授权需要用户确认，请重新完成授权"),
+        FailureClass::UserActionRequired => (Kind::Invalid, "xAI requires user confirmation. Complete authorization again."),
         FailureClass::Security => (
             Kind::Invalid,
-            "xAI 授权安全校验失败，请检查授权来源与账号信息",
+            "xAI authorization verification failed. Check the authorization source and account details.",
         ),
-        FailureClass::Unsupported => (Kind::Unsupported, "xAI 不支持当前授权操作"),
+        FailureClass::Unsupported => (Kind::Unsupported, "This authorization operation is not supported by xAI."),
     };
     provider_error(kind).with_public_message(message)
 }

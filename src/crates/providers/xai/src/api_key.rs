@@ -5,16 +5,16 @@
 //! (`web_search`, `x_search`, `code_execution`, `function`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
-use futures::{StreamExt, TryStreamExt};
+use futures::StreamExt;
 use ovload_admin::model::accounts::{
     CredentialState as AdminCredentialState, ProviderAccountCapabilities,
 };
@@ -51,10 +51,10 @@ use ovload_core::engine::provider::{
 use ovload_core::engine::upstream_adapter::{
     UpstreamAccountConnection, UpstreamAdapter, UpstreamAdapterInvocation, UpstreamAdapterSelection,
 };
-use ovload_core::error::{ProviderError, ProviderErrorKind};
+use ovload_core::error::{ProviderError, ProviderErrorKind, RawUpstreamError};
 use ovload_core::event::{
     GatewayEvent, ProtocolWireEvent, ProviderEvent, ProviderResponseHeader,
-    ProviderResponseObservation, ProviderResponseTimings, ResponseMeta, UpstreamHttpVersion,
+    ProviderResponseObservation, ProviderResponseTimings, ResponseMeta,
 };
 use ovload_core::live::{DirectRealtimeRequest, LiveGateway, LiveGatewayError, LiveRelay};
 use ovload_core::metering::{CalculatedCost, CalculatedCostBreakdown, ModelPriceOverride, Usage};
@@ -77,17 +77,31 @@ use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 
 use crate::XaiInitializeError;
 use crate::transport::canonical::{GrokCanonicalDecoder, grok_billing_breakdown_with_override};
-use crate::transport::network::{build_client_with_optional_custom_ca, normalize_remote_dns_proxy};
+use crate::provider::observe_output_timings;
+use crate::transport::network::{
+    BoundedBody, PublicDnsResolver, build_client_with_optional_custom_ca, collect_bounded,
+    elapsed_millis, inference_error_metadata, is_public_ip, normalize_remote_dns_proxy,
+    upstream_http_version, upstream_request_id,
+};
 
 const XAI_API_PROVIDER_NAME: &str = "xai_api";
+const XAI_API_USER_AGENT: &str = "Ovload-Gateway";
 const MAX_CACHED_CATALOGS: usize = 2_048;
 const MAX_MODELS: usize = 2_048;
 const MAX_CACHED_CLIENTS: usize = 1_024;
 const CLIENT_CACHE_TTL: Duration = Duration::from_secs(300);
+const CATALOG_SLOT_TIMEOUT: Duration = Duration::from_secs(60);
+
+async fn acquire_catalog_slot(capacity: &Semaphore) -> Option<SemaphorePermit<'_>> {
+    tokio::time::timeout(CATALOG_SLOT_TIMEOUT, capacity.acquire())
+        .await
+        .ok()?
+        .ok()
+}
 
 /// Initialized `xai_api` (API Key) provider bundle.
 pub struct XaiApiBundle {
@@ -116,6 +130,7 @@ pub fn initialize_xai_api(ports: ProviderStorePorts) -> Result<XaiApiBundle, Xai
             ports,
             generation: AtomicU64::new(1),
             catalogs: Mutex::new(BTreeMap::new()),
+            clients: AccountClients::default(),
             network_capacity: Arc::new(Semaphore::new(128)),
             catalog_capacity: Semaphore::new(4),
             waiting: ConcurrencyWaitQueue::default(),
@@ -128,6 +143,7 @@ struct XaiApiProvider {
     ports: ProviderStorePorts,
     generation: AtomicU64,
     catalogs: Mutex<BTreeMap<ProviderAccountId, Catalog>>,
+    clients: AccountClients,
     network_capacity: Arc<Semaphore>,
     catalog_capacity: Semaphore,
     waiting: ConcurrencyWaitQueue<ProviderAccountId>,
@@ -260,72 +276,39 @@ fn endpoint_url(credential: &ApiKeyCredential, suffix: &str) -> Result<Url, Prov
     Url::parse(&format!("{trimmed}/{suffix}")).map_err(|_| invalid_req())
 }
 
-fn is_public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_public_v4(v4),
-        IpAddr::V6(v6) => {
-            if let Some(mapped) = v6.to_ipv4_mapped() {
-                return is_public_v4(mapped);
-            }
-            !v6.is_loopback()
-                && !v6.is_unspecified()
-                && !v6.is_multicast()
-                && !v6.is_unique_local()
-                && !v6.is_unicast_link_local()
-                && (v6.segments()[0] & 0xffc0) != 0xfe80
-                && !matches!(v6.segments(), [0x2001, 0x0db8, ..])
-        }
-    }
-}
-
-const fn is_public_v4(v4: Ipv4Addr) -> bool {
-    let o = v4.octets();
-    !v4.is_private()
-        && !v4.is_loopback()
-        && !v4.is_link_local()
-        && !v4.is_broadcast()
-        && !v4.is_documentation()
-        && !v4.is_unspecified()
-        && !v4.is_multicast()
-        && !(o[0] == 100 && (o[1] & 0xc0) == 64)
-        && !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
-        && o[0] < 224
-}
-
 fn egress_fingerprint(account: &ProviderAccount) -> String {
-    let raw = account
-        .outbound_proxy()
-        .map_or("", |proxy| proxy.expose_url());
-    sha256_hex(raw.as_bytes())
+    account.outbound_proxy().map_or_else(String::new, |proxy| {
+        sha256_hex(format!("{}|{}", proxy.ip_family().as_str(), proxy.expose_url()).as_bytes())
+    })
 }
 
-async fn build_account_client(
-    account: &ProviderAccount,
-    url: &Url,
-) -> Result<Client, ProviderError> {
-    build_account_transport(account, url, false).await
-}
+type ClientKey = (bool, ProviderAccountId, String, u16, String);
+type AccountClients = StdMutex<HashMap<ClientKey, (Instant, Instant, Client)>>;
 
-async fn build_account_transport(
+fn build_account_transport(
+    pool: &AccountClients,
     account: &ProviderAccount,
     url: &Url,
     websocket: bool,
 ) -> Result<Client, ProviderError> {
     let host = url.host_str().ok_or_else(invalid_req)?;
     let port = url.port_or_known_default().ok_or_else(invalid_req)?;
-    let mut key_hasher = Sha256::new();
-    key_hasher.update([u8::from(websocket)]);
-    key_hasher.update(account.id().as_str().as_bytes());
-    key_hasher.update(b"|");
-    key_hasher.update(host.as_bytes());
-    key_hasher.update(b":");
-    key_hasher.update(port.to_string().as_bytes());
+    let key = (websocket, account.id().clone(), host.to_owned(), port, egress_fingerprint(account));
+    let now = Instant::now();
+    let mut clients = pool.lock().map_err(|_| infra_error())?;
+    if let Some((expires_at, last_used, client)) = clients.get_mut(&key)
+        && *expires_at > now
+    {
+        *last_used = now;
+        return Ok(client.clone());
+    }
 
     let mut builder = Client::builder()
         .use_rustls_tls()
         .no_proxy()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
+        .user_agent(XAI_API_USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .pool_max_idle_per_host(4)
         .pool_idle_timeout(Duration::from_secs(90))
@@ -334,84 +317,31 @@ async fn build_account_transport(
         .http2_keep_alive_timeout(Duration::from_secs(5))
         .http2_keep_alive_while_idle(true)
         .tcp_nodelay(true);
-
-    let official = host == "api.x.ai" && port == 443;
-    if account.outbound_proxy().is_none() || !official {
-        let mut addresses: Vec<SocketAddr> =
-            if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
-                vec![SocketAddr::new(ip, port)]
-            } else {
-                tokio::time::timeout(
-                    Duration::from_secs(10),
-                    tokio::net::lookup_host((host, port)),
-                )
-                .await
-                .map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::NotSent))?
-                .map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::NotSent))?
-                .take(65)
-                .collect()
-            };
-        if addresses.is_empty()
-            || addresses.len() > 64
-            || addresses.iter().any(|addr| !is_public_ip(addr.ip()))
-        {
-            return Err(denied_req());
-        }
-        addresses.sort_unstable();
-        addresses.dedup();
-        for addr in &addresses {
-            key_hasher.update(addr.to_string().as_bytes());
-        }
-        builder = builder.resolve_to_addrs(host, &addresses);
-    }
-
     if let Some(proxy) = account.outbound_proxy() {
         let normalized = normalize_remote_dns_proxy(proxy.expose_url());
-        builder = builder.local_address(proxy.ip_family().local_address());
-        builder =
-            builder.proxy(reqwest::Proxy::all(normalized.as_ref()).map_err(|_| infra_error())?);
-        key_hasher.update(normalized.as_bytes());
-        key_hasher.update(proxy.ip_family().as_str().as_bytes());
+        builder = builder.local_address(proxy.ip_family().local_address())
+            .proxy(reqwest::Proxy::all(normalized.as_ref()).map_err(|_| infra_error())?);
+    } else {
+        builder = builder.dns_resolver(Arc::new(PublicDnsResolver));
     }
-
-    type ClientPool = StdMutex<HashMap<String, (Instant, Instant, Client)>>;
-    static CLIENTS: OnceLock<ClientPool> = OnceLock::new();
-    let pool = CLIENTS.get_or_init(|| StdMutex::new(HashMap::new()));
     if websocket {
         builder = builder.http1_only();
     }
-    let key = sha256_hex(&key_hasher.finalize());
-    let now = Instant::now();
-    {
-        let mut guard = pool
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((expires_at, last_used, client)) = guard.get_mut(&key)
-            && *expires_at > now
-        {
-            *last_used = now;
-            return Ok(client.clone());
-        }
-    }
 
     let client = build_client_with_optional_custom_ca(builder).map_err(|_| infra_error())?;
-    let mut guard = pool
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    guard.retain(|_, (expires_at, _, _)| *expires_at > now);
-    if guard.len() >= MAX_CACHED_CLIENTS
-        && let Some(oldest) = guard
-            .iter()
+    clients.retain(|_, (expires_at, _, _)| *expires_at > now);
+    if clients.len() >= MAX_CACHED_CLIENTS
+        && let Some(oldest) = clients.iter()
             .min_by_key(|(_, (_, last_used, _))| *last_used)
-            .map(|(k, _)| k.clone())
+            .map(|(key, _)| key.clone())
     {
-        guard.remove(&oldest);
+        clients.remove(&oldest);
     }
-    guard.insert(key, (now + CLIENT_CACHE_TTL, now, client.clone()));
+    clients.insert(key, (now + CLIENT_CACHE_TTL, now, client.clone()));
     Ok(client)
 }
 
-async fn status_error(response: reqwest::Response) -> ProviderError {
+async fn status_error(response: reqwest::Response, api_key: &str) -> ProviderError {
     use ovload_protocol::http::{
         MAX_RELAY_ERROR_BODY_BYTES, relay_has_hard_quota, relay_retry_after,
         relay_status_may_report_hard_quota,
@@ -419,43 +349,87 @@ async fn status_error(response: reqwest::Response) -> ProviderError {
 
     let status = response.status();
     let retry_after = relay_retry_after(response.headers());
+    let request_id = redacted_request_id(&response, api_key);
+    let body = tokio::time::timeout(
+        Duration::from_secs(2),
+        bounded_body(response, MAX_RELAY_ERROR_BODY_BYTES),
+    ).await.ok().and_then(Result::ok);
     let hard_quota = relay_status_may_report_hard_quota(status)
-        && tokio::time::timeout(
-            Duration::from_secs(2),
-            bounded_body(response, MAX_RELAY_ERROR_BODY_BYTES),
-        )
-        .await
-        .is_ok_and(|body| body.is_ok_and(|body| relay_has_hard_quota(&body)));
-    ProviderError::from_relay_http_status(status, hard_quota, retry_after)
+        && body.as_deref().is_some_and(relay_has_hard_quota);
+    let mut error = ProviderError::from_relay_http_status(status, hard_quota, retry_after);
+    if let Some(request_id) = request_id {
+        error = error.with_upstream_request_id(request_id);
+    }
+    if let Some(body) = body.filter(|body| !body.is_empty()) {
+        let raw = redact_error_body(&body, api_key);
+        let metadata = inference_error_metadata(raw.as_bytes());
+        error = error.with_raw_upstream_error(RawUpstreamError::new(raw));
+        if let Some(detail) = metadata.client_visible() {
+            error = error.with_client_visible_upstream_error(detail);
+        }
+        if let Some(code) = metadata.code {
+            error = error.with_upstream_code(OpaqueUpstreamValue::new(code));
+        }
+    }
+    error
+}
+
+fn redacted_request_id(response: &reqwest::Response, api_key: &str) -> Option<OpaqueUpstreamValue> {
+    upstream_request_id(response)
+        .map(|id| OpaqueUpstreamValue::new(id.as_str().replace(api_key, "[REDACTED]")))
+}
+
+fn redact_error_body(body: &[u8], api_key: &str) -> String {
+    fn redact(value: &mut Value, api_key: &str) -> bool {
+        match value {
+            Value::String(text) if text.contains(api_key) => {
+                *text = text.replace(api_key, "[REDACTED]");
+                true
+            }
+            Value::Array(items) => items.iter_mut().fold(false, |changed, item| {
+                redact(item, api_key) || changed
+            }),
+            Value::Object(fields) => {
+                let mut changed = false;
+                for value in fields.values_mut() {
+                    changed |= redact(value, api_key);
+                }
+                if fields.keys().any(|key| key.contains(api_key)) {
+                    *fields = std::mem::take(fields).into_iter().map(|(key, value)| {
+                        (key.replace(api_key, "[REDACTED]"), value)
+                    }).collect();
+                    changed = true;
+                }
+                changed
+            }
+            _ => false,
+        }
+    }
+
+    // Parse first so JSON escape sequences cannot hide an echoed API key.
+    if let Ok(mut value) = serde_json::from_slice::<Value>(body)
+        && redact(&mut value, api_key)
+    {
+        return value.to_string();
+    }
+    String::from_utf8_lossy(body).replace(api_key, "[REDACTED]")
 }
 
 async fn bounded_body(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, ProviderError> {
-    if response
-        .content_length()
-        .is_some_and(|len| len > limit as u64)
-    {
-        return Err(err(ProviderErrorKind::Protocol, UpstreamSendState::Sent));
+    match collect_bounded(response, limit).await {
+        Ok(BoundedBody::Body(body)) => Ok(body),
+        Ok(BoundedBody::TooLarge) => Err(protocol_sent()),
+        Err(_) => Err(err(ProviderErrorKind::Transport, UpstreamSendState::Sent)),
     }
-    let mut stream = response.bytes_stream();
-    let mut out = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk =
-            chunk.map_err(|_| err(ProviderErrorKind::Transport, UpstreamSendState::Sent))?;
-        if chunk.len() > limit.saturating_sub(out.len()) {
-            return Err(err(ProviderErrorKind::Protocol, UpstreamSendState::Sent));
-        }
-        out.extend_from_slice(&chunk);
-    }
-    Ok(out)
 }
 
 async fn fetch_models(
+    clients: &AccountClients,
     account: &ProviderAccount,
     credential: &ApiKeyCredential,
 ) -> Result<Vec<UpstreamModelId>, ProviderError> {
     let url = endpoint_url(credential, "models")?;
-    let response = build_account_client(account, &url)
-        .await?
+    let response = build_account_transport(clients, account, &url, false)?
         .get(url)
         .bearer_auth(&credential.api_key)
         .header(reqwest::header::ACCEPT, "application/json")
@@ -472,7 +446,7 @@ async fn fetch_models(
             )
         })?;
     if !response.status().is_success() {
-        return Err(status_error(response).await);
+        return Err(status_error(response, &credential.api_key).await);
     }
     let body = bounded_body(response, 2 * 1024 * 1024).await?;
     let document: Value = serde_json::from_slice(&body)
@@ -644,7 +618,7 @@ impl XaiApiProvider {
                 return Ok(cached);
             }
         }
-        let _slot = self.catalog_capacity.try_acquire().map_err(|_| {
+        let _slot = acquire_catalog_slot(&self.catalog_capacity).await.ok_or_else(|| {
             err(
                 ProviderErrorKind::AccountCapacityUnavailable,
                 UpstreamSendState::NotSent,
@@ -658,13 +632,13 @@ impl XaiApiProvider {
             .map_err(|_| infra_error())?;
         let credential = ApiKeyCredential::decode(loaded.credential.expose_to_provider())?;
         let models =
-            tokio::time::timeout(Duration::from_secs(30), fetch_models(account, &credential))
+            tokio::time::timeout(Duration::from_secs(30), fetch_models(&self.clients, account, &credential))
                 .await
                 .map_err(|_| err(ProviderErrorKind::Timeout, UpstreamSendState::NotSent))?;
         let models = match models {
             Ok(models) => models,
             Err(failure) => {
-                self.record_failure(account, &failure).await;
+                self.record_failure(account, &failure, false).await;
                 return Err(failure);
             }
         };
@@ -698,14 +672,19 @@ impl XaiApiProvider {
         Ok(catalog)
     }
 
-    async fn record_failure(&self, account: &ProviderAccount, failure: &ProviderError) {
-        if failure.send_state() == UpstreamSendState::NotSent {
+    async fn record_failure(
+        &self,
+        account: &ProviderAccount,
+        failure: &ProviderError,
+        diagnostic: bool,
+    ) {
+        if diagnostic || !account.enabled() || failure.send_state() == UpstreamSendState::NotSent {
             return;
         }
         let update = async {
             match failure.kind() {
                 ProviderErrorKind::Unauthorized => self
-                    .write_state(account, CredentialState::Invalid, false)
+                    .write_state(account, CredentialState::Invalid)
                     .await
                     .map(|_| ()),
                 _ => {
@@ -732,7 +711,7 @@ impl XaiApiProvider {
             Err(_) => "timeout",
         };
         tracing::warn!(
-            provider = "xai",
+            provider = XAI_API_PROVIDER_NAME,
             account_id = %account.id(),
             credential_revision = account.revision().get(),
             operation = "record_provider_failure_state",
@@ -742,9 +721,12 @@ impl XaiApiProvider {
     }
 
     async fn record_success(&self, account: &ProviderAccount, diagnostic: bool) {
+        if diagnostic {
+            return;
+        }
         let update = async {
             if !self
-                .write_state(account, CredentialState::Ready, diagnostic)
+                .write_state(account, CredentialState::Ready)
                 .await?
             {
                 return Ok(());
@@ -762,7 +744,7 @@ impl XaiApiProvider {
             Err(_) => "timeout",
         };
         tracing::warn!(
-            provider = "xai",
+            provider = XAI_API_PROVIDER_NAME,
             account_id = %account.id(),
             credential_revision = account.revision().get(),
             operation = "record_provider_success_state",
@@ -775,14 +757,12 @@ impl XaiApiProvider {
         &self,
         account: &ProviderAccount,
         state: CredentialState,
-        diagnostic: bool,
     ) -> Result<bool, ()> {
         let current = self.account(account.id()).await.map_err(|_| ())?;
         if current.revision() != account.revision() || !current.enabled() {
             return Ok(false);
         }
         if state == CredentialState::Ready
-            && !diagnostic
             && !matches!(
                 current.credential_state(),
                 CredentialState::Unknown | CredentialState::Ready
@@ -796,7 +776,7 @@ impl XaiApiProvider {
                 .apply_state_change(AccountStateChange {
                     account_id: current.id().clone(),
                     expected_revision: current.revision(),
-                    expected_state: (state == CredentialState::Ready && !diagnostic)
+                    expected_state: (state == CredentialState::Ready)
                         .then_some(current.credential_state()),
                     credential_state: state,
                     observed_at: SystemTime::now(),
@@ -966,7 +946,7 @@ impl AccountScheduler for XaiApiScheduler {
                                         operation,
                                         headers,
                                         adapter,
-                                    );
+                                    ).await;
                                 }
                                 let request = ProviderRequest::new(operation, candidate);
                                 let native = match request.operation() {
@@ -1049,23 +1029,19 @@ impl XaiApiScheduler {
             Some(account) => vec![account.clone()],
             None => {
                 let scope = request.candidate().account_scope();
-                let ids = scope.account_ids_for_provider(&self.provider.kind);
-                if uses_custom_voice(request.operation()) {
-                    // Voice resources are scoped to the upstream account's team.
-                    ids.take(1).cloned().collect()
-                } else {
-                    ids.filter(|id| {
-                        model.is_none_or(|model| scope.allows_model(id, model.as_str()))
-                    })
+                scope.account_ids_for_provider(&self.provider.kind)
+                    .filter(|id| model.is_none_or(|model| scope.allows_model(id, model.as_str())))
                     .cloned()
                     .collect()
-                }
             }
         };
         let preferred = context.preferred_cache_account(request.operation(), account_ids.iter());
         let mut affinity_wait = context
             .account_selection_policy()
             .preferred_account_wait(context.deadline());
+        let pin_custom_voice = context.required_account().is_none()
+            && uses_custom_voice(request.operation());
+        let mut voice_owner = None;
         'refresh: loop {
             let mut accounts = Vec::new();
             for account in self.provider.accounts(Some(&account_ids)).await? {
@@ -1155,6 +1131,13 @@ impl XaiApiScheduler {
                         .busy_accounts
                         .insert(candidate.account.id().clone());
                 }
+            }
+            if pin_custom_voice {
+                // Once chosen, keep the voice on the same upstream team across lease waits.
+                if voice_owner.is_none() {
+                    voice_owner = first_custom_voice_account(&candidates, &selection_context);
+                }
+                candidates.retain(|candidate| voice_owner.as_ref() == Some(candidate.account.id()));
             }
             loop {
                 let selection = match context
@@ -1253,6 +1236,23 @@ impl XaiApiScheduler {
     }
 }
 
+fn first_custom_voice_account(
+    candidates: &[AccountCandidate],
+    context: &AccountSelectionContext,
+) -> Option<ProviderAccountId> {
+    candidates
+        .iter()
+        .filter(|candidate| {
+            AccountSelector
+                .select(std::slice::from_ref(*candidate), context)
+                .is_some()
+        })
+        .map(|candidate| candidate.account.id())
+        .min()
+        .cloned()
+        .or_else(|| AccountSelector.wait_candidates(candidates, context).into_iter().min())
+}
+
 fn run_native_stream(
     provider: Arc<XaiApiProvider>,
     selected: Arc<SelectedAccount>,
@@ -1280,7 +1280,8 @@ fn run_native_stream(
         &selected.account,
     )));
     let lease = Arc::clone(&selected);
-    let feedback = provider.ports.account_feedback();
+    let diagnostic = context.is_diagnostic_required_account();
+    let feedback = (!diagnostic).then(|| provider.ports.account_feedback());
     let protocol = selected.credential.upstream_protocol;
     let native_stream = match &request {
         NativeApiRequest::Generate(_, stream) => *stream,
@@ -1295,6 +1296,7 @@ fn run_native_stream(
         let mut chat_stream = (!audio && native_stream.is_none() && protocol == UpstreamProtocol::ChatCompletions)
             .then(ChatResponsesStream::default);
         let mut outgoing_headers = HeaderMap::new();
+        outgoing_headers.insert(reqwest::header::USER_AGENT, HeaderValue::from_static(XAI_API_USER_AGENT));
         outgoing_headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static(if native_stream == Some(false) {
             "application/json"
         } else {
@@ -1367,7 +1369,7 @@ fn run_native_stream(
         if url.origin() != endpoint.origin() {
             Err(denied_req())?;
         }
-        let client = build_account_client(&selected.account, &url).await?;
+        let client = build_account_transport(&provider.clients, &selected.account, &url, false)?;
         let mut req = reqwest::Request::new(method, url);
         *req.headers_mut() = final_headers;
         *req.body_mut() = Some(prepared.body.into());
@@ -1386,7 +1388,8 @@ fn run_native_stream(
         }?;
         let mut observation = build_xai_api_observation(
             &response,
-            elapsed_ms(context.timing_started_at()),
+            &selected.credential.api_key,
+            elapsed_millis(context.timing_started_at().elapsed()),
             requested_service_tier.as_deref(),
         )?;
         if audio {
@@ -1404,8 +1407,8 @@ fn run_native_stream(
         }
         yield ProviderEvent::observation(observation.clone());
         if !response.status().is_success() {
-            let failure = status_error(response).await;
-            provider.record_failure(&selected.account, &failure).await;
+            let failure = status_error(response, &selected.credential.api_key).await;
+            provider.record_failure(&selected.account, &failure, diagnostic).await;
             Err(failure)?;
             return;
         }
@@ -1428,7 +1431,7 @@ fn run_native_stream(
                         .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?);
                 }
             }
-            provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+            provider.record_success(&selected.account, diagnostic).await;
             yield ProviderEvent::canonical(GatewayEvent::Completed(meta));
             return;
         }
@@ -1447,7 +1450,7 @@ fn run_native_stream(
             if observe_xai_api_response(&mut observation, std::slice::from_ref(&event), decoder.response_service_tier(), context.timing_started_at()) {
                 yield ProviderEvent::observation(observation.clone());
             }
-            provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+            provider.record_success(&selected.account, diagnostic).await;
             yield event;
             return;
         }
@@ -1492,7 +1495,7 @@ fn run_native_stream(
                     yield event;
                 }
                 if let Some(failure) = native_failure {
-                    provider.record_failure(&selected.account, &failure).await;
+                    provider.record_failure(&selected.account, &failure, diagnostic).await;
                     Err(failure)?;
                 }
                 if chunk.is_none() {
@@ -1511,7 +1514,7 @@ fn run_native_stream(
                     if !native_completed {
                         Err(protocol_sent())?;
                     }
-                    provider.record_success(&selected.account, context.is_diagnostic_required_account()).await;
+                    provider.record_success(&selected.account, diagnostic).await;
                     break;
                 }
                 continue;
@@ -1519,11 +1522,18 @@ fn run_native_stream(
             let projected = if let Some(chat_stream) = &mut chat_stream {
                 let frames = chat_stream.convert(chunk.as_deref())
                     .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
-                decoder.push(&frames)?
+                decoder.push(&frames)
             } else if let Some(chunk) = chunk {
-                decoder.push(&chunk)?
+                decoder.push(&chunk)
             } else {
-                decoder.finish()?
+                decoder.finish()
+            };
+            let projected = match projected {
+                Ok(events) => events,
+                Err(failure) => {
+                    provider.record_failure(&selected.account, &failure, diagnostic).await;
+                    Err(failure)?
+                }
             };
             if observe_xai_api_response(&mut observation, &projected, decoder.response_service_tier(), context.timing_started_at()) {
                 yield ProviderEvent::observation(observation.clone());
@@ -1533,13 +1543,17 @@ fn run_native_stream(
             }
             if decoder.is_completed() {
                 provider
-                    .record_success(&selected.account, context.is_diagnostic_required_account())
+                    .record_success(&selected.account, diagnostic)
                     .await;
                 break;
             }
         }
     };
-    let stream = ProviderStream::new(metadata, events, lease).with_account_feedback(feedback);
+    let stream = ProviderStream::new(metadata, events, lease);
+    let stream = match feedback {
+        Some(feedback) => stream.with_account_feedback(feedback),
+        None => stream,
+    };
     Ok(if native_stream.is_some() {
         stream.with_native_wire_protocol(protocol.wire_protocol())
     } else {
@@ -1551,15 +1565,759 @@ fn protocol_sent() -> ProviderError {
     err(ProviderErrorKind::Protocol, UpstreamSendState::Sent)
 }
 
-fn elapsed_ms(started_at: Instant) -> u64 {
-    u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
+fn build_xai_api_observation(
+    response: &reqwest::Response,
+    api_key: &str,
+    headers_ms: u64,
+    service_tier: Option<&str>,
+) -> Result<ProviderResponseObservation, ProviderError> {
+    let transport = UpstreamTransport::new("http")
+        .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
+    let version = upstream_http_version(response.version());
+    let mut observation = ProviderResponseObservation::new(transport)
+        .with_status_code(response.status().as_u16())
+        .with_http_version(version)
+        .with_timings(ProviderResponseTimings {
+            headers_ms: Some(headers_ms),
+            ..ProviderResponseTimings::default()
+        });
+    if let Some(request_id) = redacted_request_id(response, api_key) {
+        observation = observation.with_request_id(request_id);
+    }
+    if let Some(tier) = service_tier {
+        observation = observation.with_service_tier_if_valid(tier.to_owned());
+    }
+    Ok(observation)
+}
+
+fn observe_xai_api_response(
+    observation: &mut ProviderResponseObservation,
+    events: &[ProviderEvent],
+    service_tier: Option<&str>,
+    started_at: Instant,
+) -> bool {
+    let tier_changed = service_tier.is_some() && service_tier != observation.service_tier();
+    if let Some(tier) = service_tier.filter(|_| tier_changed) {
+        *observation = observation.clone().with_service_tier_if_valid(tier);
+    }
+    observe_output_timings(observation, events, started_at) || tier_changed
+}
+
+struct ManagedConnection {
+    provider: Arc<XaiApiProvider>,
+    selected: Arc<SelectedAccount>,
+    context: AttemptContext,
+    model: UpstreamModelId,
+    requested_service_tier: Option<String>,
+}
+
+impl UpstreamAccountConnection for ManagedConnection {
+    fn account_id(&self) -> &ProviderAccountId {
+        self.selected.account.id()
+    }
+    fn credential_revision(&self) -> CredentialRevision {
+        self.selected.account.revision()
+    }
+    fn authentication_kind(&self) -> &str {
+        self.selected.account.authentication_kind()
+    }
+    fn outbound_proxy(&self) -> Option<&OutboundProxy> {
+        self.selected.account.outbound_proxy()
+    }
+    fn authorization(&self) -> Result<Vec<MiddlewareHeader>, ProviderError> {
+        Ok(vec![MiddlewareHeader::new(
+            "authorization",
+            Bytes::from(format!("Bearer {}", self.selected.credential.api_key)),
+        )])
+    }
+    fn calculate_cost(&self, service_tier: Option<&str>, usage: &Usage) -> Option<CalculatedCost> {
+        evaluate_pricing(
+            self.model.as_str(),
+            usage,
+            service_tier.or(self.requested_service_tier.as_deref()),
+            self.context
+                .model_pricing(&self.provider.kind, self.model.as_str()),
+        )
+        .map(|b| b.calculated_cost())
+    }
+    fn record_failure(&self, failure: ProviderError) -> BoxFuture<'_, ProviderError> {
+        Box::pin(async move {
+            self.provider
+                .record_failure(
+                    &self.selected.account,
+                    &failure,
+                    self.context.is_diagnostic_required_account(),
+                )
+                .await;
+            failure
+        })
+    }
+}
+
+async fn run_managed_adapter(
+    provider: Arc<XaiApiProvider>,
+    selected: Arc<SelectedAccount>,
+    model: UpstreamModelId,
+    context: AttemptContext,
+    operation: Operation,
+    headers: Vec<MiddlewareHeader>,
+    adapter: Arc<dyn UpstreamAdapter>,
+) -> Result<ProviderStream, ProviderError> {
+    if !adapter.supports_authentication(selected.account.authentication_kind()) {
+        return Err(unsupported_req());
+    }
+    let metadata = ProviderCallMetadata::new(
+        provider.kind.clone(),
+        model.clone(),
+        selected.account.id().clone(),
+        UpstreamTransport::new(adapter.transport())
+            .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?,
+    )
+    .with_account_snapshot(Some(AccountHistorySnapshot::from_account(
+        &selected.account,
+    )));
+    let requested_service_tier = match &operation {
+        Operation::Generate(generate) => generate
+            .protocol_payload()
+            .body()
+            .get("service_tier")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        _ => None,
+    };
+    let connection = Arc::new(ManagedConnection {
+        provider: Arc::clone(&provider),
+        selected: Arc::clone(&selected),
+        context: context.clone(),
+        model,
+        requested_service_tier,
+    });
+    context.revalidate_model_key().await?;
+    let mut upstream = adapter.execute(UpstreamAdapterInvocation {
+        operation,
+        headers,
+        context: context.clone(),
+        metadata: metadata.clone(),
+        account: connection,
+    });
+    let diagnostic = context.is_diagnostic_required_account();
+    let feedback = (!diagnostic).then(|| provider.ports.account_feedback());
+    let lease = Arc::clone(&selected);
+    let events = async_stream::try_stream! {
+        loop {
+            let next = tokio::select! {
+                biased;
+                _ = context.cancellation().cancelled() => Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::Ambiguous)),
+                _ = context.deadline().wait() => Err(err(ProviderErrorKind::Timeout, UpstreamSendState::Ambiguous)),
+                next = upstream.next() => Ok(next),
+            }?;
+            let Some(event) = next else { break; };
+            let event = event?;
+            let completed = event
+                .canonical_facts()
+                .iter()
+                .any(|f| matches!(f, GatewayEvent::Completed(_)));
+            if completed {
+                provider
+                    .record_success(&selected.account, diagnostic)
+                    .await;
+            }
+            yield event;
+            if completed {
+                break;
+            }
+        }
+    };
+    let stream = ProviderStream::new(metadata, events, lease);
+    Ok(match feedback {
+        Some(feedback) => stream.with_account_feedback(feedback),
+        None => stream,
+    })
+}
+
+impl LiveGateway for XaiApiProvider {
+    fn direct_realtime_models(&self) -> &'static [&'static str] {
+        &["grok-voice"]
+    }
+
+    fn open_realtime<'a>(
+        &'a self,
+        request: DirectRealtimeRequest<'a>,
+    ) -> BoxFuture<'a, Result<LiveRelay, LiveGatewayError>> {
+        Box::pin(async move {
+            let (loaded, lease) =
+                ovload_realtime::select_account(&self.ports, &self.kind, &request, "grok-voice")
+                    .await?;
+            let credential = ApiKeyCredential::decode(loaded.credential.expose_to_provider())
+                .map_err(|_| ovload_realtime::credential_unavailable())?;
+            let base = parse_base_url(&credential.base_url)
+                .map_err(|_| ovload_realtime::credential_unavailable())?;
+            let url = ovload_realtime::websocket_url(base.clone(), None, &request.query)?;
+            let client = build_account_transport(&self.clients, &loaded.account, &base, true)
+                .map_err(|_| ovload_realtime::credential_unavailable())?;
+
+            ovload_realtime::connect(client, url, &credential.api_key, None, request, lease).await
+        })
+    }
+}
+
+async fn collect_available_catalogs(
+    catalogs: impl futures::Stream<Item = (ProviderAccountId, Result<Catalog, ProviderError>)>,
+    realtime_models: &[&str],
+) -> Result<BTreeMap<UpstreamModelId, BTreeSet<ProviderAccountId>>, ProviderError> {
+    let mut models = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut had_success = false;
+    let mut first_error = None;
+    futures::pin_mut!(catalogs);
+    while let Some((account, result)) = catalogs.next().await {
+        match result {
+            Ok(catalog) => {
+                had_success = true;
+                for model in catalog.models {
+                    if !realtime_models.contains(&model.as_str()) {
+                        models.entry(model).or_default().insert(account.clone());
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(provider = XAI_API_PROVIDER_NAME, account_id = %account,
+                    kind = ?error.kind(), "Skipping failed xAI API account catalog");
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    if !had_success && let Some(error) = first_error {
+        return Err(error);
+    }
+    Ok(models)
+}
+
+#[async_trait]
+impl Provider for XaiApiProvider {
+    fn realtime_gateway(self: Arc<Self>) -> Option<Arc<dyn LiveGateway>> {
+        Some(self)
+    }
+
+    fn name(&self) -> &str {
+        self.kind.as_str()
+    }
+    fn catalog_generation(&self) -> ProviderCatalogGeneration {
+        ProviderCatalogGeneration::new(self.generation.load(Ordering::Relaxed))
+    }
+    fn model_catalog_is_exhaustive(&self) -> bool {
+        false
+    }
+    async fn query_model_capabilities(
+        &self,
+    ) -> Result<Vec<ProviderModelCapabilities>, ProviderError> {
+        let accounts = self
+            .accounts(None)
+            .await?
+            .into_iter()
+            .filter(|account| {
+                account.enabled()
+                    && matches!(
+                        account.credential_state(),
+                        CredentialState::Unknown | CredentialState::Ready
+                    )
+            })
+            .collect::<Vec<_>>();
+        let catalogs = futures::stream::iter(accounts).map(|account| async move {
+            let result = self.catalog(&account, false).await;
+            (account.id().clone(), result)
+        }).buffer_unordered(4);
+        let models = collect_available_catalogs(catalogs, self.direct_realtime_models()).await?;
+        Ok(models
+            .into_iter()
+            .map(|(model, accounts)| {
+                ProviderModelCapabilities::new(
+                    model,
+                    ModelCapabilities::new([OperationKind::Generate].into(), None)
+                        .with_upstream_feature_validation(),
+                )
+                .with_catalog_accounts(accounts)
+            })
+            .collect())
+    }
+    fn account_scheduler(self: Arc<Self>) -> Arc<dyn AccountScheduler> {
+        Arc::new(XaiApiScheduler { provider: self })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportDoc {
+    schema_version: u32,
+    name: String,
+    api_key: String,
+    base_url: String,
+    #[serde(default)]
+    upstream_protocol: UpstreamProtocol,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RotationDoc {
+    base_url: String,
+    transport: String,
+    api_key: Option<String>,
+    upstream_protocol: Option<UpstreamProtocol>,
+}
+
+impl RotationDoc {
+    fn apply(
+        self,
+        current: ApiKeyCredential,
+    ) -> Result<(ApiKeyCredential, bool), ProviderAdminError> {
+        if self.transport != "http" {
+            return Err(admin_unsupported());
+        }
+        let current_base = parse_base_url(&current.base_url).map_err(|_| admin_invalid())?;
+        let base = parse_base_url(&self.base_url).map_err(|_| admin_invalid())?;
+        let preserve_credential_state = current_base == base
+            && self
+                .api_key
+                .as_ref()
+                .is_none_or(|key| key == &current.api_key);
+        if self.api_key.is_none() && current_base.origin() != base.origin() {
+            return Err(admin_invalid());
+        }
+        let credential = ApiKeyCredential {
+            schema_version: 1,
+            api_key: self.api_key.unwrap_or(current.api_key),
+            base_url: base.into(),
+            upstream_protocol: self.upstream_protocol.unwrap_or(current.upstream_protocol),
+        };
+        credential.validate().map_err(|_| admin_invalid())?;
+        Ok((credential, preserve_credential_state))
+    }
+}
+
+struct NoopCommitGuard;
+impl CredentialCommitGuard for NoopCommitGuard {
+    fn finish(self: Box<Self>) {}
+}
+
+fn admin_invalid() -> ProviderAdminError {
+    ProviderAdminError::new(ProviderAdminErrorKind::Invalid)
+}
+fn admin_unsupported() -> ProviderAdminError {
+    ProviderAdminError::new(ProviderAdminErrorKind::Unsupported)
+}
+fn admin_request_error(error: ProviderError) -> ProviderAdminError {
+    let msg = match error.kind() {
+        ProviderErrorKind::Unauthorized => {
+            "Upstream rejected xAI API credentials (401); check that the key is valid"
+        }
+        ProviderErrorKind::PermissionDenied => {
+            "Upstream denied access (403); check account permissions"
+        }
+        ProviderErrorKind::RateLimited => "Upstream rate limited (429); retry later",
+        ProviderErrorKind::Timeout => {
+            "Timed out connecting to upstream; check network and account outbound proxy"
+        }
+        ProviderErrorKind::Transport => {
+            "Failed to connect to upstream; check endpoint URL and network"
+        }
+        _ => "Upstream service is temporarily unavailable; retry later",
+    };
+    ProviderAdminError::new(ProviderAdminErrorKind::BadGateway)
+        .with_public_message(msg)
+        .with_source(error)
+}
+
+#[async_trait]
+impl ProviderAdmin for XaiApiProvider {
+    fn pricing_catalog(&self) -> ovload_admin::model::pricing::ProviderPricingCatalog {
+        crate::transport::canonical::pricing_catalog()
+    }
+
+    fn account_capabilities(
+        &self,
+        _account_id: &ProviderAccountId,
+        _authentication_kind: &str,
+    ) -> ProviderAccountCapabilities {
+        ProviderAccountCapabilities::default()
+    }
+    fn provider_kind(&self) -> &ProviderKind {
+        &self.kind
+    }
+    async fn account_unavailable(&self, account_id: &ProviderAccountId) {
+        self.account_facts_changed(std::slice::from_ref(account_id)).await;
+    }
+    async fn account_facts_changed(&self, account_ids: &[ProviderAccountId]) {
+        let mut catalogs = self.catalogs.lock().await;
+        for id in account_ids {
+            catalogs.remove(id);
+        }
+        self.clients.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(_, id, _, _, _), _| !account_ids.contains(id));
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+    async fn connection_test_operation(
+        &self,
+        model: &UpstreamModelId,
+        input_text: &str,
+    ) -> Result<Operation, ProviderAdminError> {
+        self.connection_test_operation_with_reasoning(model, input_text, None)
+            .await
+    }
+    async fn connection_test_operation_with_reasoning(
+        &self,
+        model: &UpstreamModelId,
+        input_text: &str,
+        reasoning_effort: Option<&str>,
+    ) -> Result<Operation, ProviderAdminError> {
+        let mut body = Map::new();
+        body.insert("model".into(), Value::String(model.as_str().to_owned()));
+        body.insert("input".into(), Value::String(input_text.to_owned()));
+        body.insert("stream".into(), Value::Bool(true));
+        body.insert("store".into(), Value::Bool(false));
+        body.insert("max_output_tokens".into(), Value::from(64));
+        if let Some(effort) = reasoning_effort
+            .map(str::trim)
+            .filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case("default"))
+        {
+            body.insert(
+                "reasoning".into(),
+                serde_json::json!({ "effort": effort.to_ascii_lowercase() }),
+            );
+        }
+        let payload = ProtocolPayload::json_object("openai", body).map_err(|_| admin_invalid())?;
+        Ok(Operation::Generate(GenerateRequest::from_protocol_payload(
+            payload,
+        )))
+    }
+    fn dashboard_wire_profile(&self) -> Option<DashboardWireProfile> {
+        None
+    }
+    fn calculated_billing(
+        &self,
+        input: &ProviderBillingInput,
+    ) -> Result<Option<CalculatedBillingBreakdown>, ProviderAdminError> {
+        crate::admin::reconstruct_calculated_billing(input)
+    }
+    fn evaluate_usage_pricing(
+        &self,
+        input: &ProviderUsagePricingInput,
+        explicit_pricing: Option<&ModelPriceOverride>,
+    ) -> Result<Option<CalculatedCostBreakdown>, ProviderAdminError> {
+        Ok(evaluate_pricing(
+            &input.upstream_model_id,
+            &input.usage,
+            input.service_tier.as_deref(),
+            explicit_pricing,
+        ))
+    }
+    async fn preview_import_models(
+        &self,
+        command: PrepareCredentialImport,
+    ) -> Result<ProviderModels, ProviderAdminError> {
+        let _slot = acquire_catalog_slot(&self.catalog_capacity)
+            .await
+            .ok_or_else(|| ProviderAdminError::new(ProviderAdminErrorKind::Unavailable))?;
+        let prepared = self.prepare_import(command).await?;
+        let entry = prepared
+            .credentials
+            .into_iter()
+            .next()
+            .ok_or_else(admin_invalid)?;
+        let credential = ApiKeyCredential::decode(
+            entry
+                .provider_material
+                .expose_to_provider()
+                .expose_to_provider(),
+        )
+        .map_err(|_| admin_invalid())?;
+        let account = ProviderAccount::new(
+            entry.account_id,
+            self.kind.clone(),
+            entry.name,
+            None,
+            "api_key".to_owned(),
+            CredentialRevision::new(1).map_err(|_| admin_invalid())?,
+            None,
+        )
+        .with_outbound_proxy(entry.outbound_proxy);
+        let models =
+            tokio::time::timeout(Duration::from_secs(30), fetch_models(&self.clients, &account, &credential))
+                .await
+                .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::BadGateway))?
+                .map_err(admin_request_error)?;
+        Ok(ProviderModels {
+            models: models
+                .into_iter()
+                .map(|id| ProviderModel {
+                    name: id.as_str().to_owned(),
+                    id,
+                })
+                .collect(),
+            observed_at: Some(Utc::now()),
+        })
+    }
+    async fn prepare_import(
+        &self,
+        command: PrepareCredentialImport,
+    ) -> Result<PreparedCredentialImport, ProviderAdminError> {
+        let imported: ImportDoc = serde_json::from_value(Value::Object(
+            command
+                .document
+                .expose_to_provider()
+                .expose_to_provider()
+                .clone(),
+        ))
+        .map_err(|_| admin_invalid())?;
+        if imported.name.trim().is_empty()
+            || imported.name.len() > 512
+            || imported.name.chars().any(char::is_control)
+        {
+            return Err(admin_invalid());
+        }
+        let credential = ApiKeyCredential {
+            schema_version: imported.schema_version,
+            api_key: imported.api_key,
+            base_url: parse_base_url(&imported.base_url)
+                .map_err(|_| admin_invalid())?
+                .into(),
+            upstream_protocol: imported.upstream_protocol,
+        };
+        credential.validate().map_err(|_| admin_invalid())?;
+        let id = ProviderAccountId::new(format!("acct_{}", uuid::Uuid::now_v7().simple()))
+            .map_err(|_| admin_invalid())?;
+        Ok(PreparedCredentialImport {
+            provider_kind: self.kind.clone(),
+            credentials: vec![PreparedCredentialCreate {
+                model_access: None,
+                outbound_proxy: command.default_outbound_proxy,
+                account_id: id,
+                provider_kind: self.kind.clone(),
+                name: imported.name.trim().to_owned(),
+                email: None,
+                upstream_user_id: None,
+                upstream_account_id: None,
+                plan_type: None,
+                authentication_kind: "api_key".to_owned(),
+                provider_material: credential.document()?,
+                has_refresh_token: false,
+                access_token_expires_at: None,
+                next_refresh_at: None,
+                enabled: true,
+                credential_state: AdminCredentialState::Unknown,
+                credential_observed_at: Utc::now(),
+            }],
+        })
+    }
+    async fn prepare_rotation(
+        &self,
+        command: PrepareCredentialRotation,
+    ) -> Result<PreparedCredentialRotation, ProviderAdminError> {
+        if command.account.provider_kind != self.kind
+            || command.account.authentication_kind != "api_key"
+        {
+            return Err(admin_invalid());
+        }
+        let rotation: RotationDoc = serde_json::from_value(Value::Object(
+            command
+                .provider_material
+                .expose_to_provider()
+                .expose_to_provider()
+                .clone(),
+        ))
+        .map_err(|_| admin_invalid())?;
+        let id = ProviderAccountId::new(command.account.id.clone()).map_err(|_| admin_invalid())?;
+        let revision = CredentialRevision::new(command.account.credential_revision.get())
+            .map_err(|_| admin_invalid())?;
+        let loaded = self
+            .ports
+            .accounts()
+            .load_credential(&id, revision)
+            .await
+            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Conflict))?;
+        let current = ApiKeyCredential::decode(loaded.credential.expose_to_provider())
+            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Internal))?;
+        let (credential, preserve_credential_state) = rotation.apply(current)?;
+        Ok(PreparedCredentialRotation::new(
+            PreparedCredentialRotationFacts {
+                account_id: id,
+                provider_kind: self.kind.clone(),
+                expected_credential_revision: command.account.credential_revision,
+                replacement_identity: None,
+                name: command.account.name,
+                email: command.account.email,
+                plan_type: command.account.plan_type,
+                preserve_profile: true,
+                preserve_credential_state,
+                provider_material: credential.document()?,
+                has_refresh_token: false,
+                access_token_expires_at: None,
+                next_refresh_at: None,
+            },
+            Box::new(NoopCommitGuard),
+        ))
+    }
+    async fn account_configuration(
+        &self,
+        account_id: &ProviderAccountId,
+    ) -> Result<Option<ProviderDocument>, ProviderAdminError> {
+        let account = self
+            .account(account_id)
+            .await
+            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::NotFound))?;
+        let loaded = self
+            .ports
+            .accounts()
+            .load_credential(account_id, account.revision())
+            .await
+            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Unavailable))?;
+        let credential = ApiKeyCredential::decode(loaded.credential.expose_to_provider())
+            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Internal))?;
+        let fields = Map::from_iter([
+            ("base_url".into(), Value::String(credential.base_url)),
+            ("transport".into(), Value::String("http".into())),
+            (
+                "upstream_protocol".into(),
+                serde_json::json!(credential.upstream_protocol),
+            ),
+        ]);
+        Ok(Some(ProviderDocument::new(OpaqueProviderData::new(fields))))
+    }
+    async fn models(
+        &self,
+        account_id: &ProviderAccountId,
+        refresh: bool,
+    ) -> Result<ProviderModels, ProviderAdminError> {
+        let account = self
+            .account(account_id)
+            .await
+            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::NotFound))?;
+        let catalog = self
+            .catalog(&account, refresh)
+            .await
+            .map_err(admin_request_error)?;
+        Ok(ProviderModels {
+            models: catalog
+                .models
+                .into_iter()
+                .map(|id| ProviderModel {
+                    name: id.as_str().to_owned(),
+                    id,
+                })
+                .collect(),
+            observed_at: Some(catalog.observed_at),
+        })
+    }
+    async fn quota(
+        &self,
+        request: ProviderQuotaRequest,
+    ) -> Result<ProviderQuota, ProviderAdminError> {
+        self.account(&request.account_id)
+            .await
+            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::NotFound))?;
+        if request.refresh {
+            return Err(admin_unsupported());
+        }
+        Ok(ProviderQuota {
+            plan_type: None,
+            observed_at: None,
+            refresh_token_expires_at: None,
+            windows: Vec::new(),
+            credits: None,
+            limit_reached: false,
+            provider_data: None,
+        })
+    }
+    async fn start_authorization(
+        &self,
+        _pending: PendingAuthorizationMutation,
+    ) -> Result<AuthorizationStarted, ProviderAdminError> {
+        Err(admin_unsupported())
+    }
+    async fn complete_authorization(
+        &self,
+        _command: CompleteAuthorization,
+    ) -> Result<PreparedAuthorizationCommit, ProviderAdminError> {
+        Err(admin_unsupported())
+    }
+    async fn prepare_refresh(
+        &self,
+        _command: PrepareCredentialRefresh,
+    ) -> Result<PreparedCredentialRotation, ProviderAdminError> {
+        Err(admin_unsupported())
+    }
+    async fn export_credentials(
+        &self,
+        _credentials: Vec<ProviderExportCredentialInput>,
+    ) -> Result<ProviderExport, ProviderAdminError> {
+        Err(admin_unsupported())
+    }
 }
 
 #[cfg(test)]
-mod responses_tests {
+mod tests {
     use super::*;
     use ovload_core::event::FinishReason;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn catalog_slot_waits_when_all_permits_are_busy() {
+        let capacity = Semaphore::new(4);
+        let occupied = capacity.acquire_many(4).await.unwrap();
+        let waiting = acquire_catalog_slot(&capacity);
+        tokio::pin!(waiting);
+        assert!(futures::poll!(&mut waiting).is_pending());
+        drop(occupied);
+        assert!(waiting.await.is_some());
+    }
+
+    #[test]
+    fn custom_voice_chooses_the_first_schedulable_account() {
+        use ovload_core::account::{AccountSelectionPolicy, RotationStrategy};
+        let now = SystemTime::now();
+        let revision = CredentialRevision::new(1).unwrap();
+        let candidates = ["cooled", "excluded", "busy", "voice_b", "voice_a"].map(|name| {
+            let id = ProviderAccountId::new(format!("acct_{name}")).unwrap();
+            let cooldown = (name == "cooled").then(|| {
+                ProviderCooldown::new(id.clone(), revision, now + Duration::from_secs(60))
+                    .scheduling_state()
+            });
+            AccountCandidate {
+                account: ProviderAccount::new(
+                    id,
+                    ProviderKind::new(XAI_API_PROVIDER_NAME).unwrap(),
+                    name.to_owned(),
+                    None,
+                    "api_key".to_owned(),
+                    revision,
+                    None,
+                ),
+                signals: AccountRuntimeSignals {
+                    in_flight: u32::from(name == "busy"),
+                    last_started_at: None,
+                    quota_reset_at: None,
+                    quota_remaining_rank: None,
+                    cooldown,
+                    failure_rate_basis_points: None,
+                    first_output_latency_ms: None,
+                },
+            }
+        });
+        let context = AccountSelectionContext {
+            policy: AccountSelectionPolicy::new(RotationStrategy::Smart, std::num::NonZeroU32::MIN),
+            now,
+            excluded_accounts: [ProviderAccountId::new("acct_excluded").unwrap()].into(),
+            busy_accounts: BTreeSet::new(),
+            preferred_account: Some(ProviderAccountId::new("acct_voice_b").unwrap()),
+            preferred_account_overrides_weight: false,
+            round_robin_cursor: 0,
+            eligibility: AccountEligibilityPolicy::Enforce,
+            account_scope: None,
+            reserved_concurrency: 0,
+        };
+        assert_eq!(
+            first_custom_voice_account(&candidates, &context),
+            Some(ProviderAccountId::new("acct_voice_a").unwrap()),
+        );
+    }
 
     #[test]
     fn native_responses_restricts_tools_and_enforces_request_limits() {
@@ -1836,7 +2594,7 @@ mod responses_tests {
                 .send()
                 .await
                 .unwrap();
-            let error = status_error(response).await;
+            let error = status_error(response, "test-key").await;
             assert_eq!(error.send_state(), UpstreamSendState::Sent);
             assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429));
             assert_eq!(error.kind(), kind);
@@ -1980,704 +2738,86 @@ mod responses_tests {
             matches!(fact, GatewayEvent::Completed(meta) if meta.finish_reason() == Some(FinishReason::ToolCall))
         }));
     }
-}
 
-fn build_xai_api_observation(
-    response: &reqwest::Response,
-    headers_ms: u64,
-    service_tier: Option<&str>,
-) -> Result<ProviderResponseObservation, ProviderError> {
-    let transport = UpstreamTransport::new("http")
-        .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::Sent))?;
-    let version = match response.version() {
-        reqwest::Version::HTTP_09 => UpstreamHttpVersion::Http09,
-        reqwest::Version::HTTP_10 => UpstreamHttpVersion::Http10,
-        reqwest::Version::HTTP_11 => UpstreamHttpVersion::Http11,
-        reqwest::Version::HTTP_2 => UpstreamHttpVersion::Http2,
-        reqwest::Version::HTTP_3 => UpstreamHttpVersion::Http3,
-        _ => UpstreamHttpVersion::Unknown,
-    };
-    let mut observation = ProviderResponseObservation::new(transport)
-        .with_status_code(response.status().as_u16())
-        .with_http_version(version)
-        .with_timings(ProviderResponseTimings {
-            headers_ms: Some(headers_ms),
-            ..ProviderResponseTimings::default()
-        });
-    if let Some(request_id) = ["x-request-id", "request-id"].into_iter().find_map(|name| {
-        response
-            .headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    }) {
-        observation = observation.with_request_id(OpaqueUpstreamValue::new(request_id));
-    }
-    if let Some(tier) = service_tier {
-        observation = observation.with_service_tier_if_valid(tier.to_owned());
-    }
-    Ok(observation)
-}
+    #[tokio::test]
+    async fn custom_endpoint_dns_is_left_to_the_account_proxy() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-fn observe_xai_api_response(
-    observation: &mut ProviderResponseObservation,
-    events: &[ProviderEvent],
-    service_tier: Option<&str>,
-    started_at: Instant,
-) -> bool {
-    let tier_changed = service_tier.is_some() && service_tier != observation.service_tier();
-    if let Some(tier) = service_tier.filter(|_| tier_changed) {
-        *observation = observation.clone().with_service_tier_if_valid(tier);
-    }
-    if events.is_empty() {
-        return tier_changed;
-    }
-    let previous = observation.timings();
-    let mut timings = previous;
-    let ms = elapsed_ms(started_at);
-    timings.first_event_ms.get_or_insert(ms);
-    for fact in events.iter().flat_map(ProviderEvent::canonical_facts) {
-        match fact {
-            GatewayEvent::ReasoningDelta(delta) if !delta.text.is_empty() => {
-                timings.first_reasoning_ms.get_or_insert(ms);
-                timings.first_token_ms.get_or_insert(ms);
-            }
-            GatewayEvent::TextDelta(delta) if !delta.text.is_empty() => {
-                timings.first_text_ms.get_or_insert(ms);
-                timings.first_token_ms.get_or_insert(ms);
-            }
-            GatewayEvent::ToolCallDelta(delta) if !delta.arguments_delta.is_empty() => {
-                timings.first_token_ms.get_or_insert(ms);
-            }
-            _ => {}
-        }
-    }
-    if timings == previous {
-        return tier_changed;
-    }
-    *observation = observation.clone().with_timings(timings);
-    true
-}
-
-struct ManagedConnection {
-    provider: Arc<XaiApiProvider>,
-    selected: Arc<SelectedAccount>,
-    context: AttemptContext,
-    model: UpstreamModelId,
-    requested_service_tier: Option<String>,
-}
-
-impl UpstreamAccountConnection for ManagedConnection {
-    fn account_id(&self) -> &ProviderAccountId {
-        self.selected.account.id()
-    }
-    fn credential_revision(&self) -> CredentialRevision {
-        self.selected.account.revision()
-    }
-    fn authentication_kind(&self) -> &str {
-        self.selected.account.authentication_kind()
-    }
-    fn outbound_proxy(&self) -> Option<&OutboundProxy> {
-        self.selected.account.outbound_proxy()
-    }
-    fn authorization(&self) -> Result<Vec<MiddlewareHeader>, ProviderError> {
-        Ok(vec![MiddlewareHeader::new(
-            "authorization",
-            Bytes::from(format!("Bearer {}", self.selected.credential.api_key)),
-        )])
-    }
-    fn calculate_cost(&self, service_tier: Option<&str>, usage: &Usage) -> Option<CalculatedCost> {
-        evaluate_pricing(
-            self.model.as_str(),
-            usage,
-            service_tier.or(self.requested_service_tier.as_deref()),
-            self.context
-                .model_pricing(&self.provider.kind, self.model.as_str()),
-        )
-        .map(|b| b.calculated_cost())
-    }
-    fn record_failure(&self, failure: ProviderError) -> BoxFuture<'_, ProviderError> {
-        Box::pin(async move {
-            self.provider
-                .record_failure(&self.selected.account, &failure)
-                .await;
-            failure
-        })
-    }
-}
-
-fn run_managed_adapter(
-    provider: Arc<XaiApiProvider>,
-    selected: Arc<SelectedAccount>,
-    model: UpstreamModelId,
-    context: AttemptContext,
-    operation: Operation,
-    headers: Vec<MiddlewareHeader>,
-    adapter: Arc<dyn UpstreamAdapter>,
-) -> Result<ProviderStream, ProviderError> {
-    if !adapter.supports_authentication(selected.account.authentication_kind()) {
-        return Err(unsupported_req());
-    }
-    let metadata = ProviderCallMetadata::new(
-        provider.kind.clone(),
-        model.clone(),
-        selected.account.id().clone(),
-        UpstreamTransport::new(adapter.transport())
-            .map_err(|_| err(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?,
-    )
-    .with_account_snapshot(Some(AccountHistorySnapshot::from_account(
-        &selected.account,
-    )));
-    let requested_service_tier = match &operation {
-        Operation::Generate(generate) => generate
-            .protocol_payload()
-            .body()
-            .get("service_tier")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        _ => None,
-    };
-    let connection = Arc::new(ManagedConnection {
-        provider: Arc::clone(&provider),
-        selected: Arc::clone(&selected),
-        context: context.clone(),
-        model,
-        requested_service_tier,
-    });
-    let mut upstream = adapter.execute(UpstreamAdapterInvocation {
-        operation,
-        headers,
-        context: context.clone(),
-        metadata: metadata.clone(),
-        account: connection,
-    });
-    let feedback = provider.ports.account_feedback();
-    let lease = Arc::clone(&selected);
-    let events = async_stream::try_stream! {
-        loop {
-            let next = tokio::select! {
-                biased;
-                _ = context.cancellation().cancelled() => Err(err(ProviderErrorKind::Cancelled, UpstreamSendState::Ambiguous)),
-                _ = context.deadline().wait() => Err(err(ProviderErrorKind::Timeout, UpstreamSendState::Ambiguous)),
-                next = upstream.next() => Ok(next),
-            }?;
-            let Some(event) = next else { break; };
-            let event = event?;
-            let completed = event
-                .canonical_facts()
-                .iter()
-                .any(|f| matches!(f, GatewayEvent::Completed(_)));
-            if completed {
-                provider
-                    .record_success(&selected.account, context.is_diagnostic_required_account())
-                    .await;
-            }
-            yield event;
-            if completed {
-                break;
-            }
-        }
-    };
-    Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
-}
-
-impl LiveGateway for XaiApiProvider {
-    fn direct_realtime_models(&self) -> &'static [&'static str] {
-        &["grok-voice"]
-    }
-
-    fn open_realtime<'a>(
-        &'a self,
-        request: DirectRealtimeRequest<'a>,
-    ) -> BoxFuture<'a, Result<LiveRelay, LiveGatewayError>> {
-        Box::pin(async move {
-            let (loaded, lease) =
-                ovload_realtime::select_account(&self.ports, &self.kind, &request, "grok-voice")
-                    .await?;
-            let credential = ApiKeyCredential::decode(loaded.credential.expose_to_provider())
-                .map_err(|_| ovload_realtime::credential_unavailable())?;
-            let base = parse_base_url(&credential.base_url)
-                .map_err(|_| ovload_realtime::credential_unavailable())?;
-            let url = ovload_realtime::websocket_url(base.clone(), None, &request.query)?;
-            let client = build_account_transport(&loaded.account, &base, true)
-                .await
-                .map_err(|_| ovload_realtime::credential_unavailable())?;
-
-            ovload_realtime::connect(client, url, &credential.api_key, None, request, lease).await
-        })
-    }
-}
-
-#[async_trait]
-impl Provider for XaiApiProvider {
-    fn realtime_gateway(self: Arc<Self>) -> Option<Arc<dyn LiveGateway>> {
-        Some(self)
-    }
-
-    fn name(&self) -> &str {
-        self.kind.as_str()
-    }
-    fn catalog_generation(&self) -> ProviderCatalogGeneration {
-        ProviderCatalogGeneration::new(self.generation.load(Ordering::Relaxed))
-    }
-    fn model_catalog_is_exhaustive(&self) -> bool {
-        false
-    }
-    async fn query_model_capabilities(
-        &self,
-    ) -> Result<Vec<ProviderModelCapabilities>, ProviderError> {
-        let mut models = BTreeMap::<UpstreamModelId, BTreeSet<ProviderAccountId>>::new();
-        let accounts = self
-            .accounts(None)
-            .await?
-            .into_iter()
-            .filter(|account| {
-                account.enabled()
-                    && matches!(
-                        account.credential_state(),
-                        CredentialState::Unknown | CredentialState::Ready
-                    )
-            })
-            .collect::<Vec<_>>();
-        let catalogs = futures::stream::iter(accounts)
-            .map(|account| async move {
-                self.catalog(&account, false)
-                    .await
-                    .map(|c| (account.id().clone(), c))
-            })
-            .buffer_unordered(4)
-            .try_collect::<Vec<_>>()
-            .await?;
-        for (account, catalog) in catalogs {
-            for model in catalog.models {
-                if !self.direct_realtime_models().contains(&model.as_str()) {
-                    models.entry(model).or_default().insert(account.clone());
-                }
-            }
-        }
-        Ok(models
-            .into_iter()
-            .map(|(model, accounts)| {
-                ProviderModelCapabilities::new(
-                    model,
-                    ModelCapabilities::new([OperationKind::Generate].into(), None)
-                        .with_upstream_feature_validation(),
-                )
-                .with_catalog_accounts(accounts)
-            })
-            .collect())
-    }
-    fn account_scheduler(self: Arc<Self>) -> Arc<dyn AccountScheduler> {
-        Arc::new(XaiApiScheduler { provider: self })
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ImportDoc {
-    schema_version: u32,
-    name: String,
-    api_key: String,
-    base_url: String,
-    #[serde(default)]
-    upstream_protocol: UpstreamProtocol,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RotationDoc {
-    base_url: String,
-    transport: String,
-    api_key: Option<String>,
-    upstream_protocol: Option<UpstreamProtocol>,
-}
-
-impl RotationDoc {
-    fn apply(
-        self,
-        current: ApiKeyCredential,
-    ) -> Result<(ApiKeyCredential, bool), ProviderAdminError> {
-        if self.transport != "http" {
-            return Err(admin_unsupported());
-        }
-        let current_base = parse_base_url(&current.base_url).map_err(|_| admin_invalid())?;
-        let base = parse_base_url(&self.base_url).map_err(|_| admin_invalid())?;
-        let preserve_credential_state = current_base == base
-            && self
-                .api_key
-                .as_ref()
-                .is_none_or(|key| key == &current.api_key);
-        if self.api_key.is_none() && current_base.origin() != base.origin() {
-            return Err(admin_invalid());
-        }
-        let credential = ApiKeyCredential {
-            schema_version: 1,
-            api_key: self.api_key.unwrap_or(current.api_key),
-            base_url: base.into(),
-            upstream_protocol: self.upstream_protocol.unwrap_or(current.upstream_protocol),
-        };
-        credential.validate().map_err(|_| admin_invalid())?;
-        Ok((credential, preserve_credential_state))
-    }
-}
-
-struct NoopCommitGuard;
-impl CredentialCommitGuard for NoopCommitGuard {
-    fn finish(self: Box<Self>) {}
-}
-
-fn admin_invalid() -> ProviderAdminError {
-    ProviderAdminError::new(ProviderAdminErrorKind::Invalid)
-}
-fn admin_unsupported() -> ProviderAdminError {
-    ProviderAdminError::new(ProviderAdminErrorKind::Unsupported)
-}
-fn admin_request_error(error: ProviderError) -> ProviderAdminError {
-    let msg = match error.kind() {
-        ProviderErrorKind::Unauthorized => {
-            "Upstream rejected xAI API credentials (401); check that the key is valid"
-        }
-        ProviderErrorKind::PermissionDenied => {
-            "Upstream denied access (403); check account permissions"
-        }
-        ProviderErrorKind::RateLimited => "Upstream rate limited (429); retry later",
-        ProviderErrorKind::Timeout => {
-            "Timed out connecting to upstream; check network and account outbound proxy"
-        }
-        ProviderErrorKind::Transport => {
-            "Failed to connect to upstream; check endpoint URL and network"
-        }
-        _ => "Upstream service is temporarily unavailable; retry later",
-    };
-    ProviderAdminError::new(ProviderAdminErrorKind::BadGateway)
-        .with_public_message(msg)
-        .with_source(error)
-}
-
-#[async_trait]
-impl ProviderAdmin for XaiApiProvider {
-    fn pricing_catalog(&self) -> ovload_admin::model::pricing::ProviderPricingCatalog {
-        crate::transport::canonical::pricing_catalog()
-    }
-
-    fn account_capabilities(
-        &self,
-        _account_id: &ProviderAccountId,
-        _authentication_kind: &str,
-    ) -> ProviderAccountCapabilities {
-        ProviderAccountCapabilities::default()
-    }
-    fn provider_kind(&self) -> &ProviderKind {
-        &self.kind
-    }
-    async fn account_unavailable(&self, account_id: &ProviderAccountId) {
-        self.catalogs.lock().await.remove(account_id);
-        self.generation.fetch_add(1, Ordering::Relaxed);
-    }
-    async fn account_facts_changed(&self, account_ids: &[ProviderAccountId]) {
-        let mut catalogs = self.catalogs.lock().await;
-        for id in account_ids {
-            catalogs.remove(id);
-        }
-        self.generation.fetch_add(1, Ordering::Relaxed);
-    }
-    async fn connection_test_operation(
-        &self,
-        model: &UpstreamModelId,
-        input_text: &str,
-    ) -> Result<Operation, ProviderAdminError> {
-        self.connection_test_operation_with_reasoning(model, input_text, None)
-            .await
-    }
-    async fn connection_test_operation_with_reasoning(
-        &self,
-        model: &UpstreamModelId,
-        input_text: &str,
-        reasoning_effort: Option<&str>,
-    ) -> Result<Operation, ProviderAdminError> {
-        let mut body = Map::new();
-        body.insert("model".into(), Value::String(model.as_str().to_owned()));
-        body.insert("input".into(), Value::String(input_text.to_owned()));
-        body.insert("stream".into(), Value::Bool(true));
-        body.insert("store".into(), Value::Bool(false));
-        body.insert("max_output_tokens".into(), Value::from(64));
-        if let Some(effort) = reasoning_effort
-            .map(str::trim)
-            .filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case("default"))
-        {
-            body.insert(
-                "reasoning".into(),
-                serde_json::json!({ "effort": effort.to_ascii_lowercase() }),
-            );
-        }
-        let payload = ProtocolPayload::json_object("openai", body).map_err(|_| admin_invalid())?;
-        Ok(Operation::Generate(GenerateRequest::from_protocol_payload(
-            payload,
-        )))
-    }
-    fn dashboard_wire_profile(&self) -> Option<DashboardWireProfile> {
-        None
-    }
-    fn calculated_billing(
-        &self,
-        input: &ProviderBillingInput,
-    ) -> Result<Option<CalculatedBillingBreakdown>, ProviderAdminError> {
-        crate::admin::reconstruct_calculated_billing(input)
-    }
-    fn evaluate_usage_pricing(
-        &self,
-        input: &ProviderUsagePricingInput,
-        explicit_pricing: Option<&ModelPriceOverride>,
-    ) -> Result<Option<CalculatedCostBreakdown>, ProviderAdminError> {
-        Ok(evaluate_pricing(
-            &input.upstream_model_id,
-            &input.usage,
-            input.service_tier.as_deref(),
-            explicit_pricing,
-        ))
-    }
-    async fn preview_import_models(
-        &self,
-        command: PrepareCredentialImport,
-    ) -> Result<ProviderModels, ProviderAdminError> {
-        let _slot = self
-            .catalog_capacity
-            .try_acquire()
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Unavailable))?;
-        let prepared = self.prepare_import(command).await?;
-        let entry = prepared
-            .credentials
-            .into_iter()
-            .next()
-            .ok_or_else(admin_invalid)?;
-        let credential = ApiKeyCredential::decode(
-            entry
-                .provider_material
-                .expose_to_provider()
-                .expose_to_provider(),
-        )
-        .map_err(|_| admin_invalid())?;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = OutboundProxy::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let account = ProviderAccount::new(
-            entry.account_id,
-            self.kind.clone(),
-            entry.name,
-            None,
-            "api_key".to_owned(),
-            CredentialRevision::new(1).map_err(|_| admin_invalid())?,
-            None,
-        )
-        .with_outbound_proxy(entry.outbound_proxy);
-        let models =
-            tokio::time::timeout(Duration::from_secs(30), fetch_models(&account, &credential))
-                .await
-                .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::BadGateway))?
-                .map_err(admin_request_error)?;
-        Ok(ProviderModels {
-            models: models
-                .into_iter()
-                .map(|id| ProviderModel {
-                    name: id.as_str().to_owned(),
-                    id,
-                })
-                .collect(),
-            observed_at: Some(Utc::now()),
-        })
+            ProviderAccountId::new("acct_proxy_fixture").unwrap(),
+            ProviderKind::new(XAI_API_PROVIDER_NAME).unwrap(),
+            "Proxy fixture".to_owned(), None, "api_key".to_owned(),
+            CredentialRevision::new(1).unwrap(), None,
+        ).with_outbound_proxy(Some(proxy));
+        let url = Url::parse("https://custom-gateway.invalid/v1/models").unwrap();
+        let pool = AccountClients::default();
+        let client = build_account_transport(&pool, &account, &url, false).unwrap();
+        build_account_transport(&pool, &account, &url, false).unwrap();
+        assert_eq!(pool.lock().unwrap().len(), 1);
+        let request = tokio::spawn(async move { client.get(url).send().await });
+        let (mut proxy_socket, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept()).await.unwrap().unwrap();
+        let mut header = Vec::new();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !header.ends_with(b"\r\n\r\n") && header.len() < 4096 {
+                header.push(proxy_socket.read_u8().await.unwrap());
+            }
+        }).await.unwrap();
+        assert!(header.starts_with(b"CONNECT custom-gateway.invalid:443 HTTP/1.1\r\n"));
+        proxy_socket.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+        assert!(request.await.unwrap().is_err());
+        assert_eq!(normalize_remote_dns_proxy("SoCkS5://proxy.example:1080"), "socks5h://proxy.example:1080");
     }
-    async fn prepare_import(
-        &self,
-        command: PrepareCredentialImport,
-    ) -> Result<PreparedCredentialImport, ProviderAdminError> {
-        let imported: ImportDoc = serde_json::from_value(Value::Object(
-            command
-                .document
-                .expose_to_provider()
-                .expose_to_provider()
-                .clone(),
-        ))
-        .map_err(|_| admin_invalid())?;
-        if imported.name.trim().is_empty()
-            || imported.name.len() > 512
-            || imported.name.chars().any(char::is_control)
-        {
-            return Err(admin_invalid());
-        }
-        let credential = ApiKeyCredential {
-            schema_version: imported.schema_version,
-            api_key: imported.api_key,
-            base_url: parse_base_url(&imported.base_url)
-                .map_err(|_| admin_invalid())?
-                .into(),
-            upstream_protocol: imported.upstream_protocol,
+
+    #[tokio::test]
+    async fn upstream_error_preserves_bounded_body_code_and_request_id() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let server = MockServer::start().await;
+        let body = json!({"error": {
+            "message": "Request rejected for 01234567-89ab-cdef-0123-456789abcdef",
+            "code": "invalid_model", "type": "invalid_request_error"
+        }});
+        Mock::given(path("/models")).respond_with(ResponseTemplate::new(400)
+            .insert_header("x-request-id", "upstream-test-request").set_body_json(&body))
+            .mount(&server).await;
+        let response = Client::builder().no_proxy().build().unwrap()
+            .get(format!("{}/models", server.uri())).send().await.unwrap();
+        let error = status_error(response, "fixture-key").await;
+        let raw = error.raw_upstream_error().unwrap().as_str();
+        assert_eq!(serde_json::from_str::<Value>(raw).unwrap(), body);
+        assert_eq!(error.upstream_request_id().unwrap().as_str(), "upstream-test-request");
+        assert_eq!(error.upstream_code().unwrap().as_str(), "invalid_model");
+        let visible = error.client_visible_upstream_error().unwrap();
+        assert_eq!(visible.message(), "Request rejected for [redacted]");
+        assert_eq!(visible.error_type(), Some("invalid_request_error"));
+    }
+
+    #[test]
+    fn error_body_redacts_api_keys_after_json_decoding() {
+        let body = br#"{"error":{"message":"Rejected fixture\u002dkey","fixture\u002dkey":["fixture-key"]}}"#;
+        let redacted = redact_error_body(body, "fixture-key");
+        assert_eq!(serde_json::from_str::<Value>(&redacted).unwrap(), json!({
+            "error": {"message": "Rejected [REDACTED]", "[REDACTED]": ["[REDACTED]"]}
+        }));
+    }
+
+    #[tokio::test]
+    async fn model_discovery_uses_successful_accounts_and_reports_all_failed() {
+        let failed = ProviderAccountId::new("acct_failed").unwrap();
+        let healthy = ProviderAccountId::new("acct_healthy").unwrap();
+        let model = UpstreamModelId::new("grok-4").unwrap();
+        let catalog = Catalog {
+            revision: CredentialRevision::new(1).unwrap(),
+            egress: String::new(), models: vec![model.clone()],
+            observed_at: Utc::now(), expires_at: Instant::now(),
         };
-        credential.validate().map_err(|_| admin_invalid())?;
-        let id = ProviderAccountId::new(format!("acct_{}", uuid::Uuid::now_v7().simple()))
-            .map_err(|_| admin_invalid())?;
-        Ok(PreparedCredentialImport {
-            provider_kind: self.kind.clone(),
-            credentials: vec![PreparedCredentialCreate {
-                model_access: None,
-                outbound_proxy: command.default_outbound_proxy,
-                account_id: id,
-                provider_kind: self.kind.clone(),
-                name: imported.name.trim().to_owned(),
-                email: None,
-                upstream_user_id: None,
-                upstream_account_id: None,
-                plan_type: None,
-                authentication_kind: "api_key".to_owned(),
-                provider_material: credential.document()?,
-                has_refresh_token: false,
-                access_token_expires_at: None,
-                next_refresh_at: None,
-                enabled: true,
-                credential_state: AdminCredentialState::Unknown,
-                credential_observed_at: Utc::now(),
-            }],
-        })
-    }
-    async fn prepare_rotation(
-        &self,
-        command: PrepareCredentialRotation,
-    ) -> Result<PreparedCredentialRotation, ProviderAdminError> {
-        if command.account.provider_kind != self.kind
-            || command.account.authentication_kind != "api_key"
-        {
-            return Err(admin_invalid());
-        }
-        let rotation: RotationDoc = serde_json::from_value(Value::Object(
-            command
-                .provider_material
-                .expose_to_provider()
-                .expose_to_provider()
-                .clone(),
-        ))
-        .map_err(|_| admin_invalid())?;
-        let id = ProviderAccountId::new(command.account.id.clone()).map_err(|_| admin_invalid())?;
-        let revision = CredentialRevision::new(command.account.credential_revision.get())
-            .map_err(|_| admin_invalid())?;
-        let loaded = self
-            .ports
-            .accounts()
-            .load_credential(&id, revision)
-            .await
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Conflict))?;
-        let current = ApiKeyCredential::decode(loaded.credential.expose_to_provider())
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Internal))?;
-        let (credential, preserve_credential_state) = rotation.apply(current)?;
-        Ok(PreparedCredentialRotation::new(
-            PreparedCredentialRotationFacts {
-                account_id: id,
-                provider_kind: self.kind.clone(),
-                expected_credential_revision: command.account.credential_revision,
-                replacement_identity: None,
-                name: command.account.name,
-                email: command.account.email,
-                plan_type: command.account.plan_type,
-                preserve_profile: true,
-                preserve_credential_state,
-                provider_material: credential.document()?,
-                has_refresh_token: false,
-                access_token_expires_at: None,
-                next_refresh_at: None,
-            },
-            Box::new(NoopCommitGuard),
-        ))
-    }
-    async fn account_configuration(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<Option<ProviderDocument>, ProviderAdminError> {
-        let account = self
-            .account(account_id)
-            .await
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::NotFound))?;
-        let loaded = self
-            .ports
-            .accounts()
-            .load_credential(account_id, account.revision())
-            .await
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Unavailable))?;
-        let credential = ApiKeyCredential::decode(loaded.credential.expose_to_provider())
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::Internal))?;
-        let fields = Map::from_iter([
-            ("base_url".into(), Value::String(credential.base_url)),
-            ("transport".into(), Value::String("http".into())),
-            (
-                "upstream_protocol".into(),
-                serde_json::json!(credential.upstream_protocol),
-            ),
-        ]);
-        Ok(Some(ProviderDocument::new(OpaqueProviderData::new(fields))))
-    }
-    async fn models(
-        &self,
-        account_id: &ProviderAccountId,
-        refresh: bool,
-    ) -> Result<ProviderModels, ProviderAdminError> {
-        let account = self
-            .account(account_id)
-            .await
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::NotFound))?;
-        let catalog = self
-            .catalog(&account, refresh)
-            .await
-            .map_err(admin_request_error)?;
-        Ok(ProviderModels {
-            models: catalog
-                .models
-                .into_iter()
-                .map(|id| ProviderModel {
-                    name: id.as_str().to_owned(),
-                    id,
-                })
-                .collect(),
-            observed_at: Some(catalog.observed_at),
-        })
-    }
-    async fn quota(
-        &self,
-        request: ProviderQuotaRequest,
-    ) -> Result<ProviderQuota, ProviderAdminError> {
-        self.account(&request.account_id)
-            .await
-            .map_err(|_| ProviderAdminError::new(ProviderAdminErrorKind::NotFound))?;
-        if request.refresh {
-            return Err(admin_unsupported());
-        }
-        Ok(ProviderQuota {
-            plan_type: None,
-            observed_at: None,
-            refresh_token_expires_at: None,
-            windows: Vec::new(),
-            credits: None,
-            limit_reached: false,
-            provider_data: None,
-        })
-    }
-    async fn start_authorization(
-        &self,
-        _pending: PendingAuthorizationMutation,
-    ) -> Result<AuthorizationStarted, ProviderAdminError> {
-        Err(admin_unsupported())
-    }
-    async fn complete_authorization(
-        &self,
-        _command: CompleteAuthorization,
-    ) -> Result<PreparedAuthorizationCommit, ProviderAdminError> {
-        Err(admin_unsupported())
-    }
-    async fn prepare_refresh(
-        &self,
-        _command: PrepareCredentialRefresh,
-    ) -> Result<PreparedCredentialRotation, ProviderAdminError> {
-        Err(admin_unsupported())
-    }
-    async fn export_credentials(
-        &self,
-        _credentials: Vec<ProviderExportCredentialInput>,
-    ) -> Result<ProviderExport, ProviderAdminError> {
-        Err(admin_unsupported())
+        let unavailable = || err(ProviderErrorKind::Unavailable, UpstreamSendState::Sent);
+        let results = futures::stream::iter([(failed.clone(), Err(unavailable())), (healthy.clone(), Ok(catalog))]);
+        let models = collect_available_catalogs(results, &[]).await.unwrap();
+        assert_eq!(models.get(&model), Some(&BTreeSet::from([healthy])));
+        let results = futures::stream::iter([(failed, Err(unavailable()))]);
+        assert_eq!(collect_available_catalogs(results, &[]).await.unwrap_err().kind(), ProviderErrorKind::Unavailable);
     }
 }

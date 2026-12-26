@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 验证 Grok 压缩请求的历史顺序、约束与终态触发处理
+//! Tests Grok compaction history, constraints, and terminal events.
 
 use ovload_core::event::{
     GatewayEvent, ProtocolWireEvent, ProviderEvent, ReasoningDelta, TextDelta, ToolCallDelta,
@@ -36,6 +36,16 @@ fn valid_summary(secret: &str) -> String {
     )
 }
 
+fn finish_summary(mut decoder: GrokCompactionSummaryDecoder) -> Result<String, GrokCompactionDecodeError> {
+    let encrypted = ProtocolWireEvent::json_with_sse_metadata(
+        "openai", Some("response.output_item.done".to_owned()),
+        json!({"item": {"type": "reasoning", "encrypted_content": "fixture-ciphertext"}}),
+        None, None,
+    ).expect("reasoning fixture");
+    decoder.observe(&ProviderEvent::wire(encrypted))?;
+    decoder.finish_with_encrypted_content().map(|(summary, _)| summary.unwrap_or_default())
+}
+
 fn decode_summary(raw: &str) -> Result<String, GrokCompactionDecodeError> {
     let mut decoder = GrokCompactionSummaryDecoder::new();
     decoder.observe(&ProviderEvent::canonical(GatewayEvent::TextDelta(
@@ -44,7 +54,7 @@ fn decode_summary(raw: &str) -> Result<String, GrokCompactionDecodeError> {
             text: raw.to_owned(),
         },
     )))?;
-    decoder.finish()
+    finish_summary(decoder)
 }
 
 #[test]
@@ -328,8 +338,8 @@ fn decoder_should_fall_back_to_completed_output_without_text_deltas() {
         .expect("terminal response");
 
     assert_eq!(
-        decoder.finish().expect("summary"),
-        "first part\nsecond part"
+        decoder.finish_with_encrypted_content().expect("summary and reasoning"),
+        (Some("first part\nsecond part".to_owned()), "real-ciphertext".to_owned())
     );
 }
 
@@ -368,7 +378,7 @@ fn decoder_should_prefer_complete_terminal_output_over_partial_deltas() {
         .expect("terminal response");
 
     assert_eq!(
-        decoder.finish().expect("summary"),
+        finish_summary(decoder).expect("summary"),
         "complete terminal summary"
     );
 }
@@ -392,7 +402,7 @@ fn decoder_should_ignore_reasoning_delta() {
             },
         )))
         .expect("summary text");
-    let summary = decoder.finish().expect("summary");
+    let summary = finish_summary(decoder).expect("summary");
 
     assert!(!summary.as_str().contains("private reasoning"));
 }
@@ -418,11 +428,11 @@ fn decoder_should_ignore_tool_call_when_summary_text_is_present() {
             },
         )))
         .expect("summary text");
-    assert!(decoder.finish().is_ok());
+    assert!(finish_summary(decoder).is_ok());
 }
 
 #[test]
-fn decoder_should_accept_a_valid_summary_without_interpreting_terminal_state() {
+fn decoder_should_require_encrypted_reasoning_even_when_text_is_present() {
     let mut decoder = GrokCompactionSummaryDecoder::new();
     decoder
         .observe(&ProviderEvent::canonical(GatewayEvent::TextDelta(
@@ -432,7 +442,7 @@ fn decoder_should_accept_a_valid_summary_without_interpreting_terminal_state() {
             },
         )))
         .expect("summary text");
-    assert!(decoder.finish().is_ok());
+    assert_eq!(decoder.finish_with_encrypted_content().unwrap_err(), GrokCompactionDecodeError::MissingEncryptedContent);
 }
 
 #[test]

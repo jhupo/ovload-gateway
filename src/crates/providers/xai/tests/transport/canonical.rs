@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 验证 Grok 事件转换的模型、用量、首个输出与完成语义
+//! Tests Grok event conversion, usage, first output, and completion.
 
 use ovload_core::error::ProviderError;
 use ovload_core::event::{ContentKind, FinishReason, GatewayEvent, ProviderEvent};
@@ -10,7 +10,7 @@ use ovload_protocol::openai::sse::{encode_sse_event, encode_sse_event_with_metad
 use serde_json::Value;
 
 use provider_xai::{
-    GrokCanonicalDecoder, GrokResponsesRequest, grok_billing_breakdown,
+    GrokCanonicalDecoder, GrokResponsesRequest,
     grok_billing_breakdown_with_tier,
 };
 
@@ -271,7 +271,7 @@ fn decoder_should_calculate_grok_45_token_cost() {
 
 #[test]
 fn billing_breakdown_should_match_the_calculated_terminal_cost() {
-    let breakdown = grok_billing_breakdown("grok-4.5", 100, 10, 25).expect("known Grok pricing");
+    let breakdown = grok_billing_breakdown_with_tier("grok-4.5", 100, 10, 25, None).expect("known Grok pricing");
 
     assert_eq!(breakdown.input_amount().amount().scaled(), 1_500_000);
     assert_eq!(breakdown.cache_read_amount().amount().scaled(), 75_000);
@@ -302,7 +302,7 @@ fn zero_provider_cost_should_use_available_token_pricing() {
 
 #[test]
 fn billing_should_price_grok_46_cache_and_priority_at_the_context_boundary() {
-    // 短、长上下文分别检查普通输入、缓存、输出的单价，Priority 只采用已确认档位
+    // Check short and long context rates and accept only recognized service tiers.
     for (input, tier, expected) in [
         (199_999, None, ["2", "0.5", "6"]),
         (200_000, None, ["4", "1", "12"]),
@@ -310,7 +310,7 @@ fn billing_should_price_grok_46_cache_and_priority_at_the_context_boundary() {
         (200_000, Some("priority"), ["8", "2", "24"]),
     ] {
         let billing = grok_billing_breakdown_with_tier("grok-4.6", input, 10, 20, tier)
-            .expect("Grok 4.6 价格");
+            .expect("Grok 4.6 pricing");
         let rates = [
             billing.input_price_per_million(),
             billing.cache_read_price_per_million(),
@@ -329,38 +329,39 @@ fn billing_should_price_grok_46_cache_and_priority_at_the_context_boundary() {
     }
     assert!(grok_billing_breakdown_with_tier("grok-4.6", 10, 1, 0, Some("future")).is_none());
     let priority = grok_billing_breakdown_with_tier("grok-4.6", 100, 10, 20, Some("priority"))
-        .expect("Priority 价格");
+        .expect("Priority pricing");
     assert_eq!(priority.standard_amount().amount().scaled(), 2_300_000);
     assert_eq!(priority.total_amount().amount().scaled(), 4_600_000);
     assert_eq!(priority.multiplier_percent(), 200);
 }
 
 fn pricing_events(response: Value, request: Option<&GrokResponsesRequest>) -> Vec<GatewayEvent> {
-    pricing_events_with_override(response, request, None)
+    pricing_events_with_override("grok-4.6", response, request, None)
 }
 
 fn pricing_events_with_override(
+    model: &str,
     mut response: Value,
     request: Option<&GrokResponsesRequest>,
     pricing: Option<ovload_core::metering::ModelPriceOverride>,
 ) -> Vec<GatewayEvent> {
     response["id"] = serde_json::json!("resp_pricing");
-    response["model"] = serde_json::json!("grok-4.6");
+    response["model"] = serde_json::json!(model);
     response["status"] = serde_json::json!("completed");
-    let created = serde_json::json!({"type": "response.created", "response": {"id": "resp_pricing", "model": "grok-4.6", "service_tier": "priority"}});
+    let created = serde_json::json!({"type": "response.created", "response": {"id": "resp_pricing", "model": model, "service_tier": "priority"}});
     let completed = serde_json::json!({"type": "response.completed", "response": response});
     let body = format!(
         "event: response.created\ndata: {created}\n\nevent: response.completed\ndata: {completed}\n\n"
     );
     let mut decoder = request
         .map_or_else(
-            || GrokCanonicalDecoder::new("grok-4.6"),
-            |request| GrokCanonicalDecoder::for_request("grok-4.6", request),
+            || GrokCanonicalDecoder::new(model),
+            |request| GrokCanonicalDecoder::for_request(model, request),
         )
         .with_pricing(pricing);
     let events = decoder
         .push(body.as_bytes())
-        .expect("计费未知时仍应交付响应");
+        .expect("the response must be delivered even when its cost is unknown");
     let facts: Vec<_> = events
         .into_iter()
         .flat_map(|event| event.into_parts().0)
@@ -387,6 +388,7 @@ fn custom_pricing_scales_calculations_but_never_changes_reported_cost() {
     }});
     assert_eq!(
         calculated_cost_ticks(&pricing_events_with_override(
+            "grok-4.6",
             response.clone(),
             None,
             Some(pricing.clone())
@@ -396,6 +398,7 @@ fn custom_pricing_scales_calculations_but_never_changes_reported_cost() {
     response["usage"]["input_tokens_details"]["cache_write_tokens"] = serde_json::json!(10);
     assert_eq!(
         calculated_cost_ticks(&pricing_events_with_override(
+            "grok-4.6",
             response.clone(),
             None,
             Some(pricing.clone())
@@ -405,14 +408,15 @@ fn custom_pricing_scales_calculations_but_never_changes_reported_cost() {
     response["service_tier"] = serde_json::json!("priority");
     assert_eq!(
         calculated_cost_ticks(&pricing_events_with_override(
+            "grok-4.6",
             response.clone(),
             None,
             Some(pricing.clone())
         )),
-        Some(4_950_000)
+        Some(9_900_000)
     );
     response["usage"]["cost_in_usd_ticks"] = serde_json::json!(123);
-    let events = pricing_events_with_override(response, None, Some(pricing));
+    let events = pricing_events_with_override("grok-4.6", response, None, Some(pricing));
     assert_eq!(provider_cost_ticks(&events), Some(123));
     assert_eq!(calculated_cost_ticks(&events), None);
 }
@@ -420,10 +424,10 @@ fn custom_pricing_scales_calculations_but_never_changes_reported_cost() {
 #[test]
 fn billing_should_use_the_final_response_tier_and_preserve_provider_cost() {
     for (tier, ticks, calculated, provider) in [
-        ("priority", None, Some(200_000_000), None),
+        ("priority", None, Some(400_000_000), None),
         ("default", None, Some(200_000_000), None),
         ("future", None, None, None),
-        ("priority", Some(0), Some(200_000_000), None),
+        ("priority", Some(0), Some(400_000_000), None),
         ("priority", Some(123), None, Some(123)),
     ] {
         let mut response = serde_json::json!({"service_tier": tier, "output": [], "usage": {"input_tokens": 10_000, "output_tokens": 0}});
@@ -463,8 +467,8 @@ fn billing_should_require_provider_totals_for_server_tools() {
         }
     }
     let request =
-        tool_request(serde_json::json!({"input": "查资料", "tools": [{"type": "web_search"}]}));
-    // 工具结果可能被上游省略，允许调用收费工具时不能仅靠空 output 认定没有附加费
+        tool_request(serde_json::json!({"input": "Look up sources", "tools": [{"type": "web_search"}]}));
+    // An empty output does not rule out a tool charge when the request allows paid tools.
     let mut response =
         serde_json::json!({"output": [], "usage": {"input_tokens": 100, "output_tokens": 1}});
     assert_eq!(
@@ -490,16 +494,49 @@ fn nonzero_provider_cost_should_take_priority_over_calculated_cost() {
 }
 
 #[test]
-fn decoder_uses_the_standard_rate_in_long_context() {
+fn live_billing_applies_long_context_and_priority_together() {
+    let standard_override: ovload_core::metering::ModelPriceOverride =
+        serde_json::from_value(serde_json::json!({
+            "multiplierBps": 10_000, "bands": {"standard": {
+                "input": "2", "output": "6", "cacheRead": "0.5", "cacheWrite": "2"
+            }}
+        })).unwrap();
+    standard_override.validate().unwrap();
+    for (model, pricing) in [
+        ("grok-4.6", None),
+        ("grok-4.6", Some(standard_override.clone())),
+        ("grok-custom-priced", Some(standard_override)),
+    ] {
+        for (input_tokens, tier, expected) in [
+            (199_999, "priority", 7_999_960_000),
+            (200_000, "default", 8_000_000_000),
+            (200_000, "priority", 16_000_000_000),
+        ] {
+            let response = serde_json::json!({
+                "service_tier": tier, "output": [],
+                "usage": {"input_tokens": input_tokens, "output_tokens": 0}
+            });
+            let events = pricing_events_with_override(model, response, None, pricing.clone());
+            assert_eq!(calculated_cost_ticks(&events), Some(expected), "{model}: {tier}");
+        }
+    }
+}
+
+#[test]
+fn decoder_applies_long_context_rates() {
     let events = terminal_cost_events("grok-4.5", 200_000, 50_000, 1_000, None);
 
-    assert_eq!(calculated_cost_ticks(&events), Some(6_983_000_000));
+    assert_eq!(calculated_cost_ticks(&events), Some(13_966_000_000));
 }
 
 #[test]
 fn decoder_should_price_current_official_text_models() {
     for (model, expected_ticks) in [
         ("grok-4.5", 83_000),
+        ("grok-4", 187_500),
+        ("grok-4-fast-reasoning", 7_500),
+        ("grok-3", 187_500),
+        ("grok-3-mini", 8_750),
         ("grok-build-0.1", 32_000),
         ("grok-code-fast-1", 32_000),
         ("grok-4.3", 39_500),
@@ -641,8 +678,8 @@ fn decoder_should_fail_closed_for_non_integer_provider_cost() {
 
 #[test]
 fn decoder_should_tolerate_content_field_error_without_breaking_stream() {
-    // 内容事件的字段校验失败（此处空 delta）不应打断已开始的客户端流
-    // 跳过该事件的 canonical 提取、wire 原样转发，并继续解出终态
+    // Invalid content fields, such as an empty delta, must not interrupt delivery.
+    // Forward the original wire event without canonical facts and continue to completion.
     let body = concat!(
         "event: response.created\n",
         "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_a3\",\"model\":\"grok-code-test\"}}\n\n",
@@ -654,14 +691,14 @@ fn decoder_should_tolerate_content_field_error_without_breaking_stream() {
     let events = GrokCanonicalDecoder::new("fallback")
         .push(body.as_bytes())
         .expect("content field error must not break the stream");
-    // 空 delta 的 wire 帧仍原样转发给客户端（透明）
+    // Forward the empty delta unchanged.
     assert!(
         wire_events(&events)
             .iter()
             .any(|wire| wire.data().get("delta") == Some(&serde_json::json!(""))),
         "malformed delta wire frame should still be forwarded to the client"
     );
-    // 终态仍被解出
+    // The terminal event is still decoded.
     let canonical: Vec<GatewayEvent> = events
         .into_iter()
         .flat_map(|event| event.into_parts().0)
@@ -987,7 +1024,7 @@ fn decoder_should_reject_custom_arguments_beyond_the_buffer_limit() {
         }).to_string(),
     );
     decoder.push(added.as_bytes()).expect("custom item added");
-    // 分帧累计也必须受限，不能只限制单个 SSE frame
+    // Enforce the bound across SSE frames, not just per frame.
     for size in [1 << 20, 1] {
         let delta = encode_sse_event(
             "response.function_call_arguments.delta",
@@ -1642,6 +1679,7 @@ fn deleted_price_never_falls_back_to_builtin_or_zero_cost() {
     let deleted = ovload_core::metering::ModelPriceOverride::deleted();
     for tier in ["default", "priority"] {
         let events = pricing_events_with_override(
+            "grok-4.6",
             serde_json::json!({"service_tier":tier,"output":[],"usage":{"input_tokens":100,"output_tokens":10,"input_tokens_details":{"cached_tokens":20}}}),
             None,
             Some(deleted.clone()),

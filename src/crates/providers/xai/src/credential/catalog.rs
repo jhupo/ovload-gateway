@@ -1,8 +1,8 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! xAI OAuth account 的实时模型目录与可重建 TTL cache 边界
+//! Live xAI OAuth model catalog and rebuildable TTL cache.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::SystemTime;
@@ -15,7 +15,7 @@ use ovload_core::account::{
 use ovload_core::provider_ports::{
     ProviderCatalogCacheKey, ProviderCatalogCachePort, ProviderCatalogScope,
 };
-use ovload_core::routing::{ProviderCatalogGeneration, ProviderKind};
+use ovload_core::routing::{ProviderCatalogGeneration, ProviderKind, UpstreamModelId};
 
 use super::repository::{GrokCredentialRepository, LoadedGrokCredential};
 use crate::XaiWireProfileState;
@@ -27,36 +27,42 @@ use crate::{
 
 const CATALOG_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 const MAX_CATALOG_FETCH_ATTEMPTS: usize = 3;
+const CATALOG_CACHE_VERSION: u64 = 2;
 
-/// 官方 `/v1/models` 形成的一个 account 完整模型集合
+/// A complete account model set from the official `/v1/models` endpoint.
 #[derive(Clone, PartialEq, Eq)]
 pub struct GrokCredentialCatalogSeed {
     etag: Option<String>,
-    model_slugs: Vec<String>,
+    responses_by_model: BTreeMap<String, bool>,
 }
 
 impl GrokCredentialCatalogSeed {
     pub fn new<I, S>(models: I, etag: Option<String>) -> Result<Self, GrokCredentialCatalogError>
     where
-        I: IntoIterator<Item = S>,
+        I: IntoIterator<Item = (S, bool)>,
         S: Into<String>,
     {
-        let mut model_slugs = models.into_iter().map(Into::into).collect::<Vec<_>>();
-        if model_slugs.is_empty()
-            || model_slugs.len() > MAX_CATALOG_MODELS
-            || model_slugs.iter().any(|model| !valid_model_slug(model))
-        {
-            return Err(GrokCredentialCatalogError::InvalidCredentialData);
+        let mut responses_by_model = BTreeMap::new();
+        for (model, responses) in models {
+            let model = model.into();
+            if !valid_model_slug(&model) || responses_by_model.len() == MAX_CATALOG_MODELS {
+                return Err(GrokCredentialCatalogError::InvalidCredentialData);
+            }
+            if responses_by_model.insert(model, responses).is_some() {
+                return Err(GrokCredentialCatalogError::ConflictingModelFacts);
+            }
         }
-        model_slugs.sort();
-        if model_slugs.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(GrokCredentialCatalogError::ConflictingModelFacts);
+        if responses_by_model.is_empty() {
+            return Err(GrokCredentialCatalogError::InvalidCredentialData);
         }
         let etag = etag
             .map(|value| validate_etag(&value))
             .transpose()
             .map_err(|_| GrokCredentialCatalogError::InvalidCredentialData)?;
-        Ok(Self { etag, model_slugs })
+        Ok(Self {
+            etag,
+            responses_by_model,
+        })
     }
 
     fn from_snapshot(
@@ -66,21 +72,18 @@ impl GrokCredentialCatalogSeed {
             snapshot
                 .models()
                 .iter()
-                .map(|model| model.request_model().as_str()),
+                .map(|model| (model.request_model().as_str(), model.supports_responses())),
             snapshot.etag().map(str::to_owned),
         )
     }
 
     #[must_use]
-    pub fn permits(&self, model: &str) -> bool {
-        self.model_slugs
-            .binary_search_by(|candidate| candidate.as_str().cmp(model))
-            .is_ok()
+    pub fn supports_responses(&self, model: &str) -> bool {
+        self.responses_by_model.get(model).copied().unwrap_or(false)
     }
 
-    #[must_use]
-    pub fn models(&self) -> &[String] {
-        &self.model_slugs
+    pub fn models(&self) -> impl Iterator<Item = &str> {
+        self.responses_by_model.keys().map(String::as_str)
     }
 
     #[must_use]
@@ -93,18 +96,18 @@ impl fmt::Debug for GrokCredentialCatalogSeed {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("GrokCredentialCatalogSeed")
-            .field("model_count", &self.model_slugs.len())
+            .field("model_count", &self.responses_by_model.len())
             .field("etag", &self.etag.as_ref().map(|_| "[PRESENT]"))
             .finish()
     }
 }
 
-/// xAI 以套餐划分的模型目录作用域
+/// A model catalog scope derived from an xAI subscription plan.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GrokCatalogScope(ProviderCatalogScope);
 
 impl GrokCatalogScope {
-    /// 从账号已验证的套餐事实构造目录作用域
+    /// Derives the scope from the verified account plan.
     pub fn for_account(account: &ProviderAccount) -> Result<Self, GrokCatalogCacheError> {
         let plan = account
             .plan_type()
@@ -117,14 +120,14 @@ impl GrokCatalogScope {
             .map_err(|_| GrokCatalogCacheError::InvalidData)
     }
 
-    /// 返回稳定的 Provider-owned 作用域
+    /// Returns the stable provider-owned scope.
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
 }
 
-/// Redis/内存 TTL cache 中的一条可重建套餐 catalog
+/// A rebuildable plan catalog with a bounded cache lifetime.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GrokPlanCatalog {
     scope: GrokCatalogScope,
@@ -162,7 +165,7 @@ impl GrokPlanCatalog {
     }
 }
 
-/// Provider-owned catalog cache；实现只能保存可重建 TTL 数据
+/// Provider-owned cache that stores only rebuildable TTL data.
 #[async_trait]
 pub trait GrokCredentialCatalogCache: Send + Sync {
     async fn replace(&self, catalog: GrokPlanCatalog) -> Result<(), GrokCatalogCacheError>;
@@ -172,14 +175,19 @@ pub trait GrokCredentialCatalogCache: Send + Sync {
         scope: &GrokCatalogScope,
     ) -> Result<Option<GrokPlanCatalog>, GrokCatalogCacheError>;
 
-    async fn observed_model_support(
+    async fn observed_responses_support(
         &self,
         scope: &GrokCatalogScope,
         model: &str,
-    ) -> Result<Option<bool>, GrokCatalogCacheError>;
+    ) -> Result<Option<bool>, GrokCatalogCacheError> {
+        Ok(self
+            .read(scope)
+            .await?
+            .map(|catalog| catalog.seed().supports_responses(model)))
+    }
 }
 
-/// xAI 负责解释 catalog 文档，Store 只保存 opaque JSON
+/// xAI interprets the catalog document. The store treats it as opaque JSON.
 pub struct GrokCatalogCache {
     port: Arc<dyn ProviderCatalogCachePort>,
     provider_kind: ProviderKind,
@@ -200,7 +208,7 @@ impl GrokCatalogCache {
 
     fn encode(catalog: &GrokPlanCatalog) -> OpaqueProviderData {
         let mut document = serde_json::Map::new();
-        document.insert("version".to_owned(), serde_json::Value::from(1));
+        document.insert("version".to_owned(), serde_json::Value::from(CATALOG_CACHE_VERSION));
         document.insert(
             "scope".to_owned(),
             serde_json::Value::String(catalog.scope().as_str().to_owned()),
@@ -217,13 +225,12 @@ impl GrokCatalogCache {
         }
         document.insert(
             "models".to_owned(),
-            serde_json::Value::Array(
+            serde_json::Value::Object(
                 catalog
                     .seed()
-                    .models()
+                    .responses_by_model
                     .iter()
-                    .cloned()
-                    .map(serde_json::Value::String)
+                    .map(|(model, responses)| (model.clone(), serde_json::Value::Bool(*responses)))
                     .collect(),
             ),
         );
@@ -235,7 +242,7 @@ impl GrokCatalogCache {
         document: OpaqueProviderData,
     ) -> Result<GrokPlanCatalog, GrokCatalogCacheError> {
         let mut fields = document.into_inner();
-        if fields.remove("version").and_then(|value| value.as_u64()) != Some(1) {
+        if fields.remove("version").and_then(|value| value.as_u64()) != Some(CATALOG_CACHE_VERSION) {
             return Err(GrokCatalogCacheError::InvalidData);
         }
         if fields
@@ -257,18 +264,10 @@ impl GrokCatalogCache {
             Some(serde_json::Value::String(value)) => Some(value),
             Some(_) => return Err(GrokCatalogCacheError::InvalidData),
         };
-        let models = fields
-            .remove("models")
-            .and_then(|value| value.as_array().cloned())
-            .ok_or(GrokCatalogCacheError::InvalidData)?
-            .into_iter()
-            .map(|value| {
-                value
-                    .as_str()
-                    .map(ToOwned::to_owned)
-                    .ok_or(GrokCatalogCacheError::InvalidData)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let models: BTreeMap<String, bool> = serde_json::from_value(
+            fields.remove("models").ok_or(GrokCatalogCacheError::InvalidData)?,
+        )
+        .map_err(|_| GrokCatalogCacheError::InvalidData)?;
         if !fields.is_empty() {
             return Err(GrokCatalogCacheError::InvalidData);
         }
@@ -303,7 +302,7 @@ impl GrokCredentialCatalogCache for GrokCatalogCache {
         else {
             return Ok(None);
         };
-        // cache 只保存可重建 TTL 数据：损坏条目按 miss 丢弃，由调用方实时重建
+        // Treat corrupt cache entries as misses so callers can rebuild them.
         match Self::decode(scope, document) {
             Ok(catalog) => Ok(Some(catalog)),
             Err(_) => {
@@ -314,17 +313,6 @@ impl GrokCredentialCatalogCache for GrokCatalogCache {
                 Ok(None)
             }
         }
-    }
-
-    async fn observed_model_support(
-        &self,
-        scope: &GrokCatalogScope,
-        model: &str,
-    ) -> Result<Option<bool>, GrokCatalogCacheError> {
-        Ok(self
-            .read(scope)
-            .await?
-            .map(|catalog| catalog.seed().permits(model)))
     }
 }
 
@@ -366,7 +354,7 @@ pub struct GrokCredentialCatalogService {
 #[derive(Default)]
 struct PublishedCatalogState {
     generation: u64,
-    models: Vec<GrokCatalogModel>,
+    models: Vec<(GrokCatalogModel, BTreeSet<ProviderAccountId>)>,
 }
 
 impl GrokCredentialCatalogService {
@@ -395,7 +383,7 @@ impl GrokCredentialCatalogService {
         ProviderCatalogGeneration::new(published.generation)
     }
 
-    /// 优先读取套餐目录 cache；缺失时才用当前账号所属套餐的有限候选集实时填充
+    /// Reads the plan cache or fills it using a bounded set of accounts on that plan.
     pub async fn cached_or_refresh_account_catalog(
         &self,
         account: &ProviderAccount,
@@ -413,7 +401,7 @@ impl GrokCredentialCatalogService {
         self.refresh_account_catalog(account.id()).await
     }
 
-    /// 实时刷新指定账号所属套餐的模型集合，并覆盖可重建 cache
+    /// Refreshes the model set for the account plan and replaces the cached seed.
     pub async fn refresh_account_catalog(
         &self,
         account_id: &ProviderAccountId,
@@ -425,7 +413,7 @@ impl GrokCredentialCatalogService {
             .map_err(|_| GrokCredentialCatalogError::Store)?;
         let mut groups = match catalog_candidates_by_scope(candidates) {
             Ok(groups) => groups,
-            // 全部候选都被调度列表过滤时按空组处理，让下方目标账号补回继续生效
+            // Allow the explicit target below even when the scheduler filtered every candidate.
             Err(GrokCredentialCatalogError::NoEligibleCredential) => BTreeMap::new(),
             Err(error) => return Err(error),
         };
@@ -439,10 +427,10 @@ impl GrokCredentialCatalogService {
         let scope = match scope {
             Some(scope) => scope,
             None => {
-                // 常规调度列表不含停用账号；管理端按账号查询模型要对停用账号返回
-                // 真实上游结果
-                // 按同一 revision 加载账号与凭据，避免并发更新套餐时
-                // 把新凭据的目录写入旧套餐 cache
+                // The normal scheduler excludes disabled accounts.
+                // An explicit admin lookup still queries the designated account upstream.
+                // Load the account and credential at the same revision.
+                // This prevents a concurrent plan change from writing new credentials into an old scope.
                 let account = self
                     .repository
                     .account_by_id(account_id)
@@ -485,7 +473,7 @@ impl GrokCredentialCatalogService {
         self.refresh_scope_catalog(scope, candidates).await
     }
 
-    /// 读取当前账号所属套餐的目录 cache，不触发上游请求
+    /// Reads the cached plan catalog without making an upstream request.
     pub async fn read_account_catalog(
         &self,
         account: &ProviderAccount,
@@ -498,12 +486,10 @@ impl GrokCredentialCatalogService {
             .map_err(|_| GrokCredentialCatalogError::Cache)
     }
 
-    /// Provider Registry 构建 RuntimeSnapshot 时使用的实时能力目录
-    pub async fn query_models(&self) -> Result<Vec<GrokCatalogModel>, GrokCredentialCatalogError> {
-        self.fetch_and_cache().await
-    }
-
-    async fn fetch_and_cache(&self) -> Result<Vec<GrokCatalogModel>, GrokCredentialCatalogError> {
+    /// Loads merged models paired with the accounts whose plans support Responses.
+    pub async fn query_models(
+        &self,
+    ) -> Result<Vec<(GrokCatalogModel, BTreeSet<ProviderAccountId>)>, GrokCredentialCatalogError> {
         let candidates = self
             .repository
             .list_loaded_for_provider()
@@ -513,12 +499,16 @@ impl GrokCredentialCatalogService {
             .filter(eligible_catalog_candidate)
             .collect::<Vec<_>>();
         let groups = catalog_candidates_by_scope(candidates)?;
-        // 单个套餐失败只跳过该套餐，不阻断其他套餐的目录同步
-        let mut fetched = Vec::with_capacity(groups.len());
+        let mut union =
+            BTreeMap::<UpstreamModelId, (GrokCatalogModel, BTreeSet<ProviderAccountId>)>::new();
         let mut last_error = None;
         for (scope, candidates) in groups {
-            match self.fetch_scope_catalog(scope.clone(), candidates).await {
-                Ok(catalog) => fetched.push(catalog),
+            let accounts = candidates
+                .iter()
+                .map(|candidate| candidate.account.id().clone())
+                .collect::<Vec<_>>();
+            let fetched = match self.fetch_scope_catalog(candidates).await {
+                Ok(catalog) => catalog,
                 Err(error) => {
                     tracing::warn!(
                         scope = scope.as_str(),
@@ -526,34 +516,47 @@ impl GrokCredentialCatalogService {
                         "skipping failed xAI plan catalog scope"
                     );
                     last_error = Some(error);
+                    continue;
+                }
+            };
+            for model in fetched.snapshot.models() {
+                let supports_responses = model.supports_responses();
+                let (_, owners) = union
+                    .entry(model.request_model().clone())
+                    .and_modify(|(merged, _)| {
+                        // Only eligible plans contribute facts for served Responses models.
+                        match (merged.supports_responses(), supports_responses) {
+                            (false, true) => *merged = model.clone(),
+                            (true, false) => {}
+                            _ => merged.merge_plan_facts(model),
+                        }
+                    })
+                    .or_insert_with(|| (model.clone(), BTreeSet::new()));
+                if supports_responses {
+                    owners.extend(accounts.iter().cloned());
                 }
             }
-        }
-        if fetched.is_empty() {
-            return Err(last_error.unwrap_or(GrokCredentialCatalogError::NoEligibleCredential));
-        }
-        fetched.sort_by(|left, right| left.scope.cmp(&right.scope));
-        let models = strict_model_union(&fetched)?;
-        let observed_at = Utc::now();
-        for fetched in fetched {
-            let scope = fetched.scope.clone();
             if self
                 .cache
                 .replace(GrokPlanCatalog {
-                    scope: fetched.scope,
-                    observed_at,
+                    scope: scope.clone(),
+                    observed_at: Utc::now(),
                     seed: fetched.seed,
                 })
                 .await
                 .is_err()
             {
-                // cache 是可重建 TTL 数据，单套餐写入失败不阻断目录发布
+                // Cache writes are best effort because plan catalogs are rebuildable.
                 tracing::warn!(
                     scope = scope.as_str(),
                     "failed to cache xAI plan catalog scope"
                 );
             }
         }
+        if union.is_empty() {
+            return Err(last_error.unwrap_or(GrokCredentialCatalogError::NoEligibleCredential));
+        }
+        let models = union.into_values().collect::<Vec<_>>();
         self.publish_models(&models);
 
         Ok(models)
@@ -564,7 +567,7 @@ impl GrokCredentialCatalogService {
         scope: GrokCatalogScope,
         candidates: Vec<LoadedGrokCredential>,
     ) -> Result<GrokPlanCatalog, GrokCredentialCatalogError> {
-        let fetched = self.fetch_scope_catalog(scope.clone(), candidates).await?;
+        let fetched = self.fetch_scope_catalog(candidates).await?;
         let catalog = GrokPlanCatalog::new(scope, Utc::now(), fetched.seed);
         self.cache
             .replace(catalog.clone())
@@ -575,16 +578,16 @@ impl GrokCredentialCatalogService {
 
     async fn fetch_scope_catalog(
         &self,
-        scope: GrokCatalogScope,
         candidates: Vec<LoadedGrokCredential>,
     ) -> Result<FetchedCredentialCatalog, GrokCredentialCatalogError> {
+        let profile = XaiWireProfileState::new(self.wire_profile.load_active().await
+            .map_err(|_| GrokCredentialCatalogError::Store)?);
         let mut last_error = None;
         for candidate in candidates.into_iter().take(MAX_CATALOG_FETCH_ATTEMPTS) {
             match fetch_candidate_catalog(
                 Arc::clone(&self.client),
-                scope.clone(),
                 candidate,
-                self.wire_profile.clone(),
+                profile.clone(),
             )
             .await
             {
@@ -595,7 +598,7 @@ impl GrokCredentialCatalogService {
         Err(last_error.unwrap_or(GrokCredentialCatalogError::NoEligibleCredential))
     }
 
-    fn publish_models(&self, models: &[GrokCatalogModel]) {
+    fn publish_models(&self, models: &[(GrokCatalogModel, BTreeSet<ProviderAccountId>)]) {
         let mut published = self
             .published
             .write()
@@ -620,7 +623,6 @@ impl fmt::Debug for GrokCredentialCatalogService {
 }
 
 struct FetchedCredentialCatalog {
-    scope: GrokCatalogScope,
     snapshot: GrokModelCatalogSnapshot,
     seed: GrokCredentialCatalogSeed,
 }
@@ -661,7 +663,6 @@ fn eligible_catalog_candidate(candidate: &LoadedGrokCredential) -> bool {
 
 async fn fetch_candidate_catalog(
     client: Arc<GrokModelCatalogClient>,
-    scope: GrokCatalogScope,
     candidate: LoadedGrokCredential,
     wire_profile: XaiWireProfileState,
 ) -> Result<FetchedCredentialCatalog, GrokCredentialCatalogError> {
@@ -686,30 +687,7 @@ async fn fetch_candidate_catalog(
         .map_err(|_| GrokCredentialCatalogError::Upstream)?;
     let seed = GrokCredentialCatalogSeed::from_snapshot(&snapshot)?;
     Ok(FetchedCredentialCatalog {
-        scope,
         snapshot,
         seed,
     })
-}
-
-fn strict_model_union(
-    fetched: &[FetchedCredentialCatalog],
-) -> Result<Vec<GrokCatalogModel>, GrokCredentialCatalogError> {
-    let mut union = BTreeMap::<String, GrokCatalogModel>::new();
-    for credential in fetched {
-        for model in credential.snapshot.models() {
-            let slug = model.request_model().as_str().to_owned();
-            if let Some(existing) = union.get(&slug) {
-                if existing != model {
-                    return Err(GrokCredentialCatalogError::ConflictingModelFacts);
-                }
-            } else {
-                union.insert(slug, model.clone());
-            }
-        }
-    }
-    if union.is_empty() {
-        return Err(GrokCredentialCatalogError::Upstream);
-    }
-    Ok(union.into_values().collect())
 }

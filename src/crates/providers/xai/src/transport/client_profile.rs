@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! Grok CLI 管理配置与请求级身份解析；发布版本与用户选择分别维护
+//! Grok CLI client profile configuration and request resolution.
 
 use ovload_core::account::OpaqueProviderData;
 use serde::{Deserialize, Serialize};
@@ -84,7 +84,7 @@ impl GrokClientProfileSelection {
         state: &XaiWireProfileState,
     ) -> Result<XaiWireProfile, ClientProfileError> {
         self.validate()?;
-        let mut profile = state.snapshot();
+        let mut profile = state.baseline();
         if let Some(version) = &self.client_version {
             profile.client_version.clone_from(version);
             profile.verified_at = chrono::DateTime::UNIX_EPOCH;
@@ -130,5 +130,5 @@ pub fn object(value: &impl Serialize) -> Result<OpaqueProviderData, ClientProfil
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("Grok CLI 客户端身份字段或版本组合不合法")]
+#[error("Invalid Grok CLI identity fields or version selection")]
 pub struct ClientProfileError;

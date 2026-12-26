@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 验证 xAI 选号边界、账号容量与失败冷却反馈
+//! Tests xAI account selection, capacity, and cooldown feedback.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -131,7 +131,7 @@ impl SelectorFixture {
                 .replace(GrokPlanCatalog::new(
                     GrokCatalogScope::for_account(&account).expect("catalog scope"),
                     Utc::now(),
-                    GrokCredentialCatalogSeed::new(["grok-4.5", "grok-4.6"], None)
+                    GrokCredentialCatalogSeed::new([("grok-4.5", true), ("grok-4.6", true)], None)
                         .expect("catalog"),
                 ))
                 .await
@@ -421,7 +421,7 @@ async fn account_scoped_cooldown_survives_credential_rotation() {
         CredentialCasOutcome::Updated(revision) if revision.get() == 2
     ));
 
-    // 账号级限流冷却跨凭据轮换保留：轮换后仍被冷却排除
+    // Account rate limits survive credential rotation.
     assert!(matches!(
         fixture
             .selector
@@ -486,7 +486,9 @@ async fn successful_request_clears_the_persisted_cooldown_state() {
         )
         .await;
 
+    assert!(fixture.cooldowns.cooldown(session.account_id()).is_some());
     fixture.selector.record_success(&session).await;
+    assert!(fixture.cooldowns.cooldown(session.account_id()).is_none());
 
     let account = fixture
         .store
@@ -514,8 +516,8 @@ async fn payment_required_feedback_writes_short_account_cooldown_without_persist
         )
         .await;
 
-    // bare 402 无结构化 quota code：只写短期账号 runtime cooldown，
-    // 不持久化 QuotaExhausted（避免长期错误状态）
+    // A bare 402 triggers a short runtime cooldown without structured quota evidence.
+    // Do not persist quota exhaustion.
     assert_eq!(
         fixture
             .store
@@ -563,7 +565,7 @@ async fn model_quota_feedback_writes_model_scoped_cooldown_without_blocking_othe
     assert_eq!(account.credential_state(), CredentialState::Ready);
     let minimum_until = SystemTime::now() + Duration::from_secs(9 * 60);
     let scope = ProviderCooldownScope::upstream_model(failed_model);
-    // model-scoped cooldown：目标模型被排除，账号级无 cooldown
+    // The model cooldown leaves the account available for other models.
     assert!(
         fixture
             .cooldowns
@@ -571,7 +573,7 @@ async fn model_quota_feedback_writes_model_scoped_cooldown_without_blocking_othe
             .is_some_and(|cooldown| cooldown.until() > minimum_until)
     );
     assert!(fixture.cooldowns.cooldown(&selected).is_none());
-    // 失败模型不可选（ModelCoolingDown 由 model-scoped cooldown 派生）
+    // The model cooldown prevents selection of the affected model.
     assert!(matches!(
         fixture
             .selector
@@ -581,7 +583,7 @@ async fn model_quota_feedback_writes_model_scoped_cooldown_without_blocking_othe
             retry_after: Some(_)
         })
     ));
-    // 另一模型不受 model cooldown 影响：同一账号在 grok-4.6 下仍可选
+    // The same account remains available for grok-4.6.
     let other_model = fixture
         .selector
         .select(fixture.request_for_model("grok-4.6", Some(selected.clone())))
@@ -689,7 +691,7 @@ async fn quota_feedback_uses_common_quota_exhausted_state() {
 }
 
 #[tokio::test]
-async fn quota_feedback_should_follow_the_account_across_a_credential_rotation() {
+async fn stale_quota_feedback_does_not_affect_a_rotated_credential() {
     let fixture = SelectorFixture::new(&["quota-rotation"]).await;
     let id = account_id("quota-rotation");
     let session = fixture
@@ -732,7 +734,7 @@ async fn quota_feedback_should_follow_the_account_across_a_credential_rotation()
             .expect("account")
             .quota()
             .access(),
-        QuotaAccessState::Exhausted
+        QuotaAccessState::Unknown
     );
 }
 
@@ -848,7 +850,7 @@ async fn stale_catalog_revision_does_not_block_transparent_request() {
 }
 
 #[tokio::test]
-async fn explicit_catalog_non_membership_excludes_only_unsupported_account() {
+async fn catalog_without_responses_support_excludes_only_unsupported_account() {
     let fixture = SelectorFixture::new(&["aaa-unsupported", "zzz-supported"]).await;
     let supported_id = account_id("zzz-supported");
     let supported = fixture
@@ -878,7 +880,7 @@ async fn explicit_catalog_non_membership_excludes_only_unsupported_account() {
         .replace(GrokPlanCatalog::new(
             GrokCatalogScope::for_account(&unsupported).expect("catalog scope"),
             Utc::now(),
-            GrokCredentialCatalogSeed::new(["grok-other"], None).expect("catalog"),
+            GrokCredentialCatalogSeed::new([("grok-4.5", false)], None).expect("catalog"),
         ))
         .await
         .expect("replace catalog");
@@ -887,7 +889,7 @@ async fn explicit_catalog_non_membership_excludes_only_unsupported_account() {
         .replace(GrokPlanCatalog::new(
             GrokCatalogScope::for_account(&supported).expect("catalog scope"),
             Utc::now(),
-            GrokCredentialCatalogSeed::new(["grok-4.5"], None).expect("catalog"),
+            GrokCredentialCatalogSeed::new([("grok-4.5", true)], None).expect("catalog"),
         ))
         .await
         .expect("cache supported plan");
@@ -898,7 +900,15 @@ async fn explicit_catalog_non_membership_excludes_only_unsupported_account() {
         .await
         .expect("supported account");
 
-    assert_eq!(session.account_id(), &account_id("zzz-supported"));
+    assert_eq!(session.account_id(), &supported_id);
+    drop(session);
+    assert!(matches!(
+        fixture
+            .selector
+            .select(fixture.request_with_required(BTreeSet::new(), Some(unsupported.id().clone())))
+            .await,
+        Err(GrokSessionSelectorError::NoEligibleSession)
+    ));
 }
 
 #[tokio::test]
@@ -957,7 +967,7 @@ async fn smart_strategy_never_reuses_quota_projection_after_credential_rotation(
         .await;
     fixture
         .seed_quota(
-            // 剩余 75% 低于旧观测的 95%，但高于观测失效后的未知额度中性值
+            // 75% is below the previous 95% and above the neutral score for unknown quota.
             &account_id("zzz-current-known"),
             25.0,
             Duration::from_secs(600),
@@ -1035,8 +1045,8 @@ async fn quota_reset_strategy_uses_provider_reported_earliest_reset() {
 
 #[tokio::test]
 async fn bare_402_cooldown_expires_and_account_recovers_without_persisted_exhaustion() {
-    // bare 402 只写短期 account cooldown，不持久化
-    // QuotaExhausted；退避到期后账号自动恢复可选
+    // A bare 402 sets a short account cooldown without persisting exhaustion.
+    // The account becomes eligible again when the cooldown expires.
     let fixture = SelectorFixture::new(&["payment-recover", "available"]).await;
     let session = fixture
         .selector
@@ -1054,7 +1064,7 @@ async fn bare_402_cooldown_expires_and_account_recovers_without_persisted_exhaus
         )
         .await;
 
-    // 退避活跃期间该账号被排除，另一账号可选
+    // During the cooldown, only the other account is eligible.
     assert_eq!(
         fixture
             .store
@@ -1071,7 +1081,7 @@ async fn bare_402_cooldown_expires_and_account_recovers_without_persisted_exhaus
         .expect("another account available during cooldown");
     assert_ne!(next.account_id(), &selected);
 
-    // 等短 cooldown 到期
+    // Wait for the short cooldown to expire.
     tokio::time::sleep(Duration::from_millis(1_100)).await;
     let recovered = fixture
         .selector
@@ -1162,7 +1172,7 @@ async fn smart_queue_weight_changes_the_selected_wait_queue_and_respects_require
             other => panic!("unexpected queue probe: {other:?}"),
         }
         drop((next, probe));
-        // 其他账号先空闲不能解除 required account 限制
+        // Capacity on other accounts cannot override an explicit account requirement.
         fixture
             .coordinator
             .signals

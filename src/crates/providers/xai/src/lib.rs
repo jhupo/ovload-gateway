@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 官方 Grok Build OAuth Provider 边界
+//! Official Grok Build OAuth provider.
 
 mod admin;
 mod api_key;
@@ -30,7 +30,7 @@ pub use transport::{XaiWireProfile, XaiWireProfileState};
 pub use credential::{
     AllowedRedirectUri, AuthorizationCallback, AuthorizationCodeGrant, CallbackRejection,
     ConfigError, CreateGrokCredential, DiscoveryDocument, DueGrokCredential,
-    FailClosedTokenVerifier, FailureClass, FormField, FormValue, GROK_FREE_ROLLING_WINDOW_SECONDS,
+    FailureClass, FormField, FormValue, GROK_FREE_ROLLING_WINDOW_SECONDS,
     GrokAccountExport, GrokAccountProfile, GrokAccountSessionSelector, GrokBillingPresentation,
     GrokCatalogCache, GrokCatalogCacheError, GrokCatalogScope, GrokCredentialAdmin,
     GrokCredentialCatalogCache, GrokCredentialCatalogError, GrokCredentialCatalogSeed,
@@ -65,7 +65,7 @@ pub use transport::{
     GrokBillingTransportFuture, GrokBillingTransportResponse, GrokCanonicalDecoder,
     GrokCatalogApiBackend, GrokCatalogCapabilities, GrokCatalogCapabilityEvidence,
     GrokCatalogLimits, GrokCatalogMetadata, GrokCatalogModel, GrokCatalogReasoningEffort,
-    GrokClientIdentity, GrokCompactionDecodeError, GrokCompactionRequest,
+    GrokCompactionDecodeError, GrokCompactionRequest,
     GrokCompactionSummaryDecoder, GrokCredentialFailure, GrokCredentialFeedbackFuture,
     GrokDnsResolutionError, GrokDnsResolutionPlan, GrokDnsResolutionPolicy, GrokEndpointPolicy,
     GrokHeader, GrokHeaderValue, GrokInferenceChunkStream, GrokInferenceClientCacheStatus,
@@ -76,24 +76,24 @@ pub use transport::{
     GrokModelCatalogSession, GrokModelCatalogSessionError, GrokModelCatalogSnapshot,
     GrokModelCatalogTransport, GrokModelCatalogTransportError, GrokModelCatalogTransportErrorKind,
     GrokModelCatalogTransportFuture, GrokModelCatalogTransportResponse, GrokProviderConfigError,
-    GrokProviderTransport, GrokRequestEncodeError, GrokReqwestTransportBuildError,
+    GrokRequestEncodeError, GrokReqwestTransportBuildError,
     GrokResponsesRequest, GrokSessionAffinityKey, GrokSessionBinding, GrokSessionDataError,
     GrokSessionLeaseGuard, GrokSessionSelection, GrokSessionSelector, GrokSessionSelectorError,
     GrokSessionSelectorFuture, MAX_GROK_BILLING_BYTES, MAX_GROK_MODEL_CATALOG_BYTES,
     OfficialGrokEndpointPolicy, ReqwestGrokInferenceTransport, ReqwestGrokModelCatalogTransport,
     ReqwestOAuthTransport, SelectedGrokSession, XAI_PROVIDER_NAME, build_grok_headers,
-    grok_billing_breakdown, grok_billing_breakdown_with_tier, parse_grok_billing,
+    grok_billing_breakdown_with_tier, parse_grok_billing,
     parse_grok_model_catalog,
 };
 
-/// xAI 初始化后交给组装根的最小能力集
+/// Capabilities exposed to the application after xAI initialization.
 pub struct ProviderBundle {
     core_provider: Arc<dyn Provider>,
     admin_provider: Arc<dyn ProviderAdmin>,
     worker_contributions: Vec<WorkerContribution>,
 }
 
-/// 构造 xAI 数据面、管理面准备器与 Provider-owned 后台任务
+/// Constructs the xAI provider, admin interface, and background tasks.
 pub async fn initialize(ports: ProviderStorePorts) -> Result<ProviderBundle, XaiInitializeError> {
     let profile = XaiWireProfileState::new(XaiWireProfile::default());
     let oauth_config = GrokOAuthConfig::official().map_err(XaiInitializeError::Config)?;
@@ -115,7 +115,9 @@ pub async fn initialize(ports: ProviderStorePorts) -> Result<ProviderBundle, Xai
         .initialize_request_profile(&provider_kind, initial_profile)
         .await
         .map_err(|_| XaiInitializeError::RuntimePolicy)?;
-    transport::client_profile::GrokClientProfileSelection::parse(&configured_profile)
+    let selection = transport::client_profile::GrokClientProfileSelection::parse(&configured_profile)
+        .map_err(|_| XaiInitializeError::RuntimePolicy)?;
+    let profile = profile.with_runtime_policy(provider_kind.clone(), Arc::clone(&runtime_policy), &selection)
         .map_err(|_| XaiInitializeError::RuntimePolicy)?;
     let repository = GrokCredentialRepository::new(Arc::clone(&accounts));
     let endpoint_policy: Arc<dyn GrokEndpointPolicy> = Arc::new(OfficialGrokEndpointPolicy);
@@ -235,13 +237,13 @@ impl ProviderBundle {
         Arc::clone(&self.admin_provider)
     }
 
-    /// 一次性移交 Host 任务计划，防止同一 owner 被重复注册
+    /// Transfers worker contributions once to prevent duplicate registration.
     pub fn take_worker_contributions(&mut self) -> Vec<WorkerContribution> {
         std::mem::take(&mut self.worker_contributions)
     }
 }
 
-/// xAI 初始化失败的脱敏分类
+/// Redacted xAI initialization failures.
 #[derive(Debug, thiserror::Error)]
 pub enum XaiInitializeError {
     #[error(transparent)]
@@ -254,8 +256,6 @@ pub enum XaiInitializeError {
     Transport,
     #[error("xAI model catalog could not initialize")]
     Catalog,
-    #[error("xAI credential refresh could not initialize")]
-    Refresh,
     #[error("xAI worker plan is invalid")]
     Worker,
 }

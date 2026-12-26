@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 外置的 reqwest 网络策略契约
+//! Integration tests for the reqwest network policy.
 
 use std::cell::Cell;
 use std::net::IpAddr;
@@ -18,7 +18,7 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use provider_xai::{
-    FailClosedTokenVerifier, FormField, GrokBillingClient, GrokDnsResolutionPlan,
+    FormField, GrokBillingClient, GrokDnsResolutionPlan,
     GrokDnsResolutionPolicy, GrokEndpointPolicy, GrokInferenceClientCacheStatus,
     GrokInferenceRequest, GrokInferenceTransport, GrokInferenceTransportErrorKind,
     GrokModelCatalogSession, GrokOAuthClient, GrokOAuthConfig, GrokReqwestTransportBuildError,
@@ -101,7 +101,7 @@ async fn official_inference_tls_should_advertise_grok_cli_alpn() {
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await
             .unwrap();
-        // 只读取公开的 ClientHello 后关闭连接，不发送证书，也不接收认证和模型请求
+        // Capture only the public ClientHello, then close before authentication or model traffic.
         let mut handshake = Vec::new();
         loop {
             assert_eq!(socket.read_u8().await.unwrap(), 22);
@@ -136,7 +136,7 @@ async fn official_inference_tls_should_advertise_grok_cli_alpn() {
     })
     .await
     .unwrap();
-    assert!(response.is_err(), "捕获端在 TLS 握手后主动关闭");
+    assert!(response.is_err(), "the listener closes during the TLS handshake");
     assert_eq!(alpn.unwrap(), vec![b"h2".to_vec(), b"http/1.1".to_vec()]);
 }
 
@@ -152,10 +152,10 @@ fn client_hello_alpn(mut hello: &[u8]) -> Vec<Vec<u8>> {
             .fold(0_usize, |len, byte| len * 256 + usize::from(*byte));
         take(input, len)
     }
-    take(&mut hello, 34); // 跳过版本号与随机值
-    vector(&mut hello, 1); // 跳过会话 ID
-    vector(&mut hello, 2); // 跳过密码套件列表
-    vector(&mut hello, 1); // 跳过压缩方法列表
+    take(&mut hello, 34); // Skip the version and random bytes.
+    vector(&mut hello, 1); // Skip the session ID.
+    vector(&mut hello, 2); // Skip the cipher suites.
+    vector(&mut hello, 1); // Skip the compression methods.
     let mut extensions = vector(&mut hello, 2);
     while !extensions.is_empty() {
         let kind = u16::from_be_bytes(take(&mut extensions, 2).try_into().unwrap());
@@ -205,7 +205,7 @@ async fn inference_and_oauth_connect_through_each_accounts_authenticated_proxy()
         GrokOAuthConfig::official().unwrap(),
         crate::support::xai_wire_profile(),
         Arc::new(ReqwestOAuthTransport::new(Arc::new(OfficialGrokEndpointPolicy)).unwrap()),
-        Arc::new(FailClosedTokenVerifier),
+        Arc::new(crate::support::RejectingTokenVerifier),
     )
     .with_outbound_proxy(Some(proxy));
     assert!(
@@ -403,7 +403,7 @@ async fn inference_proxy_client_is_built_once_for_concurrent_same_binding() {
     for task in tasks {
         assert!(task.await.unwrap().iter().all(Result::is_ok));
     }
-    // 启动时的直连 client + 一个代理 client；不再先构建并丢弃另一个直连 client
+    // Initialization builds one direct client and one proxy client.
     assert_eq!(builds.load(Ordering::SeqCst), 2);
     assert!(origin_server.received_requests().await.unwrap().is_empty());
 }
@@ -459,7 +459,7 @@ async fn auxiliary_proxy_clients_single_flight_and_clearing_restores_direct() {
     for task in tasks {
         task.await.unwrap();
     }
-    assert_eq!(builds.load(Ordering::SeqCst), 2, "同出口并发仅初始化一次");
+    assert_eq!(builds.load(Ordering::SeqCst), 2, "a shared egress initializes only once");
     let client = GrokBillingClient::new(transport);
     for (proxy, expected_builds) in [(Some(proxy_a), 2), (Some(proxy_b), 3), (None, 3)] {
         let session = GrokModelCatalogSession::new(
@@ -1302,7 +1302,7 @@ async fn official_oauth_transport_should_resolve_through_the_production_policy_w
             ReqwestOAuthTransport::new(Arc::new(OfficialGrokEndpointPolicy))
                 .expect("production OAuth transport"),
         ),
-        Arc::new(FailClosedTokenVerifier),
+        Arc::new(crate::support::RejectingTokenVerifier),
     );
 
     let discovery = client

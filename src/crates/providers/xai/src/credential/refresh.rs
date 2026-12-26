@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! xAI OAuth refresh state machine；并发由 lease、写回由 credential revision CAS 保证
+//! xAI OAuth refresh with leases for concurrency and credential revision CAS for writes.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::{StreamExt as _, stream};
 use ovload_core::account::{
-    AccountErrorReason, CredentialRevision, CredentialState, LoadedCredential, ProviderAccountId,
+    AccountErrorReason, CredentialRevision, CredentialState, LoadedCredential, OutboundProxy, ProviderAccountId,
     ProviderRefreshQuery,
 };
 use ovload_core::provider_ports::{
@@ -22,6 +22,8 @@ use ovload_core::provider_ports::{
     provider_refresh_retry_at,
 };
 use ovload_core::routing::ProviderKind;
+
+use crate::transport::egress::EgressCache;
 
 use super::catalog::GrokCredentialCatalogService;
 use super::repository::{
@@ -41,13 +43,13 @@ const MAX_REFRESH_EXCLUSIONS: usize = 400;
 const PROVIDER_NAME: &str = "xai";
 const MAX_SECRET_BYTES: usize = 64 * 1_024;
 const DISCOVERY_NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(5);
-/// 连续失败计数窗口；静默满窗后计数过期归零
+/// Consecutive failure window. A quiet window resets the failure count.
 const REFRESH_BACKOFF_WINDOW: Duration = Duration::from_secs(30 * 60);
-/// 窗口内先执行五次指数退避，再进入固定恢复周期
+/// Use five exponential retries before switching to the fixed interval.
 const REFRESH_BACKOFF_MAX_ATTEMPTS: u32 = 5;
-/// 耗尽指数退避后的 OAuth 恢复周期
+/// OAuth recovery interval after exponential backoff is exhausted.
 const REFRESH_RECOVERY_DELAY: Duration = Duration::from_secs(10 * 60);
-/// 过期 AT 仍允许 RT 恢复的最长窗口
+/// Maximum time an expired access token remains eligible for refresh.
 const REFRESH_RECOVERY_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn refresh_recovery_deadline(access_token_expires_at: Option<SystemTime>) -> Option<SystemTime> {
@@ -81,7 +83,7 @@ fn bounded_refresh_retry_at(
     bounded
 }
 
-/// 一个到期且已按 revision 读取明文 RT 的 xAI account
+/// A due xAI account with its refresh token loaded at a fixed revision.
 pub struct DueGrokCredential {
     account_id: ProviderAccountId,
     credential_revision: CredentialRevision,
@@ -186,27 +188,35 @@ pub trait GrokCredentialRefresher: Send + Sync {
     }
 }
 
+type CachedDiscovery = (tokio::time::Instant, Result<Arc<DiscoveryDocument>, GrokRefreshFailure>);
+
 pub struct GrokOAuthRefreshClient {
     client: Arc<GrokOAuthClient>,
-    discovery: tokio::sync::Mutex<CachedDiscovery>,
-}
-
-enum CachedDiscovery {
-    Empty,
-    Ready(Arc<DiscoveryDocument>),
-    FailedUntil {
-        retry_at: tokio::time::Instant,
-        failure: GrokRefreshFailure,
-    },
+    discovery: EgressCache<Option<OutboundProxy>, tokio::sync::Mutex<Option<CachedDiscovery>>>,
 }
 
 impl GrokOAuthRefreshClient {
     #[must_use]
     pub fn new(client: Arc<GrokOAuthClient>) -> Self {
-        Self {
-            client,
-            discovery: tokio::sync::Mutex::new(CachedDiscovery::Empty),
+        Self { client, discovery: EgressCache::new() }
+    }
+
+    async fn discover(
+        &self,
+        client: &GrokOAuthClient,
+        proxy: Option<OutboundProxy>,
+    ) -> Result<Arc<DiscoveryDocument>, GrokRefreshFailure> {
+        let entry = self.discovery.entry(proxy).ok_or(GrokRefreshFailure::Transient)?;
+        let mut cached = entry.get_or_init(|| async { tokio::sync::Mutex::new(None) }).await.lock().await;
+        if let Some((expires_at, result)) = &*cached
+            && *expires_at > tokio::time::Instant::now()
+        {
+            return result.clone();
         }
+        let result = client.discover().await.map(Arc::new).map_err(classify_oauth_refresh_error);
+        let ttl = if result.is_ok() { Duration::from_secs(60 * 60) } else { DISCOVERY_NEGATIVE_CACHE_TTL };
+        *cached = Some((tokio::time::Instant::now() + ttl, result.clone()));
+        result
     }
 }
 
@@ -215,68 +225,21 @@ impl GrokCredentialRefresher for GrokOAuthRefreshClient {
     async fn refresh_with_proxy(
         &self,
         token: &SecretValue,
-        proxy: Option<&ovload_core::account::OutboundProxy>,
+        proxy: Option<&OutboundProxy>,
     ) -> Result<GrokRefreshTokens, GrokRefreshFailure> {
-        if proxy.is_none() {
-            return self.refresh(token).await;
-        }
         let client = self.client.with_outbound_proxy(proxy.cloned());
-        let discovery = client
-            .discover()
-            .await
-            .map_err(classify_oauth_refresh_error)?;
-        let tokens = client
-            .refresh(&discovery, &RefreshTokenGrant::new(token.clone()))
-            .await
-            .map_err(classify_oauth_refresh_error)?;
+        let discovery = self.discover(&client, proxy.cloned()).await?;
+        let tokens = client.refresh(&discovery, &RefreshTokenGrant::new(token.clone()))
+            .await.map_err(classify_oauth_refresh_error)?;
         refreshed_tokens(tokens)
     }
+
     async fn prepare_cycle(&self) -> Result<(), GrokRefreshFailure> {
-        let mut cached = self.discovery.lock().await;
-        match &*cached {
-            CachedDiscovery::Ready(_) => return Ok(()),
-            CachedDiscovery::FailedUntil { retry_at, failure }
-                if *retry_at > tokio::time::Instant::now() =>
-            {
-                return Err(*failure);
-            }
-            CachedDiscovery::Empty | CachedDiscovery::FailedUntil { .. } => {}
-        }
-        match self.client.discover().await {
-            Ok(discovery) => {
-                *cached = CachedDiscovery::Ready(Arc::new(discovery));
-                Ok(())
-            }
-            Err(error) => {
-                let failure = classify_oauth_refresh_error(error);
-                *cached = CachedDiscovery::FailedUntil {
-                    retry_at: tokio::time::Instant::now() + DISCOVERY_NEGATIVE_CACHE_TTL,
-                    failure,
-                };
-                Err(failure)
-            }
-        }
+        self.discover(&self.client, None).await.map(|_| ())
     }
 
-    async fn refresh(
-        &self,
-        refresh_token: &SecretValue,
-    ) -> Result<GrokRefreshTokens, GrokRefreshFailure> {
-        let discovery = match &*self.discovery.lock().await {
-            CachedDiscovery::Ready(discovery) => discovery.clone(),
-            CachedDiscovery::Empty | CachedDiscovery::FailedUntil { .. } => {
-                return Err(GrokRefreshFailure::Rejected);
-            }
-        };
-        let refreshed = self
-            .client
-            .refresh(
-                discovery.as_ref(),
-                &RefreshTokenGrant::new(refresh_token.clone()),
-            )
-            .await
-            .map_err(classify_oauth_refresh_error)?;
-        refreshed_tokens(refreshed)
+    async fn refresh(&self, refresh_token: &SecretValue) -> Result<GrokRefreshTokens, GrokRefreshFailure> {
+        self.refresh_with_proxy(refresh_token, None).await
     }
 }
 
@@ -309,14 +272,14 @@ pub enum GrokCredentialRefreshOutcome {
     },
 }
 
-/// 一次 401 后的同账号 OAuth 恢复结论
+/// Same-account OAuth recovery after a 401.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrokCredentialRecoveryOutcome {
-    /// AT/RT 已由 CAS 刷新，或并发刷新已先完成
+    /// Credentials were refreshed by CAS, or another refresh already succeeded.
     Recovered,
-    /// RT 或账号已被权威判定为不可恢复
+    /// The refresh token or account is known to be unrecoverable.
     Rejected,
-    /// 临时错误或 lease 竞争，本次不改变账号认证状态
+    /// A temporary failure or lease conflict left credential state unchanged.
     Unavailable,
 }
 
@@ -422,7 +385,7 @@ impl GrokCredentialRefreshService {
         self.refresh_one_with_policy(credential, policy).await
     }
 
-    /// 手工刷新一次原子读取的当前 credential；只返回 Provider 验证后的 CAS command，不写 Store
+    /// Prepares a single manual refresh CAS command without writing it to the store.
     pub async fn prepare_manual_refresh(
         &self,
         current: LoadedCredential,
@@ -546,7 +509,7 @@ impl GrokCredentialRefreshService {
             {
                 return Err(GrokCredentialRefreshError::Preparation);
             }
-            // 直连发现失败不能阻止其他出口上的账号刷新
+            // Direct discovery failures must not prevent refreshes through other egresses.
             credentials.retain(|credential| {
                 if credential.outbound_proxy.is_some() {
                     return true;
@@ -753,8 +716,8 @@ impl GrokCredentialRefreshService {
             Err(error) => return Err(error.into()),
         };
 
-        // 凭据提交后重新读取账号事实；刷新期间切换出口不会改变 credential CAS，
-        // 但后续目录请求必须使用已提交的当前出口，不能复用旧的 token-only 请求
+        // Reload current account facts after committing the rotated credential.
+        // A proxy change does not affect credential CAS, but catalog traffic must use the current proxy.
         if self
             .catalog
             .refresh_account_catalog(&account_id)

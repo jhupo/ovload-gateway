@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! xAI OAuth account 选择、Redis lease 与失败反馈
+//! xAI OAuth account selection, Redis leases, and account feedback.
 
 use std::fmt;
 use std::sync::Arc;
@@ -56,7 +56,7 @@ struct RuntimeCooldown {
     scope: RuntimeCooldownScope,
 }
 
-/// 仅经 Core account port、TTL catalog cache 和 Redis lease 选择一个 OAuth session
+/// Selects one OAuth session using account ports, the catalog cache, and Redis leases.
 pub struct GrokAccountSessionSelector {
     waiting: ConcurrencyWaitQueue<ProviderAccountId>,
     provider_kind: ProviderKind,
@@ -114,8 +114,8 @@ impl GrokAccountSessionSelector {
         }
         'refresh: loop {
             let diagnostic = request.eligibility() == AccountEligibilityPolicy::BypassForDiagnostic;
-            // store 侧常规调度列表不包含停用账号；管理端诊断要对固定账号执行真实上游
-            // 验证，这里把不在列表里的 required 账号显式补回候选
+            // The store excludes disabled accounts from normal scheduling.
+            // Explicitly load a required account for diagnostics even when it is disabled.
             let mut accounts =
                 self.repository
                     .list_accounts_for_provider()
@@ -174,7 +174,7 @@ impl GrokAccountSessionSelector {
             let catalog_eligible = if diagnostic {
                 accounts
             } else {
-                // 目录支持度按套餐 scope 去重后并发批量读取，避免逐账号串行往返
+                // Generation and compaction both use Responses. Check support once per plan.
                 let account_scopes = accounts
                     .iter()
                     .map(|account| GrokCatalogScope::for_account(account).ok())
@@ -186,7 +186,7 @@ impl GrokAccountSessionSelector {
                     .collect::<std::collections::BTreeSet<_>>();
                 let support_reads = futures::future::join_all(unique_scopes.iter().map(|scope| {
                     self.catalog_cache
-                        .observed_model_support(scope, request.upstream_model().as_str())
+                        .observed_responses_support(scope, request.upstream_model().as_str())
                 }))
                 .await;
                 let support_by_scope = unique_scopes
@@ -433,7 +433,7 @@ impl GrokAccountSessionSelector {
                     tracing::info!(
                         queue_layer = "account",
                         queue_wait_ms = waiting.elapsed().as_millis() as u64,
-                        "xAI 排队请求已取得账号槽位"
+                        "Queued xAI request acquired an account slot"
                     );
                 }
                 return Ok(if allows_account_state_mutation {
@@ -453,7 +453,7 @@ impl GrokAccountSessionSelector {
                             queue_layer = "account",
                             queue_wait_ms = waiting.elapsed().as_millis() as u64,
                             reason = %error,
-                            "xAI 账号排队请求被拒绝"
+                            "Queued xAI request could not acquire an account slot"
                         );
                         GrokSessionSelectorError::QueueRejected(error)
                     })?;
@@ -462,7 +462,7 @@ impl GrokAccountSessionSelector {
             if capacity_denied {
                 return Err(GrokSessionSelectorError::CapacityUnavailable { retry_after });
             }
-            // 钉死账号时只看该账号，否则取最早退出 cooldown 的候选
+            // For pinned requests consider only the required account; otherwise use the earliest cooldown expiry.
             let cooled = match request.required_account() {
                 Some(required) => runtime_cooldowns.get(required).copied(),
                 None => runtime_cooldowns
@@ -496,7 +496,7 @@ impl GrokAccountSessionSelector {
     ) -> std::collections::BTreeMap<ProviderAccountId, RuntimeCooldown> {
         let now = SystemTime::now();
         let model_scope = ProviderCooldownScope::upstream_model(upstream_model.clone());
-        // 账号级和当前模型级冷却都并发批量读取，避免逐账号串行往返
+        // Read account and model cooldowns in parallel.
         let account_reads = futures::future::join_all(
             accounts
                 .iter()
@@ -515,7 +515,7 @@ impl GrokAccountSessionSelector {
             if let Ok(Some(cooldown)) = account_read
                 && cooldown.until() > now
             {
-                // 账号级限流冷却跨凭据轮换保留：上游限流不因本地凭据更换解除
+                // Upstream rate limits can survive local credential rotation.
                 insert_runtime_cooldown(
                     &mut cooled,
                     account.id(),
@@ -576,7 +576,8 @@ impl GrokAccountSessionSelector {
         session: &SelectedGrokSession,
         observed_at: chrono::DateTime<Utc>,
     ) {
-        match self
+        // A conflict means this observation lost to a newer revision or quota update.
+        if let Err(error) = self
             .repository
             .update_quota_access(
                 session.account_id().clone(),
@@ -584,46 +585,16 @@ impl GrokAccountSessionSelector {
                 QuotaState::exhausted(QuotaEvidence::UsageLimitReached, observed_at.into(), None),
             )
             .await
-        {
-            Ok(()) => return,
-            Err(
+            && !matches!(
+                error,
                 GrokCredentialRepositoryError::Conflict(_)
-                | GrokCredentialRepositoryError::StaleCredentialRevision(_),
-            ) => {}
-            Err(error) => {
-                tracing::warn!(
-                    account_id = %session.account_id(),
-                    error = %error,
-                    "xAI account failure state write failed"
-                );
-                return;
-            }
-        }
-        let current = match self.repository.load_current(session.account_id()).await {
-            Ok(current) if current.account.enabled() => current,
-            Ok(_) => return,
-            Err(error) => {
-                tracing::warn!(
-                    account_id = %session.account_id(),
-                    error = %error,
-                    "xAI account failure state reload failed"
-                );
-                return;
-            }
-        };
-        if let Err(error) = self
-            .repository
-            .update_quota_access(
-                session.account_id().clone(),
-                current.account.revision(),
-                QuotaState::exhausted(QuotaEvidence::UsageLimitReached, observed_at.into(), None),
+                    | GrokCredentialRepositoryError::StaleCredentialRevision(_)
             )
-            .await
         {
             tracing::warn!(
                 account_id = %session.account_id(),
-                error = %error,
-                "xAI account failure state retry failed"
+                %error,
+                "xAI account failure state write failed"
             );
         }
     }
@@ -666,18 +637,18 @@ impl GrokSessionSelector for GrokAccountSessionSelector {
                 | GrokCredentialFailure::FreeQuotaExhausted => {
                     self.persist_quota_failure(session, observed_at).await;
                 }
-                // bare 402 没有结构化 quota code，不能证明账号额度耗尽：
-                // 只写短期账号级 runtime cooldown（TransientBackoff），
-                // 不持久化 QuotaExhausted（结构化 QuotaExhausted/FreeQuotaExhausted 走上面）
+                // A bare 402 is not proof that the account has exhausted its quota.
+                // Apply only a short runtime cooldown.
+                // Persist quota exhaustion only when supported by structured evidence.
                 GrokCredentialFailure::PaymentRequired { retry_after } => {
                     let retry_after = retry_after
                         .unwrap_or(PAYMENT_REQUIRED_COOLDOWN)
                         .min(MAX_RATE_LIMIT_COOLDOWN);
                     self.record_runtime_cooldown(session, retry_after).await;
                 }
-                // xAI 免费模型额度按该模型滚动窗口恢复：限流写 model-scoped
-                // runtime cooldown（Redis 跨重启保留），不进入持久化账号状态，
-                // 不阻止该账号服务其他模型
+                // Free-model limits recover in a rolling window specific to that model.
+                // Use a model-scoped runtime cooldown that can survive a restart.
+                // Other models remain available on the account.
                 GrokCredentialFailure::ModelQuotaExhausted {
                     upstream_model,
                     retry_after,
@@ -753,6 +724,9 @@ impl GrokSessionSelector for GrokAccountSessionSelector {
             if account.revision() != session.credential_revision() || !account.enabled() {
                 return;
             }
+            if let Err(error) = self.cooldowns.clear_after_success(account.id(), account.revision()).await {
+                tracing::warn!(account_id = %account.id(), %error, "xAI cooldown recovery failed");
+            }
             let observed_at = Utc::now();
             if account.credential_state() != CredentialState::Ready
                 && let Err(error) = self
@@ -773,8 +747,8 @@ impl GrokSessionSelector for GrokAccountSessionSelector {
                     "xAI account state recovery after successful upstream response failed"
                 );
             }
-            // 已经发出的并发请求可能晚于耗尽事实成功返回；真实成功可以收敛
-            // 该事实，但 selector 不会为恢复探测而放行耗尽账号
+            // An in-flight request can succeed after a separate request reports quota exhaustion.
+            // Confirmed success can restore access without proactively selecting exhausted accounts.
             if account.quota().access() == QuotaAccessState::Exhausted
                 && let Err(error) = self
                     .repository

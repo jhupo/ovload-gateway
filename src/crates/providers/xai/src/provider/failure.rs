@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! xAI 上游失败分类、账号反馈与恢复决策
+//! xAI upstream failure classification, account feedback, and recovery.
 
 use super::*;
 use ovload_core::error::ProviderDiagnostic;
@@ -15,12 +15,6 @@ pub(super) fn is_invalid_encrypted_content_failure(error: &GrokInferenceTranspor
                     .iter()
                     .any(|known| code.as_str().trim().eq_ignore_ascii_case(known))
             }))
-}
-
-pub(super) enum InferenceBoundary {
-    Response(Result<crate::transport::GrokInferenceResponse, GrokInferenceTransportError>),
-    Cancelled,
-    Deadline,
 }
 
 pub(super) fn xai_error_observation(
@@ -406,7 +400,7 @@ pub(super) fn map_request_error(error: GrokRequestEncodeError) -> ProviderError 
     ))
 }
 
-/// 将选择阶段失败映射为带结构化 code 与 retry_after 的 Provider 错误
+/// Maps selection failures to structured provider errors with optional retry timing.
 pub(super) fn map_selection_error(error: GrokSessionSelectorError) -> ProviderError {
     let mapped = selection_failure(&error);
     if std::error::Error::source(&error).is_some() {

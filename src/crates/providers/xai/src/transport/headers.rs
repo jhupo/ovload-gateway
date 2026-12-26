@@ -1,65 +1,44 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 根据 Grok 会话与客户端画像生成区分敏感值的上游请求头
+//! Builds Grok upstream headers with sensitive values explicitly marked.
 
 use std::fmt;
 
-use ovload_core::engine::ModelRequestId;
 use ovload_core::routing::UpstreamModelId;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{SecretValue, XaiWireProfileState};
 
 use super::SelectedGrokSession;
 
-/// 进程级 Grok Build 客户端身份；请求级身份在构造 headers 时单独生成
-#[derive(Clone)]
-pub struct GrokClientIdentity {
-    agent_id: SecretValue,
-    conv_group_id: SecretValue,
+fn scoped_identity(purpose: &str, account_id: &str, session_id: Option<&str>) -> SecretValue {
+    let mut digest = Sha256::new();
+    digest.update(purpose);
+    digest.update((account_id.len() as u64).to_be_bytes());
+    digest.update(account_id);
+    if let Some(session_id) = session_id {
+        digest.update(session_id);
+    }
+    let digest = digest.finalize();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    SecretValue::new(Uuid::from_bytes(bytes).to_string())
 }
 
-impl GrokClientIdentity {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            agent_id: SecretValue::new(Uuid::new_v4().hyphenated().to_string()),
-            conv_group_id: SecretValue::new(Uuid::new_v4().hyphenated().to_string()),
-        }
-    }
-
-    const fn value(&self) -> &SecretValue {
-        &self.agent_id
-    }
-
-    const fn conv_group_id(&self) -> &SecretValue {
-        &self.conv_group_id
-    }
-}
-
-impl Default for GrokClientIdentity {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl fmt::Debug for GrokClientIdentity {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("GrokClientIdentity([PSEUDONYM])")
-    }
-}
-
-/// 官方 Grok 请求头的公开或敏感取值
+/// Public or sensitive Grok request header values.
 #[derive(Clone)]
 pub enum GrokHeaderValue {
-    /// 非敏感的协议元数据
+    /// Nonsensitive protocol metadata.
     Public(String),
-    /// 必须脱敏的 OAuth、身份或会话值
+    /// OAuth, identity, or session value that must be redacted.
     Sensitive(SecretValue),
 }
 
 impl GrokHeaderValue {
-    /// 仅在注入的 HTTP transport 边界处暴露取值
+    /// Exposes the value at the HTTP transport boundary.
     #[must_use]
     pub fn expose(&self) -> &str {
         match self {
@@ -78,7 +57,7 @@ impl fmt::Debug for GrokHeaderValue {
     }
 }
 
-/// 一个官方 Grok CLI 代理请求头
+/// A Grok CLI proxy request header.
 #[derive(Debug, Clone)]
 pub struct GrokHeader {
     name: String,
@@ -86,13 +65,13 @@ pub struct GrokHeader {
 }
 
 impl GrokHeader {
-    /// 返回 header 名
+    /// Returns the header name.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// 返回类型化的 header 值
+    /// Returns the typed header value.
     #[must_use]
     pub const fn value(&self) -> &GrokHeaderValue {
         &self.value
@@ -116,10 +95,7 @@ impl GrokHeader {
 pub fn build_grok_headers(
     profile: &XaiWireProfileState,
     session: &SelectedGrokSession,
-    client_identity: &GrokClientIdentity,
-    _request_id: &ModelRequestId,
     upstream_session_id: Option<&str>,
-    turn_index: Option<&str>,
     model: &UpstreamModelId,
 ) -> Vec<GrokHeader> {
     let upstream_request_id = Uuid::new_v4().hyphenated().to_string();
@@ -127,7 +103,7 @@ pub fn build_grok_headers(
     let span_source = Uuid::new_v4().simple().to_string();
     let traceparent = format!("00-{trace_id}-{}-01", &span_source[..16]);
 
-    // 严格对齐官方 Grok CLI 1.0.104 POST /v1/responses 的请求头集合与 wire 顺序
+    // Preserve the Grok CLI Responses header order.
     let mut headers = vec![
         GrokHeader::public("content-type", "application/json"),
         GrokHeader::public("user-agent", profile.user_agent()),
@@ -141,7 +117,11 @@ pub fn build_grok_headers(
         GrokHeader::sensitive("x-grok-user-id", session.user_id().clone()),
         GrokHeader::sensitive(
             "x-grok-conv-group-id",
-            client_identity.conv_group_id().clone(),
+            scoped_identity(
+                "x-grok-conv-group-id:",
+                session.account_id().as_str(),
+                Some(upstream_session_id.unwrap_or(&upstream_request_id)),
+            ),
         ),
         GrokHeader::sensitive(
             "authorization",
@@ -168,13 +148,8 @@ pub fn build_grok_headers(
     }
     headers.push(GrokHeader::sensitive(
         "x-grok-agent-id",
-        client_identity.value().clone(),
+        scoped_identity("x-grok-agent-id:", session.account_id().as_str(), None),
     ));
-    if upstream_session_id.is_some()
-        && let Some(turn_index) = turn_index
-    {
-        headers.push(GrokHeader::public("x-grok-turn-idx", turn_index));
-    }
     headers.push(GrokHeader::public("accept", "text/event-stream"));
     headers.push(GrokHeader::public("x-grok-doom-loop-check", "1024"));
     headers.push(GrokHeader::public("x-grok-exact-repetition-check", "64"));

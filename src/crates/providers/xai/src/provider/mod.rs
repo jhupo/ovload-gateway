@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 官方 Grok Build 会话的 `ovload-core` Provider adapter
+//! Grok Build integration with the core provider interface.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -60,7 +60,7 @@ use crate::reasoning_replay::{
 };
 use crate::transport::canonical::{GrokCanonicalDecoder, GrokNativeResponseTranslator};
 use crate::transport::config::XAI_PROVIDER_NAME;
-use crate::transport::headers::{GrokClientIdentity, build_grok_headers};
+use crate::transport::headers::build_grok_headers;
 use crate::transport::profile::{GROK_CLI_RELEASE_POLL_INTERVAL, GrokCliReleaseService};
 use crate::transport::{
     GROK_RESPONSES_URL, GrokCompactionDecodeError, GrokCompactionRequest,
@@ -85,6 +85,7 @@ use continuation::*;
 use failure::*;
 use scheduler::GrokAccountScheduler;
 use stream::*;
+pub(crate) use stream::observe_output_timings;
 pub(crate) use workers::worker_contributions;
 
 const HTTP_SSE_TRANSPORT: &str = "http_sse";
@@ -93,13 +94,13 @@ const XAI_SESSION_OUTPUT_LIMIT: usize = 4_096;
 const REASONING_DECODE_FAILED_CODE: &str = "reasoning_decode_failed";
 const RESPONSE_NOT_FOUND_CODE: &str = "not_found";
 
-/// 官方 Grok Build Provider；会话选择与 HTTP SSE transport 均由外部注入
+/// Official Grok Build provider with injected session selection and HTTP SSE transport.
 ///
-/// 每次调用只选择一个 OAuth 会话
-/// 仅当 xAI 明确拒绝历史 reasoning 密文时，
-/// 允许在同账号、同凭据、同会话绑定上剥离密文后有界重试一次
-/// 凭据轮换、
-/// endpoint fallback 以及公开 xAI API key 推理都不在该 adapter 内
+/// Each attempt selects one OAuth session.
+/// An explicit rejection of encrypted reasoning allows a single retry
+/// after stripping the ciphertext on the same account, credential, and session binding.
+/// Credential recovery is handled separately.
+/// This adapter does not fall back to another endpoint or the public API-key provider.
 #[derive(Clone)]
 pub struct GrokBuildProvider {
     selector: Arc<dyn GrokSessionSelector>,
@@ -107,7 +108,6 @@ pub struct GrokBuildProvider {
     catalog: Arc<GrokCredentialCatalogService>,
     credential_recovery: Arc<dyn GrokCredentialRecovery>,
     account_feedback: Arc<AccountFeedbackStats>,
-    client_identity: GrokClientIdentity,
     reasoning_replay: GrokReasoningReplay,
     wire_profile: XaiWireProfileState,
     responses_url: Url,
@@ -132,7 +132,7 @@ struct SelectedGrokAttempt {
 }
 
 impl GrokBuildProvider {
-    /// 在显式的会话与 transport 边界上创建 Provider
+    /// Creates a provider with explicit session and transport boundaries.
     pub fn new(
         selector: Arc<dyn GrokSessionSelector>,
         transport: Arc<dyn GrokInferenceTransport>,
@@ -149,7 +149,6 @@ impl GrokBuildProvider {
             catalog,
             credential_recovery,
             account_feedback,
-            client_identity: GrokClientIdentity::new(),
             reasoning_replay: GrokReasoningReplay::new(),
             wire_profile,
             responses_url,
@@ -163,14 +162,20 @@ impl Provider for GrokBuildProvider {
         &self,
         configuration: &ovload_core::account::OpaqueProviderData,
     ) -> Result<ovload_core::account::OpaqueProviderData, ProviderError> {
-        crate::transport::client_profile::GrokClientProfileSelection::parse(configuration)
+        let profile = crate::transport::client_profile::GrokClientProfileSelection::parse(configuration)
+            .and_then(|selection| selection.resolve(&self.wire_profile))
             .map_err(|_| {
                 provider_error(
                     ProviderErrorKind::InvalidRequest,
                     UpstreamSendState::NotSent,
                 )
             })?;
-        crate::transport::client_profile::object(&self.wire_profile.snapshot())
+        crate::transport::client_profile::object(&profile)
+            .map_err(|_| provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))
+    }
+
+    fn default_request_profile(&self) -> Result<Option<ovload_core::account::OpaqueProviderData>, ProviderError> {
+        crate::transport::client_profile::object(&self.wire_profile.baseline()).map(Some)
             .map_err(|_| provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))
     }
 
@@ -214,7 +219,9 @@ impl Provider for GrokBuildProvider {
         })?;
         Ok(models
             .into_iter()
-            .map(compile_grok_model_capabilities)
+            .map(|(model, accounts)| {
+                compile_grok_model_capabilities(model).with_catalog_accounts(accounts)
+            })
             .collect())
     }
 
@@ -224,7 +231,7 @@ impl Provider for GrokBuildProvider {
 }
 
 impl GrokBuildProvider {
-    fn request_wire_profile(
+    async fn request_wire_profile(
         &self,
         context: &AttemptContext,
     ) -> Result<XaiWireProfileState, ProviderError> {
@@ -238,7 +245,9 @@ impl GrokBuildProvider {
                     UpstreamSendState::NotSent,
                 )
             })?,
-            None => self.wire_profile.snapshot(),
+            None => self.wire_profile.load_active().await.map_err(|_| {
+                provider_error(ProviderErrorKind::ProviderInfrastructureUnavailable, UpstreamSendState::NotSent)
+            })?,
         };
         Ok(XaiWireProfileState::new(profile))
     }
@@ -407,8 +416,7 @@ impl GrokBuildProvider {
             Arc::clone(&self.selector),
             Arc::clone(&self.transport),
             GrokStreamAttempt {
-                client_identity: self.client_identity.clone(),
-                wire_profile: self.request_wire_profile(&context)?,
+                wire_profile: self.request_wire_profile(&context).await?,
                 credential_recovery: Arc::clone(&self.credential_recovery),
                 responses_url: self.responses_url.clone(),
                 request: upstream_request,
@@ -416,7 +424,6 @@ impl GrokBuildProvider {
                 upstream_model: wire_upstream_model,
                 context,
                 session: Arc::clone(&selected),
-                native_response_boundary: true,
                 session_capture,
                 reasoning_replay_capture,
             },
@@ -484,8 +491,7 @@ impl GrokBuildProvider {
             Arc::clone(&self.selector),
             Arc::clone(&self.transport),
             GrokCompactionStreamAttempt {
-                client_identity: self.client_identity.clone(),
-                wire_profile: self.request_wire_profile(&context)?,
+                wire_profile: self.request_wire_profile(&context).await?,
                 credential_recovery: Arc::clone(&self.credential_recovery),
                 responses_url: self.responses_url.clone(),
                 request: upstream_request,
@@ -529,7 +535,7 @@ fn translate_claude_generate(generate: GenerateRequest) -> Result<GenerateReques
 }
 
 fn native_request_requirements(request: &GenerateRequest) -> CapabilityRequirements {
-    // 这里只读取本 Provider 已知的 Responses 字段；工具别名等原生保护字段另行校验
+    // Read only supported Responses fields. Native tool aliases are validated separately.
     Operation::Generate(GenerateRequest::from_protocol_payload(
         request.protocol_payload().clone(),
     ))
@@ -632,15 +638,15 @@ fn tool_support(evidence: GrokCatalogCapabilityEvidence) -> SupportLevel {
     match evidence {
         GrokCatalogCapabilityEvidence::DeclaredNative => SupportLevel::Native,
         GrokCatalogCapabilityEvidence::DeclaredUnsupported => SupportLevel::Unsupported,
-        // catalog 省略该可选字段时，Grok Build 的 Responses 工具协议仍可用；
-        // 请求 adapter 会在发送前规范化仅客户端侧的工具结构
+        // Omitted optional catalog evidence does not disable the native Responses tool protocol.
+        // The adapter normalizes client-only tool fields before sending.
         GrokCatalogCapabilityEvidence::Unknown => SupportLevel::Emulated,
     }
 }
 
 fn compile_grok_model_capabilities(model: GrokCatalogModel) -> ProviderModelCapabilities {
     let mut operations = BTreeSet::new();
-    if model.capabilities().responses_api() == GrokCatalogCapabilityEvidence::DeclaredNative {
+    if model.supports_responses() {
         operations.insert(OperationKind::Generate);
     }
     let capabilities = ModelCapabilities::new(

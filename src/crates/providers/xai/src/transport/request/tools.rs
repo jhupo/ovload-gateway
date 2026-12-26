@@ -1,4 +1,4 @@
-//! Codex/OpenAI 工具声明与历史调用到 Grok 工具合同的归一化
+//! Normalizes Codex and OpenAI tools and call history for Grok.
 
 use super::response::{ToolIdentity, ToolKind, retype_tool_item_id};
 use super::*;
@@ -40,7 +40,7 @@ impl ToolNormalizer {
     ) -> Result<GrokResponseTransform, GrokRequestEncodeError> {
         let (tools, had_tools) =
             optional_array(payload.get("tools")).map_err(|error| error.at_field("tools"))?;
-        // 先收敛历史中的增量声明，再生成别名和响应转换事实，避免旧 schema 残留
+        // Apply tool declaration updates from history before computing aliases and response mappings.
         let input_tools = collect_input_tool_declarations(payload.get("input"))
             .map_err(|error| error.at_field("input"))?;
         self.response.visible_tools =
@@ -113,8 +113,8 @@ impl ToolNormalizer {
             identity.kind as u8, identity.namespace, identity.name
         );
         let mut alias = truncate_tool_alias(&base, &key);
-        // Hosted tool 和 function 共用上游名称空间；缓存路由还会在归一化后注入搜索工具，
-        // 因此这两个官方 wire name 始终保留，避免同一函数随会话工具集变化而改名
+        // Hosted tools and functions share a namespace, and cache routing may inject search tools later.
+        // Reserve the hosted search names so function aliases stay stable.
         if is_hosted_search_wire_name(&alias)
             || self
                 .response
@@ -188,8 +188,8 @@ impl ToolNormalizer {
             "apply_patch" => self.normalize_apply_patch_tool(tool),
             "x_search" | "collections_search" | "file_search" | "code_execution"
             | "code_interpreter" => Ok(vec![Value::Object(without_defer_loading(tool))]),
-            // 对未获 xAI 接受的工具做静默过滤，并在过滤后同步收敛 tool_choice；
-            // 不要把客户端可选扩展升级成整单 400
+            // Drop unsupported optional tools and reconcile tool choice afterwards.
+            // Do not reject the entire request for an optional client extension.
             "" | "computer_use_preview" | "image_generation" => Ok(Vec::new()),
             _ => Ok(Vec::new()),
         }
@@ -316,7 +316,7 @@ impl ToolNormalizer {
         }
         let identity = ToolIdentity::new(ToolKind::Custom, namespace, name);
         let argument_field = "input";
-        // function 不支持 custom 的 grammar 字段，必须把约束连同原说明交给模型
+        // Functions have no grammar field, so retain grammar constraints in the model-facing description.
         let mut description = format!(
             "This function wraps a custom tool. The original instructions below describe the \
              decoded {argument_field} string.\n{}",
@@ -381,7 +381,7 @@ impl ToolNormalizer {
             description.push_str("\nDeferred tool surfaces available to search:\n- ");
             description.push_str(&self.deferred_surfaces.join("\n- "));
         }
-        description.truncate(description.len().min(MAX_TOOL_SEARCH_DESCRIPTION_BYTES));
+        description.truncate(description.floor_char_boundary(MAX_TOOL_SEARCH_DESCRIPTION_BYTES));
         let parameters = match tool.get("parameters") {
             None => json_object([
                 ("type", Value::String("object".to_owned())),
@@ -539,7 +539,7 @@ fn collect_input_tool_declarations(
     Ok(merge_tool_declarations(declarations))
 }
 
-/// 官方增量声明按名字覆盖，namespace 只更新本次声明的成员，保留其他成员
+/// Incremental declarations replace matching names and preserve other members of a namespace.
 fn merge_tool_declarations(tools: Vec<Value>) -> Vec<Value> {
     let mut result: Vec<Value> = Vec::with_capacity(tools.len());
     let mut positions = BTreeMap::<String, usize>::new();
@@ -856,7 +856,7 @@ impl ToolNormalizer {
 pub(super) fn normalize_web_search_filters(
     tool: &Map<String, Value>,
 ) -> Result<Option<Map<String, Value>>, GrokRequestEncodeError> {
-    // 域名限制只接受当前 filters 合同；丢弃已知旧字段会把受限搜索变成无限制搜索
+    // Reject old domain filter keys because ignoring them would remove restrictions.
     if tool.contains_key("allowed_domains") {
         return Err(GrokRequestEncodeError::InvalidRequestNormalization);
     }
@@ -876,7 +876,7 @@ pub(super) fn normalize_web_search_filters(
         .transpose()?
         .filter(|domains| !domains.is_empty());
     if let Some(excluded) = excluded {
-        // Grok Build 的非空允许表和排除表互斥；空表不限制搜索，不能覆盖另一张表
+        // Nonempty allow and deny lists are mutually exclusive. Empty lists impose no restriction.
         if allowed.is_some() {
             return Err(GrokRequestEncodeError::InvalidRequestNormalization);
         }
@@ -1054,8 +1054,8 @@ impl ToolNormalizer {
             role => role,
         };
         let content = self.normalize_message_content(item.get("content"), role)?;
-        // 透明代理合法形态：只覆盖归一化字段并剥离 Grok 注入键，未知官方
-        // 字段原样保留
+        // In passthrough, change only normalized fields and remove Grok-injected keys.
+        // Preserve unknown upstream fields.
         let mut converted = item.clone();
         strip_grok_internal_keys(&mut converted);
         converted.insert("type".to_owned(), Value::String("message".to_owned()));

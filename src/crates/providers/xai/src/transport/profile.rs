@@ -1,4 +1,4 @@
-//! Grok CLI 运行时 wire profile
+//! Grok CLI wire identity used at runtime.
 
 use std::{
     sync::{Arc, RwLock},
@@ -6,12 +6,16 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use futures::{StreamExt as _, future::BoxFuture};
+use futures::future::BoxFuture;
+use ovload_core::{provider_ports::ProviderRuntimePolicyPort, routing::ProviderKind};
 use reqwest::{Client, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-/// Grok CLI 运行时身份；默认值作为官方发布检查的内置基线
+use super::client_profile::{ClientProfileError, GrokClientProfileSelection};
+use super::network::{BoundedBody, build_client_with_optional_custom_ca, collect_bounded};
+
+/// Grok CLI identity with a built-in baseline for release checks.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct XaiWireProfile {
     pub client_identifier: String,
@@ -38,7 +42,7 @@ impl Default for XaiWireProfile {
 impl XaiWireProfile {
     #[must_use]
     pub fn user_agent(&self) -> String {
-        // Grok CLI 的产品名独立于 x-grok-client-identifier；自定义请求头不替换 UA 产品名
+        // Keep the UA product name separate from `x-grok-client-identifier`.
         let arch = match self.target_arch.as_str() {
             "arm64" => "aarch64",
             arch => arch,
@@ -50,13 +54,59 @@ impl XaiWireProfile {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct XaiWireProfileState(Arc<RwLock<XaiWireProfile>>);
+#[derive(Clone)]
+pub struct XaiWireProfileState {
+    baseline: Arc<XaiWireProfile>,
+    runtime: Option<Arc<RuntimeWireProfile>>,
+}
+
+struct RuntimeWireProfile {
+    provider: ProviderKind,
+    policy: Arc<dyn ProviderRuntimePolicyPort>,
+    active: RwLock<XaiWireProfile>,
+}
+
+impl std::fmt::Debug for XaiWireProfileState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.snapshot().fmt(formatter)
+    }
+}
 
 impl XaiWireProfileState {
     #[must_use]
     pub fn new(profile: XaiWireProfile) -> Self {
-        Self(Arc::new(RwLock::new(profile)))
+        Self { baseline: Arc::new(profile), runtime: None }
+    }
+
+    pub(crate) fn with_runtime_policy(
+        mut self,
+        provider: ProviderKind,
+        policy: Arc<dyn ProviderRuntimePolicyPort>,
+        initial: &GrokClientProfileSelection,
+    ) -> Result<Self, ClientProfileError> {
+        let active = initial.resolve(&self)?;
+        self.runtime = Some(Arc::new(RuntimeWireProfile {
+            provider, policy, active: RwLock::new(active),
+        }));
+        Ok(self)
+    }
+
+    pub(crate) fn baseline(&self) -> XaiWireProfile {
+        self.baseline.as_ref().clone()
+    }
+
+    pub(crate) async fn load_active(&self) -> Result<XaiWireProfile, ClientProfileError> {
+        let Some(runtime) = &self.runtime else {
+            return Ok(self.baseline());
+        };
+        let configuration = runtime.policy.load_request_profile(&runtime.provider).await
+            .map_err(|_| ClientProfileError)?;
+        let profile = match configuration {
+            Some(configuration) => GrokClientProfileSelection::parse(&configuration)?.resolve(self)?,
+            None => self.baseline(),
+        };
+        *runtime.active.write().unwrap_or_else(std::sync::PoisonError::into_inner) = profile.clone();
+        Ok(profile)
     }
 
     #[must_use]
@@ -91,10 +141,9 @@ impl XaiWireProfileState {
 
     #[must_use]
     pub fn snapshot(&self) -> XaiWireProfile {
-        self.0
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.runtime.as_ref().map_or_else(|| self.baseline(), |runtime| {
+            runtime.active.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+        })
     }
 }
 
@@ -118,14 +167,14 @@ impl OfficialGrokCliReleaseTransport {
     pub fn new() -> Result<Self, GrokCliReleaseError> {
         let endpoint =
             Url::parse(GROK_CLI_RELEASE_URL).map_err(|_| GrokCliReleaseError::InvalidEndpoint)?;
-        let client = Client::builder()
+        let client = build_client_with_optional_custom_ca(Client::builder()
             .use_rustls_tls()
             .https_only(true)
             .no_proxy()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(RELEASE_TIMEOUT)
-            .build()
+            .user_agent(XaiWireProfile::default().user_agent()))
             .map_err(|_| GrokCliReleaseError::ClientInitialization)?;
         Ok(Self { client, endpoint })
     }
@@ -134,30 +183,14 @@ impl OfficialGrokCliReleaseTransport {
 impl GrokCliReleaseTransport for OfficialGrokCliReleaseTransport {
     fn fetch(&self) -> BoxFuture<'_, Result<String, GrokCliReleaseError>> {
         Box::pin(async move {
-            let response = self.client.get(self.endpoint.clone()).send().await?;
+            let response = self.client.get(self.endpoint.clone()).header(reqwest::header::ACCEPT, "application/json").send().await?;
             if !response.status().is_success() {
                 return Err(GrokCliReleaseError::HttpStatus(response.status().as_u16()));
             }
-            if response
-                .content_length()
-                .is_some_and(|size| size > MAX_RELEASE_BYTES as u64)
-            {
-                return Err(GrokCliReleaseError::ResponseTooLarge);
+            match collect_bounded(response, MAX_RELEASE_BYTES).await? {
+                BoundedBody::Body(body) => parse_release(&body),
+                BoundedBody::TooLarge => Err(GrokCliReleaseError::ResponseTooLarge),
             }
-            let mut body = Vec::new();
-            let mut stream = response.bytes_stream();
-            while let Some(chunk) = stream.next().await {
-                let chunk = chunk?;
-                if body
-                    .len()
-                    .checked_add(chunk.len())
-                    .is_none_or(|size| size > MAX_RELEASE_BYTES)
-                {
-                    return Err(GrokCliReleaseError::ResponseTooLarge);
-                }
-                body.extend_from_slice(&chunk);
-            }
-            parse_release(&body)
         })
     }
 }
@@ -187,7 +220,7 @@ impl GrokCliReleaseService {
         let result = self.transport.fetch().await;
         match result {
             Ok(version) => {
-                // 仅记录官方最新 CLI 版本供运维观测，不自动改写实际出站版本与 UA
+                // Report the latest release without automatically changing the outbound identity.
                 self.status.record_success(checked_at, version.clone());
                 Ok(version)
             }
@@ -199,7 +232,7 @@ impl GrokCliReleaseService {
     }
 }
 
-/// 最近一次官方 Grok CLI 发布检查结果
+/// Result of the most recent official Grok CLI release check.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GrokCliReleaseSnapshot {
     pub checked_at: Option<DateTime<Utc>>,
@@ -207,7 +240,7 @@ pub struct GrokCliReleaseSnapshot {
     pub last_error: Option<String>,
 }
 
-/// Provider 内共享的 Grok CLI 发布检查观察状态
+/// Shared release-check status for the provider.
 #[derive(Debug, Clone, Default)]
 pub struct GrokCliReleaseStatus {
     snapshot: Arc<RwLock<GrokCliReleaseSnapshot>>,

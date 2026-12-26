@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! xAI 显式账号出口传输，禁用自动重定向与业务重试
+//! xAI HTTP transport with explicit account egress, no redirects, and no business retries.
 
 use ovload_core::diagnostics::{StreamCapture, StreamFormat, TraceContext};
 use std::fmt;
@@ -77,31 +77,31 @@ tokio::task_local! {
     static REQUEST_DNS_OBSERVER: Arc<RequestDnsObserver>;
 }
 
-/// 构建严格 reqwest transport 失败
+/// Could not construct a strict reqwest transport.
 #[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
 pub enum GrokReqwestTransportBuildError {
-    /// Reqwest TLS/client 初始化失败
+    /// Reqwest HTTP or TLS client initialization failed.
     #[error("Grok reqwest transport initialization failed")]
     ClientInitialization,
 }
 
-/// 固定官方 host 的 DNS 解析路径；只有系统结果全部为公网地址时才直接使用
+/// DNS resolution for a fixed official host; direct system results must all be public.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrokDnsResolutionPlan {
-    /// 使用系统 resolver 返回的全部公网地址
+    /// Use all public addresses from the system resolver.
     System,
-    /// 系统解析失败、为空或包含非公网地址，改用固定 bootstrap 的可信 DoH
+    /// Use trusted DoH with pinned bootstrap addresses for missing or nonpublic system results.
     TrustedDoh,
 }
 
-/// xAI 官方 host 的 DNS rebinding 防护策略
+/// DNS rebinding protection for official xAI hosts.
 #[derive(Debug, Clone, Copy)]
 pub struct GrokDnsResolutionPolicy {
     allowed_host: &'static str,
 }
 
 impl GrokDnsResolutionPolicy {
-    /// OAuth、JWKS 与 user-info 官方 host 策略
+    /// Policy for official OAuth, JWKS, and user-info hosts.
     #[must_use]
     pub const fn official_oauth() -> Self {
         Self {
@@ -109,7 +109,7 @@ impl GrokDnsResolutionPolicy {
         }
     }
 
-    /// 推理与模型目录官方 host 策略
+    /// Policy for official inference and model catalog hosts.
     #[must_use]
     pub const fn official_inference() -> Self {
         Self {
@@ -117,11 +117,11 @@ impl GrokDnsResolutionPolicy {
         }
     }
 
-    /// 决定系统解析结果可直接使用还是必须走可信 DoH
+    /// Chooses system addresses or trusted DoH.
     ///
     /// # Errors
     ///
-    /// 请求 host 不等于本策略固定的官方 host 时拒绝，且不会触发 fallback
+    /// Rejects a mismatched host before any lookup fallback.
     pub fn plan_system_resolution(
         self,
         requested_host: &str,
@@ -137,11 +137,11 @@ impl GrokDnsResolutionPolicy {
         )
     }
 
-    /// 验证可信 DoH 返回的整个地址集合；任一非公网地址会拒绝全部结果
+    /// Validates the entire trusted DoH result; one nonpublic address rejects the answer.
     ///
     /// # Errors
     ///
-    /// Host 不匹配、结果为空或任一地址非公网时拒绝
+    /// Rejects mismatched hosts, empty results, and nonpublic addresses.
     pub fn validate_trusted_doh_resolution(
         self,
         requested_host: &str,
@@ -168,12 +168,12 @@ impl GrokDnsResolutionPolicy {
     }
 }
 
-/// DNS policy 低基数错误；不保留请求 host、地址或 resolver 正文
+/// DNS error that retains no host, address, or resolver response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("Grok official DNS resolution was rejected")]
 pub struct GrokDnsResolutionError;
 
-/// HTTP client 构造与端点校验合为一个可注入的安全边界
+/// Injectable boundary for HTTP client creation and endpoint validation.
 pub trait GrokEndpointPolicy: fmt::Debug + Send + Sync {
     fn build_oauth_client(
         &self,
@@ -246,19 +246,19 @@ impl GrokEndpointPolicy for OfficialGrokEndpointPolicy {
     }
 }
 
-/// 官方 OAuth HTTP transport
-/// 只允许 `auth.x.ai:443`
+/// Official OAuth HTTP transport.
+/// Allows only `auth.x.ai:443`.
 pub struct ReqwestOAuthTransport {
     clients: EgressCache<Option<OutboundProxy>, Client>,
     endpoint_policy: Arc<dyn GrokEndpointPolicy>,
 }
 
 impl ReqwestOAuthTransport {
-    /// 使用系统原生根证书构建生产 transport
+    /// Creates the production transport using native root certificates.
     ///
     /// # Errors
     ///
-    /// TLS client 初始化失败时返回错误
+    /// Returns an error if the TLS client cannot initialize.
     pub fn new(
         endpoint_policy: Arc<dyn GrokEndpointPolicy>,
     ) -> Result<Self, GrokReqwestTransportBuildError> {
@@ -329,7 +329,7 @@ impl OAuthHttpTransport for ReqwestOAuthTransport {
     }
 }
 
-/// 官方 Grok Responses HTTP SSE transport
+/// Official Grok Responses HTTP SSE transport.
 pub struct ReqwestGrokInferenceTransport {
     clients: EgressCache<GrokSessionBinding, Client>,
     unbound_client: Mutex<Option<Client>>,
@@ -337,14 +337,14 @@ pub struct ReqwestGrokInferenceTransport {
 }
 
 impl ReqwestGrokInferenceTransport {
-    /// 单个进程缓存的账号隔离推理连接池上限
+    /// Maximum number of cached account-specific inference pools.
     pub const MAX_CACHED_ACCOUNT_CLIENTS: usize = MAX_CACHED_EGRESS_STATES;
 
-    /// 构建只允许官方 CLI proxy 的生产 transport
+    /// Creates a production transport limited to the official CLI proxy.
     ///
     /// # Errors
     ///
-    /// TLS client 初始化失败时返回错误
+    /// Returns an error if the TLS client cannot initialize.
     pub fn new(
         endpoint_policy: Arc<dyn GrokEndpointPolicy>,
     ) -> Result<Self, GrokReqwestTransportBuildError> {
@@ -467,7 +467,7 @@ impl GrokInferenceTransport for ReqwestGrokInferenceTransport {
                                 .is_some_and(|total| total <= MAX_INFERENCE_BODY_BYTES) =>
                         {
                             *observed += chunk.len();
-                            // Bytes 直传，长流不再逐 chunk 复制到 Vec
+                            // Forward `Bytes` directly without copying each stream chunk.
                             Ok(chunk)
                         }
                         Ok(_) => Err(GrokInferenceTransportError::new(
@@ -532,18 +532,18 @@ fn inference_transport_metrics(
     metrics
 }
 
-/// 官方 Grok CLI proxy 模型目录 GET transport
+/// Official Grok CLI proxy model catalog GET transport.
 pub struct ReqwestGrokModelCatalogTransport {
     clients: EgressCache<Option<OutboundProxy>, Client>,
     endpoint_policy: Arc<dyn GrokEndpointPolicy>,
 }
 
 impl ReqwestGrokModelCatalogTransport {
-    /// 构建只允许官方 CLI proxy `/v1/models` 的生产 transport
+    /// Creates a transport restricted to the official `/v1/models` endpoint.
     ///
     /// # Errors
     ///
-    /// TLS client 初始化失败时返回错误
+    /// Returns an error if the TLS client cannot initialize.
     pub fn new(
         endpoint_policy: Arc<dyn GrokEndpointPolicy>,
     ) -> Result<Self, GrokReqwestTransportBuildError> {
@@ -698,7 +698,7 @@ fn build_official_client(
     proxy: Option<&OutboundProxy>,
 ) -> Result<Client, GrokReqwestTransportBuildError> {
     let mut builder = Client::builder()
-        // 工作区可能同时启用 native-tls；与官方 Grok CLI 一样显式固定 rustls，避免握手画像漂移
+        // Select rustls explicitly even when workspace features also enable native TLS.
         .use_rustls_tls()
         .redirect(Policy::none())
         .no_proxy()
@@ -712,7 +712,7 @@ fn build_official_client(
         .tcp_nodelay(true)
         .https_only(true);
     if let Some(proxy) = proxy {
-        // 统一将 socks5:// 提升为 socks5h:// 远端代理解析，杜绝宿主机 DNS 泄露与污染
+        // Use remote DNS for SOCKS5 egress to keep target lookups off the gateway host.
         let proxy_url = normalize_remote_dns_proxy(proxy.expose_url());
         builder = builder
             .local_address(proxy.ip_family().local_address())
@@ -730,11 +730,9 @@ fn build_official_client(
 }
 
 pub(crate) fn normalize_remote_dns_proxy(raw: &str) -> std::borrow::Cow<'_, str> {
-    if let Some(rest) = raw
-        .strip_prefix("socks5://")
-        .or_else(|| raw.strip_prefix("SOCKS5://"))
-    {
-        std::borrow::Cow::Owned(format!("socks5h://{rest}"))
+    const PREFIX: &str = "socks5://";
+    if raw.get(..PREFIX.len()).is_some_and(|scheme| scheme.eq_ignore_ascii_case(PREFIX)) {
+        std::borrow::Cow::Owned(format!("socks5h://{}", &raw[PREFIX.len()..]))
     } else {
         std::borrow::Cow::Borrowed(raw)
     }
@@ -876,7 +874,7 @@ impl Resolve for StrictDnsResolver {
     }
 }
 
-fn elapsed_millis(duration: Duration) -> u64 {
+pub(crate) fn elapsed_millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
@@ -998,7 +996,24 @@ fn safe_dns_error(message: &'static str) -> Box<dyn std::error::Error + Send + S
     Box::new(io::Error::other(message))
 }
 
-fn is_public_ip(address: IpAddr) -> bool {
+pub(crate) struct PublicDnsResolver;
+
+impl Resolve for PublicDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let addresses = tokio::net::lookup_host((name.as_str(), 0)).await?
+                .take(65).collect::<Vec<_>>();
+            if addresses.is_empty() || addresses.len() > 64
+                || addresses.iter().any(|address| !is_public_ip(address.ip()))
+            {
+                return Err(safe_dns_error("DNS result rejected"));
+            }
+            Ok(Box::new(addresses.into_iter()) as Addrs)
+        })
+    }
+}
+
+pub(crate) fn is_public_ip(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => is_public_ipv4(address),
         IpAddr::V6(address) => is_public_ipv6(address),
@@ -1212,15 +1227,10 @@ async fn classify_inference_status(
         ))
         .with_classification("upstream", diagnostic_code),
     );
-    let upstream_code = metadata.code;
-    if let Some(message) = metadata.client_message.as_deref() {
-        error = error.with_client_visible_upstream_error(ClientVisibleUpstreamError::new(
-            scrub_account_fingerprints(message),
-            upstream_code.clone(),
-            metadata.error_type.clone(),
-        ));
+    if let Some(detail) = metadata.client_visible() {
+        error = error.with_client_visible_upstream_error(detail);
     }
-    if let Some(code) = upstream_code {
+    if let Some(code) = metadata.code {
         error = error.with_upstream_code(OpaqueUpstreamValue::new(code));
     }
     if credential_recovery_required {
@@ -1236,11 +1246,11 @@ async fn classify_inference_status(
 }
 
 #[derive(Default)]
-struct InferenceErrorMetadata {
-    code: Option<String>,
+pub(crate) struct InferenceErrorMetadata {
+    pub(crate) code: Option<String>,
     error_type: Option<String>,
     message: Option<String>,
-    // 仅结构化 JSON 的 message 可进入客户端协议；纯文本正文只参与内部分类
+    // Only structured JSON messages are client-visible; plain text is for classification.
     client_message: Option<String>,
 }
 
@@ -1353,7 +1363,17 @@ fn classify_grok_body_failure(
     .then_some(GrokBodyFailure::RateLimit)
 }
 
-fn inference_error_metadata(body: &[u8]) -> InferenceErrorMetadata {
+impl InferenceErrorMetadata {
+    pub(crate) fn client_visible(&self) -> Option<ClientVisibleUpstreamError> {
+        Some(ClientVisibleUpstreamError::new(
+            scrub_account_fingerprints(self.client_message.as_deref()?),
+            self.code.clone(),
+            self.error_type.clone(),
+        ))
+    }
+}
+
+pub(crate) fn inference_error_metadata(body: &[u8]) -> InferenceErrorMetadata {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         let message = String::from_utf8_lossy(body).trim().to_owned();
         return InferenceErrorMetadata {
@@ -1552,7 +1572,7 @@ fn contains_any(value: &str, signals: &[&str]) -> bool {
     signals.iter().any(|signal| value.contains(signal))
 }
 
-fn upstream_http_version(version: reqwest::Version) -> UpstreamHttpVersion {
+pub(crate) fn upstream_http_version(version: reqwest::Version) -> UpstreamHttpVersion {
     match version {
         reqwest::Version::HTTP_09 => UpstreamHttpVersion::Http09,
         reqwest::Version::HTTP_10 => UpstreamHttpVersion::Http10,
@@ -1563,11 +1583,10 @@ fn upstream_http_version(version: reqwest::Version) -> UpstreamHttpVersion {
     }
 }
 
-fn upstream_request_id(response: &Response) -> Option<OpaqueUpstreamValue> {
+pub(crate) fn upstream_request_id(response: &Response) -> Option<OpaqueUpstreamValue> {
     ["x-request-id", "request-id", "cf-ray"]
         .into_iter()
-        .find_map(|name| response.headers().get(name))
-        .and_then(|value| value.to_str().ok())
+        .find_map(|name| response.headers().get(name)?.to_str().ok().map(str::trim).filter(|value| !value.is_empty()))
         .map(|value| OpaqueUpstreamValue::new(value.to_owned()))
 }
 

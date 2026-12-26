@@ -1,4 +1,4 @@
-//! xAI 授权码流程的状态生成、回调校验与待授权状态恢复
+//! xAI authorization code state, callback validation, and pending state recovery.
 
 use std::fmt;
 
@@ -16,7 +16,7 @@ use crate::{
 
 const MAX_CALLBACK_VALUE_BYTES: usize = 64 * 1024;
 
-/// 已解析的回调；code 与 state 在 debug 输出中保持脱敏
+/// Parsed callback with code and state redacted from debug output.
 pub struct AuthorizationCallback {
     code: Option<SecretValue>,
     state: Option<SecretValue>,
@@ -24,12 +24,12 @@ pub struct AuthorizationCallback {
 }
 
 impl AuthorizationCallback {
-    /// 解析 OAuth 回调 query，并拒绝重复的安全敏感参数
-    /// 服务端原始描述文本一律丢弃
+    /// Parses the OAuth callback query and rejects duplicate security-sensitive parameters.
+    /// Raw error descriptions are discarded.
     ///
     /// # Errors
     ///
-    /// `code`、`state` 或 `error` 键重复出现时返回
+    /// Duplicate `code`, `state`, or `error` keys return
     /// [`CallbackRejection::DuplicateParameter`]
     pub fn parse(query: &str) -> Result<Self, CallbackRejection> {
         let mut code = None;
@@ -74,7 +74,7 @@ impl fmt::Debug for AuthorizationCallback {
     }
 }
 
-/// 等待一次回调的 Authorization Code + PKCE 状态
+/// Authorization Code and PKCE state awaiting one callback.
 pub struct PendingAuthorization {
     authorization_url: Url,
     redirect_uri: AllowedRedirectUri,
@@ -112,7 +112,6 @@ impl PendingAuthorization {
                     .append_pair("principal_type", principal.principal_type())
                     .append_pair("principal_id", principal.principal_id());
             }
-            query.append_pair("referrer", "codex-proxy-rs");
         }
 
         Ok(Self {
@@ -124,17 +123,17 @@ impl PendingAuthorization {
         })
     }
 
-    /// 返回管理员需在官方 issuer 打开的 URL
+    /// Returns the authorization URL on the official issuer.
     #[must_use]
     pub fn authorization_url(&self) -> &Url {
         &self.authorization_url
     }
 
-    /// 将 server-only PKCE 状态编码为待加密载荷；调用方必须在离开内存前加密
+    /// Encodes server-only PKCE state. The caller must encrypt it before persistence.
     ///
     /// # Errors
     ///
-    /// 内部状态无法序列化时 fail closed
+    /// Fails closed if the internal state cannot be serialized.
     pub fn into_server_state(self) -> Result<SecretValue, OAuthError> {
         let wire = PendingAuthorizationWire {
             schema_version: 1,
@@ -149,11 +148,11 @@ impl PendingAuthorization {
             .map_err(|_| pending_state_error())
     }
 
-    /// 从已经通过服务端 envelope 认证的载荷恢复一次性 PKCE 状态
+    /// Restores one-time PKCE state from an authenticated server envelope.
     ///
     /// # Errors
     ///
-    /// 版本、URL 或 secret 形态不满足固定官方协议时拒绝恢复
+    /// Rejects unsupported versions, URLs, or secret formats.
     pub fn from_server_state(
         config: &GrokOAuthConfig,
         state: &SecretValue,
@@ -182,11 +181,11 @@ impl PendingAuthorization {
         })
     }
 
-    /// 消费一次性流程并校验必需的回调 state
+    /// Consumes the one-time flow and verifies the callback state.
     ///
     /// # Errors
     ///
-    /// state 缺失或不匹配、provider 拒绝、code 缺失时返回回调拒绝错误
+    /// Rejects missing or mismatched state, provider rejection, or a missing code.
     pub fn accept_callback(
         self,
         callback: AuthorizationCallback,
@@ -202,14 +201,14 @@ impl PendingAuthorization {
         self.accept_code(code)
     }
 
-    /// 消费一次性流程，并接受管理员粘贴的完整回调 URL、回调 query 或裸授权码
+    /// Accepts a full callback URL, callback query, or bare authorization code.
     ///
-    /// 完整 URL 仍须精确匹配本流程的 redirect URI；query 输入仍须回传正确 state
-    /// 裸授权码依赖已经绑定 owner 的一次性 flow 与 PKCE verifier，不降低 token 交换约束
+    /// A full URL must match the redirect URI. A query must carry the original state.
+    /// A bare code still requires the owner-bound flow and the PKCE verifier.
     ///
     /// # Errors
     ///
-    /// URL、state 或授权码不满足当前一次性流程约束时返回回调拒绝错误
+    /// Rejects input that does not satisfy the constraints of the one-time flow.
     pub fn accept_authorization_input(
         self,
         input: &str,
@@ -302,7 +301,7 @@ impl fmt::Debug for PendingAuthorization {
     }
 }
 
-/// 已通过 state 校验、可用于一次 token 交换的授权 grant
+/// State-verified authorization grant for one token exchange.
 pub struct AuthorizationCodeGrant {
     code: SecretValue,
     redirect_uri: AllowedRedirectUri,

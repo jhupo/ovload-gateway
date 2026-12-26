@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! transport 与验证端口的外置 fixture 驱动契约
+//! Fixture-driven tests for OAuth transport and verification.
 
 use std::collections::VecDeque;
 use std::future::ready;
@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use ovload_core::account::CredentialState;
 use provider_xai::{
-    AuthorizationCallback, FailClosedTokenVerifier, FailureClass, FormValue, GrokCredentialAdmin,
+    AuthorizationCallback, FailureClass, FormValue, GrokCredentialAdmin,
     GrokOAuthClient, GrokOAuthConfig, GrokOAuthImportCandidate, GrokOAuthImportMetadata,
     GrokOAuthImportTokens, OAuthError, OAuthHttpRequest, OAuthHttpResponse, OAuthHttpTransport,
     RedirectUriAllowlist, RefreshTokenGrant, SecretValue, TokenCandidate, TokenVerificationContext,
@@ -306,7 +306,7 @@ async fn authorization_code_flow_should_fail_closed_without_verifier() {
         config(),
         crate::support::xai_wire_profile(),
         transport,
-        Arc::new(FailClosedTokenVerifier),
+        Arc::new(crate::support::RejectingTokenVerifier),
     );
     let discovery = client.discover().await.expect("discovery succeeds");
     let allowlist = RedirectUriAllowlist::new(["https://gateway.example/oauth/grok/callback"])
@@ -345,7 +345,7 @@ async fn refresh_should_preserve_ambiguous_send_classification() {
         config(),
         crate::support::xai_wire_profile(),
         transport,
-        Arc::new(FailClosedTokenVerifier),
+        Arc::new(crate::support::RejectingTokenVerifier),
     );
     let discovery = client.discover().await.expect("discovery succeeds");
     let grant = RefreshTokenGrant::new(SecretValue::new(
@@ -370,7 +370,7 @@ async fn refresh_should_return_rotated_token_without_id_token() {
         config(),
         crate::support::xai_wire_profile(),
         transport,
-        Arc::new(FailClosedTokenVerifier),
+        Arc::new(crate::support::RejectingTokenVerifier),
     );
     let discovery = client.discover().await.expect("discovery succeeds");
     let grant = RefreshTokenGrant::new(SecretValue::new(

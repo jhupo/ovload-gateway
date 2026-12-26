@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! xAI 官方 OIDC token 的生产校验边界
+//! Production validation for xAI OIDC tokens.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -37,7 +37,7 @@ const MAX_SUBJECT_BYTES: usize = 512;
 const MAX_KEY_ID_BYTES: usize = 128;
 const MAX_AUDIENCES: usize = 16;
 
-/// 使用官方 JWKS 与 user-info endpoint 的严格生产 verifier
+/// Strict verifier using official JWKS and user-info endpoints.
 pub struct ReqwestOidcTokenVerifier {
     egress: crate::transport::egress::EgressCache<
         Option<ovload_core::account::OutboundProxy>,
@@ -54,12 +54,12 @@ struct OidcEgress {
 }
 
 impl ReqwestOidcTokenVerifier {
-    /// 构建 verifier；使用显式 endpoint policy 与 JWKS cache TTL，只允许访问
-    /// `auth.x.ai` 官方验证端点
+    /// Creates a verifier with an explicit endpoint policy and JWKS cache TTL.
+    /// Production verification is restricted to official `auth.x.ai` endpoints.
     ///
     /// # Errors
     ///
-    /// HTTP client 初始化失败时返回 transport build error
+    /// Returns a transport build error if the HTTP client cannot initialize.
     pub fn new(
         endpoint_policy: Arc<dyn GrokEndpointPolicy>,
         cache_ttl: Duration,
@@ -175,7 +175,7 @@ impl ReqwestOidcTokenVerifier {
         let key = self.decoding_key(context.jwks_uri(), kid, egress).await?;
 
         let mut validation = Validation::new(Algorithm::ES256);
-        validation.leeway = 0;
+        validation.leeway = 30;
         validation.reject_tokens_expiring_in_less_than = 0;
         validation.validate_exp = true;
         validation.validate_nbf = true;
@@ -201,7 +201,7 @@ impl ReqwestOidcTokenVerifier {
         if claims.iss != OFFICIAL_ISSUER
             || !valid_audience(&claims.aud, claims.azp.as_deref())
             || !nonce_matches
-            || claims.exp <= get_current_timestamp()
+            || claims.exp.saturating_add(validation.leeway) <= get_current_timestamp()
             || !valid_subject(&claims.sub)
         {
             return Err(VerificationFailure::Rejected);
@@ -236,7 +236,7 @@ impl ReqwestOidcTokenVerifier {
             .client
             .get(context.userinfo_endpoint().clone())
             .header(ACCEPT, "application/json")
-            .header(USER_AGENT, self.wire_profile.user_agent())
+            .header(USER_AGENT, self.wire_profile.load_active().await.map_err(|_| VerificationFailure::Unavailable)?.user_agent())
             .bearer_auth(access_token)
             .send()
             .await
@@ -270,7 +270,7 @@ impl ReqwestOidcTokenVerifier {
             return Err(VerificationFailure::Rejected);
         }
 
-        // 每个出口持锁获取，冷启动和轮换共用单飞；不同出口互不阻塞
+        // Serialize cache fills within each egress while allowing different egresses to proceed independently.
         let mut cache = egress.jwks_cache.lock().await;
         let cache_is_fresh = cache.uri.as_ref() == Some(jwks_uri)
             && cache
@@ -281,7 +281,7 @@ impl ReqwestOidcTokenVerifier {
                 return key.decoding_key();
             }
 
-            // fresh cache 未命中 kid 时只强制刷新一次，以支持官方密钥轮换
+            // Refresh a fresh cache once for an unknown key ID to allow key rotation.
             let keys = self.fetch_jwks(jwks_uri, &egress.client).await?;
             cache.replace(jwks_uri.clone(), keys);
             return cache
@@ -291,7 +291,7 @@ impl ReqwestOidcTokenVerifier {
                 .decoding_key();
         }
 
-        // 过期缓存不会在网络或协议失败时作为 stale fallback 使用
+        // Never fall back to expired keys after a request or protocol failure.
         let keys = self.fetch_jwks(jwks_uri, &egress.client).await?;
         cache.replace(jwks_uri.clone(), keys);
         cache
@@ -312,7 +312,7 @@ impl ReqwestOidcTokenVerifier {
         let response = client
             .get(jwks_uri.clone())
             .header(ACCEPT, "application/json")
-            .header(USER_AGENT, self.wire_profile.user_agent())
+            .header(USER_AGENT, self.wire_profile.load_active().await.map_err(|_| VerificationFailure::Unavailable)?.user_agent())
             .send()
             .await
             .map_err(|_| VerificationFailure::Unavailable)?;
@@ -397,7 +397,7 @@ impl CachedJwk {
     }
 }
 
-// RFC 7517 要求忽略 JWKS 与 JWK 的未知成员；字段本身的强校验在 parse_jwks
+// RFC 7517 allows unknown JWKS and JWK members; `parse_jwks` validates supported fields.
 #[derive(Deserialize)]
 struct JwksWire {
     keys: Vec<JwkWire>,

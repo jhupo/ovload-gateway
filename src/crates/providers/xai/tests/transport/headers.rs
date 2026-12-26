@@ -1,19 +1,18 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 验证 Grok 请求头绑定所选账号、会话与客户端身份并保持脱敏
+//! Tests Grok account, session, and client headers and their redaction.
 
 use ovload_core::account::{CredentialRevision, ProviderAccountId};
-use ovload_core::engine::ModelRequestId;
 use ovload_core::routing::UpstreamModelId;
 
 use provider_xai::{
-    GrokClientIdentity, GrokSessionBinding, SecretValue, SelectedGrokSession, build_grok_headers,
+    GrokSessionBinding, SecretValue, SelectedGrokSession, build_grok_headers,
 };
 use uuid::Uuid;
 
-fn selected_session() -> SelectedGrokSession {
+fn selected_session(account_id: &str) -> SelectedGrokSession {
     SelectedGrokSession::new(
-        ProviderAccountId::new("acct_grok_test").expect("account ID"),
+        ProviderAccountId::new(account_id).expect("account ID"),
         CredentialRevision::new(1).expect("revision"),
         SecretValue::new("fixture-access-token".to_owned()),
         SecretValue::new("fixture-user-id".to_owned()),
@@ -28,11 +27,8 @@ fn selected_session() -> SelectedGrokSession {
 fn header_debug_should_redact_oauth_and_identity_values() {
     let headers = build_grok_headers(
         &crate::support::xai_wire_profile(),
-        &selected_session(),
-        &GrokClientIdentity::new(),
-        &ModelRequestId::new("req_grok_test").expect("request ID"),
+        &selected_session("acct_grok_test"),
         Some("session-fixture"),
-        Some("7"),
         &UpstreamModelId::new("grok-code-test").expect("model"),
     );
 
@@ -53,11 +49,8 @@ fn header_debug_should_redact_oauth_and_identity_values() {
 fn headers_should_bind_identity_to_the_selected_oauth_account() {
     let headers = build_grok_headers(
         &crate::support::xai_wire_profile(),
-        &selected_session(),
-        &GrokClientIdentity::new(),
-        &ModelRequestId::new("req_grok_identity").expect("request ID"),
+        &selected_session("acct_grok_test"),
         Some("session-fixture"),
-        Some("7"),
         &UpstreamModelId::new("grok-code-test").expect("model"),
     );
     let value = |name: &str| {
@@ -80,7 +73,6 @@ fn headers_should_bind_identity_to_the_selected_oauth_account() {
     assert_eq!(value("x-grok-doom-loop-check"), Some("1024"));
     assert_eq!(value("x-grok-exact-repetition-check"), Some("64"));
     assert_eq!(value("accept-encoding"), None);
-    assert_eq!(value("x-grok-turn-idx"), Some("7"));
     assert_eq!(
         value("user-agent"),
         Some("grok-shell/0.2.106 (linux; x86_64)")
@@ -124,7 +116,6 @@ fn headers_should_bind_identity_to_the_selected_oauth_account() {
             "x-grok-model-override",
             "x-grok-session-id",
             "x-grok-agent-id",
-            "x-grok-turn-idx",
             "accept",
             "x-grok-doom-loop-check",
             "x-grok-exact-repetition-check",
@@ -138,10 +129,7 @@ fn custom_client_identifier_should_not_replace_grok_shell_user_agent() {
     profile.client_identifier = "custom-client".to_owned();
     let headers = build_grok_headers(
         &provider_xai::XaiWireProfileState::new(profile),
-        &selected_session(),
-        &GrokClientIdentity::new(),
-        &ModelRequestId::new("req_custom_identifier").expect("request ID"),
-        None,
+        &selected_session("acct_grok_test"),
         None,
         &UpstreamModelId::new("grok-code-test").expect("model"),
     );
@@ -163,11 +151,8 @@ fn custom_client_identifier_should_not_replace_grok_shell_user_agent() {
 fn headers_should_send_both_stable_session_headers_without_inventing_a_turn_index() {
     let headers = build_grok_headers(
         &crate::support::xai_wire_profile(),
-        &selected_session(),
-        &GrokClientIdentity::new(),
-        &ModelRequestId::new("req_grok_cache_route").expect("request ID"),
+        &selected_session("acct_grok_test"),
         Some("session-fixture"),
-        None,
         &UpstreamModelId::new("grok-code-test").expect("model"),
     );
     let value = |name: &str| {
@@ -186,11 +171,8 @@ fn headers_should_send_both_stable_session_headers_without_inventing_a_turn_inde
 fn headers_should_not_invent_session_identity_without_a_signal() {
     let headers = build_grok_headers(
         &crate::support::xai_wire_profile(),
-        &selected_session(),
-        &GrokClientIdentity::new(),
-        &ModelRequestId::new("req_grok_stateless").expect("request ID"),
+        &selected_session("acct_grok_test"),
         None,
-        Some("7"),
         &UpstreamModelId::new("grok-code-test").expect("model"),
     );
 
@@ -198,4 +180,33 @@ fn headers_should_not_invent_session_identity_without_a_signal() {
         header.name(),
         "x-grok-conv-id" | "x-grok-session-id" | "x-grok-turn-idx"
     )));
+}
+
+#[test]
+fn account_identities_are_stable_and_do_not_cross_accounts() {
+    let profile = crate::support::xai_wire_profile();
+    let model = UpstreamModelId::new("grok-4").unwrap();
+    let build = |account, session_id| {
+        build_grok_headers(&profile, &selected_session(account), session_id, &model)
+    };
+    let first = build("acct_first", Some("same-session"));
+    let retry = build("acct_first", Some("same-session"));
+    let other = build("acct_other", Some("same-session"));
+    let other_session = build("acct_first", Some("different-session"));
+    let value = |headers: &[provider_xai::GrokHeader], name| {
+        headers.iter().find(|header| header.name() == name).unwrap().value().expose().to_owned()
+    };
+    for header in ["x-grok-agent-id", "x-grok-conv-group-id"] {
+        assert_eq!(value(&first, header), value(&retry, header));
+        assert_ne!(value(&first, header), value(&other, header));
+    }
+    assert_eq!(value(&first, "x-grok-agent-id"), value(&other_session, "x-grok-agent-id"));
+    assert_ne!(value(&first, "x-grok-conv-group-id"), value(&other_session, "x-grok-conv-group-id"));
+    assert_ne!(
+        value(&build("acct_first", None), "x-grok-conv-group-id"),
+        value(&build("acct_first", None), "x-grok-conv-group-id"),
+    );
+    for header in ["x-grok-req-id", "traceparent"] {
+        assert_ne!(value(&first, header), value(&retry, header));
+    }
 }

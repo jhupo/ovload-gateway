@@ -1,4 +1,4 @@
-//! Grok Build CLI Responses provider 边界
+//! Grok Build CLI Responses transport.
 
 pub(crate) mod canonical;
 pub(crate) mod catalog;
@@ -14,7 +14,7 @@ mod request;
 mod session;
 
 pub use canonical::{
-    GrokCanonicalDecoder, grok_billing_breakdown, grok_billing_breakdown_with_tier,
+    GrokCanonicalDecoder, grok_billing_breakdown_with_tier,
 };
 pub use catalog::{
     GROK_BILLING_URL, GROK_MODEL_CATALOG_URL, GROK_SUBSCRIPTION_URL, GrokBillingClient,
@@ -33,10 +33,10 @@ pub use compaction::{
     GrokCompactionDecodeError, GrokCompactionRequest, GrokCompactionSummaryDecoder,
 };
 pub use config::{
-    GROK_CLI_BASE_URL, GROK_RESPONSES_URL, GrokProviderConfigError, GrokProviderTransport,
+    GROK_CLI_BASE_URL, GROK_RESPONSES_URL, GrokProviderConfigError,
     XAI_PROVIDER_NAME,
 };
-pub use headers::{GrokClientIdentity, GrokHeader, GrokHeaderValue, build_grok_headers};
+pub use headers::{GrokHeader, GrokHeaderValue, build_grok_headers};
 pub use inference::{
     GrokInferenceChunkStream, GrokInferenceClientCacheStatus, GrokInferenceDnsObservation,
     GrokInferenceDnsSource, GrokInferenceRequest, GrokInferenceResponse, GrokInferenceTransport,
@@ -112,8 +112,8 @@ pub(crate) fn classify_grok_quota_failure(
     let code = code.map(str::to_ascii_lowercase);
     let error_type = error_type.map(str::to_ascii_lowercase);
     let message = message.map(str::to_ascii_lowercase);
-    // `code` 与 `type` 是稳定的上游字段，冲突的可读消息不能覆盖它们
-    // 消息仅用于回退判断，或细化已确认免费额度信号的滚动窗口
+    // Structured code and type take precedence over conflicting message text.
+    // Use messages only as fallback evidence or to refine confirmed free-quota timing.
     let structured_signal = code
         .as_deref()
         .and_then(classify_quota_signal)
@@ -155,8 +155,8 @@ fn contains_any(value: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| value.contains(needle))
 }
 
-/// 把 message 中的 UUID 替换为占位符，控制字符归一为空格，
-/// 使文本满足客户端可见错误的约束且不携带可定位账号的标识
+/// Redacts UUIDs and replaces control characters with spaces.
+/// This keeps client-visible errors free of account identifiers.
 fn scrub_account_fingerprints(message: &str) -> String {
     let bytes = message.as_bytes();
     let mut scrubbed = String::with_capacity(message.len());

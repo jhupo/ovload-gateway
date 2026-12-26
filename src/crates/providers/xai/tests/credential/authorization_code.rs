@@ -1,4 +1,4 @@
-//! 验证 xAI 授权回调输入、状态恢复与敏感字段脱敏
+//! Tests xAI authorization callbacks, state recovery, and redaction.
 
 use provider_xai::{
     AuthorizationCallback, CallbackRejection, DiscoveryDocument, GrokOAuthConfig,
@@ -43,10 +43,7 @@ fn pending_authorization_should_round_trip_only_through_server_state() {
         .query_pairs()
         .collect::<std::collections::HashMap<_, _>>();
     assert_eq!(query.get("plan").map(AsRef::as_ref), Some("generic"));
-    assert_eq!(
-        query.get("referrer").map(AsRef::as_ref),
-        Some("codex-proxy-rs")
-    );
+    assert!(!query.contains_key("referrer"));
 
     let state = pending.into_server_state().expect("serialize server state");
     let restored = PendingAuthorization::from_server_state(&config, &state)

@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! Grok billing 额度事实、展示投影与请求调度缓存
+//! Grok billing facts, account quota presentation, and scheduling cache.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -24,10 +24,10 @@ use crate::{
 const QUOTA_SCHEDULING_TTL: Duration = Duration::from_secs(10 * 60);
 const QUOTA_HYDRATION_FAILURE_TTL: Duration = Duration::from_secs(5);
 
-/// Grok Build Free 额度的滚动观察窗口
+/// Rolling observation window for Grok Build Free quota.
 pub const GROK_FREE_ROLLING_WINDOW_SECONDS: u64 = 86_400;
 
-/// xAI Provider 从当前 credits 文档解析出的账号页安全投影
+/// Account-safe presentation of the current credits document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GrokBillingPresentation {
     plan_type: Option<String>,
@@ -40,7 +40,7 @@ pub struct GrokBillingPresentation {
     prepaid_balance_cents: Option<i64>,
 }
 
-/// xAI credits 当前周期的官方语义
+/// Billing period semantics for xAI credits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrokQuotaPeriodKind {
     Weekly,
@@ -59,7 +59,7 @@ impl GrokBillingPresentation {
         self.used_percent
     }
 
-    /// 返回 billing 是否包含可直接用于账号额度展示的付费事实
+    /// Reports whether billing includes paid quota facts for account display.
     #[must_use]
     pub fn has_authoritative_quota(&self) -> bool {
         self.used_percent.is_some()
@@ -71,7 +71,7 @@ impl GrokBillingPresentation {
     }
 
     fn has_prepaid_credits(&self) -> bool {
-        // 官方账本可用负数表示充值余额，非零即有预付额度，保留原始符号
+        // The ledger can use a negative balance for prepaid credits; keep the sign.
         self.prepaid_balance_cents
             .is_some_and(|balance| balance != 0)
     }
@@ -116,7 +116,7 @@ impl GrokBillingPresentation {
     }
 }
 
-/// 一个账号最近一次 xAI billing 观察结果
+/// The most recent xAI billing observation for an account.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GrokQuotaSnapshot {
     account_id: ProviderAccountId,
@@ -161,7 +161,7 @@ pub enum GrokQuotaError {
     Store,
 }
 
-/// 官方 Grok Build billing 同步与 Provider-owned quota JSON 解析服务
+/// Synchronizes official Grok Build billing and parses provider-owned quota JSON.
 #[derive(Clone)]
 pub struct GrokCredentialQuotaService {
     repository: GrokCredentialRepository,
@@ -357,7 +357,7 @@ impl GrokCredentialQuotaService {
         }
     }
 
-    /// 批量预热请求级额度投影；持久层或 Provider JSON 异常只退化为未知额度
+    /// Warms request quota projections in bulk, leaving unreadable values unknown.
     pub async fn prepare_scheduling(&self, accounts: &[ProviderAccount]) {
         if self.scheduling.hydration_targets(accounts).is_empty() {
             return;
@@ -405,7 +405,7 @@ impl GrokCredentialQuotaService {
         self.scheduling.invalidate(account_ids);
     }
 
-    /// 立即刷新一个账号的动态 billing document，并以 credential revision CAS 写回
+    /// Refreshes one billing document and writes it with a credential revision CAS.
     pub async fn refresh_account(
         &self,
         account_id: &ProviderAccountId,
@@ -423,14 +423,15 @@ impl GrokCredentialQuotaService {
         {
             return Err(GrokQuotaError::AccountUnavailable);
         }
-        let session = billing_session(&loaded, &self.wire_profile)?;
+        let profile = self.wire_profile.load_active().await.map_err(|_| GrokQuotaError::Store)?;
+        let session = billing_session(&loaded, &XaiWireProfileState::new(profile))?;
         let billing = self
             .client
             .fetch(&session)
             .await
             .map_err(|_| GrokQuotaError::Upstream)?;
         let mut document = billing.into_document();
-        // 订阅查询失败不影响已取得的额度，也不能据此写入免费套餐
+        // Subscription lookup failure is not evidence of a Free plan.
         match self.client.fetch_subscription(&session).await {
             Ok(Some(plan_type)) => {
                 document.insert(
@@ -454,6 +455,7 @@ impl GrokCredentialQuotaService {
                 document,
                 observed_at.into(),
                 quota,
+                &presentation,
             )
             .await
             .map_err(map_quota_repository_error)?;
@@ -467,7 +469,7 @@ impl GrokCredentialQuotaService {
         Ok(snapshot)
     }
 
-    /// 读取并重新验证 Store 中的 Provider-owned quota JSON
+    /// Reads and revalidates provider-owned quota JSON from storage.
     pub async fn read_account(
         &self,
         account_id: &ProviderAccountId,
@@ -591,9 +593,9 @@ fn quota_scheduling_signals(billing: &GrokBillingPresentation) -> Option<Account
         .then(|| AccountQuotaSignals::new(reset_at, remaining_rank))
 }
 
-/// 把 xAI billing 文档归一化为访问结论
-/// 缺少正反证据时返回 Unknown，
-/// 由 `QuotaState::merge_observation` 保留既有已确认结论
+/// Normalizes the billing document to an access decision.
+/// Missing evidence yields Unknown.
+/// `QuotaState::merge_observation` preserves the last confirmed decision.
 fn quota_access_observation(
     billing: &GrokBillingPresentation,
     observed_at: SystemTime,

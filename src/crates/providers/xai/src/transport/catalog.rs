@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 官方 Grok CLI proxy 模型目录 wire、transport port 与安全快照
+//! Official Grok CLI model catalog, billing requests, and validated snapshots.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -17,16 +17,16 @@ use zeroize::Zeroizing;
 
 use crate::{GrokHeader, SecretValue, XaiWireProfileState};
 
-/// 官方 Grok CLI proxy 模型目录 URL
+/// Official Grok CLI proxy model catalog endpoint.
 pub const GROK_MODEL_CATALOG_URL: &str = "https://cli-chat-proxy.grok.com/v1/models";
-/// 官方 Grok Build credits/billing URL
+/// Official Grok Build credits endpoint.
 pub const GROK_BILLING_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
-/// 官方实时订阅查询 URL；额度响应本身不提供套餐事实
+/// Live subscription endpoint. Credits alone do not identify the plan.
 pub const GROK_SUBSCRIPTION_URL: &str =
     "https://cli-chat-proxy.grok.com/v1/user?include=subscription";
-/// 单次 Grok 模型目录响应允许的最大字节数
+/// Maximum size of a single Grok model catalog response.
 pub const MAX_GROK_MODEL_CATALOG_BYTES: usize = 1024 * 1024;
-/// 单次 Grok billing 响应允许的最大字节数
+/// Maximum size of a single Grok billing response.
 pub const MAX_GROK_BILLING_BYTES: usize = 512 * 1024;
 
 pub(crate) const MAX_CATALOG_MODELS: usize = 2_048;
@@ -35,15 +35,15 @@ const MAX_DESCRIPTION_BYTES: usize = 4 * 1024;
 const MAX_ETAG_BYTES: usize = 256;
 const SUBSCRIPTION_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// 构造模型目录 OAuth session 失败
+/// Could not construct a catalog OAuth session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum GrokModelCatalogSessionError {
-    /// OAuth、身份或兼容版本无法安全写入 HTTP header
+    /// OAuth, identity, or profile values cannot safely be used as headers.
     #[error("Grok model catalog OAuth session contains invalid header data")]
     InvalidHeaderData,
 }
 
-/// 一次模型目录请求使用的 OAuth session，不支持 API Key
+/// OAuth session for model catalog requests, not for API keys.
 #[derive(Clone)]
 pub struct GrokModelCatalogSession {
     access_token: SecretValue,
@@ -54,11 +54,11 @@ pub struct GrokModelCatalogSession {
 }
 
 impl GrokModelCatalogSession {
-    /// 创建仅用于官方 CLI proxy 的 OAuth session
+    /// Creates an OAuth session for the official CLI proxy.
     ///
     /// # Errors
     ///
-    /// 任一 header 值为空、过长或含非可见 ASCII 时返回错误
+    /// Rejects empty, oversized, or non-visible ASCII header values.
     pub fn new(
         access_token: SecretValue,
         user_id: SecretValue,
@@ -80,6 +80,31 @@ impl GrokModelCatalogSession {
             wire_profile,
             outbound_proxy: None,
         })
+    }
+
+    fn headers(&self) -> Vec<GrokHeader> {
+        let mut headers = vec![
+            GrokHeader::sensitive(
+                "authorization",
+                SecretValue::new(format!("Bearer {}", self.access_token.expose())),
+            ),
+            GrokHeader::public("X-XAI-Token-Auth", "xai-grok-cli"),
+            GrokHeader::sensitive("x-userid", self.user_id.clone()),
+            GrokHeader::public(
+                "x-grok-client-version",
+                self.wire_profile.client_version(),
+            ),
+            GrokHeader::public("x-grok-client-mode", self.wire_profile.client_mode()),
+        ];
+        if let Some(email) = &self.email {
+            headers.push(GrokHeader::sensitive("x-email", email.clone()));
+        }
+        headers.push(GrokHeader::public("accept", "*/*"));
+        headers.push(GrokHeader::public(
+            "user-agent",
+            self.wire_profile.user_agent(),
+        ));
+        headers
     }
 
     #[must_use]
@@ -104,7 +129,7 @@ impl fmt::Debug for GrokModelCatalogSession {
     }
 }
 
-/// 交给单次 GET transport 的完整模型目录请求
+/// Complete catalog request for one GET.
 #[derive(Debug)]
 pub struct GrokModelCatalogRequest {
     endpoint: Url,
@@ -116,27 +141,7 @@ impl GrokModelCatalogRequest {
     fn from_session(session: &GrokModelCatalogSession) -> Result<Self, GrokModelCatalogError> {
         let endpoint = Url::parse(GROK_MODEL_CATALOG_URL)
             .map_err(|_| GrokModelCatalogError::InvalidRequest)?;
-        let mut headers = vec![
-            GrokHeader::sensitive(
-                "authorization",
-                SecretValue::new(format!("Bearer {}", session.access_token.expose())),
-            ),
-            GrokHeader::public("X-XAI-Token-Auth", "xai-grok-cli"),
-            GrokHeader::sensitive("x-userid", session.user_id.clone()),
-            GrokHeader::public(
-                "x-grok-client-version",
-                session.wire_profile.client_version(),
-            ),
-            GrokHeader::public("x-grok-client-mode", session.wire_profile.client_mode()),
-        ];
-        if let Some(email) = &session.email {
-            headers.push(GrokHeader::sensitive("x-email", email.clone()));
-        }
-        headers.push(GrokHeader::public("accept", "*/*"));
-        headers.push(GrokHeader::public(
-            "user-agent",
-            session.wire_profile.user_agent(),
-        ));
+        let headers = session.headers();
         Ok(Self {
             endpoint,
             headers,
@@ -144,27 +149,27 @@ impl GrokModelCatalogRequest {
         })
     }
 
-    /// 返回固定官方 `/v1/models` URL
+    /// Returns the official `/v1/models` URL.
     #[must_use]
     pub const fn endpoint(&self) -> &Url {
         &self.endpoint
     }
 
-    /// 返回完整官方 OAuth/session header；敏感值保留类型标记
+    /// Returns the OAuth session headers without unmarking sensitive values.
     #[must_use]
     pub fn headers(&self) -> &[GrokHeader] {
         &self.headers
     }
 }
 
-/// 单次成功 GET 的有界原始响应
+/// Bounded raw response from one successful GET.
 pub struct GrokModelCatalogTransportResponse {
     body: Zeroizing<Vec<u8>>,
     etag: Option<String>,
 }
 
 impl GrokModelCatalogTransportResponse {
-    /// 创建 transport 响应；上层仍会重复执行字节和 ETag 校验
+    /// Creates a response. The caller still validates length and ETag.
     #[must_use]
     pub fn new(body: impl Into<Vec<u8>>, etag: Option<String>) -> Self {
         Self {
@@ -193,26 +198,26 @@ impl fmt::Debug for GrokModelCatalogTransportResponse {
     }
 }
 
-/// 模型目录 GET transport 失败类型
+/// Model catalog transport failure categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrokModelCatalogTransportErrorKind {
-    /// URL、header 或响应协议不合法
+    /// Invalid URL, header, or response protocol.
     Protocol,
-    /// OAuth access token 被拒绝
+    /// OAuth access token rejected.
     Unauthorized,
-    /// OAuth session 没有目录权限
+    /// The session does not have catalog permissions.
     PermissionDenied,
-    /// 官方 proxy 限流
+    /// Rate limited by the official proxy.
     RateLimited,
-    /// 请求超时
+    /// Request timed out.
     Timeout,
-    /// 网络或 TLS 失败
+    /// Network or TLS failure.
     Transport,
-    /// 官方 proxy 暂不可用
+    /// The official proxy is unavailable.
     Unavailable,
 }
 
-/// 不携带上游正文的模型目录 transport 错误
+/// Model catalog transport failure without upstream body contents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("Grok model catalog transport failed: {kind:?}")]
 pub struct GrokModelCatalogTransportError {
@@ -221,13 +226,13 @@ pub struct GrokModelCatalogTransportError {
 }
 
 impl GrokModelCatalogTransportError {
-    /// 创建未附带 HTTP 状态的失败
+    /// Creates a failure without an HTTP status.
     #[must_use]
     pub const fn new(kind: GrokModelCatalogTransportErrorKind) -> Self {
         Self { kind, status: None }
     }
 
-    /// 附加合法 HTTP 状态码
+    /// Attaches the HTTP status.
     #[must_use]
     pub fn with_status(mut self, status: u16) -> Self {
         if (100..=599).contains(&status) {
@@ -236,20 +241,20 @@ impl GrokModelCatalogTransportError {
         self
     }
 
-    /// 返回稳定失败分类
+    /// Returns the stable failure category.
     #[must_use]
     pub const fn kind(&self) -> GrokModelCatalogTransportErrorKind {
         self.kind
     }
 
-    /// 返回可公开 HTTP 状态
+    /// Returns the public HTTP status.
     #[must_use]
     pub const fn status(&self) -> Option<u16> {
         self.status
     }
 }
 
-/// 模型目录 transport future
+/// Future for a model catalog transport attempt.
 pub type GrokModelCatalogTransportFuture<'a> = Pin<
     Box<
         dyn Future<
@@ -259,13 +264,13 @@ pub type GrokModelCatalogTransportFuture<'a> = Pin<
     >,
 >;
 
-/// 只执行一次固定官方 GET 的模型目录 transport port
+/// Transport interface for one official catalog GET.
 pub trait GrokModelCatalogTransport: Send + Sync {
-    /// 发送一次请求；实现不得重试、改用 API Key 或跟随 redirect
+    /// Implementations must not retry, use an API key, or follow redirects.
     fn execute(&self, request: GrokModelCatalogRequest) -> GrokModelCatalogTransportFuture<'_>;
 }
 
-/// 交给单次官方计费或订阅 GET transport 的完整请求
+/// Complete request for one official billing or subscription GET.
 #[derive(Debug)]
 pub struct GrokBillingRequest {
     endpoint: Url,
@@ -283,27 +288,7 @@ impl GrokBillingRequest {
         endpoint: &str,
     ) -> Result<Self, GrokBillingError> {
         let endpoint = Url::parse(endpoint).map_err(|_| GrokBillingError::InvalidRequest)?;
-        let mut headers = vec![
-            GrokHeader::sensitive(
-                "authorization",
-                SecretValue::new(format!("Bearer {}", session.access_token.expose())),
-            ),
-            GrokHeader::public("X-XAI-Token-Auth", "xai-grok-cli"),
-            GrokHeader::sensitive("x-userid", session.user_id.clone()),
-            GrokHeader::public(
-                "x-grok-client-version",
-                session.wire_profile.client_version(),
-            ),
-            GrokHeader::public("x-grok-client-mode", session.wire_profile.client_mode()),
-        ];
-        if let Some(email) = &session.email {
-            headers.push(GrokHeader::sensitive("x-email", email.clone()));
-        }
-        headers.push(GrokHeader::public("accept", "*/*"));
-        headers.push(GrokHeader::public(
-            "user-agent",
-            session.wire_profile.user_agent(),
-        ));
+        let headers = session.headers();
         Ok(Self {
             endpoint,
             headers,
@@ -311,20 +296,20 @@ impl GrokBillingRequest {
         })
     }
 
-    /// 返回固定官方计费或订阅 URL
+    /// Returns the official billing or subscription endpoint.
     #[must_use]
     pub const fn endpoint(&self) -> &Url {
         &self.endpoint
     }
 
-    /// 返回官方 OAuth/session headers；敏感值保留类型标记
+    /// Returns OAuth session headers with sensitivity preserved.
     #[must_use]
     pub fn headers(&self) -> &[GrokHeader] {
         &self.headers
     }
 }
 
-/// 单次成功 billing GET 的有界原始响应
+/// Bounded raw response from one successful billing GET.
 pub struct GrokBillingTransportResponse {
     body: Zeroizing<Vec<u8>>,
 }
@@ -352,7 +337,7 @@ impl fmt::Debug for GrokBillingTransportResponse {
     }
 }
 
-/// Billing transport 的稳定失败分类
+/// Stable billing transport failure categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrokBillingTransportErrorKind {
     Protocol,
@@ -364,7 +349,7 @@ pub enum GrokBillingTransportErrorKind {
     Unavailable,
 }
 
-/// 不携带上游正文的 billing transport 错误
+/// Billing transport failure without upstream body contents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("Grok billing transport failed: {kind:?}")]
 pub struct GrokBillingTransportError {
@@ -397,7 +382,7 @@ impl GrokBillingTransportError {
     }
 }
 
-/// 计费 transport 的 future
+/// Future for a billing transport attempt.
 pub type GrokBillingTransportFuture<'a> = Pin<
     Box<
         dyn Future<Output = Result<GrokBillingTransportResponse, GrokBillingTransportError>>
@@ -406,13 +391,13 @@ pub type GrokBillingTransportFuture<'a> = Pin<
     >,
 >;
 
-/// 只执行一次固定官方 billing GET 的 transport port
+/// Transport interface for one official billing GET.
 pub trait GrokBillingTransport: Send + Sync {
-    /// 实现不得重试、改用 API Key 或跟随 redirect
+    /// Implementations must not retry, use an API key, or follow redirects.
     fn execute(&self, request: GrokBillingRequest) -> GrokBillingTransportFuture<'_>;
 }
 
-/// 已验证但仍由 xAI Provider 独占解释的动态 billing JSON
+/// Validated billing JSON interpreted only by the xAI provider.
 #[derive(Clone, PartialEq)]
 pub struct GrokBillingSnapshot {
     document: Map<String, Value>,
@@ -452,7 +437,7 @@ pub enum GrokBillingError {
     InvalidWire,
 }
 
-/// 有界官方 billing client
+/// Client for bounded official billing requests.
 #[derive(Clone)]
 pub struct GrokBillingClient {
     transport: Arc<dyn GrokBillingTransport>,
@@ -477,7 +462,7 @@ impl GrokBillingClient {
         parse_grok_billing(response.body())
     }
 
-    /// 查询实时订阅，只返回套餐事实，不保存用户资料
+    /// Reads live subscription facts without retaining profile information.
     pub async fn fetch_subscription(
         &self,
         session: &GrokModelCatalogSession,
@@ -513,7 +498,7 @@ fn parse_subscription_tier(body: &[u8]) -> Result<Option<String>, GrokBillingErr
             let tier = tier.trim();
             Ok((!tier.is_empty()).then(|| tier.to_owned()))
         }
-        // 官方仅在存在有效付费订阅时返回套餐名；缺字段或团队身份不能推断为 Free
+        // Only an active paid subscription supplies a plan name. Missing facts do not imply Free.
         Some(Value::Null)
             if document.get("principalType").and_then(Value::as_str) == Some("User")
                 && document.get("teamId") == Some(&Value::Null)
@@ -535,7 +520,7 @@ impl fmt::Debug for GrokBillingClient {
     }
 }
 
-/// 验证已限长的动态 billing document，同时保留 Provider 后续新增字段
+/// Validates the bounded billing document while preserving unknown fields.
 pub fn parse_grok_billing(body: &[u8]) -> Result<GrokBillingSnapshot, GrokBillingError> {
     if body.len() > MAX_GROK_BILLING_BYTES {
         return Err(GrokBillingError::ResponseTooLarge);
@@ -584,7 +569,7 @@ fn validate_billing_config(config: &Map<String, Value>) -> Result<(), GrokBillin
         if let Some(value) = config.get(field)
             && !value.is_null()
         {
-            // 预付余额使用带符号的账本金额，限额和已使用量仍须非负
+            // Prepaid balance is signed; the spending cap and usage are nonnegative.
             validate_cent(value, field == "prepaidBalance")?;
         }
     }
@@ -639,14 +624,14 @@ fn validate_dynamic_text(value: &Value, max_bytes: usize) -> Result<(), GrokBill
     Ok(())
 }
 
-/// 上游目录对一项能力给出的明确证据
+/// Explicit upstream capability evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrokCatalogCapabilityEvidence {
-    /// 上游明确声明原生支持
+    /// The catalog declares native support.
     DeclaredNative,
-    /// 上游明确声明不支持
+    /// The catalog declares lack of support.
     DeclaredUnsupported,
-    /// 上游没有提供可依赖的声明
+    /// The catalog supplies no definitive evidence.
     Unknown,
 }
 
@@ -660,7 +645,7 @@ impl GrokCatalogCapabilityEvidence {
     }
 }
 
-/// Grok 官方目录声明的 API backend
+/// API backend declared by the Grok catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GrokCatalogApiBackend {
@@ -670,12 +655,12 @@ pub enum GrokCatalogApiBackend {
     ChatCompletions,
     /// Anthropic Messages wire
     Messages,
-    /// 上游新增、当前 adapter 尚未识别的 backend
+    /// Backend not recognized by this adapter.
     #[serde(other)]
     Unknown,
 }
 
-/// Grok 官方目录允许声明的 reasoning effort
+/// Reasoning efforts declared by the Grok catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GrokCatalogReasoningEffort {
@@ -686,13 +671,13 @@ pub enum GrokCatalogReasoningEffort {
     High,
     Xhigh,
     Max,
-    /// 上游新增、当前 adapter 尚未识别的 effort；不进入能力投影
+    /// An unknown effort is not included in capability projections.
     #[serde(other)]
     Unknown,
 }
 
 impl GrokCatalogReasoningEffort {
-    /// 返回 Responses API 使用的规范值
+    /// Returns the canonical Responses API value.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -708,7 +693,7 @@ impl GrokCatalogReasoningEffort {
     }
 }
 
-/// Grok 目录中允许进入控制面的能力证据
+/// Grok catalog capability evidence exposed to the control plane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrokCatalogCapabilities {
     responses_api: GrokCatalogCapabilityEvidence,
@@ -721,50 +706,50 @@ pub struct GrokCatalogCapabilities {
 }
 
 impl GrokCatalogCapabilities {
-    /// 返回 Responses API 支持证据
+    /// Returns Responses API support evidence.
     #[must_use]
     pub const fn responses_api(&self) -> GrokCatalogCapabilityEvidence {
         self.responses_api
     }
 
-    /// 返回 reasoning effort 支持证据
+    /// Returns reasoning effort support evidence.
     #[must_use]
     pub const fn reasoning_effort(&self) -> GrokCatalogCapabilityEvidence {
         self.reasoning_effort
     }
 
-    /// 返回上游声明的可选 reasoning effort，顺序与目录一致
+    /// Returns the advertised reasoning efforts.
     #[must_use]
     pub fn reasoning_efforts(&self) -> &[GrokCatalogReasoningEffort] {
         &self.reasoning_efforts
     }
 
-    /// 返回上游声明或菜单推导出的默认 reasoning effort
+    /// Returns the declared or inferred default reasoning effort.
     #[must_use]
     pub const fn default_reasoning_effort(&self) -> Option<GrokCatalogReasoningEffort> {
         self.default_reasoning_effort
     }
 
-    /// 返回后端 search 支持证据
+    /// Returns backend search support evidence.
     #[must_use]
     pub const fn backend_search(&self) -> GrokCatalogCapabilityEvidence {
         self.backend_search
     }
 
-    /// 返回流式工具调用支持证据
+    /// Returns streaming tool-call support evidence.
     #[must_use]
     pub const fn streaming_tool_calls(&self) -> GrokCatalogCapabilityEvidence {
         self.streaming_tool_calls
     }
 
-    /// 返回上游明确声明的 API backend
+    /// Returns the explicitly advertised API backend.
     #[must_use]
     pub const fn api_backend(&self) -> Option<GrokCatalogApiBackend> {
         self.api_backend
     }
 }
 
-/// Grok 目录中明确声明的模型限制
+/// Model limits declared by the Grok catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrokCatalogLimits {
     context_window_tokens: Option<NonZeroU64>,
@@ -773,26 +758,26 @@ pub struct GrokCatalogLimits {
 }
 
 impl GrokCatalogLimits {
-    /// 返回明确上下文窗口；缺失表示未知
+    /// Returns the declared context window, if known.
     #[must_use]
     pub const fn context_window_tokens(&self) -> Option<NonZeroU64> {
         self.context_window_tokens
     }
 
-    /// 返回目录默认窗口与可选窗口中的最大值；缺失表示未知
+    /// Returns the maximum of the default and optional context windows, if known.
     #[must_use]
     pub const fn max_context_window_tokens(&self) -> Option<NonZeroU64> {
         self.max_context_window_tokens
     }
 
-    /// 返回明确最大输出 token；缺失表示未知
+    /// Returns the maximum output tokens, if known.
     #[must_use]
     pub const fn max_output_tokens(&self) -> Option<NonZeroU64> {
         self.max_output_tokens
     }
 }
 
-/// Grok 目录中允许持久化的原始元数据白名单
+/// Allowlisted upstream catalog metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrokCatalogMetadata {
     catalog_entry_id: Option<String>,
@@ -801,26 +786,26 @@ pub struct GrokCatalogMetadata {
 }
 
 impl GrokCatalogMetadata {
-    /// 返回目录自身的稳定 entry ID；它不替代实际请求模型
+    /// Returns the stable catalog entry ID, not the request model.
     #[must_use]
     pub fn catalog_entry_id(&self) -> Option<&str> {
         self.catalog_entry_id.as_deref()
     }
 
-    /// 返回安全说明文本
+    /// Returns the validated description.
     #[must_use]
     pub fn description(&self) -> Option<&str> {
         self.description.as_deref()
     }
 
-    /// 返回上游明确隐藏标记
+    /// Returns the explicit hidden flag.
     #[must_use]
     pub const fn hidden(&self) -> Option<bool> {
         self.hidden
     }
 }
 
-/// 一个已完整校验的 Grok 真实模型
+/// Validated Grok model catalog entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrokCatalogModel {
     request_model: UpstreamModelId,
@@ -831,38 +816,76 @@ pub struct GrokCatalogModel {
 }
 
 impl GrokCatalogModel {
-    /// 返回实际写入上游请求的模型 slug
+    pub(crate) fn supports_responses(&self) -> bool {
+        self.capabilities.responses_api == GrokCatalogCapabilityEvidence::DeclaredNative
+    }
+
+    pub(crate) fn merge_plan_facts(&mut self, other: &Self) {
+        use GrokCatalogCapabilityEvidence::{DeclaredNative, DeclaredUnsupported, Unknown};
+        let union = |left, right| match (left, right) {
+            (DeclaredNative, _) | (_, DeclaredNative) => DeclaredNative,
+            (DeclaredUnsupported, DeclaredUnsupported) => DeclaredUnsupported,
+            _ => Unknown,
+        };
+        let own = &mut self.capabilities;
+        let other_caps = &other.capabilities;
+        own.responses_api = union(own.responses_api, other_caps.responses_api);
+        own.reasoning_effort = union(own.reasoning_effort, other_caps.reasoning_effort);
+        own.backend_search = union(own.backend_search, other_caps.backend_search);
+        own.streaming_tool_calls = union(own.streaming_tool_calls, other_caps.streaming_tool_calls);
+        own.reasoning_efforts.extend(other_caps.reasoning_efforts.iter().copied());
+        own.reasoning_efforts.sort_by_key(|effort| effort.as_str());
+        own.reasoning_efforts.dedup();
+        if own.default_reasoning_effort != other_caps.default_reasoning_effort {
+            own.default_reasoning_effort = None;
+        }
+        if own.api_backend != other_caps.api_backend {
+            own.api_backend = None;
+        }
+        let minimum = |left, right| match (left, right) {
+            (Some(a), Some(b)) => Some(std::cmp::min(a, b)),
+            (left, right) => left.or(right),
+        };
+        self.limits.context_window_tokens = minimum(self.limits.context_window_tokens, other.limits.context_window_tokens);
+        self.limits.max_context_window_tokens = minimum(self.limits.max_context_window_tokens, other.limits.max_context_window_tokens);
+        self.limits.max_output_tokens = minimum(self.limits.max_output_tokens, other.limits.max_output_tokens);
+        if let (Some(context), Some(max)) = (self.limits.context_window_tokens, self.limits.max_context_window_tokens) {
+            self.limits.context_window_tokens = Some(context.min(max));
+        }
+    }
+
+    /// Returns the slug used in upstream requests.
     #[must_use]
     pub const fn request_model(&self) -> &UpstreamModelId {
         &self.request_model
     }
 
-    /// 返回上游明确提供的展示名；不从 slug 猜测
+    /// Returns the upstream display name without inferring one from the slug.
     #[must_use]
     pub fn display_name(&self) -> Option<&str> {
         self.display_name.as_deref()
     }
 
-    /// 返回能力证据
+    /// Returns capability evidence.
     #[must_use]
     pub const fn capabilities(&self) -> &GrokCatalogCapabilities {
         &self.capabilities
     }
 
-    /// 返回明确限制
+    /// Returns explicit model limits.
     #[must_use]
     pub const fn limits(&self) -> &GrokCatalogLimits {
         &self.limits
     }
 
-    /// 返回白名单元数据
+    /// Returns allowlisted metadata.
     #[must_use]
     pub const fn metadata(&self) -> &GrokCatalogMetadata {
         &self.metadata
     }
 }
 
-/// 一次完整成功的 Grok 远端模型快照
+/// Complete and successful snapshot of the remote Grok catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrokModelCatalogSnapshot {
     models: Vec<GrokCatalogModel>,
@@ -870,74 +893,74 @@ pub struct GrokModelCatalogSnapshot {
 }
 
 impl GrokModelCatalogSnapshot {
-    /// 返回本轮全部模型
+    /// Returns all models from this snapshot.
     #[must_use]
     pub fn models(&self) -> &[GrokCatalogModel] {
         &self.models
     }
 
-    /// 返回经过语法和长度白名单校验的 HTTP ETag
+    /// Returns the validated HTTP ETag.
     #[must_use]
     pub fn etag(&self) -> Option<&str> {
         self.etag.as_deref()
     }
 }
 
-/// 模型目录请求或完整快照失败
+/// Failure from requesting or validating a catalog snapshot.
 #[derive(Debug, thiserror::Error)]
 pub enum GrokModelCatalogError {
-    /// 固定官方请求无法构造
+    /// The fixed official request could not be constructed.
     #[error("Grok model catalog request is invalid")]
     InvalidRequest,
-    /// 单次 transport 失败
+    /// A single transport attempt failed.
     #[error(transparent)]
     Transport(#[from] GrokModelCatalogTransportError),
-    /// 响应超过硬上限
+    /// The response exceeded the hard size limit.
     #[error("Grok model catalog response exceeds the byte limit")]
     ResponseTooLarge,
-    /// 顶层不是唯一受支持的 `{data:[...]}` wire
+    /// The response is not the supported `{data: [...]}` shape.
     #[error("Grok model catalog response violates the official wire contract")]
     InvalidWire,
-    /// 目录没有任何模型
+    /// The catalog contained no models.
     #[error("Grok model catalog snapshot is empty")]
     EmptySnapshot,
-    /// 目录模型数量超过安全上限
+    /// The catalog exceeded the model count limit.
     #[error("Grok model catalog contains too many models")]
     TooManyModels,
-    /// 实际请求模型 slug 不合法
+    /// An upstream request slug was invalid.
     #[error("Grok model catalog contains an invalid request model slug")]
     InvalidModelSlug,
-    /// 同一实际请求模型重复出现
+    /// The same request slug occurred more than once.
     #[error("Grok model catalog contains a duplicate request model slug")]
     DuplicateModelSlug,
-    /// 展示或白名单元数据不合法
+    /// Display or allowlisted metadata was invalid.
     #[error("Grok model catalog contains invalid public metadata")]
     InvalidMetadata,
-    /// 模型限制不是明确的正整数
+    /// Model limits must be positive integers.
     #[error("Grok model catalog contains invalid model limits")]
     InvalidLimits,
-    /// ETag 不属于允许持久化的安全格式
+    /// The ETag is not safe to persist.
     #[error("Grok model catalog ETag is invalid")]
     InvalidEtag,
 }
 
-/// 仅负责编排一次严格 transport 与快照解析的目录 client
+/// Client for one catalog request and snapshot validation.
 pub struct GrokModelCatalogClient {
     transport: Arc<dyn GrokModelCatalogTransport>,
 }
 
 impl GrokModelCatalogClient {
-    /// 注入一个严格的单次 GET transport
+    /// Injects a single-attempt GET transport.
     #[must_use]
     pub fn new(transport: Arc<dyn GrokModelCatalogTransport>) -> Self {
         Self { transport }
     }
 
-    /// 获取并验证一次完整快照
+    /// Fetches and validates one complete snapshot.
     ///
     /// # Errors
     ///
-    /// transport、字节上限、wire、任一模型或 ETag 不合法时整轮失败
+    /// Rejects transport failures, size limit violations, invalid wire data, models, or ETag.
     pub async fn fetch(
         &self,
         session: &GrokModelCatalogSession,
@@ -995,11 +1018,11 @@ struct GrokReasoningEffortOptionWire {
     default: bool,
 }
 
-/// 解析唯一受支持的 Grok 官方完整快照
+/// Parses the supported official Grok catalog snapshot.
 ///
 /// # Errors
 ///
-/// 任一条目、重复 slug 或 ETag 不合法时整轮失败；上游新增的未知字段会忽略
+/// Rejects invalid entries, duplicate slugs, or invalid ETags. Ignores unknown upstream fields.
 pub fn parse_grok_model_catalog(
     body: &[u8],
     etag: Option<&str>,
@@ -1059,7 +1082,7 @@ fn normalize_model(wire: GrokModelWire) -> Result<GrokCatalogModel, GrokModelCat
         .api_backend
         .filter(|backend| *backend != GrokCatalogApiBackend::Unknown);
     let responses_api = responses_evidence(wire.supported_in_api, api_backend);
-    // 固定 CLI proxy 的对象菜单拥有档位与默认值，缺失声明时不替用户选择首项
+    // The CLI proxy menu does not imply that the first effort is the default.
     let mut default_reasoning_effort = None;
     let reasoning_efforts = wire
         .reasoning_efforts

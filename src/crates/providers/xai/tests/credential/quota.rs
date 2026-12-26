@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 验证 xAI 额度观察、revision隔离、权限状态与调度投影
+//! Tests xAI quota observations, revision isolation, permissions, and scheduling.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -72,7 +72,7 @@ impl GrokBillingTransport for QueueBillingTransport {
     }
 }
 
-/// 每次读取都返回同一份无法解码的 catalog 文档的存储端口
+/// Storage stub that consistently returns an invalid catalog document.
 enum BillingMutation {
     State(AccountStateChange),
     Credential(CredentialCasUpdate),
@@ -227,6 +227,8 @@ async fn quota_refresh_persists_subscription_without_user_profile_and_reads_it_f
         .expect("persisted quota");
     let document = stored[0].quota.expose_to_provider();
     assert_eq!(document["subscriptionTier"], "SuperGrokPro");
+    assert_eq!(stored[0].plan_type.as_deref(), Some("SuperGrokPro"));
+    assert_eq!(store.account(&account_id("subscription")).unwrap().plan_type(), Some("SuperGrokPro"));
     assert!(document.get("email").is_none());
     assert!(document.get("userId").is_none());
 }

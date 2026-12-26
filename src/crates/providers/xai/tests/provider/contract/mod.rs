@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 验证 xAI 原生执行的协议转换、账号选择与交付状态隔离
+//! Tests native xAI execution, account selection, and response state isolation.
 
 mod outbound;
 mod replay_tool_names;
@@ -1431,6 +1431,12 @@ async fn invalid_encrypted_reasoning_retries_once_on_the_same_account_without_ci
         Some(&json!("keep summary"))
     );
     assert_eq!(requests[0].binding(), requests[1].binding());
+    for name in ["x-grok-req-id", "traceparent"] {
+        let [first, retry] = [&requests[0], &requests[1]].map(|request| {
+            request.headers().iter().find(|header| header.name() == name).unwrap().value()
+        });
+        assert_ne!(first, retry);
+    }
 }
 
 async fn next_provider_error(
@@ -1858,7 +1864,7 @@ async fn execute_successfully(provider: &Arc<GrokBuildProvider>, operation: Oper
     assert!(events.iter().all(Result::is_ok));
 }
 
-/// 与 Postgres 调度列表一致：常规选择不返回停用账号，只有诊断能取回
+/// Like the production scheduler, normal selection omits disabled accounts.
 struct DiagnosticLeasePort;
 
 impl ProviderLeasePort for DiagnosticLeasePort {
@@ -2010,6 +2016,145 @@ fn diagnostic_context(request_id: &str, account_suffix: &str) -> AttemptContext 
         None,
         CancellationToken::new(),
     )
+}
+
+#[tokio::test]
+async fn xai_api_diagnostics_do_not_write_or_clear_enabled_account_cooldowns() {
+    use ovload_core::account::{NewProviderAccount, PlaintextCredential, ProviderAccount};
+    use ovload_core::engine::RequestAttemptContext;
+    use ovload_core::engine::provider::EventStream;
+    use ovload_core::engine::upstream_adapter::{
+        FrozenUpstreamAdapterPlan, UpstreamAdapter, UpstreamAdapterInvocation, UpstreamAdapterPlan,
+    };
+    use ovload_core::event::{ProviderEvent, ResponseMeta};
+    use ovload_core::provider_ports::{ProviderCooldown, ProviderCooldownPort};
+
+    #[derive(Debug)]
+    struct DiagnosticAdapter {
+        rate_limited: bool,
+    }
+
+    impl UpstreamAdapterPlan for DiagnosticAdapter {
+        fn select(
+            &self,
+            _: &AttemptContext,
+            _: &ProviderKind,
+            _: &UpstreamModelId,
+            _: Option<&ProviderAccountId>,
+        ) -> Result<UpstreamAdapterSelection, ProviderError> {
+            Ok(UpstreamAdapterSelection::Adapter(Arc::new(Self {
+                rate_limited: self.rate_limited,
+            })))
+        }
+    }
+
+    impl UpstreamAdapter for DiagnosticAdapter {
+        fn execute(self: Arc<Self>, invocation: UpstreamAdapterInvocation) -> EventStream {
+            Box::pin(async_stream::try_stream! {
+                if self.rate_limited {
+                    Err(invocation.account.record_failure(ProviderError::from_relay_status(429)).await)?;
+                }
+                let meta = ResponseMeta::new("resp_diagnostic", MODEL);
+                yield ProviderEvent::canonical(GatewayEvent::Started(meta.clone()));
+                yield ProviderEvent::canonical(GatewayEvent::Completed(meta));
+            })
+        }
+
+        fn transport(&self) -> &str {
+            "http_sse"
+        }
+
+        fn supports_authentication(&self, kind: &str) -> bool {
+            kind == "api_key"
+        }
+    }
+
+    let kind = ProviderKind::new("xai_api").unwrap();
+    let id = account_id("provider");
+    let revision = CredentialRevision::new(1).unwrap();
+    let account = ProviderAccount::new(
+        id.clone(),
+        kind.clone(),
+        "Diagnostic fixture".to_owned(),
+        None,
+        "api_key".to_owned(),
+        revision,
+        None,
+    );
+    assert!(account.enabled());
+    let store = MemoryProviderAccountStore::shared();
+    store
+        .create_account(NewProviderAccount {
+            account,
+            model_access: None,
+            credential: PlaintextCredential::new(object(json!({
+                "schema_version": 1, "base_url": "https://api.x.ai/v1", "api_key": "fixture-key",
+            }))),
+        })
+        .await
+        .unwrap();
+    let cooldowns = Arc::new(MemoryCooldownPort::default());
+    let ports = crate::admin::ports_with_cooldowns(store.clone(), cooldowns.clone());
+    let feedback = ports.account_feedback();
+    let provider = provider_xai::initialize_xai_api(ports).unwrap().core_provider();
+    let existing = ProviderCooldown::new(
+        id.clone(),
+        revision,
+        SystemTime::now() + Duration::from_secs(60),
+    );
+    for rate_limited in [true, false] {
+        if !rate_limited {
+            cooldowns.put_if_later(existing.clone()).await.unwrap();
+        }
+        let plan = FrozenUpstreamAdapterPlan::new(
+            Arc::new(DiagnosticAdapter { rate_limited }),
+            ExtensionSetReference::new(
+                ExtensionSetId::new("diagnostic-adapter".to_owned()).unwrap(),
+                Arc::new(TestExtensionLease),
+            ),
+        );
+        let context = AttemptContext::new(
+            RequestAttemptContext::new(
+                ModelRequestId::new("req_xai_api_diagnostic").unwrap(),
+                ClientApiKeyId::new("key_xai_contract").unwrap(),
+            )
+            .with_upstream_adapters(Some(plan)),
+            NonZeroU32::MIN,
+            SystemTime::now() + Duration::from_secs(5),
+            selection_policy(),
+            AccountAttemptContext::diagnostic(BTreeSet::new(), id.clone(), None),
+            None,
+            CancellationToken::new(),
+        );
+        let events = provider
+            .clone()
+            .account_scheduler()
+            .prepare_attempt(provider_request("xai_api"), context)
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await;
+        if rate_limited {
+            assert_eq!(events[0].as_ref().unwrap_err().upstream_status(), Some(429));
+            assert!(cooldowns.read(&id).await.unwrap().is_none());
+        } else {
+            assert!(events.iter().all(Result::is_ok));
+            assert!(events.iter().any(|event| {
+                event
+                    .as_ref()
+                    .unwrap()
+                    .canonical_facts()
+                    .iter()
+                    .any(|fact| matches!(fact, GatewayEvent::Completed(_)))
+            }));
+            assert_eq!(cooldowns.read(&id).await.unwrap(), Some(existing.clone()));
+        }
+        assert_eq!(
+            store.account(&id).unwrap().credential_state(),
+            CredentialState::Unknown,
+        );
+        assert_eq!(feedback.scheduling_signals(&kind, &id), (None, None));
+    }
 }
 
 #[tokio::test]
@@ -2223,7 +2368,7 @@ async fn transport_error_observation_should_retain_available_metrics() {
 
 #[tokio::test]
 async fn billing_observation_should_persist_the_final_response_tier_before_completion() {
-    for (actual, expected_cost) in [("priority", 200_000_000), ("default", 200_000_000)] {
+    for (actual, expected_cost) in [("priority", 400_000_000), ("default", 200_000_000)] {
         let body = format!(
             concat!(
                 "event: response.created\ndata: {{\"type\":\"response.created\",\"response\":{{\"id\":\"resp_tier\",\"model\":\"grok-4.6\",\"service_tier\":\"priority\"}}}}\n\n",
@@ -4443,7 +4588,7 @@ async fn missing_catalog_feature_metadata_keeps_build_responses_routable() {
 }
 
 #[tokio::test]
-async fn legacy_request_profile_resolves_to_automatic_cli_headers() {
+async fn custom_request_profile_controls_upstream_headers() {
     use provider_xai::transport::client_profile::{GrokClientProfileSelection, VersionMode};
     let transport = StubInferenceTransport::success();
     let provider = provider(StubSelector::success(), transport.clone()).await;
@@ -4491,14 +4636,10 @@ async fn legacy_request_profile_resolves_to_automatic_cli_headers() {
         )
         .unwrap()
     };
-    let effective = crate::support::xai_wire_profile().snapshot();
-    assert_eq!(header("x-grok-client-version"), effective.client_version);
-    assert_eq!(
-        header("x-grok-client-identifier"),
-        effective.client_identifier
-    );
-    assert_eq!(header("x-grok-client-mode"), effective.client_mode);
-    assert_eq!(header("user-agent"), effective.user_agent());
+    assert_eq!(header("x-grok-client-version"), "9.8.7");
+    assert_eq!(header("x-grok-client-identifier"), "profile-contract");
+    assert_eq!(header("x-grok-client-mode"), "headless");
+    assert_eq!(header("user-agent"), "grok-shell/9.8.7 (windows; aarch64)");
 }
 
 #[derive(Debug)]

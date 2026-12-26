@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 验证 xAI 凭据导入的刷新、身份验证、来源与 scope 约束
+//! Tests xAI credential import, identity verification, and scope constraints.
 
 use std::future::ready;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::{Duration, Utc};
 use provider_xai::{
-    FailClosedTokenVerifier, FailureClass, GrokCredentialAdmin, GrokOAuthClient, GrokOAuthConfig,
+    FailureClass, GrokCredentialAdmin, GrokOAuthClient, GrokOAuthConfig,
     GrokOAuthImportCandidate, GrokOAuthImportDocument, GrokOAuthImportError,
     GrokOAuthImportMetadata, GrokOAuthImportTokens, OAuthHttpRequest, OAuthHttpResponse,
     OAuthHttpTransport, SecretValue, TokenCandidate, TokenVerificationContext, TokenVerifier,
@@ -67,7 +67,7 @@ async fn expired_access_token_requires_official_refresh_before_identity_verifica
         GrokOAuthConfig::official().expect("official config"),
         crate::support::xai_wire_profile(),
         transport.clone(),
-        Arc::new(FailClosedTokenVerifier),
+        Arc::new(crate::support::RejectingTokenVerifier),
     );
     let discovery = client.discover().await.expect("official discovery fixture");
     let error = client
@@ -320,15 +320,15 @@ fn duplicate_refresh_token_entries_should_collapse_to_the_first() {
         .expect("accounts array")
         .push(duplicate);
 
-    // 同一 refresh token 重复出现时解析层去重，避免逐条 RT exchange
-    // 让先完成的轮换被后续重复条目作废
+    // Deduplicate identical refresh tokens before exchanging them.
+    // A repeated exchange could invalidate a token already rotated by an earlier entry.
     let parsed = GrokOAuthImportDocument::parse_json(
         &serde_json::to_vec(&document).expect("serialize fixture"),
     )
     .expect("duplicate refresh tokens collapse at parse");
     assert_eq!(parsed.into_entries().len(), 1);
 
-    // 不同 refresh token 的同名条目不受影响，重复检测仍归上游身份验证
+    // Entries with different refresh tokens still require upstream identity verification.
     let mut document: serde_json::Value =
         serde_json::from_slice(&oauth_account_document()).expect("fixture JSON");
     let mut distinct = document["accounts"][0].clone();
@@ -352,7 +352,7 @@ async fn verify(candidate: GrokOAuthImportCandidate) -> GrokOAuthImportError {
         GrokOAuthConfig::official().expect("official config"),
         crate::support::xai_wire_profile(),
         Arc::new(DiscoveryTransport),
-        Arc::new(FailClosedTokenVerifier),
+        Arc::new(crate::support::RejectingTokenVerifier),
     );
     let discovery = client.discover().await.expect("official discovery fixture");
     client

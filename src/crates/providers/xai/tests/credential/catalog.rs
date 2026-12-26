@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 验证 xAI 目录缓存、并发合并与指定账号刷新
+//! Tests xAI catalog caching, request coalescing, and account-specific refresh.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -144,14 +144,14 @@ async fn catalog_query_caches_each_plan_and_returns_strict_union() {
     assert_eq!(service.catalog_generation().get(), 1);
 
     assert_eq!(models.len(), 1);
-    assert_eq!(models[0].request_model().as_str(), "grok-4.5");
+    assert_eq!(models[0].0.request_model().as_str(), "grok-4.5");
     let account = store
         .account(&account_id("catalog-a"))
         .expect("created account");
     let scope = GrokCatalogScope::for_account(&account).expect("catalog scope");
     assert_eq!(
         cache
-            .observed_model_support(&scope, "grok-4.5")
+            .observed_responses_support(&scope, "grok-4.5")
             .await
             .expect("cache lookup"),
         Some(true)
@@ -173,7 +173,7 @@ async fn single_account_catalog_refresh_and_read_use_provider_cache_boundary() {
         .refresh_account_catalog(&account_id("account-models"))
         .await
         .expect("refresh one account catalog");
-    assert_eq!(refreshed.seed().models(), ["grok-4.5"]);
+    assert!(refreshed.seed().models().eq(["grok-4.5"]));
 
     let cached = service
         .read_account_catalog(
@@ -184,7 +184,7 @@ async fn single_account_catalog_refresh_and_read_use_provider_cache_boundary() {
         .await
         .expect("read cache")
         .expect("cached catalog");
-    assert_eq!(cached.seed().models(), ["grok-4.5"]);
+    assert!(cached.seed().models().eq(["grok-4.5"]));
 }
 
 #[tokio::test]
@@ -205,7 +205,7 @@ async fn disabled_account_refresh_discovers_models_with_the_pinned_account() {
         .refresh_account_catalog(&account_id("disabled-models"))
         .await
         .expect("disabled account refresh still discovers models");
-    assert_eq!(refreshed.seed().models(), ["grok-4.5"]);
+    assert!(refreshed.seed().models().eq(["grok-4.5"]));
 }
 
 #[tokio::test]
@@ -255,7 +255,7 @@ async fn corrupt_catalog_cache_entry_reads_as_miss_and_refetches() {
         .await
         .expect("corrupt cache entry falls back to a live refresh");
 
-    assert_eq!(catalog.seed().models(), ["grok-4.5"]);
+    assert!(catalog.seed().models().eq(["grok-4.5"]));
     assert_eq!(transport.calls(), 1);
 }
 
@@ -272,7 +272,7 @@ async fn cached_account_catalog_uses_shared_plan_cache_without_upstream_call() {
         .replace(GrokPlanCatalog::new(
             scope,
             chrono::Utc::now(),
-            GrokCredentialCatalogSeed::new(["grok-4.5"], None).expect("seed"),
+            GrokCredentialCatalogSeed::new([("grok-4.5", true)], None).expect("seed"),
         ))
         .await
         .expect("cache catalog");
@@ -284,7 +284,7 @@ async fn cached_account_catalog_uses_shared_plan_cache_without_upstream_call() {
         .await
         .expect("cached catalog");
 
-    assert_eq!(catalog.seed().models(), ["grok-4.5"]);
+    assert!(catalog.seed().models().eq(["grok-4.5"]));
     assert_eq!(transport.calls(), 0);
 }
 
@@ -301,7 +301,7 @@ async fn manual_catalog_refresh_replaces_the_shared_plan_cache() {
         .replace(GrokPlanCatalog::new(
             scope,
             chrono::Utc::now(),
-            GrokCredentialCatalogSeed::new(["grok-before-refresh"], None).expect("seed"),
+            GrokCredentialCatalogSeed::new([("grok-before-refresh", true)], None).expect("seed"),
         ))
         .await
         .expect("cache catalog");
@@ -313,7 +313,7 @@ async fn manual_catalog_refresh_replaces_the_shared_plan_cache() {
         .await
         .expect("manual refresh");
 
-    assert_eq!(refreshed.seed().models(), ["grok-4.5"]);
+    assert!(refreshed.seed().models().eq(["grok-4.5"]));
     assert_eq!(transport.calls(), 1);
 }
 
@@ -344,7 +344,7 @@ async fn catalog_refresh_falls_back_within_the_same_plan() {
         .await
         .expect("second account fills the plan catalog");
 
-    assert_eq!(catalog.seed().models(), ["grok-4.5"]);
+    assert!(catalog.seed().models().eq(["grok-4.5"]));
     assert_eq!(transport.calls(), 2);
 }
 
@@ -443,7 +443,7 @@ async fn failed_plan_scope_is_skipped_and_surviving_plans_still_cache() {
     let store = MemoryProviderAccountStore::shared();
     let account_store: Arc<dyn ProviderAccountStore> = store.clone();
     let repository = GrokCredentialRepository::new(account_store);
-    // "plan:pro" 按 scope 排序在 "plan:standard" 之前，先消费失败响应
+    // The pro scope sorts before standard and consumes the first, failing response.
     let mut pro = create_input("plan-pro", "subject-pro");
     pro.account.plan_type = Some("pro".to_owned());
     seed_input(&store, &pro).await.expect("create pro account");
@@ -469,7 +469,7 @@ async fn failed_plan_scope_is_skipped_and_surviving_plans_still_cache() {
         .expect("surviving plan still refreshes the catalog");
 
     assert_eq!(models.len(), 1);
-    assert_eq!(models[0].request_model().as_str(), "grok-4.5");
+    assert_eq!(models[0].0.request_model().as_str(), "grok-4.5");
     assert_eq!(transport.calls(), 2);
     let standard = store
         .account(&account_id("plan-standard"))
@@ -477,7 +477,7 @@ async fn failed_plan_scope_is_skipped_and_surviving_plans_still_cache() {
     let standard_scope = GrokCatalogScope::for_account(&standard).expect("catalog scope");
     assert_eq!(
         cache
-            .observed_model_support(&standard_scope, "grok-4.5")
+            .observed_responses_support(&standard_scope, "grok-4.5")
             .await
             .expect("cache lookup"),
         Some(true)
@@ -488,7 +488,7 @@ async fn failed_plan_scope_is_skipped_and_surviving_plans_still_cache() {
     let pro_scope = GrokCatalogScope::for_account(&pro).expect("catalog scope");
     assert_eq!(
         cache
-            .observed_model_support(&pro_scope, "grok-4.5")
+            .observed_responses_support(&pro_scope, "grok-4.5")
             .await
             .expect("cache lookup"),
         None
@@ -496,14 +496,14 @@ async fn failed_plan_scope_is_skipped_and_surviving_plans_still_cache() {
 }
 
 #[tokio::test]
-async fn conflicting_facts_for_same_slug_fail_closed() {
+async fn differing_plan_facts_merge_without_granting_unsupported_responses_access() {
     let (store, repository) =
         repository_with_accounts(&[("conflict-a", "subject-a"), ("conflict-b", "subject-b")]).await;
-    let account_id = account_id("conflict-b");
-    let account = store.account(&account_id).expect("created account");
+    let unsupported_id = account_id("conflict-b");
+    let account = store.account(&unsupported_id).expect("created account");
     store
         .update_account(ProviderAccountUpdate {
-            account_id,
+            account_id: unsupported_id.clone(),
             name: account.name().to_owned(),
             email: account.email().map(str::to_owned),
             plan_type: Some("premium".to_owned()),
@@ -513,28 +513,51 @@ async fn conflicting_facts_for_same_slug_fail_closed() {
     let mut conflicting: serde_json::Value =
         serde_json::from_slice(CLI_PROXY_FIXTURE).expect("fixture JSON");
     conflicting["data"][0]["name"] = serde_json::json!("Different name");
+    conflicting["data"][0]["supported_in_api"] = serde_json::json!(false);
+    let cache = MemoryGrokCatalogCache::shared();
     let service = crate::support::grok_catalog_service(
         repository,
         QueueCatalogTransport::from_bodies([
-            CLI_PROXY_FIXTURE.to_vec(),
+            // The premium plan sorts first and cannot serve Responses.
             serde_json::to_vec(&conflicting).expect("conflicting JSON"),
+            CLI_PROXY_FIXTURE.to_vec(),
         ]),
-        MemoryGrokCatalogCache::shared(),
+        cache.clone(),
     );
-    assert!(matches!(
-        service.query_models().await,
-        Err(GrokCredentialCatalogError::ConflictingModelFacts)
-    ));
+    let models = service.query_models().await.expect("merged catalog");
+    let original = provider_xai::parse_grok_model_catalog(CLI_PROXY_FIXTURE, None).unwrap();
+    assert_eq!(models.len(), original.models().len());
+    let (model, owners) = &models[0];
+    assert_eq!(model.request_model().as_str(), "grok-4.5");
+    assert_eq!(
+        model.capabilities().responses_api(),
+        provider_xai::GrokCatalogCapabilityEvidence::DeclaredNative,
+    );
+    let supported_id = account_id("conflict-a");
+    assert_eq!(owners, &std::collections::BTreeSet::from([supported_id.clone()]));
+    for (id, supported) in [(supported_id, true), (unsupported_id, false)] {
+        let scope = GrokCatalogScope::for_account(&store.account(&id).unwrap()).unwrap();
+        let catalog = cache.read(&scope).await.unwrap().unwrap();
+        assert!(catalog.seed().models().eq(["grok-4.5"]));
+        assert_eq!(
+            cache.observed_responses_support(&scope, "grok-4.5").await.unwrap(),
+            Some(supported),
+        );
+    }
 }
 
 #[test]
-fn seed_rejects_duplicates_and_supports_exact_membership() {
+fn seed_rejects_duplicates_and_preserves_responses_support() {
     assert!(matches!(
-        GrokCredentialCatalogSeed::new(["grok-4.5", "grok-4.5"], None),
+        GrokCredentialCatalogSeed::new([("grok-4.5", true), ("grok-4.5", false)], None),
         Err(GrokCredentialCatalogError::ConflictingModelFacts)
     ));
-    let seed =
-        GrokCredentialCatalogSeed::new(["grok-4.5", "grok-code-fast-1"], None).expect("valid seed");
-    assert!(seed.permits("grok-4.5"));
-    assert!(!seed.permits("grok-4"));
+    let seed = GrokCredentialCatalogSeed::new(
+        [("grok-4.5", true), ("grok-code-fast-1", false)],
+        None,
+    )
+    .expect("valid seed");
+    assert!(seed.supports_responses("grok-4.5"));
+    assert!(!seed.supports_responses("grok-code-fast-1"));
+    assert!(!seed.supports_responses("grok-4"));
 }

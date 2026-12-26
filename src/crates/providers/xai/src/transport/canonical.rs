@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 官方 Grok Responses SSE 到网关 canonical 事件的转换
+//! Converts Grok Responses SSE to canonical gateway events.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +15,7 @@ use ovload_core::event::{
 use ovload_core::metering::{
     CalculatedCost, CalculatedCostAmounts, CalculatedCostBreakdown, CalculatedCostRates,
     CurrencyCode, Decimal, ModelPriceOverride, Money, ProviderReportedCost, TokenPrice,
-    TokenPriceOverride, Usage, evaluate_token_price_override, merge_model_price_override,
+    TokenPriceOverride, Usage,
 };
 use ovload_core::upstream::UpstreamSendState;
 use ovload_protocol::openai::events::{TokenUsage, billable_usage_is_complete, extract_usage};
@@ -41,7 +41,7 @@ struct ProjectedWireEvent {
     wire: ProtocolWireEvent,
 }
 
-/// 单次 xAI stream 独占的原生响应交付转换状态
+/// Native response translation state for one xAI stream.
 pub(crate) struct GrokNativeResponseTranslator {
     response_transform: GrokResponseTransform,
 }
@@ -59,7 +59,7 @@ struct ModelPricing {
     long: TokenRates,
 }
 
-// 价格来源：https://docs.x.ai/developers/pricing，核验日期 2026-09-09
+// Built-in rates follow the xAI developer pricing table.
 const GROK_46_PRICING: ModelPricing = ModelPricing {
     short: TokenRates {
         input_ticks: 20_000,
@@ -112,24 +112,7 @@ const GROK_43_PRICING: ModelPricing = ModelPricing {
     },
 };
 
-/// 按 xAI Provider 当前受控价格规则计算费用明细
-#[must_use]
-pub fn grok_billing_breakdown(
-    model: &str,
-    input_tokens: u64,
-    output_tokens: u64,
-    cached_input_tokens: u64,
-) -> Option<CalculatedCostBreakdown> {
-    grok_billing_breakdown_with_tier(
-        model,
-        input_tokens,
-        output_tokens,
-        cached_input_tokens,
-        None,
-    )
-}
-
-/// 按响应确认的实际档位计算 xAI Token 费用；未知档位不估算
+/// Calculates xAI token costs from the confirmed service tier.
 #[must_use]
 pub fn grok_billing_breakdown_with_tier(
     model: &str,
@@ -138,43 +121,8 @@ pub fn grok_billing_breakdown_with_tier(
     cached_input_tokens: u64,
     service_tier: Option<&str>,
 ) -> Option<CalculatedCostBreakdown> {
-    let (tier, multiplier) = match service_tier.map(str::trim) {
-        None | Some("default" | "standard") => ("default", 1_u128),
-        Some("priority") => ("priority", 2),
-        Some(_) => return None,
-    };
-    let pricing = model_pricing(model)?;
-    let long = input_tokens >= LONG_CONTEXT_THRESHOLD;
-    let rates = if long { pricing.long } else { pricing.short };
-    let input = u128::from(input_tokens.checked_sub(cached_input_tokens)?)
-        .checked_mul(rates.input_ticks)?;
-    let output = u128::from(output_tokens).checked_mul(rates.output_ticks)?;
-    let cache_read = u128::from(cached_input_tokens).checked_mul(rates.cached_input_ticks)?;
-    let base = input.checked_add(output)?.checked_add(cache_read)?;
-    Some(
-        CalculatedCostBreakdown::new(
-            CalculatedCostAmounts::new(
-                usd_money(input.checked_mul(multiplier)?)?,
-                usd_money(output.checked_mul(multiplier)?)?,
-                usd_money(cache_read.checked_mul(multiplier)?)?,
-                usd_money(0)?,
-                usd_money(base)?,
-                usd_money(base.checked_mul(multiplier)?)?,
-            ),
-            CalculatedCostRates::new(
-                usd_price_per_million(rates.input_ticks.checked_mul(multiplier)?)?,
-                usd_price_per_million(rates.output_ticks.checked_mul(multiplier)?)?,
-                usd_price_per_million(rates.cached_input_ticks.checked_mul(multiplier)?)?,
-                usd_money(0)?,
-            ),
-            Some(tier.to_owned()),
-            if base == 0 {
-                100
-            } else {
-                u32::try_from(multiplier * 100).ok()?
-            },
-        )
-        .with_long_context_billing(long),
+    grok_billing_breakdown_with_override(
+        model, input_tokens, output_tokens, cached_input_tokens, 0, service_tier, None,
     )
 }
 
@@ -193,19 +141,36 @@ pub fn grok_billing_breakdown_with_override(
         Some("priority") => "priority",
         Some(_) => return None,
     };
-    let base = model_pricing(model).map(|pricing| standard_price(pricing.short));
-    let pricing = merge_model_price_override(base, custom)?;
-    evaluate_token_price_override(
-        &Usage {
-            input_tokens: Some(input_tokens),
-            output_tokens: Some(output_tokens),
-            cached_input_tokens: Some(cached_input_tokens),
-            cache_write_input_tokens: Some(cache_write_input_tokens),
-            ..Usage::default()
-        },
-        tier,
-        &pricing,
+    if custom.is_some_and(|price| price.deleted) {
+        return None;
+    }
+    let override_rates = custom.and_then(|price| price.bands.get("standard"));
+    let long = input_tokens >= LONG_CONTEXT_THRESHOLD;
+    let rates = if let Some(rates) = override_rates {
+        // Routing also supplies the built-in short-context rates through this band.
+        let context_multiplier = if long { 2 } else { 1 };
+        [rates.input, rates.output, rates.cache_read, rates.cache_write]
+            .map(|rate| rate.ticks_per_token() * context_multiplier)
+    } else {
+        let pricing = model_pricing(model)?;
+        let rates = if long { pricing.long } else { pricing.short };
+        [rates.input_ticks, rates.output_ticks, rates.cached_input_ticks, rates.input_ticks]
+    };
+    let uncached = input_tokens.checked_sub(cached_input_tokens.checked_add(cache_write_input_tokens)?)?;
+    let tokens = [uncached, output_tokens, cached_input_tokens, cache_write_input_tokens];
+    let [input, output, read, write] = std::array::from_fn(|i| u128::from(tokens[i]) * rates[i]);
+    let base = input.checked_add(output)?.checked_add(read)?.checked_add(write)?;
+    let multiplier = if tier == "priority" { 2 } else { 1 };
+    let amount = |ticks: u128| usd_money(ticks.checked_mul(multiplier)?);
+    let rate = |ticks: u128| usd_price_per_million(ticks.checked_mul(multiplier)?);
+    CalculatedCostBreakdown::new(
+        CalculatedCostAmounts::new(amount(input)?, amount(output)?, amount(read)?, amount(write)?, usd_money(base)?, amount(base)?),
+        CalculatedCostRates::new(rate(rates[0])?, rate(rates[1])?, rate(rates[2])?, rate(rates[3])?),
+        Some(tier.to_owned()),
+        if base == 0 { 100 } else { u32::try_from(multiplier * 100).ok()? },
     )
+    .with_long_context_billing(long)
+    .with_custom_multiplier(custom.map_or(10_000, |price| price.multiplier_bps))
 }
 
 fn usd_money(ticks: u128) -> Option<Money> {
@@ -219,9 +184,9 @@ fn usd_price_per_million(per_token_ticks: u128) -> Option<Money> {
     usd_money(per_token_ticks.checked_mul(1_000_000)?)
 }
 
-/// 单次官方 Grok Responses 尝试的增量解码器
+/// Incremental decoder for one Grok Responses attempt.
 ///
-/// 每个上游 event 同时保留 OpenAI wire，并在可识别时附加 canonical facts
+/// Preserves the wire event and attaches canonical facts when available.
 pub struct GrokCanonicalDecoder {
     pricing: Option<ovload_core::metering::ModelPriceOverride>,
     decoder: SseEventDecoder,
@@ -297,7 +262,7 @@ impl NativeResponseTranslator for GrokNativeResponseTranslator {
 }
 
 impl GrokCanonicalDecoder {
-    /// 使用路由后最终发往上游的请求模型计价，并在响应缺少模型时用于 canonical 兜底
+    /// Prices the routed upstream model and uses it if the response omits its model.
     pub fn new(upstream_model: impl Into<String>) -> Self {
         Self {
             decoder: SseEventDecoder::default(),
@@ -325,8 +290,7 @@ impl GrokCanonicalDecoder {
         self
     }
 
-    /// 创建在 canonical 与 wire 投影处理每个上游 event 前先还原请求级 tool 别名的
-    /// 解码器
+    /// Restores request-scoped tool aliases before interpreting or projecting events.
     #[must_use]
     pub fn for_request(upstream_model: impl Into<String>, request: &GrokResponsesRequest) -> Self {
         Self {
@@ -361,7 +325,7 @@ impl GrokCanonicalDecoder {
         }
     }
 
-    /// 上游报告的实际服务档位，供费用与持久观测共用
+    /// Returns the actual upstream tier for billing and observations.
     #[must_use]
     pub fn response_service_tier(&self) -> Option<&str> {
         self.response_service_tier.as_deref()
@@ -376,7 +340,7 @@ impl GrokCanonicalDecoder {
         self.decode(events).map(|batch| batch.projected_events)
     }
 
-    /// 解码同一批上游事件，同时返回转换前 xAI wire 与独立生成的 OpenAI 投影
+    /// Returns the same batch as both source xAI wire and projected OpenAI events.
     pub(crate) fn push_before_translation(
         &mut self,
         chunk: &[u8],
@@ -471,7 +435,7 @@ impl GrokCanonicalDecoder {
                 event.retry,
             )
             .map_err(|_| protocol_error_marker())?;
-            // 工具转换可能隐藏注入的调用，计费事实必须从转换前的上游事件读取
+            // Read billing facts before tool translation can hide injected calls.
             if let Some(response) = value.get("response") {
                 if let Some(tier) = response.get("service_tier").and_then(Value::as_str) {
                     self.response_service_tier = Some(tier.trim().to_owned());
@@ -481,7 +445,7 @@ impl GrokCanonicalDecoder {
             if let Some(item) = value.get("item") {
                 self.requires_provider_cost |= !token_only_output(item);
             }
-            // 转换失败必须终止，不能丢弃工具参数后仍向客户端报告成功
+            // Fail the stream rather than discard tool arguments and report success.
             let projected = project_response_event(
                 &mut self.response_transform,
                 &event_type,
@@ -495,10 +459,10 @@ impl GrokCanonicalDecoder {
                 let transformed_type = projected.event_type;
                 let value = projected.wire.data();
                 let mut canonical = Vec::new();
-                // 终态事件（completed/incomplete）fail-closed：用量/计费校验失败即断流
-                // 其余内容事件容忍字段校验失败——正常上游变体（空 delta、重复 index、
-                // 缺字段等）不打断已开始的客户端流：跳过 canonical 提取、wire 原样转发
-                // 真·上游错误（response.failed/error）为非 Protocol 类别，按终态传播
+                // Reject terminal events with invalid usage or billing data.
+                // Nonterminal content can include legitimate variants such as empty deltas or duplicate indices.
+                // For those events preserve the wire and omit unvalidated canonical facts.
+                // Propagate actual upstream errors as terminal failures.
                 let terminal_event = matches!(
                     transformed_type.as_str(),
                     "response.completed" | "response.incomplete"
@@ -838,7 +802,7 @@ impl GrokCanonicalDecoder {
             output.push(GatewayEvent::ProviderCost(cost));
         } else if !self.requires_provider_cost
             && let Some(cost) = usage.and_then(|usage| {
-                // 已报告金额仍优先；本地估价只使用实际发送模型，响应模型仅作观测
+                // Prefer reported amounts. Local estimates use the routed model, not the observed response model.
                 calculated_cost(
                     response,
                     &self.upstream_model,
@@ -1028,7 +992,7 @@ fn provider_reported_cost(response: &Value) -> Result<Option<ProviderReportedCos
         return Ok(None);
     };
     let ticks = value.as_u64().ok_or_else(protocol_error_marker)?;
-    // 官方 Grok REST 层会把未报告费用回填为 0，只有正数才是已报告账单
+    // Grok REST uses zero for unreported costs; only a positive amount is a reported bill.
     if ticks == 0 {
         return Ok(None);
     }
@@ -1037,8 +1001,8 @@ fn provider_reported_cost(response: &Value) -> Result<Option<ProviderReportedCos
         .map_err(protocol_error)
 }
 
-// cost_in_usd_ticks 已包含服务端工具费；缺少该字段时，只有全部按 token
-// 计费的响应才能确定总价
+// Provider-reported cost includes server-side tools.
+// Without it, estimate only responses that can be priced from token usage alone.
 fn token_only_output(item: &Value) -> bool {
     matches!(
         item.get("type").and_then(Value::as_str),
@@ -1096,8 +1060,21 @@ fn calculated_cost(
     Some(breakdown.calculated_cost())
 }
 
+const fn tiered_price(input: u128, cached: u128, output: u128) -> ModelPricing {
+    ModelPricing {
+        short: TokenRates { input_ticks: input, cached_input_ticks: cached, output_ticks: output },
+        long: TokenRates { input_ticks: 2 * input, cached_input_ticks: 2 * cached, output_ticks: 2 * output },
+    }
+}
+
 const PRICING_RULES: &[(&[&str], ModelPricing)] = &[
     (&["grok-4.6"], GROK_46_PRICING),
+    (&["grok-4", "grok-4-0709"], tiered_price(30_000, 7_500, 150_000)),
+    (&["grok-4-fast", "grok-4-fast-reasoning", "grok-4-fast-non-reasoning"], tiered_price(2_000, 500, 5_000)),
+    (&["grok-3"], tiered_price(30_000, 7_500, 150_000)),
+    (&["grok-3-fast"], tiered_price(50_000, 12_500, 250_000)),
+    (&["grok-3-mini"], tiered_price(3_000, 750, 5_000)),
+    (&["grok-3-mini-fast"], tiered_price(6_000, 1_500, 40_000)),
     (&["grok-4.5", "grok-4.5-build-free"], GROK_45_PRICING),
     (
         &[
@@ -1209,8 +1186,8 @@ fn upstream_event_error(value: &Value) -> ProviderError {
     if let Some(code) = code {
         error = error.with_upstream_code(OpaqueUpstreamValue::new(code.to_owned()));
     }
-    // 结构化 message/code/type 供原客户端展示与重试分类；message 先脱去
-    // 账号指纹（上游限流文案内嵌 team UUID），非结构化正文不透出
+    // Structured errors provide client-visible details and retry classification.
+    // Scrub account identifiers from messages and do not expose unstructured text to clients.
     if let Some(message) = message {
         error = error.with_client_visible_upstream_error(ClientVisibleUpstreamError::new(
             scrub_account_fingerprints(message),

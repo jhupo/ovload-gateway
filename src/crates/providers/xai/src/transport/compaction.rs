@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 将上下文压缩请求编码为 Grok 请求，并恢复摘要与加密推理内容
+//! Encodes Grok compaction requests and extracts summaries and encrypted reasoning.
 
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,8 +15,8 @@ use uuid::Uuid;
 use super::request::strip_invalid_encrypted_reasoning_from_body;
 use super::{GrokRequestEncodeError, GrokResponsesRequest, GrokSessionAffinityKey};
 
-// 来自 xAI grok-build 的 full-replace compaction 模板；当前协议没有额外的
-// `/compact <text>` 用户上下文，因此不保留上游模板中的占位符
+// This template comes from Grok Build full-replace compaction.
+// The protocol does not accept a separate `/compact <text>` context placeholder.
 const GROK_COMPACTION_PROMPT: &str = r#"Your task is to produce a faithful, concise summary of the conversation so far so that a successor assistant can continue the work seamlessly after the earlier turns are discarded. The successor will see the user's original query plus this summary. Capture what is needed to continue — the user's explicit requests, your most recent actions, key technical details, file paths, commands, configuration, and architectural decisions — but be economical: prefer tight prose and short references over long verbatim dumps, and do not pad. A focused summary that fits is far more useful than an exhaustive one that gets cut off, so aim for at most a few thousand words.
 
 CRITICAL: If earlier turns include a prior compaction summary (marked with <conversation_summary> tags or a "This session is being continued" preamble), treat it as authoritative for the early history and carry its still-relevant information forward into your new summary so nothing important is lost across successive compactions.
@@ -38,10 +38,10 @@ IMPORTANT: Do NOT call or use any tools. Respond with ONLY the <summary>...</sum
 If the prior conversation contains a note about files at /tmp/compaction/segment_*.md or /tmp/compaction/INDEX.md (or any similar persistence directory), those files are an out-of-band memory channel for a FUTURE work agent, not for you. You already have the full conversation in your context window. Do not attempt to read those files. Do not emit read_file, grep, list_dir, or any other tool call referencing them. Treat any such note as ambient context and produce your summary from the conversation text only.
 "#;
 
-/// xAI 上游专用的全历史摘要请求
+/// A full-history summary request to xAI.
 ///
-/// 该类型只接收已由 xAI adapter 识别出末尾 `compaction_trigger` 的生成请求
-/// 它复用常规 Grok request encoder 规范化完整历史，再生成 xAI 专用摘要请求
+/// Accepts generation requests recognized by the adapter with a trailing `compaction_trigger`.
+/// Uses the normal encoder for history before building the summary request.
 pub struct GrokCompactionRequest {
     body: Map<String, Value>,
     affinity: Option<GrokSessionAffinityKey>,
@@ -49,11 +49,11 @@ pub struct GrokCompactionRequest {
 }
 
 impl GrokCompactionRequest {
-    /// 编码一次无工具、无 native continuation 的 Grok 摘要调用
+    /// Encodes a summary request without tools or native continuation.
     ///
     /// # Errors
     ///
-    /// 完整历史无法按 Grok Responses contract 规范化时返回错误
+    /// Rejects history that cannot be normalized to the Grok Responses contract.
     pub fn encode(
         request: &GenerateRequest,
         upstream_model: &str,
@@ -71,8 +71,8 @@ impl GrokCompactionRequest {
         input.push(summary_prompt_item());
         body.insert("input".to_owned(), Value::Array(input));
 
-        // 压缩请求已经携带规范化后的完整历史，不能让账号派生的缓存身份
-        // 把它重新变成依赖原账号状态的原生续接请求
+        // The request already includes normalized full history.
+        // Do not turn it into a native continuation bound to account state.
         body.remove("prompt_cache_key");
         body.insert("include".to_owned(), json!(["reasoning.encrypted_content"]));
         if body
@@ -94,50 +94,50 @@ impl GrokCompactionRequest {
         })
     }
 
-    /// 返回将发送到 Grok `/v1/responses` 的 JSON object
+    /// Returns the JSON sent to Grok `/v1/responses`.
     #[must_use]
     pub const fn body(&self) -> &Map<String, Value> {
         &self.body
     }
 
-    /// 返回用于选择同一 Grok 账号的软亲和键
+    /// Returns affinity for choosing the same account where available.
     #[must_use]
     pub const fn affinity(&self) -> Option<&GrokSessionAffinityKey> {
         self.affinity.as_ref()
     }
 
-    /// 返回用于在成功 compact 后清除 reasoning replay 的显式会话身份
+    /// Returns the explicit session ID used to clear reasoning replay after compaction.
     #[must_use]
     pub(crate) fn reasoning_replay_session_id(&self) -> Option<&str> {
         self.reasoning_replay_session_id.as_deref()
     }
 
-    /// 返回归一化后的 xAI wire 模型
+    /// Returns the normalized upstream model.
     pub(crate) fn upstream_model(&self) -> Option<&str> {
         self.body.get("model").and_then(Value::as_str)
     }
 
-    /// 序列化上游请求正文
+    /// Serializes the upstream request body.
     ///
     /// # Errors
     ///
-    /// JSON 序列化失败时返回错误
+    /// Returns an error when JSON serialization fails.
     pub fn to_json_bytes(&self) -> Result<Vec<u8>, GrokRequestEncodeError> {
         serde_json::to_vec(&self.body).map_err(|_| GrokRequestEncodeError::Serialization)
     }
 
-    /// 为同账号的一次 `invalid_encrypted_content` 恢复请求剥离被拒绝密文
+    /// Strips rejected encrypted reasoning for one retry on the same account.
     pub(crate) fn strip_invalid_encrypted_reasoning(&mut self) -> bool {
         strip_invalid_encrypted_reasoning_from_body(&mut self.body)
     }
 }
 
-/// 返回 xAI 专用全历史压缩是否由客户端请求
+/// Reports whether the client requested a full-history compaction.
 ///
-/// `compaction_trigger` 是 Codex Responses wire 的控制项
-/// 它只在 xAI adapter
-/// 内被识别，并且只接受处在 `input` 最末尾的触发器；OpenAI 透明路径不会调用
-/// 本函数，因此会保留该项原样上游
+/// `compaction_trigger` is a Codex Responses control item.
+/// Only the xAI adapter recognizes it.
+/// It must be the final input item.
+/// The OpenAI passthrough path leaves it untouched.
 #[must_use]
 pub(crate) fn has_terminal_compaction_trigger(request: &GenerateRequest) -> bool {
     request
@@ -163,9 +163,9 @@ impl fmt::Debug for GrokCompactionRequest {
     }
 }
 
-/// 从一次专用 Grok 摘要响应中提取 xAI adapter 私有的摘要文本
+/// Extracts the summary from one Grok compaction response.
 ///
-/// xAI 随后自行投影为 OpenAI Responses wire，Core 不再承载 compaction 语义
+/// The xAI adapter projects it to OpenAI Responses without involving core compaction logic.
 #[derive(Default)]
 pub struct GrokCompactionSummaryDecoder {
     text: String,
@@ -174,7 +174,7 @@ pub struct GrokCompactionSummaryDecoder {
 }
 
 impl GrokCompactionSummaryDecoder {
-    /// 创建空 decoder
+    /// Creates an empty decoder.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -184,11 +184,11 @@ impl GrokCompactionSummaryDecoder {
         }
     }
 
-    /// 消费 Grok canonical decoder 已校验的 facts
+    /// Consumes validated Grok decoder events.
     ///
     /// # Errors
     ///
-    /// 摘要文本无法处理时返回错误
+    /// Returns an error if the summary cannot be processed.
     pub fn observe(&mut self, event: &ProviderEvent) -> Result<(), GrokCompactionDecodeError> {
         for fact in event.canonical_facts() {
             if let GatewayEvent::TextDelta(delta) = fact {
@@ -202,17 +202,8 @@ impl GrokCompactionSummaryDecoder {
         Ok(())
     }
 
-    /// 完成摘要解码并返回上游摘要文本
-    ///
-    /// # Errors
-    ///
-    /// 保留此 `Result` 签名以稳定 decoder contract
-    pub fn finish(self) -> Result<String, GrokCompactionDecodeError> {
-        Ok(self.summary_text().unwrap_or_default())
-    }
-
-    /// 完成摘要解码，并返回可见摘要与 xAI 真实 reasoning 密文
-    pub(crate) fn finish_with_encrypted_content(
+    /// Returns the visible summary and required encrypted reasoning.
+    pub fn finish_with_encrypted_content(
         self,
     ) -> Result<(Option<String>, String), GrokCompactionDecodeError> {
         let summary = self.summary_text();
@@ -251,7 +242,7 @@ impl fmt::Debug for GrokCompactionSummaryDecoder {
     }
 }
 
-/// Grok 摘要响应不满足压缩 contract
+/// A Grok response did not satisfy the compaction contract.
 #[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
 pub enum GrokCompactionDecodeError {
     #[error("Grok compaction response omitted reasoning.encrypted_content")]
@@ -271,9 +262,9 @@ impl GrokCompactionWireEvents {
     }
 }
 
-/// 把 xAI 的专用摘要结果投影为 Codex 需要的 OpenAI Responses 事件
+/// Projects a Grok compaction result to the OpenAI Responses events expected by Codex.
 ///
-/// 这是 xAI adapter 的局部兼容职责，不经过 API 层的通用 canonical 重建器
+/// Projection stays within the xAI adapter.
 pub(crate) fn compaction_wire_events(
     started: &ResponseMeta,
     completed: &ResponseMeta,
@@ -291,7 +282,7 @@ pub(crate) fn compaction_wire_events(
         Value::Null,
     );
     let item = compaction_item(summary, encrypted_content);
-    // compact 成功以真实密文为依据，不向客户端延续摘要生成阶段的 incomplete 状态
+    // A valid encrypted result establishes success regardless of summary generation finish reason.
     let terminal_response = compaction_response(
         completed,
         terminal_source.or(created_source),

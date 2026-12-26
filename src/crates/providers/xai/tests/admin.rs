@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 验证 xAI 管理能力、账号清理与后台目录任务的组装和错误处理
+//! Tests xAI administration, account cleanup, and background model discovery.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -122,7 +122,7 @@ async fn account_unavailable_clears_real_selector_cooldowns_only_for_deleted_acc
             (),
         )
         .unwrap();
-        // cooldown 必须来自生产 selector 对真实反馈类型的处理，不能由 mock 手工伪造
+        // Exercise cooldown handling through the production selector.
         selector
             .record_failure(
                 &session,
@@ -223,7 +223,7 @@ async fn xai_quota_catalog_worker_retains_both_failure_stages_and_finishes_the_b
         for suffix in ["broken_one", "broken_two"] {
             let input = create_input(suffix, "synthetic-subject");
             let mut account = crate::support::prepare_input(&input).unwrap();
-            // 模拟历史持久化凭据损坏，额度与目录读取均应保留各自的失败分类
+            // Simulate corrupt stored credentials and retain distinct quota and catalog errors.
             account.credential = ovload_core::account::PlaintextCredential::new(Map::new());
             let revision = account.account.revision();
             store.create_account(account).await.unwrap();
@@ -352,8 +352,8 @@ async fn xai_admin_provider_validates_known_billing_breakdown() {
                 amount: "0.00046".parse().expect("amount"),
             },
         })
-        .expect("计费明细")
-        .expect("已知的 Priority 价格");
+        .expect("billing breakdown")
+        .expect("known Priority pricing");
     assert_eq!(priority.service_tier.as_deref(), Some("priority"));
     assert_eq!(priority.standard_amount.amount.as_str(), "0.00023");
     assert_eq!(priority.input_price_per_million.amount.as_str(), "4");
@@ -496,11 +496,26 @@ async fn xai_admin_provider_projects_cached_quota_models_and_canonical_export() 
             .unwrap();
     record.outbound_proxy = Some(proxy.clone());
     let catalog_cache = Arc::new(TestCatalogCache::default());
-    catalog_cache.seed("plan:standard", ["grok-4.5"]);
+    {
+        use provider_xai::{
+            GrokCatalogCache, GrokCatalogScope, GrokCredentialCatalogCache,
+            GrokCredentialCatalogSeed, GrokPlanCatalog,
+        };
+        GrokCatalogCache::new(catalog_cache.clone())
+            .unwrap()
+            .replace(GrokPlanCatalog::new(
+                GrokCatalogScope::for_account(&account).unwrap(),
+                Utc::now(),
+                GrokCredentialCatalogSeed::new([("grok-4.5", true)], None).unwrap(),
+            ))
+            .await
+            .unwrap();
+    }
     let bundle = provider_xai::initialize(provider_ports_with_catalog(
         Arc::clone(&store),
         Arc::new(TestOAuthPending::default()),
         catalog_cache,
+        Arc::new(TestCooldown),
     ))
     .await
     .expect("xAI bundle");
@@ -715,13 +730,31 @@ fn provider_ports_with(
     accounts: Arc<MemoryProviderAccountStore>,
     pending: Arc<TestOAuthPending>,
 ) -> ProviderStorePorts {
-    provider_ports_with_catalog(accounts, pending, Arc::new(TestCatalogCache::default()))
+    provider_ports_with_catalog(
+        accounts,
+        pending,
+        Arc::new(TestCatalogCache::default()),
+        Arc::new(TestCooldown),
+    )
+}
+
+pub(crate) fn ports_with_cooldowns(
+    accounts: Arc<MemoryProviderAccountStore>,
+    cooldowns: Arc<MemoryCooldownPort>,
+) -> ProviderStorePorts {
+    provider_ports_with_catalog(
+        accounts,
+        Arc::new(TestOAuthPending::default()),
+        Arc::new(TestCatalogCache::default()),
+        cooldowns,
+    )
 }
 
 fn provider_ports_with_catalog(
     accounts: Arc<MemoryProviderAccountStore>,
     pending: Arc<TestOAuthPending>,
     catalog_cache: Arc<TestCatalogCache>,
+    cooldowns: Arc<dyn ProviderCooldownPort>,
 ) -> ProviderStorePorts {
     ProviderStorePorts::new(
         accounts,
@@ -731,7 +764,7 @@ fn provider_ports_with_catalog(
         catalog_cache,
         Arc::new(TestArtifactProfiles),
         Arc::new(TestCredentialState),
-        Arc::new(TestCooldown),
+        cooldowns,
         Arc::new(TestRuntimePolicy),
         pending,
         Arc::new(RecordingDiagnostics::default()),
@@ -871,31 +904,6 @@ impl ProviderCatalogCachePort for TestCatalogCache {
                 .get(key.scope().as_str())
                 .cloned())
         })
-    }
-}
-
-impl TestCatalogCache {
-    fn seed(&self, scope: &str, models: impl IntoIterator<Item = &'static str>) {
-        let mut document = Map::new();
-        document.insert("version".to_owned(), Value::from(1));
-        document.insert("scope".to_owned(), Value::String(scope.to_owned()));
-        document.insert(
-            "observedAt".to_owned(),
-            Value::String(Utc::now().to_rfc3339()),
-        );
-        document.insert(
-            "models".to_owned(),
-            Value::Array(
-                models
-                    .into_iter()
-                    .map(|model| Value::String(model.to_owned()))
-                    .collect(),
-            ),
-        );
-        self.values
-            .lock()
-            .expect("catalog cache")
-            .insert(scope.to_owned(), OpaqueProviderData::new(document));
     }
 }
 
@@ -1189,7 +1197,7 @@ mod errors {
             let input = create_input("refresh_error", "synthetic-subject");
             let mut prepared = crate::support::prepare_input(&input).unwrap();
             if expired {
-                // 此处验证已存账号的刷新失败，直接设置持久化期限以免等待真实时间
+                // Set an expired persisted deadline without waiting for wall-clock time.
                 let mut credential = prepared.credential.expose_to_provider().clone();
                 credential.insert(
                     "refresh_token_expires_at".to_owned(),
@@ -1225,9 +1233,9 @@ mod errors {
             assert_eq!(
                 error.public_message(),
                 Some(if expired {
-                    "刷新令牌已失效，请重新授权"
+                    "Refresh token has expired; reauthorize the account"
                 } else {
-                    "账号凭据已被更新，请刷新账号列表后重试"
+                    "Account credentials have changed; refresh the account list and retry"
                 })
             );
             assert_eq!(store.account(&input.account_id).unwrap(), before);
@@ -1239,7 +1247,7 @@ mod errors {
         let store = MemoryProviderAccountStore::shared();
         let input = create_input("refresh_busy", "synthetic-subject");
         seed_input(&store, &input).await.unwrap();
-        // 账号使用出站代理时不提前准备直连 discovery；占用失败不得触发任何代理请求
+        // A busy lease must prevent discovery, including requests through the account proxy.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let proxy =
@@ -1270,7 +1278,7 @@ mod errors {
         assert_eq!(error.kind(), Kind::Conflict);
         assert_eq!(
             error.public_message(),
-            Some("令牌刷新繁忙，请等待当前刷新完成后重试")
+            Some("Token refresh is in progress; wait and retry")
         );
         assert_eq!(
             listener.accept().unwrap_err().kind(),
@@ -1304,7 +1312,7 @@ mod errors {
         assert_eq!(error.kind(), Kind::Unavailable);
         assert_eq!(
             error.public_message(),
-            Some("xAI 令牌刷新连接失败，请检查出站连接后重试")
+            Some("xAI token refresh connection failed; check outbound connectivity and retry")
         );
         assert!(!format!("{error:?} {error}").contains("proxy-secret-marker"));
         assert_eq!(store.account(&input.account_id).unwrap(), before);
@@ -1340,7 +1348,7 @@ mod errors {
 }
 
 #[tokio::test]
-async fn client_profile_preview_accepts_legacy_configuration_and_dashboard_shows_cli() {
+async fn configured_profile_is_shared_by_dashboard_and_request_resolution() {
     use provider_xai::transport::client_profile::{GrokClientProfileSelection, VersionMode};
     let bundle = provider_xai::initialize(provider_ports()).await.unwrap();
     let admin = bundle.admin_provider();
@@ -1362,23 +1370,14 @@ async fn client_profile_preview_accepts_legacy_configuration_and_dashboard_shows
     assert_eq!(preview.expose_to_provider()["versionSource"], "custom");
     assert!(preview.expose_to_provider()["verifiedAt"].is_null());
     let dashboard = admin.configured_wire_profile(&configuration).unwrap();
-    let effective = admin
-        .preview_client_profile(&admin.default_client_profile().unwrap())
-        .unwrap();
-    assert_eq!(dashboard.target.os_type, "linux");
-    assert_eq!(dashboard.target.arch, "x86_64");
-    assert_eq!(
-        dashboard.user_agent,
-        effective.expose_to_provider()["userAgent"]
-            .as_str()
-            .unwrap()
-    );
-    assert_eq!(
-        dashboard.version,
-        effective.expose_to_provider()["clientVersion"]
-            .as_str()
-            .unwrap()
-    );
+    let resolved = bundle.core_provider().resolve_request_profile(&configuration).unwrap();
+    assert_eq!(resolved.expose_to_provider()["client_version"], "8.7.6");
+    assert_eq!(resolved.expose_to_provider()["target_os"], "windows");
+    assert_eq!(resolved.expose_to_provider()["target_arch"], "arm64");
+    assert_eq!(dashboard.target.os_type, "windows");
+    assert_eq!(dashboard.target.arch, "arm64");
+    assert_eq!(dashboard.user_agent, preview.expose_to_provider()["userAgent"].as_str().unwrap());
+    assert_eq!(dashboard.version, "8.7.6");
     assert!(dashboard.release.is_some());
 }
 
@@ -1416,4 +1415,32 @@ async fn usage_quote_reuses_native_priority_prices() {
     };
     let price = admin.evaluate_usage_pricing(&input, None).unwrap().unwrap();
     assert_eq!(price.total_amount().amount().canonical(), "0.000435");
+}
+
+#[tokio::test]
+async fn reauthorization_discovery_uses_the_current_account_proxy() {
+    use ovload_admin::model::provider_credentials::{
+        AuthorizationMutationTarget, AuthorizationOwnerBinding, PendingAuthorizationMutation,
+    };
+    let store = MemoryProviderAccountStore::shared();
+    let input = create_input("reauthorize_proxy", "fixture-subject");
+    seed_input(&store, &input).await.unwrap();
+    let (proxy, received) = crate::support::rejecting_account_proxy().await;
+    store.set_outbound_proxy(&input.account_id, Some(proxy));
+    let bundle = provider_xai::initialize(provider_ports_with(store, Arc::new(TestOAuthPending::default())))
+        .await.unwrap();
+    let owner = AuthorizationOwnerBinding::from_context(&MutationContext {
+        actor: MutationActor::AdminSession { admin_user_id: "fixture-admin".to_owned() },
+        request_id: "fixture-reauthorization".to_owned(),
+    });
+    let mutation = PendingAuthorizationMutation::new(
+        ProviderKind::new("xai").unwrap(),
+        AuthorizationMutationTarget::Reauthorize { account_id: input.account_id },
+        owner,
+    );
+    let admin = bundle.admin_provider();
+    assert!(tokio::time::timeout(Duration::from_secs(3), admin.start_authorization(mutation))
+        .await.expect("proxied discovery completed").is_err());
+    let request = tokio::time::timeout(Duration::from_secs(3), received).await.unwrap().unwrap();
+    assert!(request.starts_with("CONNECT auth.x.ai:443 HTTP/1.1\r\n"));
 }

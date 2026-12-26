@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! Grok 请求转换测试入口，以及工具、历史与未知字段处理测试
+//! Tests Grok request conversion, tool history, and unknown fields.
 
 use ovload_core::operation::{GenerateRequest, ProtocolPayload};
 use ovload_core::policy::ClientApiKeyId;
@@ -1093,14 +1093,14 @@ fn history_sanitizer_should_only_strip_known_grok_injection_sites() {
         .expect("history normalization");
     let body = Value::Object(encoded.body().clone());
 
-    // 工具 schema 里恰好叫 phase 的属性与语义 null 不再被误删
+    // Preserve a tool schema property named phase and its explicit null value.
     assert_eq!(
         body.pointer("/input/0/tools/0/input_schema/properties/phase"),
         Some(&json!({"type": "string"}))
     );
     assert_eq!(body.pointer("/input/1/output/result"), Some(&Value::Null));
     assert_eq!(body.pointer("/input/1/output/phase"), Some(&json!("keep")));
-    // shell_call action 是已知注入点：内部键与 null 占位字段仍被剥离
+    // Strip internal keys and null placeholders from shell_call actions.
     assert_eq!(
         body.pointer("/input/2/action/commands/0"),
         Some(&json!("pwd"))
@@ -1408,4 +1408,16 @@ fn custom_patch_lowering_should_preserve_description_and_input_grammar() {
     assert!(text.contains(description));
     assert!(text.contains(grammar));
     assert!(lowered.get("format").is_none());
+}
+
+#[test]
+fn tool_search_description_truncates_at_a_utf8_boundary() {
+    let prefix = "a".repeat(16 * 1024 - 1);
+    let request = raw_request(json!({
+        "input": "Find a tool",
+        "tools": [{"type": "tool_search", "execution": "client",
+            "description": format!("{prefix}\u{1f680} more")}]
+    }));
+    let encoded = GrokResponsesRequest::encode(&request, "grok-4.5", &client_key()).unwrap();
+    assert_eq!(encoded.body()["tools"][0]["description"].as_str(), Some(prefix.as_str()));
 }

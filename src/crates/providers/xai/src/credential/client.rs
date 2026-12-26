@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! xAI OAuth 发现、授权码交换、凭据导入验证与令牌刷新编排
+//! xAI OAuth discovery, code exchange, credential import, and token refresh.
 
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use crate::{
     VerificationMethod, VerifiedTokenSet,
 };
 
-/// 与 transport 无关的官方 Grok Build OAuth 协议客户端
+/// Transport-independent OAuth client for Grok Build.
 #[derive(Clone)]
 pub struct GrokOAuthClient {
     config: GrokOAuthConfig,
@@ -24,7 +24,7 @@ pub struct GrokOAuthClient {
 }
 
 impl GrokOAuthClient {
-    /// 创建客户端，显式注入 HTTP 与 token 验证两个信任端口
+    /// Creates the client with explicit HTTP transport and token verification ports.
     #[must_use]
     pub fn new(
         config: GrokOAuthConfig,
@@ -41,7 +41,7 @@ impl GrokOAuthClient {
         }
     }
 
-    /// 返回不可变的官方 provider 配置
+    /// Returns the immutable official provider configuration.
     #[must_use]
     pub const fn config(&self) -> &GrokOAuthConfig {
         &self.config
@@ -54,16 +54,14 @@ impl GrokOAuthClient {
         client
     }
 
-    /// 拉取并校验官方同源 OIDC 发现文档
+    /// Fetches and validates the official same-origin OIDC discovery document.
     ///
     /// # Errors
     ///
-    /// transport 失败、非成功状态、JSON 非法、issuer 不匹配、端点跨 origin、
-    /// 缺少 JWKS 或算法不安全时返回错误
+    /// Rejects transport failures, non-success status, invalid JSON, mismatched issuer,
+    /// cross-origin endpoints, missing JWKS, or disallowed signing algorithms.
     pub async fn discover(&self) -> Result<DiscoveryDocument, OAuthError> {
-        let mut request = OAuthHttpRequest::get(self.config.discovery_url());
-        request.add_header(self.user_agent_header());
-        request.add_header(HttpHeader::new("accept", "application/json"));
+        let request = OAuthHttpRequest::get(self.config.discovery_url());
         let response = self.execute(OAuthOperation::Discovery, request).await?;
         if !is_success(&response) {
             return Err(OAuthError::HttpStatus {
@@ -74,11 +72,11 @@ impl GrokOAuthClient {
         DiscoveryDocument::parse(&self.config, response.body())
     }
 
-    /// 启动 Authorization Code + PKCE，不产生网络 I/O
+    /// Starts an Authorization Code and PKCE flow without network I/O.
     ///
     /// # Errors
     ///
-    /// 安全随机 state、nonce 或 verifier 生成失败时返回熵不可用错误
+    /// Fails if the state, nonce, or verifier cannot be generated securely.
     pub fn start_authorization_code(
         &self,
         discovery: &DiscoveryDocument,
@@ -88,14 +86,14 @@ impl GrokOAuthClient {
         PendingAuthorization::start(&self.config, discovery, redirect_uri, principal)
     }
 
-    /// 对已校验 state 的授权 grant 只做一次交换，返回凭据前强制通过
-    /// nonce 绑定的 ID token 验证
+    /// Exchanges a state-verified grant once and verifies the nonce-bound ID token
+    /// before returning credentials.
     ///
     /// # Errors
     ///
-    /// transport/协议错误、缺少 ID token、验证失败或任何非成功 OAuth 响应时
-    /// 返回错误
-    /// 不做自动重试
+    /// Rejects transport and protocol failures, missing ID tokens, failed verification,
+    /// and non-success OAuth responses.
+    /// Does not retry the exchange.
     pub async fn exchange_authorization_code(
         &self,
         discovery: &DiscoveryDocument,
@@ -104,7 +102,7 @@ impl GrokOAuthClient {
         let (code, redirect_uri, code_verifier, nonce) = grant.into_parts();
         let request = OAuthHttpRequest::post(
             discovery.token_endpoint().clone(),
-            self.token_headers(),
+            Vec::new(),
             vec![
                 FormField::public("grant_type", "authorization_code"),
                 FormField::secret("code", code),
@@ -159,13 +157,13 @@ impl GrokOAuthClient {
         ))
     }
 
-    /// 验证已归一化的已有 OAuth credential
-    /// 有效 AT 由官方 user-info 确认；
-    /// 过期 AT 先用 RT 换取新 AT，再由同一官方端点确认
+    /// Verifies a normalized existing OAuth credential.
+    /// Confirms an active access token through the official user-info endpoint.
+    /// An expired token is refreshed first, then verified by the same endpoint.
     ///
     /// # Errors
     ///
-    /// 导入 metadata、token wire、刷新、OIDC claim 或 user-info 任一失败时拒绝
+    /// Rejects invalid metadata, token responses, refresh results, claims, or user-info.
     pub async fn verify_imported_credential(
         &self,
         discovery: &DiscoveryDocument,
@@ -237,15 +235,15 @@ impl GrokOAuthClient {
         Ok(VerifiedTokenSet::new(tokens, evidence, scope))
     }
 
-    /// 执行一次 refresh token 交换
-    /// 调用方须串行化刷新，并通过 credential
-    /// revision CAS 持久化轮换后的 token
+    /// Exchanges a refresh token once.
+    /// Callers must serialize refreshes and persist rotated tokens
+    /// using a credential revision CAS.
     ///
     /// # Errors
     ///
-    /// 返回已分类的 OAuth 错误
-    /// refresh token 可能已轮换，Ambiguous 类
-    /// transport 失败不在本次 exchange 内重试，后续交由 refresh scheduler 退避协调
+    /// Returns a classified OAuth error.
+    /// An ambiguous transport failure may have consumed the refresh token.
+    /// The refresh scheduler owns backoff; this exchange does not retry it.
     pub async fn refresh(
         &self,
         discovery: &DiscoveryDocument,
@@ -261,7 +259,7 @@ impl GrokOAuthClient {
                 OAuthOperation::RefreshToken,
                 OAuthHttpRequest::post(
                     discovery.token_endpoint().clone(),
-                    self.token_headers(),
+                    Vec::new(),
                     form,
                 ),
             )
@@ -277,6 +275,14 @@ impl GrokOAuthClient {
         operation: OAuthOperation,
         mut request: OAuthHttpRequest,
     ) -> Result<OAuthHttpResponse, OAuthError> {
+        let profile = self.wire_profile.load_active().await.map_err(|_| {
+            OAuthError::transport(operation, crate::TransportFailure::new(crate::TransportFailureKind::NotSent))
+        })?;
+        if operation != OAuthOperation::Discovery {
+            request.add_header(HttpHeader::new("x-grok-client-version", profile.client_version.clone()));
+        }
+        request.add_header(HttpHeader::new("user-agent", profile.user_agent()));
+        request.add_header(HttpHeader::new("accept", "application/json"));
         request.outbound_proxy = self.outbound_proxy.clone();
         self.transport
             .execute(request)
@@ -284,21 +290,7 @@ impl GrokOAuthClient {
             .map_err(|failure| OAuthError::transport(operation, failure))
     }
 
-    fn version_header(&self) -> HttpHeader {
-        HttpHeader::new("x-grok-client-version", self.wire_profile.client_version())
-    }
 
-    fn user_agent_header(&self) -> HttpHeader {
-        HttpHeader::new("user-agent", self.wire_profile.user_agent())
-    }
-
-    fn token_headers(&self) -> Vec<HttpHeader> {
-        vec![
-            self.version_header(),
-            self.user_agent_header(),
-            HttpHeader::new("accept", "application/json"),
-        ]
-    }
 }
 
 impl std::fmt::Debug for GrokOAuthClient {

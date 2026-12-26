@@ -1,4 +1,4 @@
-//! Grok Build OAuth credential 与运行时 selector
+//! Grok Build OAuth credentials and runtime account selection.
 
 mod authorization_code;
 mod catalog;
@@ -71,6 +71,6 @@ pub use types::{
     RotateManagedGrokCredential, UpdateGrokCredentialState, XAI_AUTHENTICATION_KIND_OAUTH,
 };
 pub use verification::{
-    FailClosedTokenVerifier, TokenCandidate, TokenVerificationContext, TokenVerifier,
+    TokenCandidate, TokenVerificationContext, TokenVerifier,
     VerificationEvidence, VerificationFlow, VerificationFuture, VerificationMethod,
 };

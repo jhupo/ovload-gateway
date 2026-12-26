@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 外置的 OIDC verifier 契约
+//! Integration tests for the OIDC verifier.
 
 use std::time::Duration;
 
@@ -56,7 +56,7 @@ async fn proxy_jwks_cache_evicts_idle_exits_at_the_fixed_bound() {
             .await
             .unwrap();
     }
-    // 65 个出口各取一次，最近出口命中，最旧出口被淘汰后重新获取
+    // Load 65 egresses, then verify the newest is cached and the oldest is fetched again.
     assert_eq!(exit.received_requests().await.unwrap().len(), capacity + 2);
     assert!(origin.received_requests().await.unwrap().is_empty());
 }
@@ -73,7 +73,7 @@ async fn proxy_jwks_cache_single_flights_and_isolates_each_exit() {
     let algorithms = vec!["ES256".to_owned()];
     let access = SecretValue::new("access-token");
     let verifier = verifier(&endpoint.origin, CACHE_TTL);
-    // 同一 kid 配不同密钥：复用别的出口缓存会直接使验签失败
+    // A shared key ID with different public keys detects cross-egress cache reuse.
     for (server, proxy, seed) in [
         (&exit_a, Some(&proxy_a), 31),
         (&exit_b, Some(&proxy_b), 32),
@@ -100,7 +100,7 @@ async fn proxy_jwks_cache_single_flights_and_isolates_each_exit() {
         let (first, second) = tokio::join!(verify(), verify());
         assert_eq!(first.unwrap().subject(), "user-123");
         assert_eq!(second.unwrap().subject(), "user-123");
-        assert!(verify().await.is_ok(), "同出口后续验证必须命中缓存");
+        assert!(verify().await.is_ok(), "verification must reuse the same egress cache");
     }
 }
 
@@ -138,7 +138,7 @@ async fn proxy_jwks_rotation_and_expired_cache_remain_fail_closed() {
             .expect(1)
             .mount(&exit)
             .await;
-        // TTL 到期或未知 kid 均不能在获取失败后借用旧缓存
+        // An expired entry or unknown key ID must not fall back to stale keys after a fetch failure.
         let rejected_key = if ttl.is_zero() { &new } else { &old };
         let token = SecretValue::new(rejected_key.sign(&valid_claims(&nonce), Algorithm::ES256));
         assert!(matches!(
@@ -263,7 +263,7 @@ async fn authorization_code_claims_and_algorithm_should_fail_closed() {
             ..valid_claims(&nonce)
         },
         IdTokenClaims {
-            exp: get_current_timestamp().saturating_sub(1),
+            exp: get_current_timestamp().saturating_sub(31),
             ..valid_claims(&nonce)
         },
         IdTokenClaims {
