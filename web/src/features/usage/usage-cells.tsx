@@ -68,9 +68,9 @@ export function UsageBillingCell({
         <div className='flex min-h-11 items-center justify-between'>
           <span className='text-xs font-medium text-muted-foreground'>{t('usage.billing')}</span>
         </div>
-        <div className='font-mono text-xs text-muted-foreground/50'>鈥?/div>
+        <div className='font-mono text-xs text-muted-foreground/50'>{'\u2014'}</div>
       </div>
-    ) : <span className='font-mono text-xs text-muted-foreground/50'>鈥?/span>
+    ) : <span className='font-mono text-xs text-muted-foreground/50'>{'\u2014'}</span>
   }
   const standardAmount = parseUsdAmount(billing?.standardAmountDisplay)
   const retailAmount = record.retailChargeUsd == null ? null : Number(record.retailChargeUsd)
