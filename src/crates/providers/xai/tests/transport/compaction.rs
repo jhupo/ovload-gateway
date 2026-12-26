@@ -87,6 +87,7 @@ fn encoder_should_preserve_history_order_and_append_summary_prompt() {
         ]
     );
     assert_eq!(input.last().expect("summary prompt")["role"], "user");
+    assert_eq!(input.iter().filter(|item| item["role"] == "user").count(), 2);
 }
 
 #[test]
@@ -134,7 +135,7 @@ fn encoder_should_preserve_compaction_constraints() {
     assert_eq!(body.get("tool_choice"), Some(&json!("none")));
     assert_eq!(
         body.get("include"),
-        Some(&json!(["reasoning.encrypted_content"]))
+        Some(&json!(["reasoning.encrypted_content", "no_inline_citations"]))
     );
     assert!(!body.contains_key("temperature"));
     assert_eq!(body.get("stream"), Some(&Value::Bool(true)));

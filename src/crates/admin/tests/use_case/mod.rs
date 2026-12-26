@@ -96,6 +96,8 @@ pub(super) struct AdminHarness {
     account_runtime: Arc<dyn AccountRuntimeStore>,
     account_groups: Arc<dyn AccountGroupStore>,
     snapshot: Arc<dyn SnapshotControl>,
+    published_snapshot: ovload_core::runtime::RuntimeSnapshotHandle,
+    pricing_source: Arc<dyn ovload_admin::ports::pricing::PricingSource>,
     auth: Arc<dyn AuthStore>,
     client_keys: Arc<dyn ClientKeyStore>,
     observability: Arc<dyn ObservabilityStore>,
@@ -121,6 +123,8 @@ impl AdminHarness {
             account_runtime: unavailable.clone(),
             account_groups: Arc::new(UnavailableAccountGroupStore),
             snapshot: Arc::new(NoopSnapshot),
+            published_snapshot: Default::default(),
+            pricing_source: Arc::new(UnavailablePricingSource),
             auth: Arc::new(BootstrapAuthStore::default()),
             client_keys: unavailable.clone(),
             observability: unavailable.clone(),
@@ -185,6 +189,16 @@ impl AdminHarness {
 
     pub(super) fn settings(mut self, store: Arc<dyn SettingsStore>) -> Self {
         self.settings = store;
+        self
+    }
+
+    pub(super) fn pricing_backfill(
+        mut self,
+        published: ovload_core::runtime::RuntimeSnapshotHandle,
+        source: Arc<dyn ovload_admin::ports::pricing::PricingSource>,
+    ) -> Self {
+        self.published_snapshot = published;
+        self.pricing_source = source;
         self
     }
 
@@ -281,10 +295,10 @@ impl AdminHarness {
                 service_middleware: self.service_middleware,
                 plugin_preparation: Arc::new(plugins::TestPluginPorts),
                 plugin_management: Arc::new(plugins::TestPluginPorts),
-                published_snapshot: ovload_core::runtime::RuntimeSnapshotHandle::default(),
+                published_snapshot: self.published_snapshot,
                 plugin_inspector: self.plugin_inspector,
                 plugin_distribution: Arc::new(plugins::TestPluginPorts),
-                pricing_source: Arc::new(UnavailablePricingSource),
+                pricing_source: self.pricing_source,
                 providers: ovload_admin::ports::provider::ProviderAdminRegistry::new(
                     self.providers,
                 )
@@ -818,6 +832,7 @@ impl SettingsStore for UnavailableStore {
     async fn sync_pricing(
         &self,
         _: ovload_admin::model::pricing::PricingSyncChanges,
+        _: ovload_admin::model::pricing::PricingSyncMode,
         _: &MutationContext,
     ) -> AdminStoreResult<ovload_admin::model::Revision> {
         panic!("unexpected pricing sync")

@@ -479,6 +479,7 @@ pub trait SettingsStore: Send + Sync {
     async fn sync_pricing(
         &self,
         changes: crate::model::pricing::PricingSyncChanges,
+        mode: crate::model::pricing::PricingSyncMode,
         context: &MutationContext,
     ) -> AdminStoreResult<crate::model::Revision>;
     async fn update_pricing(

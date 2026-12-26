@@ -354,7 +354,13 @@ pub struct GrokCredentialCatalogService {
 #[derive(Default)]
 struct PublishedCatalogState {
     generation: u64,
+    scopes: BTreeMap<GrokCatalogScope, ScopedCatalogModels>,
     models: Vec<(GrokCatalogModel, BTreeSet<ProviderAccountId>)>,
+}
+
+struct ScopedCatalogModels {
+    snapshot: GrokModelCatalogSnapshot,
+    accounts: BTreeSet<ProviderAccountId>,
 }
 
 impl GrokCredentialCatalogService {
@@ -499,17 +505,35 @@ impl GrokCredentialCatalogService {
             .filter(eligible_catalog_candidate)
             .collect::<Vec<_>>();
         let groups = catalog_candidates_by_scope(candidates)?;
-        let mut union =
-            BTreeMap::<UpstreamModelId, (GrokCatalogModel, BTreeSet<ProviderAccountId>)>::new();
+        let mut scopes = BTreeMap::new();
         let mut last_error = None;
         for (scope, candidates) in groups {
             let accounts = candidates
                 .iter()
                 .map(|candidate| candidate.account.id().clone())
-                .collect::<Vec<_>>();
+                .collect();
             let fetched = match self.fetch_scope_catalog(candidates).await {
                 Ok(catalog) => catalog,
                 Err(error) => {
+                    let previous = self
+                        .published
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .scopes
+                        .get(&scope)
+                        .map(|catalog| catalog.snapshot.clone());
+                    if let Some(snapshot) = previous {
+                        tracing::warn!(
+                            scope = scope.as_str(),
+                            error = %error,
+                            "retaining published xAI plan catalog after refresh failure"
+                        );
+                        scopes.insert(
+                            scope,
+                            ScopedCatalogModels { snapshot, accounts },
+                        );
+                        continue;
+                    }
                     tracing::warn!(
                         scope = scope.as_str(),
                         error = %error,
@@ -519,22 +543,11 @@ impl GrokCredentialCatalogService {
                     continue;
                 }
             };
-            for model in fetched.snapshot.models() {
-                let supports_responses = model.supports_responses();
-                let (_, owners) = union
-                    .entry(model.request_model().clone())
-                    .and_modify(|(merged, _)| {
-                        // Only eligible plans contribute facts for served Responses models.
-                        match (merged.supports_responses(), supports_responses) {
-                            (false, true) => *merged = model.clone(),
-                            (true, false) => {}
-                            _ => merged.merge_plan_facts(model),
-                        }
-                    })
-                    .or_insert_with(|| (model.clone(), BTreeSet::new()));
-                if supports_responses {
-                    owners.extend(accounts.iter().cloned());
-                }
+            if !fetched.snapshot.models().is_empty() {
+                scopes.insert(
+                    scope.clone(),
+                    ScopedCatalogModels { snapshot: fetched.snapshot, accounts },
+                );
             }
             if self
                 .cache
@@ -553,13 +566,10 @@ impl GrokCredentialCatalogService {
                 );
             }
         }
-        if union.is_empty() {
+        if scopes.is_empty() {
             return Err(last_error.unwrap_or(GrokCredentialCatalogError::NoEligibleCredential));
         }
-        let models = union.into_values().collect::<Vec<_>>();
-        self.publish_models(&models);
-
-        Ok(models)
+        Ok(self.publish_models(|published| *published = scopes))
     }
 
     async fn refresh_scope_catalog(
@@ -567,12 +577,25 @@ impl GrokCredentialCatalogService {
         scope: GrokCatalogScope,
         candidates: Vec<LoadedGrokCredential>,
     ) -> Result<GrokPlanCatalog, GrokCredentialCatalogError> {
+        let accounts: BTreeSet<_> = candidates
+            .iter()
+            .filter(|candidate| eligible_catalog_candidate(candidate))
+            .map(|candidate| candidate.account.id().clone())
+            .collect();
         let fetched = self.fetch_scope_catalog(candidates).await?;
-        let catalog = GrokPlanCatalog::new(scope, Utc::now(), fetched.seed);
+        let catalog = GrokPlanCatalog::new(scope.clone(), Utc::now(), fetched.seed);
         self.cache
             .replace(catalog.clone())
             .await
             .map_err(|_| GrokCredentialCatalogError::Cache)?;
+        if !accounts.is_empty() {
+            self.publish_models(|scopes| {
+                scopes.insert(
+                    scope,
+                    ScopedCatalogModels { snapshot: fetched.snapshot, accounts },
+                );
+            });
+        }
         Ok(catalog)
     }
 
@@ -598,16 +621,42 @@ impl GrokCredentialCatalogService {
         Err(last_error.unwrap_or(GrokCredentialCatalogError::NoEligibleCredential))
     }
 
-    fn publish_models(&self, models: &[(GrokCatalogModel, BTreeSet<ProviderAccountId>)]) {
+    fn publish_models(
+        &self,
+        update: impl FnOnce(&mut BTreeMap<GrokCatalogScope, ScopedCatalogModels>),
+    ) -> Vec<(GrokCatalogModel, BTreeSet<ProviderAccountId>)> {
         let mut published = self
             .published
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if published.models == models {
-            return;
+        update(&mut published.scopes);
+        let mut union =
+            BTreeMap::<UpstreamModelId, (GrokCatalogModel, BTreeSet<ProviderAccountId>)>::new();
+        for scope in published.scopes.values() {
+            for model in scope.snapshot.models() {
+                let supports_responses = model.supports_responses();
+                let (_, owners) = union
+                    .entry(model.request_model().clone())
+                    .and_modify(|(merged, _)| {
+                        // Only eligible plans contribute facts for served Responses models.
+                        match (merged.supports_responses(), supports_responses) {
+                            (false, true) => *merged = model.clone(),
+                            (true, false) => {}
+                            _ => merged.merge_plan_facts(model),
+                        }
+                    })
+                    .or_insert_with(|| (model.clone(), BTreeSet::new()));
+                if supports_responses {
+                    owners.extend(scope.accounts.iter().cloned());
+                }
+            }
         }
-        published.models = models.to_vec();
-        published.generation = published.generation.saturating_add(1);
+        let models: Vec<_> = union.into_values().collect();
+        if published.models != models {
+            published.models.clone_from(&models);
+            published.generation = published.generation.saturating_add(1);
+        }
+        models
     }
 }
 
@@ -670,7 +719,7 @@ async fn fetch_candidate_catalog(
         .account
         .upstream_user_id()
         .ok_or(GrokCredentialCatalogError::InvalidCredentialData)?;
-    let session = GrokModelCatalogSession::new(
+    let mut session = GrokModelCatalogSession::new(
         candidate.access_token,
         SecretValue::new(upstream_user_id),
         candidate
@@ -681,6 +730,9 @@ async fn fetch_candidate_catalog(
     )
     .map_err(|_| GrokCredentialCatalogError::InvalidCredentialData)?
     .with_outbound_proxy(candidate.account.outbound_proxy().cloned());
+    if candidate.account.enabled() {
+        session.companion_account = Some(candidate.account.id().clone());
+    }
     let snapshot = client
         .fetch(&session)
         .await

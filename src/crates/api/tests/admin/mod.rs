@@ -557,6 +557,7 @@ impl SettingsStore for MemorySettingsStore {
     async fn sync_pricing(
         &self,
         changes: ovload_admin::model::pricing::PricingSyncChanges,
+        _: ovload_admin::model::pricing::PricingSyncMode,
         _: &MutationContext,
     ) -> AdminStoreResult<ovload_admin::model::Revision> {
         let mut pricing = self.pricing.lock().expect("pricing");

@@ -74,7 +74,6 @@ impl GrokCompactionRequest {
         // The request already includes normalized full history.
         // Do not turn it into a native continuation bound to account state.
         body.remove("prompt_cache_key");
-        body.insert("include".to_owned(), json!(["reasoning.encrypted_content"]));
         if body
             .get("tools")
             .and_then(Value::as_array)

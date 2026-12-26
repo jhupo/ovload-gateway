@@ -126,9 +126,12 @@ pub async fn initialize(ports: ProviderStorePorts) -> Result<ProviderBundle, Xai
         GrokCatalogCache::new(ports.catalog_cache()).map_err(|_| XaiInitializeError::Catalog)?,
     );
     let catalog_cache_port: Arc<dyn GrokCredentialCatalogCache> = catalog_cache.clone();
+    let inference = ReqwestGrokInferenceTransport::new(Arc::clone(&endpoint_policy))
+        .map_err(|_| XaiInitializeError::Transport)?;
     let upstream_catalog = Arc::new(
         ReqwestGrokModelCatalogTransport::new(Arc::clone(&endpoint_policy))
-            .map_err(|_| XaiInitializeError::Transport)?,
+            .map_err(|_| XaiInitializeError::Transport)?
+            .with_inference_companion(&inference),
     );
     let catalog_transport: Arc<dyn GrokModelCatalogTransport> = upstream_catalog.clone();
     let billing_transport: Arc<dyn GrokBillingTransport> = upstream_catalog;
@@ -152,10 +155,7 @@ pub async fn initialize(ports: ProviderStorePorts) -> Result<ProviderBundle, Xai
         Arc::clone(&cooldowns),
         Arc::clone(&account_feedback),
     ));
-    let inference: Arc<dyn GrokInferenceTransport> = Arc::new(
-        ReqwestGrokInferenceTransport::new(Arc::clone(&endpoint_policy))
-            .map_err(|_| XaiInitializeError::Transport)?,
-    );
+    let inference: Arc<dyn GrokInferenceTransport> = Arc::new(inference);
     let oauth_transport: Arc<dyn OAuthHttpTransport> = Arc::new(
         ReqwestOAuthTransport::new(Arc::clone(&endpoint_policy))
             .map_err(|_| XaiInitializeError::Transport)?,

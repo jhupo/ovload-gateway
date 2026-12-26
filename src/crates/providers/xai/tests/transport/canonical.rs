@@ -530,6 +530,23 @@ fn decoder_applies_long_context_rates() {
 }
 
 #[test]
+fn grok_47_prices_short_long_and_priority_usage() {
+    for (input, tier, expected) in [
+        (100, "default", 1_685_000),
+        (200_000, "default", 7_999_370_000),
+        (200_000, "priority", 15_998_740_000),
+    ] {
+        let response = serde_json::json!({
+            "service_tier": tier, "output": [],
+            "usage": {"input_tokens": input, "output_tokens": 1,
+                "input_tokens_details": {"cached_tokens": 25}}
+        });
+        let events = pricing_events_with_override("grok-4.7", response, None, None);
+        assert_eq!(calculated_cost_ticks(&events), Some(expected));
+    }
+}
+
+#[test]
 fn decoder_should_price_current_official_text_models() {
     for (model, expected_ticks) in [
         ("grok-4.5", 83_000),
@@ -578,7 +595,7 @@ fn decoder_should_not_price_dynamic_or_compatibility_aliases_as_stable_models() 
         "grok-4.20-reasoning-gv2",
         "grok-4.20-non-reasoning-gv2",
         "xai/grok-4.5",
-        "grok-4.7",
+        "grok-4.7-latest",
     ] {
         for reported in [None, Some(0), Some(123)] {
             let events = terminal_cost_events(model, 100, 25, 10, reported);

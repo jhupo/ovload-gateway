@@ -282,6 +282,7 @@ pub enum RuntimeSnapshotCompileError {
 #[derive(Clone)]
 pub struct RuntimeSnapshotCompiler {
     store: Arc<dyn SnapshotStorePort>,
+    pricing_defaults: Arc<crate::metering::PricingOverrides>,
     privacy_compiler: Option<Arc<dyn crate::settings::privacy::PrivacyPolicyCompiler>>,
     catalogs: Arc<dyn ProviderCatalogPort>,
     extensions: Option<Arc<dyn crate::routing::extensions::ExtensionPreparationPort>>,
@@ -289,16 +290,23 @@ pub struct RuntimeSnapshotCompiler {
 
 impl RuntimeSnapshotCompiler {
     #[must_use]
-    pub const fn new(
+    pub fn new(
         store: Arc<dyn SnapshotStorePort>,
         catalogs: Arc<dyn ProviderCatalogPort>,
     ) -> Self {
         Self {
             store,
+            pricing_defaults: Arc::new(BTreeMap::new()),
             privacy_compiler: None,
             catalogs,
             extensions: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_pricing_defaults(mut self, defaults: Arc<crate::metering::PricingOverrides>) -> Self {
+        self.pricing_defaults = defaults;
+        self
     }
 
     #[must_use]
@@ -403,7 +411,7 @@ impl RuntimeSnapshotCompiler {
             let cached = previous.filter(|previous| {
                 previous.extensions().map(|set| set.id()) == extensions.as_ref().map(|set| set.id())
             });
-            let snapshot = compile_runtime_snapshot(
+            let (snapshot, catalog_fallbacks) = compile_runtime_snapshot(
                 facts,
                 catalogs.as_ref(),
                 provider_kinds,
@@ -424,12 +432,21 @@ impl RuntimeSnapshotCompiler {
                 {
                     return Err(RuntimeSnapshotCompileError::RevisionChanged);
                 }
+                let mut generations = observed_generations;
+                if cached.is_some() && !refresh_catalog {
+                    generations.clear();
+                } else if let Some(cached) = cached {
+                    for provider in catalog_fallbacks {
+                        if let Some(generation) = cached.provider_catalog_generations().get(&provider) {
+                            generations.insert(provider, *generation);
+                        } else {
+                            generations.remove(&provider);
+                        }
+                    }
+                }
                 let snapshot = snapshot
-                    .with_provider_catalog_generations(if cached.is_some() && !refresh_catalog {
-                        BTreeMap::new()
-                    } else {
-                        observed_generations
-                    })
+                    .with_pricing_defaults(Arc::clone(&self.pricing_defaults))
+                    .with_provider_catalog_generations(generations)
                     .with_extensions(extensions);
                 return Ok(snapshot);
             }
@@ -445,13 +462,14 @@ async fn compile_runtime_snapshot(
     previous: Option<&RuntimeSnapshot>,
     refresh_catalog: bool,
     privacy_compiler: Option<Arc<dyn crate::settings::privacy::PrivacyPolicyCompiler>>,
-) -> Result<RuntimeSnapshot, RuntimeSnapshotCompileError> {
+) -> Result<(RuntimeSnapshot, BTreeSet<ProviderKind>), RuntimeSnapshotCompileError> {
     // 目录读取失败不能抹掉已知归属；成功返回空目录则仍是权威的模型撤回
     let mut provider_models = Vec::new();
     let mut catalog_accounts = BTreeMap::new();
     let mut operation_accounts = ModelOperationAccounts::new();
     let mut pricing_parents = super::pricing::PricingParents::new();
     let mut exhaustive_provider_catalogs = BTreeSet::new();
+    let mut catalog_fallbacks = BTreeSet::new();
     for provider in &provider_kinds {
         let models = if refresh_catalog || previous.is_none() {
             catalogs.query_model_capabilities(provider).await.ok()
@@ -459,6 +477,9 @@ async fn compile_runtime_snapshot(
             None
         };
         if let Some(previous) = previous.filter(|_| models.is_none()) {
+            if refresh_catalog {
+                catalog_fallbacks.insert(provider.clone());
+            }
             if let Some(accounts) = previous.model_catalog_accounts.get(provider) {
                 catalog_accounts.insert(provider.clone(), accounts.clone());
             }
@@ -699,10 +720,11 @@ async fn compile_runtime_snapshot(
         snapshot.groups = Arc::new(groups);
         snapshot.pricing_parents = Arc::new(pricing_parents);
         snapshot.model_operation_accounts = Arc::new(operation_accounts);
-        snapshot
+        let snapshot = snapshot
             .with_account_directory(account_directory)
             .with_exhaustive_provider_catalogs(exhaustive_provider_catalogs)
-            .with_model_catalog_accounts(catalog_accounts)
+            .with_model_catalog_accounts(catalog_accounts);
+        (snapshot, catalog_fallbacks)
     })
 }
 
@@ -723,11 +745,53 @@ pub struct RuntimeSnapshot {
     model_catalog_accounts: Arc<ModelCatalogAccounts>,
     model_operation_accounts: Arc<ModelOperationAccounts>,
     pricing_parents: Arc<super::pricing::PricingParents>,
+    pricing_defaults: Arc<crate::metering::PricingOverrides>,
     account_directory: Arc<RuntimeAccountDirectory>,
     client_policies: Arc<BTreeMap<ClientApiKeyId, ClientPolicy>>,
 }
 
 impl RuntimeSnapshot {
+    /// Return discovered upstream IDs without a global tariff, excluding explicit deletions.
+    #[must_use]
+    pub fn unpriced_provider_models(&self) -> BTreeMap<String, BTreeSet<String>> {
+        let mut unpriced = BTreeMap::<String, BTreeSet<String>>::new();
+        let scope = self.all_account_scope();
+        for (provider, models) in self.provider_models.iter() {
+            let canonical = canonical_pricing_provider(provider.as_str());
+            if !crate::identity::is_builtin_account_platform(canonical) {
+                continue;
+            }
+            let configured = &self.settings.values.pricing;
+            let tariffs = super::pricing::ProviderTariffs::new(
+                provider,
+                &self.pricing_defaults,
+                configured,
+                &self.pricing_parents,
+            );
+            for model in models.keys().map(UpstreamModelId::as_str) {
+                if crate::metering::pricing_model_for_provider(configured, canonical, model)
+                    .is_some_and(|price| price.deleted)
+                    || [None, Some("search"), Some("realtime-calls")]
+                        .into_iter()
+                        .any(|fee| tariffs.resolve(&scope, None, model, fee).is_some())
+                {
+                    continue;
+                }
+                unpriced
+                    .entry(canonical.to_owned())
+                    .or_default()
+                    .insert(model.to_owned());
+            }
+        }
+        unpriced
+    }
+
+    #[must_use]
+    fn with_pricing_defaults(mut self, defaults: Arc<crate::metering::PricingOverrides>) -> Self {
+        self.pricing_defaults = defaults;
+        self
+    }
+
     /// Default concurrency limit for upstream accounts.
     #[must_use]
     pub fn account_concurrency(&self) -> crate::account::AccountConcurrency {
@@ -932,6 +996,7 @@ impl RuntimeSnapshot {
             model_catalog_accounts: Arc::default(),
             model_operation_accounts: Arc::default(),
             pricing_parents: Arc::default(),
+            pricing_defaults: Arc::default(),
             groups: Arc::default(),
             account_directory: Arc::new(RuntimeAccountDirectory::default()),
             client_policies: Arc::new(client_policy_map),

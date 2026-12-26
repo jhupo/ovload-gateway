@@ -213,7 +213,11 @@ impl SettingsService for DefaultSettingsService {
         }
         let revision = self
             .store
-            .sync_pricing(changes, context)
+            .sync_pricing(
+                changes,
+                crate::model::pricing::PricingSyncMode::SelectedPatch,
+                context,
+            )
             .await
             .map_err(|error| map_store_error(error, "model pricing sync"))?;
         publish_committed(self.snapshot.as_ref(), revision).await

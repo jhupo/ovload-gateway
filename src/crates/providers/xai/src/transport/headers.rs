@@ -97,6 +97,7 @@ pub fn build_grok_headers(
     session: &SelectedGrokSession,
     upstream_session_id: Option<&str>,
     model: &UpstreamModelId,
+    turn_index: u32,
 ) -> Vec<GrokHeader> {
     let upstream_request_id = Uuid::new_v4().hyphenated().to_string();
     let trace_id = Uuid::new_v4().simple().to_string();
@@ -150,6 +151,7 @@ pub fn build_grok_headers(
         "x-grok-agent-id",
         scoped_identity("x-grok-agent-id:", session.account_id().as_str(), None),
     ));
+    headers.push(GrokHeader::public("x-grok-turn-idx", turn_index.max(1).to_string()));
     headers.push(GrokHeader::public("accept", "text/event-stream"));
     headers.push(GrokHeader::public("x-grok-doom-loop-check", "1024"));
     headers.push(GrokHeader::public("x-grok-exact-repetition-check", "64"));

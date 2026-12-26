@@ -4047,6 +4047,12 @@ async fn successful_compaction_clears_reasoning_replay_for_the_session() {
     .await;
 
     let requests = transport.requests.lock().expect("requests");
+    assert_eq!(
+        requests[1].headers().iter()
+            .find(|header| header.name() == "x-grok-turn-idx")
+            .map(|header| header.value()),
+        Some(b"2".as_slice()),
+    );
     let body: serde_json::Value =
         serde_json::from_slice(requests[2].body()).expect("post-compaction body");
     assert!(

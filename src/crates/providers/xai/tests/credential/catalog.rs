@@ -166,7 +166,11 @@ async fn single_account_catalog_refresh_and_read_use_provider_cache_boundary() {
     let cache_port: Arc<dyn GrokCredentialCatalogCache> = cache;
     let service = crate::support::grok_catalog_service(
         repository,
-        QueueCatalogTransport::from_bodies([CLI_PROXY_FIXTURE.to_vec()]),
+        QueueCatalogTransport::from_bodies([
+            CLI_PROXY_FIXTURE.to_vec(),
+            CLI_PROXY_FIXTURE.to_vec(),
+            br#"{"object":"list","data":[{"model":"grok-new","api_backend":"responses"}]}"#.to_vec(),
+        ]),
         cache_port,
     );
     let refreshed = service
@@ -174,6 +178,7 @@ async fn single_account_catalog_refresh_and_read_use_provider_cache_boundary() {
         .await
         .expect("refresh one account catalog");
     assert!(refreshed.seed().models().eq(["grok-4.5"]));
+    assert_eq!(service.catalog_generation().get(), 1);
 
     let cached = service
         .read_account_catalog(
@@ -185,6 +190,49 @@ async fn single_account_catalog_refresh_and_read_use_provider_cache_boundary() {
         .expect("read cache")
         .expect("cached catalog");
     assert!(cached.seed().models().eq(["grok-4.5"]));
+
+    service.refresh_account_catalog(&account_id("account-models")).await.unwrap();
+    assert_eq!(service.catalog_generation().get(), 1);
+    let refreshed = service.refresh_account_catalog(&account_id("account-models")).await.unwrap();
+    assert!(refreshed.seed().models().eq(["grok-new"]));
+    assert_eq!(service.catalog_generation().get(), 2);
+}
+
+#[tokio::test]
+async fn query_models_keeps_a_discovered_scope_when_the_next_fetch_fails() {
+    let (store, repository) = repository_with_accounts(&[
+        ("catalog-retain", "subject-retain"),
+        ("catalog-eligible", "subject-eligible"),
+    ])
+    .await;
+    let transport = QueueCatalogTransport::from_results([
+        Ok(GrokModelCatalogTransportResponse::new(
+            br#"{"object":"list","data":[{"model":"grok-new","api_backend":"responses"}]}"#
+                .to_vec(),
+            None,
+        )),
+        Err(GrokModelCatalogTransportError::new(
+            GrokModelCatalogTransportErrorKind::Unavailable,
+        )),
+    ]);
+    let service = crate::support::grok_catalog_service(
+        repository,
+        transport.clone(),
+        MemoryGrokCatalogCache::shared(),
+    );
+
+    let refreshed_account = account_id("catalog-retain");
+    service
+        .refresh_account_catalog(&refreshed_account)
+        .await
+        .expect("initial catalog refresh");
+    store.set_enabled(&refreshed_account, false).await.unwrap();
+    let models = service.query_models().await.expect("retained catalog");
+
+    assert_eq!(transport.calls(), 2);
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].0.request_model().as_str(), "grok-new");
+    assert!(models[0].1.iter().eq([&account_id("catalog-eligible")]));
 }
 
 #[tokio::test]

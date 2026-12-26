@@ -538,6 +538,12 @@ async fn initialize_inner(
         Err(_) => return Err(AdminError::internal("identity owner bootstrap failed")),
     }
 
+    let pricing_backfill = use_case::pricing_backfill::PricingBackfill::new(
+        pricing_source.clone(),
+        store.settings(),
+        snapshot.clone(),
+        published_snapshot.clone(),
+    );
     let accounts = initialize_accounts(
         &store,
         timezone,
@@ -687,6 +693,29 @@ async fn initialize_inner(
             settings: store.settings(),
         });
     let mut worker_contributions = backup_worker_contribution(backup_task)?;
+    let id = WorkerId::try_new(WorkerKind::PricingBackfill, "admin")
+        .map_err(|_| AdminError::internal("Invalid pricing backfill worker ID"))?;
+    let schedule = WorkerSchedule::try_new(
+        Duration::from_secs(300),
+        Duration::from_secs(600),
+        Duration::from_secs(3600),
+        Duration::from_secs(90),
+        Duration::from_secs(30),
+    )
+    .map_err(|_| AdminError::internal("Invalid pricing backfill schedule"))?;
+    let lease = WorkerLeaseRequest::try_new(id.clone(), Duration::from_secs(90))
+        .map_err(|_| AdminError::internal("Invalid pricing backfill lease"))?;
+    worker_contributions.push(WorkerContribution::Registration(
+        WorkerRegistration::try_new(
+            id,
+            WorkerRunnable::Scheduled {
+                schedule,
+                lease: Some(lease),
+                task: Box::new(pricing_backfill),
+            },
+        )
+        .map_err(|_| AdminError::internal("Could not register pricing backfill worker"))?,
+    ));
     let id = WorkerId::try_new(WorkerKind::AccountImport, "admin")
         .map_err(|_| AdminError::internal("导入 Worker ID 不合法"))?;
     let restart = DaemonRestartPolicy::try_new(Duration::from_secs(1), Duration::from_secs(60))

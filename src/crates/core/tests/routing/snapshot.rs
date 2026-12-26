@@ -3,7 +3,7 @@
 //! 验证路由快照编译的模型别名、版本一致性与请求事实冻结
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::executor::block_on;
@@ -76,6 +76,32 @@ impl SnapshotStorePort for SequencedSnapshotStore {
 struct PublishingCatalog {
     generation: AtomicU64,
     queries: AtomicUsize,
+}
+
+struct GenerationFailureCatalog {
+    generation: AtomicU64,
+    unavailable: AtomicBool,
+}
+
+impl ProviderCatalogPort for GenerationFailureCatalog {
+    fn catalog_generations(&self) -> BTreeMap<ProviderKind, ProviderCatalogGeneration> {
+        catalog_generations(self.generation.load(Ordering::SeqCst))
+    }
+
+    fn query_model_capabilities(
+        &self,
+        _: &ProviderKind,
+    ) -> BoxFuture<'_, Result<Vec<ProviderModelCapabilities>, ProviderCatalogUnavailable>> {
+        Box::pin(async move {
+            if self.unavailable.load(Ordering::SeqCst) {
+                return Err(ProviderCatalogUnavailable);
+            }
+            Ok(vec![ProviderModelCapabilities::new(
+                UpstreamModelId::new("upstream-model").expect("model"),
+                ModelCapabilities::new([OperationKind::Generate].into(), None),
+            )])
+        })
+    }
 }
 
 struct TestExtensionLease {
@@ -975,6 +1001,67 @@ fn compiler_should_preserve_passthrough_when_provider_catalog_is_unavailable() {
 }
 
 #[test]
+fn failed_catalog_refresh_retains_the_previous_provider_generation() {
+    use ovload_core::runtime::{
+        RuntimeSnapshotHandle, RuntimeSnapshotPublisher, SnapshotControl, SnapshotRevisionStream,
+        SnapshotSubscriptionError, SnapshotSubscriptionPort,
+    };
+
+    struct NoopSubscriptions;
+    impl SnapshotSubscriptionPort for NoopSubscriptions {
+        fn publish_snapshot_revision(
+            &self,
+            _: ConfigRevision,
+        ) -> BoxFuture<'_, Result<(), SnapshotSubscriptionError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn subscribe_snapshot_revisions(
+            &self,
+        ) -> BoxFuture<'_, Result<SnapshotRevisionStream, SnapshotSubscriptionError>> {
+            Box::pin(async {
+                Ok(Box::pin(futures::stream::pending()) as SnapshotRevisionStream)
+            })
+        }
+    }
+
+    block_on(async {
+        let catalog = Arc::new(GenerationFailureCatalog {
+            generation: AtomicU64::new(0),
+            unavailable: AtomicBool::new(false),
+        });
+        let handle = RuntimeSnapshotHandle::default();
+        let publisher = RuntimeSnapshotPublisher::new(
+            Arc::new(RuntimeSnapshotCompiler::new(
+                Arc::new(TestSnapshotStore::new(Ok(facts(3, 3)))),
+                catalog.clone(),
+            )),
+            handle.clone(),
+            Arc::new(NoopSubscriptions),
+        );
+        publisher.refresh().await.expect("initial catalog");
+        let initial = handle.acquire().unwrap();
+        catalog.generation.store(1, Ordering::SeqCst);
+        catalog.unavailable.store(true, Ordering::SeqCst);
+
+        publisher.refresh_catalog().await;
+
+        let retained = handle.acquire().unwrap();
+        assert!(!Arc::ptr_eq(&initial, &retained));
+        let provider = ProviderKind::new("alpha").unwrap();
+        assert_eq!(
+            retained
+                .provider_catalog_generations()
+                .get(&provider)
+                .map(|generation| generation.get()),
+            Some(0),
+        );
+        assert!(retained.public_models_for_provider(&provider)
+            .contains(&PublicModelId::new("upstream-model").unwrap()));
+    });
+}
+
+#[test]
 fn discovery_catalog_should_not_reject_an_unlisted_model() {
     let compiler = RuntimeSnapshotCompiler::new(
         Arc::new(TestSnapshotStore::new(Ok(facts(3, 3)))),
@@ -1410,6 +1497,65 @@ fn compiler(store: Arc<dyn SnapshotStorePort>) -> RuntimeSnapshotCompiler {
 
 fn revision(value: u64) -> ConfigRevision {
     ConfigRevision::new(value).expect("positive revision")
+}
+
+#[test]
+fn unpriced_models_exclude_built_in_configured_and_deleted_models() {
+    use ovload_core::metering::ModelPriceOverride;
+
+    struct Catalog;
+    impl ProviderCatalogPort for Catalog {
+        fn catalog_generations(&self) -> BTreeMap<ProviderKind, ProviderCatalogGeneration> {
+            BTreeMap::from([
+                (ProviderKind::new("xai_api").unwrap(), ProviderCatalogGeneration::new(1)),
+                (ProviderKind::new("openai").unwrap(), ProviderCatalogGeneration::new(1)),
+            ])
+        }
+
+        fn query_model_capabilities(
+            &self,
+            provider: &ProviderKind,
+        ) -> BoxFuture<'_, Result<Vec<ProviderModelCapabilities>, ProviderCatalogUnavailable>> {
+            let ids: &[&str] = if provider.as_str() == "openai" {
+                &["gpt-live-1-codex", "new-realtime-model"]
+            } else {
+                &["built-in", "synced", "manual", "deleted", "new-model"]
+            };
+            Box::pin(async move {
+                Ok(ids.iter().copied()
+                    .map(|id| ProviderModelCapabilities::new(
+                        UpstreamModelId::new(id).unwrap(),
+                        ModelCapabilities::new([OperationKind::Generate].into(), None),
+                    ))
+                    .collect())
+            })
+        }
+    }
+
+    let price: ModelPriceOverride = serde_json::from_value(serde_json::json!({
+        "multiplierBps": 10_000,
+        "bands": {"standard": {"input":"1", "output":"2", "cacheRead":"1", "cacheWrite":"1"}}
+    })).unwrap();
+    let default_prices = Arc::new(BTreeMap::from([("xai".into(), BTreeMap::from([
+        ("built-in".into(), price.clone()),
+    ]))]));
+    let configured = BTreeMap::from([("xai".into(), BTreeMap::from([
+        ("synced".into(), price.clone()),
+        ("manual".into(), price),
+        ("deleted".into(), ModelPriceOverride::deleted()),
+    ]))]);
+    let facts = SnapshotFacts::new(
+        revision(1), revision(1),
+        SettingsValues::new(3, "smart", BTreeMap::new(), None, None).with_pricing(configured),
+        Vec::new(), Vec::new(), Vec::new(), Vec::new(),
+    );
+    let snapshot = block_on(RuntimeSnapshotCompiler::new(
+        Arc::new(TestSnapshotStore::new(Ok(facts))), Arc::new(Catalog),
+    ).with_pricing_defaults(default_prices).compile()).unwrap();
+    assert_eq!(snapshot.unpriced_provider_models(), BTreeMap::from([
+        ("openai".to_owned(), ["new-realtime-model".to_owned()].into()),
+        ("xai".to_owned(), ["new-model".to_owned()].into()),
+    ]));
 }
 
 #[test]

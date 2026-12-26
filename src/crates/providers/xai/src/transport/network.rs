@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use url::Url;
 
+use crate::credential::companion::CompanionSync;
 use crate::credential::discovery::MAX_OAUTH_RESPONSE_BYTES;
 use crate::{
     GrokBillingRequest, GrokBillingTransport, GrokBillingTransportError,
@@ -332,6 +333,7 @@ impl OAuthHttpTransport for ReqwestOAuthTransport {
 /// Official Grok Responses HTTP SSE transport.
 pub struct ReqwestGrokInferenceTransport {
     clients: EgressCache<GrokSessionBinding, Client>,
+    companion: Arc<CompanionSync>,
     unbound_client: Mutex<Option<Client>>,
     endpoint_policy: Arc<dyn GrokEndpointPolicy>,
 }
@@ -351,6 +353,7 @@ impl ReqwestGrokInferenceTransport {
         let unbound_client = endpoint_policy.build_inference_client(None, None)?;
         Ok(Self {
             clients: EgressCache::new(),
+            companion: Arc::default(),
             unbound_client: Mutex::new(Some(unbound_client)),
             endpoint_policy,
         })
@@ -400,7 +403,7 @@ impl fmt::Debug for ReqwestGrokInferenceTransport {
 }
 
 impl GrokInferenceTransport for ReqwestGrokInferenceTransport {
-    fn execute(&self, request: GrokInferenceRequest) -> GrokInferenceTransportFuture<'_> {
+    fn execute(&self, mut request: GrokInferenceRequest) -> GrokInferenceTransportFuture<'_> {
         Box::pin(async move {
             if !self.endpoint_policy.validate_inference(request.endpoint()) {
                 return Err(GrokInferenceTransportError::new(
@@ -424,6 +427,14 @@ impl GrokInferenceTransport for ReqwestGrokInferenceTransport {
                 .client_for(request.binding())
                 .await
                 .map_err(|error| *error)?;
+            if valid_official_url(
+                request.endpoint(),
+                OFFICIAL_INFERENCE_HOST,
+                Some(OFFICIAL_INFERENCE_PATH),
+            ) && let Some(companion) = request.take_companion()
+            {
+                self.companion.spawn_if_due(&client, companion);
+            }
             let mut builder = client
                 .request(request.method().clone(), request.endpoint().clone())
                 .body(request.body().to_vec());
@@ -535,6 +546,7 @@ fn inference_transport_metrics(
 /// Official Grok CLI proxy model catalog GET transport.
 pub struct ReqwestGrokModelCatalogTransport {
     clients: EgressCache<Option<OutboundProxy>, Client>,
+    companion: Option<Arc<CompanionSync>>,
     endpoint_policy: Arc<dyn GrokEndpointPolicy>,
 }
 
@@ -550,8 +562,17 @@ impl ReqwestGrokModelCatalogTransport {
         let client = endpoint_policy.build_inference_client(Some(OAUTH_REQUEST_TIMEOUT), None)?;
         Ok(Self {
             clients: EgressCache::with_entry(None, client),
+            companion: None,
             endpoint_policy,
         })
+    }
+
+    pub(crate) fn with_inference_companion(
+        mut self,
+        inference: &ReqwestGrokInferenceTransport,
+    ) -> Self {
+        self.companion = Some(inference.companion.clone());
+        self
     }
 }
 
@@ -595,6 +616,15 @@ impl GrokModelCatalogTransport for ReqwestGrokModelCatalogTransport {
                         GrokModelCatalogTransportErrorKind::Protocol,
                     )
                 })?;
+            if valid_official_url(
+                request.endpoint(),
+                OFFICIAL_INFERENCE_HOST,
+                Some(OFFICIAL_MODEL_CATALOG_PATH),
+            ) && let Some(sync) = &self.companion
+                && let Some(companion) = request.companion_request()
+            {
+                sync.spawn_if_due(client, companion);
+            }
             let mut builder = client.get(request.endpoint().clone());
             for header in request.headers() {
                 builder = builder.header(header.name(), header.value().expose());

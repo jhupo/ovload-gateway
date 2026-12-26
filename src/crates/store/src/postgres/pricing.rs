@@ -2,7 +2,7 @@
 
 //! 价格覆盖与请求费用明细的持久化
 
-use ovload_admin::model::pricing::{PricingChange, PricingSyncChanges, UpdatePricing};
+use ovload_admin::model::pricing::{PricingChange, PricingSyncChanges, PricingSyncMode, UpdatePricing};
 use ovload_core::{
     metering::{
         ModelPriceOverride, PricingOverrides, canonical_pricing_provider, canonicalize_pricing,
@@ -164,6 +164,7 @@ impl PgControlPlaneRepository {
     pub(crate) async fn sync_pricing(
         &self,
         changes: PricingSyncChanges,
+        mode: PricingSyncMode,
         audit: AdminAuditEvent,
     ) -> StoreResult<Revision> {
         let mut transaction = self
@@ -171,18 +172,31 @@ impl PgControlPlaneRepository {
             .begin()
             .await
             .map_err(|source| postgres_unavailable("begin pricing sync", source))?;
-        let (Json(prices), Json(overrides)) = sqlx::query_as::<_, (Json<PricingOverrides>, Json<PricingOverrides>)>(
-            "select pricing_synced_json, pricing_overrides_json from runtime_settings where id = 1 for update",
+        let (Json(prices), Json(overrides), current) = sqlx::query_as::<_, (Json<PricingOverrides>, Json<PricingOverrides>, i64)>(
+            "select pricing_synced_json, pricing_overrides_json, config_revision from runtime_settings where id = 1 for update",
         )
         .fetch_one(&mut *transaction)
         .await
         .map_err(|source| postgres_unavailable("lock synced model pricing", source))?;
         let mut prices = standardize_pricing(prices);
         let mut overrides = standardize_pricing(overrides);
+        // System backfill may race an administrator between preview and commit.
+        let insert_only = mode == PricingSyncMode::InsertMissing;
+        let mut inserted = false;
         for (provider, models) in canonicalize_pricing(changes) {
             let manual = overrides.entry(provider.clone()).or_default();
             let stored = prices.entry(provider).or_default();
             for (model, price) in models {
+                if insert_only {
+                    if !manual.get(&model).is_some_and(|entry| entry.deleted || entry.has_base_price())
+                        && let std::collections::btree_map::Entry::Vacant(entry) = stored.entry(model)
+                        && let Some(price) = price.filter(|price| !price.deleted)
+                    {
+                        entry.insert(price);
+                        inserted = true;
+                    }
+                    continue;
+                }
                 if let Some(price) = price {
                     if manual.get(&model).is_some_and(|value| value.deleted) {
                         manual.remove(&model);
@@ -192,6 +206,11 @@ impl PgControlPlaneRepository {
                     stored.remove(&model);
                 }
             }
+        }
+        if insert_only && !inserted {
+            transaction.commit().await
+                .map_err(|source| postgres_unavailable("commit unchanged pricing sync", source))?;
+            return Revision::new(u64::try_from(current).map_err(|_| invalid_pricing())?);
         }
         prices.retain(|_, models| !models.is_empty());
         overrides.retain(|_, models| !models.is_empty());

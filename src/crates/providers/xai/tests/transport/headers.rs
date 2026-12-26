@@ -30,6 +30,7 @@ fn header_debug_should_redact_oauth_and_identity_values() {
         &selected_session("acct_grok_test"),
         Some("session-fixture"),
         &UpstreamModelId::new("grok-code-test").expect("model"),
+        1,
     );
 
     let debug = format!("{headers:?}");
@@ -52,6 +53,7 @@ fn headers_should_bind_identity_to_the_selected_oauth_account() {
         &selected_session("acct_grok_test"),
         Some("session-fixture"),
         &UpstreamModelId::new("grok-code-test").expect("model"),
+        1,
     );
     let value = |name: &str| {
         headers
@@ -116,6 +118,7 @@ fn headers_should_bind_identity_to_the_selected_oauth_account() {
             "x-grok-model-override",
             "x-grok-session-id",
             "x-grok-agent-id",
+            "x-grok-turn-idx",
             "accept",
             "x-grok-doom-loop-check",
             "x-grok-exact-repetition-check",
@@ -132,6 +135,7 @@ fn custom_client_identifier_should_not_replace_grok_shell_user_agent() {
         &selected_session("acct_grok_test"),
         None,
         &UpstreamModelId::new("grok-code-test").expect("model"),
+        1,
     );
     let value = |name: &str| {
         headers
@@ -148,12 +152,13 @@ fn custom_client_identifier_should_not_replace_grok_shell_user_agent() {
 }
 
 #[test]
-fn headers_should_send_both_stable_session_headers_without_inventing_a_turn_index() {
+fn headers_should_send_both_stable_session_headers_and_turn_index() {
     let headers = build_grok_headers(
         &crate::support::xai_wire_profile(),
         &selected_session("acct_grok_test"),
         Some("session-fixture"),
         &UpstreamModelId::new("grok-code-test").expect("model"),
+        2,
     );
     let value = |name: &str| {
         headers
@@ -164,7 +169,7 @@ fn headers_should_send_both_stable_session_headers_without_inventing_a_turn_inde
 
     assert_eq!(value("x-grok-conv-id"), Some("session-fixture"));
     assert_eq!(value("x-grok-session-id"), Some("session-fixture"));
-    assert_eq!(value("x-grok-turn-idx"), None);
+    assert_eq!(value("x-grok-turn-idx"), Some("2"));
 }
 
 #[test]
@@ -174,12 +179,15 @@ fn headers_should_not_invent_session_identity_without_a_signal() {
         &selected_session("acct_grok_test"),
         None,
         &UpstreamModelId::new("grok-code-test").expect("model"),
+        0,
     );
 
     assert!(headers.iter().all(|header| !matches!(
         header.name(),
-        "x-grok-conv-id" | "x-grok-session-id" | "x-grok-turn-idx"
+        "x-grok-conv-id" | "x-grok-session-id"
     )));
+    assert_eq!(headers.iter().find(|header| header.name() == "x-grok-turn-idx")
+        .map(|header| header.value().expose()), Some("1"));
 }
 
 #[test]
@@ -187,7 +195,7 @@ fn account_identities_are_stable_and_do_not_cross_accounts() {
     let profile = crate::support::xai_wire_profile();
     let model = UpstreamModelId::new("grok-4").unwrap();
     let build = |account, session_id| {
-        build_grok_headers(&profile, &selected_session(account), session_id, &model)
+        build_grok_headers(&profile, &selected_session(account), session_id, &model, 1)
     };
     let first = build("acct_first", Some("same-session"));
     let retry = build("acct_first", Some("same-session"));

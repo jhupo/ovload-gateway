@@ -28,7 +28,8 @@
   ],
   "tool_choice": "none",
   "include": [
-    "reasoning.encrypted_content"
+    "reasoning.encrypted_content",
+    "no_inline_citations"
   ],
   "store": false,
   "stream": true

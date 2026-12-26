@@ -3,6 +3,7 @@
 mod authorization_code;
 mod catalog;
 mod client;
+pub(crate) mod companion;
 mod config;
 pub(crate) mod discovery;
 mod error;

@@ -22,7 +22,7 @@ ovload-protocol = { path = "../../protocol" }
 ovload-realtime = { path = "../realtime" }
 getrandom = "0.4.3"
 jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["aws_lc_rs"] }
-# Enable the same gzip, Brotli, Zstandard, and deflate response encodings as Grok CLI 1.0.104.
+# Enable the same gzip, Brotli, Zstandard, and deflate response encodings as Grok CLI 1.0.116.
 reqwest = { version = "=0.12.28", default-features = false, features = ["stream", "rustls-tls-native-roots", "http2", "socks", "gzip", "brotli", "zstd", "deflate"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150", features = ["arbitrary_precision", "preserve_order"] }

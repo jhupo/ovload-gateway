@@ -14,9 +14,7 @@ pub(super) fn normalize_build_request(
 fn apply_build_response_defaults(
     body: &mut Map<String, Value>,
 ) -> Result<(), GrokRequestEncodeError> {
-    if body.get("store").is_none_or(Value::is_null) {
-        body.insert("store".to_owned(), Value::Bool(false));
-    }
+    body.insert("store".to_owned(), Value::Bool(false));
 
     let include = body
         .entry("include".to_owned())
@@ -30,11 +28,14 @@ fn apply_build_response_defaults(
     if include.iter().any(|value| !value.is_string()) {
         return Err(GrokRequestEncodeError::InvalidRequestField { field: "include" });
     }
-    if !include
-        .iter()
-        .any(|value| value.as_str() == Some("reasoning.encrypted_content"))
-    {
-        include.push(Value::String("reasoning.encrypted_content".to_owned()));
+    for required in ["reasoning.encrypted_content", "no_inline_citations"] {
+        let mut seen = false;
+        include.retain(|value| {
+            value.as_str() != Some(required) || !std::mem::replace(&mut seen, true)
+        });
+        if !seen {
+            include.push(Value::String(required.to_owned()));
+        }
     }
     Ok(())
 }

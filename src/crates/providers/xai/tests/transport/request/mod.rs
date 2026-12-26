@@ -125,10 +125,10 @@ fn encoder_should_preserve_raw_images_hosted_tools_and_unknown_fields() {
 
     assert_eq!(body.pointer("/model"), Some(&json!("grok-routed")));
     assert_eq!(body.pointer("/stream"), Some(&json!(true)));
-    assert_eq!(body.pointer("/store"), Some(&json!(true)));
+    assert_eq!(body.pointer("/store"), Some(&json!(false)));
     assert_eq!(
         body.pointer("/include"),
-        Some(&json!(["reasoning.encrypted_content"]))
+        Some(&json!(["reasoning.encrypted_content", "no_inline_citations"]))
     );
     assert_eq!(
         body.pointer("/input/0/content/1/detail"),
@@ -181,17 +181,22 @@ fn encoder_should_strip_all_client_metadata_before_grok_build() {
 #[test]
 fn encoder_should_apply_build_defaults_and_preserve_requested_includes() {
     for (fields, expected_include) in [
-        (json!({}), json!(["reasoning.encrypted_content"])),
+        (json!({}), json!(["reasoning.encrypted_content", "no_inline_citations"])),
         (
             json!({"store": null, "include": null}),
-            json!(["reasoning.encrypted_content"]),
+            json!(["reasoning.encrypted_content", "no_inline_citations"]),
         ),
         (
-            json!({"include": ["web_search_call.action.sources"]}),
+            json!({"store": true, "include": ["web_search_call.action.sources"]}),
             json!([
                 "web_search_call.action.sources",
-                "reasoning.encrypted_content"
+                "reasoning.encrypted_content",
+                "no_inline_citations"
             ]),
+        ),
+        (
+            json!({"store": false, "include": ["no_inline_citations", "reasoning.encrypted_content", "no_inline_citations"]}),
+            json!(["no_inline_citations", "reasoning.encrypted_content"]),
         ),
     ] {
         let mut body = fields;

@@ -273,6 +273,7 @@ impl super::CredentialsService {
                 request_id,
             )
             .await?;
+            self.snapshot.refresh_catalog().await;
         } else {
             publish_committed(self.snapshot.as_ref(), result.config_revision).await?;
         }

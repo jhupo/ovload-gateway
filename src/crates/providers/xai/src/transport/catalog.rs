@@ -51,6 +51,7 @@ pub struct GrokModelCatalogSession {
     email: Option<SecretValue>,
     wire_profile: XaiWireProfileState,
     outbound_proxy: Option<ovload_core::account::OutboundProxy>,
+    pub(crate) companion_account: Option<ovload_core::account::ProviderAccountId>,
 }
 
 impl GrokModelCatalogSession {
@@ -79,6 +80,7 @@ impl GrokModelCatalogSession {
             email,
             wire_profile,
             outbound_proxy: None,
+            companion_account: None,
         })
     }
 
@@ -135,6 +137,8 @@ pub struct GrokModelCatalogRequest {
     endpoint: Url,
     headers: Vec<GrokHeader>,
     pub(crate) outbound_proxy: Option<ovload_core::account::OutboundProxy>,
+    companion_account: Option<ovload_core::account::ProviderAccountId>,
+    client_identifier: String,
 }
 
 impl GrokModelCatalogRequest {
@@ -146,7 +150,17 @@ impl GrokModelCatalogRequest {
             endpoint,
             headers,
             outbound_proxy: session.outbound_proxy.clone(),
+            companion_account: session.companion_account.clone(),
+            client_identifier: session.wire_profile.snapshot().client_identifier,
         })
+    }
+
+    pub(crate) fn companion_request(&self) -> Option<crate::credential::companion::CompanionRequest> {
+        Some(crate::credential::companion::CompanionRequest::from_headers(
+            self.companion_account.clone()?,
+            self.headers.clone(),
+            self.client_identifier.clone(),
+        ))
     }
 
     /// Returns the official `/v1/models` URL.

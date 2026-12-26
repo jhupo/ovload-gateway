@@ -33,10 +33,11 @@ pub enum WorkerKind {
     AccountImport,
     AccountFreezeRecovery,
     ResetCreditAutomation,
+    PricingBackfill,
 }
 
 impl WorkerKind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::IdentityNotification,
         Self::LegalPublication,
         Self::OAuthRefresh,
@@ -52,6 +53,7 @@ impl WorkerKind {
         Self::AccountImport,
         Self::AccountFreezeRecovery,
         Self::ResetCreditAutomation,
+        Self::PricingBackfill,
     ];
 
     #[must_use]
@@ -72,6 +74,7 @@ impl WorkerKind {
             Self::AccountImport => "account_import",
             Self::AccountFreezeRecovery => "account_freeze_recovery",
             Self::ResetCreditAutomation => "reset_credit_automation",
+            Self::PricingBackfill => "pricing_backfill",
         }
     }
 }
@@ -351,6 +354,16 @@ impl WorkerCycleContext {
 /// 由 Host 周期调用的短生命任务
 pub trait ScheduledTask: Send + Sync {
     fn run_cycle(&self, context: WorkerCycleContext) -> BoxFuture<'_, Result<(), WorkerTaskError>>;
+
+    /// Check local readiness before acquiring a leader lease or starting a cycle.
+    fn needs_cycle(&self) -> bool {
+        true
+    }
+
+    /// Optionally wake a successful scheduled task before its next interval.
+    fn wait_for_wake(&self) -> Option<BoxFuture<'_, ()>> {
+        None
+    }
 }
 
 /// 一次 daemon 运行的取消与成功进度，重启时必须创建新上下文

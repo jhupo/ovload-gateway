@@ -1086,10 +1086,14 @@ impl AccountsService for DefaultAccountsService {
         refresh: bool,
     ) -> Result<ProviderModels, AdminError> {
         let (_, provider) = self.provider_for_account(account_id).await?;
-        provider
+        let models = provider
             .models(account_id, refresh)
             .await
-            .map_err(|error| map_provider_error(error, "provider model catalog"))
+            .map_err(|error| map_provider_error(error, "provider model catalog"))?;
+        if refresh {
+            self.snapshot.refresh_catalog().await;
+        }
+        Ok(models)
     }
 
     async fn model_catalog_document(

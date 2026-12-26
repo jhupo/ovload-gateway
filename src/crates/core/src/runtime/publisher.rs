@@ -58,6 +58,11 @@ pub trait SnapshotSubscriptionPort: Send + Sync {
 /// Admin 提交配置后触发本进程刷新与跨进程通知的对象安全端口
 pub trait SnapshotControl: Send + Sync {
     fn publish_committed(&self, committed_revision: ConfigRevision) -> BoxFuture<'_, ()>;
+
+    /// Refresh and publish model discovery without requiring a configuration change.
+    fn refresh_catalog(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 #[derive(Default)]
@@ -149,6 +154,7 @@ enum RefreshMode {
     Required,
     Reconcile,
     Committed,
+    CatalogRefresh,
 }
 
 impl RuntimeSnapshotPublisher {
@@ -226,7 +232,7 @@ impl RuntimeSnapshotPublisher {
             }
             changed
         } else {
-            true
+            !matches!(mode, RefreshMode::CatalogRefresh)
         };
         let compiled = if matches!(mode, RefreshMode::Committed) {
             match self.snapshots.snapshot_for_diagnostics() {
@@ -340,6 +346,14 @@ impl SnapshotControl for RuntimeSnapshotPublisher {
     fn publish_committed(&self, committed_revision: ConfigRevision) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             self.publish_committed_inner(committed_revision).await;
+        })
+    }
+
+    fn refresh_catalog(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Err(error) = self.refresh_with_mode(RefreshMode::CatalogRefresh).await {
+                tracing::warn!(?error, "runtime model catalog refresh failed");
+            }
         })
     }
 }

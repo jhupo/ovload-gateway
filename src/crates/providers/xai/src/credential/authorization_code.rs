@@ -106,7 +106,7 @@ impl PendingAuthorization {
                 .append_pair("code_challenge_method", "S256")
                 .append_pair("state", state.expose())
                 .append_pair("nonce", nonce.expose())
-                .append_pair("plan", "generic");
+                .append_pair("referrer", "grok-build");
             if let Some(principal) = principal {
                 query
                     .append_pair("principal_type", principal.principal_type())

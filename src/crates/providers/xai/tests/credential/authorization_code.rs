@@ -42,8 +42,15 @@ fn pending_authorization_should_round_trip_only_through_server_state() {
     let query = authorization_url
         .query_pairs()
         .collect::<std::collections::HashMap<_, _>>();
-    assert_eq!(query.get("plan").map(AsRef::as_ref), Some("generic"));
-    assert!(!query.contains_key("referrer"));
+    assert!(!query.contains_key("plan"));
+    assert_eq!(query.get("referrer").map(AsRef::as_ref), Some("grok-build"));
+    assert_eq!(
+        query.get("scope").map(AsRef::as_ref),
+        Some(concat!(
+            "openid profile email offline_access grok-cli:access api:access ",
+            "conversations:read conversations:write workspaces:read workspaces:write",
+        ))
+    );
 
     let state = pending.into_server_state().expect("serialize server state");
     let restored = PendingAuthorization::from_server_state(&config, &state)

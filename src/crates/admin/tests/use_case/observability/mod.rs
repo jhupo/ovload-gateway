@@ -1218,6 +1218,7 @@ impl SettingsStore for FixtureSettingsStore {
     async fn sync_pricing(
         &self,
         _: ovload_admin::model::pricing::PricingSyncChanges,
+        _: ovload_admin::model::pricing::PricingSyncMode,
         _: &MutationContext,
     ) -> AdminStoreResult<ovload_admin::model::Revision> {
         panic!("unexpected pricing sync")

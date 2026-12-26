@@ -23,6 +23,10 @@ pub const OFFICIAL_SCOPES: &[&str] = &[
     "offline_access",
     "grok-cli:access",
     "api:access",
+    "conversations:read",
+    "conversations:write",
+    "workspaces:read",
+    "workspaces:write",
 ];
 
 /// 已通过语法与本地 allowlist 校验的精确回调 URI

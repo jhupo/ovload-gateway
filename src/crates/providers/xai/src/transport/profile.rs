@@ -30,11 +30,11 @@ impl Default for XaiWireProfile {
     fn default() -> Self {
         Self {
             client_identifier: "grok-shell".to_owned(),
-            client_version: "1.0.104".to_owned(),
+            client_version: "1.0.116".to_owned(),
             client_mode: "headless".to_owned(),
             target_os: "linux".to_owned(),
             target_arch: "x86_64".to_owned(),
-            verified_at: DateTime::UNIX_EPOCH + chrono::Duration::seconds(1_796_562_000),
+            verified_at: DateTime::UNIX_EPOCH + chrono::Duration::seconds(1_798_243_200),
         }
     }
 }

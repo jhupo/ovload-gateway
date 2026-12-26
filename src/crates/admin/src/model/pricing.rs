@@ -37,6 +37,13 @@ pub struct SyncPricing {
 
 pub type PricingSyncChanges = BTreeMap<String, BTreeMap<String, Option<ModelPriceOverride>>>;
 
+/// Select whether a sync applies the chosen patch or only inserts missing tariffs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PricingSyncMode {
+    SelectedPatch,
+    InsertMissing,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PricingChange {
     Replace(ModelPriceOverride),

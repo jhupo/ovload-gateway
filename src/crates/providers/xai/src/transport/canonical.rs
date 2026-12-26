@@ -1076,6 +1076,7 @@ const PRICING_RULES: &[(&[&str], ModelPricing)] = &[
     (&["grok-3-mini"], tiered_price(3_000, 750, 5_000)),
     (&["grok-3-mini-fast"], tiered_price(6_000, 1_500, 40_000)),
     (&["grok-4.5", "grok-4.5-build-free"], GROK_45_PRICING),
+    (&["grok-4.7"], tiered_price(20_000, 5_000, 60_000)),
     (
         &[
             "grok-build-0.1",

@@ -393,7 +393,9 @@ async fn supervise_scheduled(
         if cancellation.is_cancelled() {
             break;
         }
-        let outcome = if let Some(request) = lease.clone() {
+        let outcome = if !task.needs_cycle() {
+            ScheduledOutcome::Succeeded
+        } else if let Some(request) = lease.clone() {
             health.acquiring(&id);
             acquire_and_run(
                 &id,
@@ -409,6 +411,11 @@ async fn supervise_scheduled(
             run_local_cycle(&id, task.as_ref(), &cancellation, &health).await
         };
 
+        let wake = if matches!(&outcome, ScheduledOutcome::Succeeded) {
+            task.wait_for_wake()
+        } else {
+            None
+        };
         let delay = match outcome {
             ScheduledOutcome::Succeeded => {
                 health.succeeded(&id, WorkerRuntimeState::Idle, 1);
@@ -439,7 +446,14 @@ async fn supervise_scheduled(
         };
         tokio::select! {
             () = cancellation.cancelled() => break,
-            () = tokio::time::sleep(delay) => {}
+            () = tokio::time::sleep(delay) => {},
+            () = async {
+                if let Some(wake) = wake {
+                    wake.await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {},
         }
     }
     health.stopped(&id);

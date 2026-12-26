@@ -1,6 +1,6 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! models.dev 的只读价目适配；固定地址、禁止跳转，不进入推理请求链路
+//! Read-only models.dev pricing adapter with a fixed URL and no redirects or inference traffic.
 
 use async_trait::async_trait;
 use ovload_admin::{
@@ -45,10 +45,10 @@ impl PricingSource for ModelsDevPricing {
 }
 
 fn source_error() -> AdminError {
-    AdminError::bad_gateway("无法读取 models.dev 价目，请稍后重试；现有价格未变更")
+    AdminError::bad_gateway("Could not load models.dev pricing. Retry later; existing prices were not changed.")
 }
 
-/// 只接受当前网关 Provider 的文本 Token 价格；不猜测缺失字段或模态换算
+/// Decode text token prices for supported providers without inferring modality conversions.
 pub fn decode_catalog(body: &[u8]) -> Result<PricingSyncPreview, AdminError> {
     let catalog: Value = serde_json::from_slice(body).map_err(|_| source_error())?;
     let mut result = PricingSyncPreview {
@@ -118,7 +118,7 @@ fn rates(cost: &Value) -> Option<TokenPriceOverride> {
     Some(TokenPriceOverride {
         input,
         output: price("output")?,
-        // 没有缓存折扣的模型按普通输入价；不能把缺项解释成免费
+        // Without a published cache discount, use the ordinary input price.
         cache_read: if cost.get("cache_read").is_some() {
             price("cache_read")?
         } else {

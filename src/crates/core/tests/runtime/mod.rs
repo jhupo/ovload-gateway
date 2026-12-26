@@ -597,6 +597,44 @@ fn catalog_only_reconciliation_should_keep_snapshot_on_failure_and_retry_generat
 }
 
 #[test]
+fn explicit_catalog_refresh_publishes_new_models_without_a_revision_change() {
+    use futures::{FutureExt as _, StreamExt as _};
+    use ovload_core::{operation::OperationKind, routing::PublicModelId};
+
+    block_on(async {
+        let catalog = Arc::new(TestCatalog::default());
+        let store = Arc::new(TestSnapshotStore::new(Ok(scoped_facts(10, true))));
+        let handle = RuntimeSnapshotHandle::default();
+        let publisher = RuntimeSnapshotPublisher::new(
+            Arc::new(catalog_compiler(store.clone(), catalog.clone())),
+            handle.clone(),
+            Arc::new(TestSnapshotSubscriptions::default()),
+        );
+        publisher.refresh().await.unwrap();
+        let frozen = handle.acquire().unwrap();
+        let mut publications = handle.subscribe_publications();
+        let provider = ProviderKind::new("audit").unwrap();
+        let model = PublicModelId::new("new-model").unwrap();
+        catalog.models.lock().unwrap().push(ProviderModelCapabilities::new(
+            UpstreamModelId::new(model.as_str()).unwrap(),
+            ModelCapabilities::new([OperationKind::Generate].into(), None),
+        ));
+        catalog.generation.store(1, Ordering::SeqCst);
+        assert!(!frozen.public_models_for_provider(&provider).contains(&model));
+
+        publisher.refresh_catalog().await;
+        assert!(publications.next().now_or_never().flatten().is_some());
+        let refreshed = handle.acquire().unwrap();
+        assert_eq!(refreshed.revision(), frozen.revision());
+        assert!(refreshed.public_models_for_provider(&provider).contains(&model));
+
+        *store.facts.lock().unwrap() = Err(SnapshotStoreError::unavailable());
+        publisher.refresh_catalog().await;
+        assert!(Arc::ptr_eq(&refreshed, &handle.acquire().unwrap()));
+    });
+}
+
+#[test]
 fn catalog_failure_should_preserve_model_facts_without_restoring_revoked_accounts() {
     block_on(async {
         let catalog = Arc::new(TestCatalog::default());
@@ -656,13 +694,12 @@ fn catalog_failure_should_preserve_model_facts_without_restoring_revoked_account
         assert!(removed_account_allowed(&initial));
         assert_eq!(
             retained.provider_catalog_generations(),
-            &catalog.catalog_generations()
+            initial.provider_catalog_generations()
         );
 
         // 上游恢复并明确撤回模型后，旧目录不能继续作为已知归属
         catalog.unavailable.store(false, Ordering::SeqCst);
         catalog.models.lock().unwrap().clear();
-        catalog.generation.store(2, Ordering::SeqCst);
         let (task, context) = reconciliation_task(&publisher);
         task.run_cycle(context).await.unwrap();
         let refreshed = handle.acquire().unwrap();

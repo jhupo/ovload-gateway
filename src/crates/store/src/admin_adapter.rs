@@ -27,6 +27,7 @@ impl SettingsStore for AdminSettingsStoreAdapter {
     async fn sync_pricing(
         &self,
         changes: ovload_admin::model::pricing::PricingSyncChanges,
+        mode: ovload_admin::model::pricing::PricingSyncMode,
         context: &MutationContext,
     ) -> AdminStoreResult<ovload_admin::model::Revision> {
         let audit = mutation_audit(
@@ -37,7 +38,7 @@ impl SettingsStore for AdminSettingsStoreAdapter {
         );
         let revision = self
             .control_plane
-            .sync_pricing(changes, audit)
+            .sync_pricing(changes, mode, audit)
             .await
             .map_err(|error| admin_store_error("model pricing sync", error))?;
         admin_revision(revision)

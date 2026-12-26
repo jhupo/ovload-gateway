@@ -101,6 +101,37 @@ enum GrokRetryRequest<'a> {
     Compaction(&'a mut GrokCompactionRequest),
 }
 
+/// Count user messages in the final Responses input, including the appended compaction prompt.
+fn user_turn_index(body: &serde_json::Map<String, serde_json::Value>) -> u32 {
+    let turns = body
+        .get("input")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            item.get("role").and_then(serde_json::Value::as_str) == Some("user")
+                && item.get("type").is_none_or(|kind| kind.as_str() == Some("message"))
+        })
+        .count();
+    u32::try_from(turns).unwrap_or(u32::MAX).max(1)
+}
+
+#[cfg(test)]
+#[test]
+fn user_turn_index_does_not_advance_for_a_tool_callback() {
+    let mut body = serde_json::json!({"input": [
+        {"type": "message", "role": "user"},
+        {"type": "function_call"},
+        {"type": "function_call_output"}
+    ]});
+    assert_eq!(user_turn_index(body.as_object().unwrap()), 1);
+    body["input"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"role": "user"}));
+    assert_eq!(user_turn_index(body.as_object().unwrap()), 2);
+}
+
 struct GrokExecutionError {
     error: ProviderError,
     observation: Option<ProviderResponseObservation>,
@@ -129,18 +160,26 @@ async fn execute_grok_request(
         if context.cancellation().is_cancelled() {
             return Err(provider_error(ProviderErrorKind::Cancelled, UpstreamSendState::NotSent).into());
         }
-        let session_id = match &request {
-            GrokRetryRequest::Responses(request) => request.session_id(),
-            GrokRetryRequest::Compaction(_) => session_id,
+        let (session_id, body) = match &request {
+            GrokRetryRequest::Responses(request) => (request.session_id(), request.body()),
+            GrokRetryRequest::Compaction(request) => (session_id, request.body()),
         };
-        let mut headers = build_grok_headers(profile, session, session_id, model);
+        let mut headers =
+            build_grok_headers(profile, session, session_id, model, user_turn_index(body));
         append_middleware_grok_headers(&mut headers, middleware_headers)?;
         let body = match &request {
             GrokRetryRequest::Responses(request) => request.to_json_bytes(),
             GrokRetryRequest::Compaction(request) => request.to_json_bytes(),
         }.map_err(map_request_error)?;
-        let inference = GrokInferenceRequest::new(url.clone(), headers, body, session.binding().clone())
+        let mut inference = GrokInferenceRequest::new(url.clone(), headers, body, session.binding().clone())
             .with_trace(context.trace());
+        if session.allows_account_state_mutation()
+            && matches!(&request, GrokRetryRequest::Responses(_))
+        {
+            inference = inference.with_companion(
+                crate::credential::companion::CompanionRequest::new(session, profile),
+            );
+        }
         let inference = super::outbound::prepare_request(inference, context, session, model).await?;
         if context.deadline().is_elapsed() {
             return Err(provider_error(ProviderErrorKind::Timeout, UpstreamSendState::NotSent).into());

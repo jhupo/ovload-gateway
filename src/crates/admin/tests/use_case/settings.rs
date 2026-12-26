@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use ovload_admin::{
     model::{
         AdminErrorKind, MutationContext, Revision,
-        pricing::{PricingChange, PricingSyncPreview, StoredPricing, SyncPricing, UpdatePricing},
+        pricing::{PricingChange, PricingSyncMode, PricingSyncPreview, StoredPricing, SyncPricing, UpdatePricing},
         settings::{
             AdminApiKey, AdminApiKeyMutation, ReplaceRuntimeSettings, RotationStrategy,
             RuntimeSettings,
@@ -26,6 +26,135 @@ struct UnusedSettingsStore;
 #[derive(Default)]
 struct PricingSettingsStore {
     updated: Mutex<Option<UpdatePricing>>,
+    stored: StoredPricing,
+    backfilled: Mutex<Vec<ovload_admin::model::pricing::PricingSyncChanges>>,
+}
+
+#[tokio::test]
+async fn pricing_worker_fetches_only_missing_models_and_cools_down_catalog_misses() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use ovload_admin::{model::AdminError, ports::pricing::PricingSource};
+    use ovload_core::{
+        lifecycle::CancellationToken,
+        metering::ModelPriceOverride,
+        operation::OperationKind,
+        routing::{ConfigRevision, ModelCapabilities, ProviderKind, ProviderModel, RuntimeSnapshot, UpstreamModelId},
+        runtime::{RuntimeSnapshotHandle, SnapshotControl},
+        settings::SettingsValues,
+        task::{WorkerContribution, WorkerCycleContext, WorkerKind, WorkerRunnable},
+    };
+
+    struct Source {
+        preview: PricingSyncPreview,
+        calls: AtomicUsize,
+        block_until_cancelled: Mutex<Option<(CancellationToken, Arc<tokio::sync::Notify>)>>,
+    }
+    #[async_trait]
+    impl PricingSource for Source {
+        async fn fetch(&self) -> Result<PricingSyncPreview, AdminError> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let blocked = self.block_until_cancelled.lock().unwrap().take();
+            if let Some((cancellation, started)) = blocked {
+                started.notify_one();
+                cancellation.cancelled().await;
+            }
+            Ok(self.preview.clone())
+        }
+    }
+    #[derive(Default)]
+    struct Publication(Mutex<Vec<ConfigRevision>>);
+    impl SnapshotControl for Publication {
+        fn publish_committed(&self, revision: ConfigRevision) -> futures::future::BoxFuture<'_, ()> {
+            Box::pin(async move { self.0.lock().unwrap().push(revision) })
+        }
+    }
+    let price: ModelPriceOverride = serde_json::from_value(serde_json::json!({
+        "multiplierBps": 10_000,
+        "bands": {"standard": {"input":"1", "output":"2", "cacheRead":"1", "cacheWrite":"1"}}
+    })).unwrap();
+    let store = Arc::new(PricingSettingsStore {
+        stored: StoredPricing {
+            synced: BTreeMap::from([("xai".into(), BTreeMap::from([("synced".into(), price.clone())]))]),
+            overrides: BTreeMap::from([("xai".into(), BTreeMap::from([
+                ("manual".into(), price.clone()), ("deleted".into(), ModelPriceOverride::deleted()),
+                ("new-model".into(), ModelPriceOverride {
+                    multiplier_bps: 15_000,
+                    bands: BTreeMap::new(),
+                    ..price.clone()
+                }),
+            ]))]),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let source = Arc::new(Source {
+        preview: PricingSyncPreview {
+            prices: BTreeMap::from([("xai".into(), ["new-model", "synced", "manual", "deleted", "undiscovered"]
+                .into_iter().map(|model| (model.to_owned(), price.clone())).collect())]),
+            skipped: Vec::new(),
+        },
+        calls: AtomicUsize::new(0),
+        block_until_cancelled: Mutex::default(),
+    });
+    let provider = ProviderKind::new("xai").unwrap();
+    let snapshot = |names: &[&str]| RuntimeSnapshot::new(
+        ConfigRevision::new(1).unwrap(), SettingsValues::new(3, "smart", BTreeMap::new(), None, None),
+        vec![provider.clone()], names.iter().map(|name| ProviderModel::new(
+            provider.clone(), UpstreamModelId::new(*name).unwrap(),
+            ModelCapabilities::new([OperationKind::Generate].into(), None),
+        )).collect(), Vec::new(),
+    ).unwrap();
+    let published = RuntimeSnapshotHandle::new(snapshot(&[]));
+    let publication = Arc::new(Publication::default());
+    let mut bundle = super::AdminHarness::new().settings(store.clone())
+        .snapshot(publication.clone()).pricing_backfill(published.clone(), source.clone())
+        .build_bundle().await;
+    let (id, task) = bundle.take_worker_contributions().into_iter().find_map(|contribution| {
+        let WorkerContribution::Registration(worker) = contribution else { return None };
+        if worker.id.kind() != WorkerKind::PricingBackfill { return None; }
+        let WorkerRunnable::Scheduled { task, lease: Some(_), .. } = worker.runnable else { panic!("pricing worker requires a lease") };
+        Some((worker.id, task))
+    }).unwrap();
+    let cycle = || WorkerCycleContext::new(id.clone(), None, CancellationToken::new());
+    assert!(!task.needs_cycle());
+    task.run_cycle(cycle()).await.unwrap();
+    assert_eq!(source.calls.load(Ordering::Relaxed), 0);
+
+    published.publish(snapshot(&["new-model", "no-price", "synced", "manual", "deleted"]));
+    tokio::time::timeout(std::time::Duration::from_secs(1), task.wait_for_wake().unwrap())
+        .await
+        .expect("a catalog publication wakes the worker");
+    assert!(task.needs_cycle());
+    task.run_cycle(cycle()).await.unwrap();
+    assert_eq!(source.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(*store.backfilled.lock().unwrap(), vec![BTreeMap::from([(
+        "xai".into(), BTreeMap::from([("new-model".into(), Some(price))]),
+    )])]);
+    assert_eq!(*publication.0.lock().unwrap(), vec![ConfigRevision::new(2).unwrap()]);
+
+    published.publish(snapshot(&["no-price"]));
+    assert!(!task.needs_cycle());
+    task.run_cycle(cycle()).await.unwrap();
+    assert!(!task.needs_cycle());
+    assert_eq!(source.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(store.backfilled.lock().unwrap().len(), 1);
+
+    published.publish(snapshot(&["no-price", "undiscovered"]));
+    assert!(task.needs_cycle());
+    let cancellation = CancellationToken::new();
+    let started = Arc::new(tokio::sync::Notify::new());
+    *source.block_until_cancelled.lock().unwrap() = Some((cancellation.clone(), started.clone()));
+    let context = WorkerCycleContext::new(id.clone(), None, cancellation.clone());
+    let (result, ()) = tokio::join!(task.run_cycle(context), async {
+        tokio::time::timeout(std::time::Duration::from_secs(1), started.notified())
+            .await
+            .expect("pricing source started");
+        cancellation.cancel();
+    });
+    result.unwrap();
+    assert_eq!(source.calls.load(Ordering::Relaxed), 2);
+    assert_eq!(store.backfilled.lock().unwrap().len(), 1);
+    assert_eq!(publication.0.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -228,6 +357,7 @@ impl SettingsStore for UnusedSettingsStore {
     async fn sync_pricing(
         &self,
         _: ovload_admin::model::pricing::PricingSyncChanges,
+        _: PricingSyncMode,
         _: &MutationContext,
     ) -> AdminStoreResult<ovload_admin::model::Revision> {
         panic!("unexpected pricing sync")
@@ -274,15 +404,19 @@ impl SettingsStore for UnusedSettingsStore {
 #[async_trait]
 impl SettingsStore for PricingSettingsStore {
     async fn load_pricing(&self) -> AdminStoreResult<StoredPricing> {
-        Ok(StoredPricing::default())
+        Ok(self.stored.clone())
     }
 
     async fn sync_pricing(
         &self,
-        _: ovload_admin::model::pricing::PricingSyncChanges,
-        _: &MutationContext,
+        changes: ovload_admin::model::pricing::PricingSyncChanges,
+        mode: PricingSyncMode,
+        context: &MutationContext,
     ) -> AdminStoreResult<Revision> {
-        panic!("unexpected pricing sync")
+        assert_eq!(context.actor, ovload_admin::model::MutationActor::System);
+        assert_eq!(mode, PricingSyncMode::InsertMissing);
+        self.backfilled.lock().unwrap().push(changes);
+        Ok(Revision::new(2).unwrap())
     }
 
     async fn update_pricing(

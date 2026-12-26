@@ -19,6 +19,7 @@ use url::Url;
 use zeroize::Zeroizing;
 
 use super::{GrokHeader, GrokSessionBinding};
+use crate::credential::companion::CompanionRequest;
 
 /// 交给注入的 HTTP SSE transport 的自持有请求
 pub struct GrokInferenceRequest {
@@ -28,6 +29,7 @@ pub struct GrokInferenceRequest {
     headers: Vec<MiddlewareHeader>,
     body: Zeroizing<Vec<u8>>,
     binding: GrokSessionBinding,
+    companion: Option<CompanionRequest>,
 }
 
 impl GrokInferenceRequest {
@@ -52,6 +54,7 @@ impl GrokInferenceRequest {
                 .collect(),
             body: Zeroizing::new(body),
             binding,
+            companion: None,
         }
     }
 
@@ -63,6 +66,15 @@ impl GrokInferenceRequest {
 
     pub(crate) fn trace(&self) -> &ovload_core::diagnostics::TraceContext {
         &self.trace
+    }
+
+    pub(crate) fn with_companion(mut self, companion: CompanionRequest) -> Self {
+        self.companion = Some(companion);
+        self
+    }
+
+    pub(crate) fn take_companion(&mut self) -> Option<CompanionRequest> {
+        self.companion.take()
     }
 
     /// 返回交给 transport 的最终方法

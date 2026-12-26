@@ -4,7 +4,7 @@
 
 use ovload_admin::model::{
     MutationActor, MutationContext,
-    pricing::{PricingChange, UpdatePricing},
+    pricing::{PricingChange, PricingSyncMode, UpdatePricing},
 };
 use ovload_core::metering::ModelPriceOverride;
 use ovload_store::postgres::{PgRuntimeSnapshotRepository, RuntimeSnapshotRepository};
@@ -94,6 +94,7 @@ async fn concurrent_price_edits_preserve_other_models_and_sync_preserves_manual_
                     )
                 })
                 .collect(),
+            PricingSyncMode::SelectedPatch,
             &context,
         )
         .await
@@ -200,6 +201,7 @@ async fn deleting_pricing_removes_both_layers_and_preserves_other_models_and_fro
                 "xai":{"shared":value}
             }))
             .unwrap(),
+            PricingSyncMode::SelectedPatch,
             &context,
         )
         .await
@@ -266,8 +268,47 @@ async fn deleting_pricing_removes_both_layers_and_preserves_other_models_and_fro
     .unwrap();
     assert_eq!(audits, 2);
     settings
+        .update_pricing(
+            UpdatePricing {
+                provider: "openai".into(),
+                models: vec!["new-model".into()],
+                change: PricingChange::Multiplier(15_000),
+            },
+            &context,
+        )
+        .await
+        .unwrap();
+    let before_backfill = settings.load_pricing().await.unwrap();
+    assert!(!before_backfill.overrides["openai"]["new-model"].has_base_price());
+    assert!(!before_backfill.synced["openai"].contains_key("new-model"));
+    settings
+        .sync_pricing(
+            serde_json::from_value(json!({
+                "openai": {"shared": value, "untouched": null, "new-model": value},
+                "xai": {"shared": null},
+            })).unwrap(),
+            PricingSyncMode::InsertMissing,
+            &context,
+        )
+        .await
+        .unwrap();
+    let backfilled = settings.load_pricing().await.unwrap();
+    assert_eq!(backfilled.overrides, before_backfill.overrides);
+    assert_eq!(backfilled.synced["xai"], stored.synced["xai"]);
+    assert_eq!(backfilled.synced["openai"]["untouched"], stored.synced["openai"]["untouched"]);
+    assert!(!backfilled.synced["openai"].contains_key("shared"));
+    assert_eq!(serde_json::to_value(&backfilled.synced["openai"]["new-model"]).unwrap(), value);
+    let effective = repository.load_runtime_snapshot().await.unwrap();
+    let effective_pricing: ovload_core::metering::PricingOverrides = serde_json::from_value(
+        serde_json::to_value(&effective.settings).unwrap()["pricing"].clone(),
+    ).unwrap();
+    let effective = &effective_pricing["openai"]["new-model"];
+    assert!(effective.has_base_price());
+    assert_eq!(effective.multiplier_bps, 15_000);
+    settings
         .sync_pricing(
             serde_json::from_value(json!({"openai":{"shared":value}})).unwrap(),
+            PricingSyncMode::SelectedPatch,
             &context,
         )
         .await
@@ -392,12 +433,13 @@ async fn concurrent_pricing_syncs_merge_selected_changes_and_remove_only_selecte
         serde_json::from_value::<ovload_admin::model::pricing::PricingSyncChanges>(value).unwrap()
     };
     let (first, second) = tokio::join!(
-        settings.sync_pricing(patch(json!({"openai": {"model-a": price}})), &context),
+        settings.sync_pricing(patch(json!({"openai": {"model-a": price}})), PricingSyncMode::SelectedPatch, &context),
         settings.sync_pricing(
             patch(json!({
                 "openai_api": {"model-b": price},
                 "xai_api": {"model-a": price},
             })),
+            PricingSyncMode::SelectedPatch,
             &context
         ),
     );
@@ -420,7 +462,7 @@ async fn concurrent_pricing_syncs_merge_selected_changes_and_remove_only_selecte
     .unwrap();
     assert!(snapshot_pricing["xai"].contains_key("model-a"));
     settings
-        .sync_pricing(patch(json!({"openai": {"model-a": null}})), &context)
+        .sync_pricing(patch(json!({"openai": {"model-a": null}})), PricingSyncMode::SelectedPatch, &context)
         .await
         .unwrap();
     let stored = settings.load_pricing().await.unwrap();
@@ -438,6 +480,7 @@ async fn concurrent_pricing_syncs_merge_selected_changes_and_remove_only_selecte
                 patch(json!({
                     "openai": {"model-b": null}, "__invalid": {"model-c": price}
                 })),
+                PricingSyncMode::SelectedPatch,
                 &context
             )
             .await

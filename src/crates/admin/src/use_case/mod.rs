@@ -37,6 +37,7 @@ pub mod usage_data;
 mod credential_mutation;
 mod error;
 mod publication;
+pub(crate) mod pricing_backfill;
 
 use credential_mutation::{
     commit_authorization, commit_credential_refresh, commit_credential_rotation,
