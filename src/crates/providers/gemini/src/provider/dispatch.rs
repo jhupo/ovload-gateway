@@ -124,31 +124,29 @@ fn is_gzip(headers: &http::HeaderMap) -> bool {
 pub fn stream_attempt(
     provider: Arc<GeminiProvider>,
     selected: Arc<SelectedGeminiAccount>,
+    candidate_model: Option<UpstreamModelId>,
     model: UpstreamModelId,
     context: AttemptContext,
     operation: Operation,
     middleware_headers: Vec<MiddlewareHeader>,
 ) -> Result<ProviderStream, ProviderError> {
-    let operation_kind = operation.kind();
-    let image_request = matches!(&operation, Operation::GenerateImage(_));
-    let requested_effort = extract_requested_effort(&operation)?;
-    let resolved_model = provider
-        .resolve_upstream_model(&selected.account, &model, requested_effort.as_deref(), operation_kind)
-        .ok_or_else(|| ProviderError::new(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent))?;
-    let metadata = ProviderCallMetadata::new(
-        provider.kind().clone(),
-        UpstreamModelId::new(resolved_model.clone()).map_err(|_| {
-            ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
-        })?,
-        selected.account.id().clone(),
-        UpstreamTransport::new("http").map_err(|_| {
-            ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
-        })?,
-    )
-    .with_account_snapshot(Some(AccountHistorySnapshot::from_account(
-        &selected.account,
-    )));
-
+    let transport = UpstreamTransport::new("http").map_err(|_| {
+        ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
+    })?;
+    let metadata = match candidate_model {
+        Some(candidate_model) => ProviderCallMetadata::new(
+            provider.kind().clone(),
+            candidate_model,
+            selected.account.id().clone(),
+            transport,
+        ),
+        None => ProviderCallMetadata::for_provider_endpoint(
+            provider.kind().clone(),
+            selected.account.id().clone(),
+            transport,
+        ),
+    }
+    .with_account_snapshot(Some(AccountHistorySnapshot::from_account(&selected.account)));
     let lease = Arc::clone(&selected);
     let feedback = provider.ports().account_feedback();
     let events = async_stream::try_stream! {
@@ -157,20 +155,34 @@ pub fn stream_attempt(
         let rpc = if count_tokens { "countTokens" } else { "streamGenerateContent" };
         let (mut active_account, mut active_envelope) = provider
             .refresh_attempt_credential(selected.account.clone(), false).await?;
-        let valid_scope = |account: &ovload_core::account::ProviderAccount, revision| {
+        let validate_account_scope = |account: &ovload_core::account::ProviderAccount, revision| {
             if account.revision() != revision
                 || (!context.is_diagnostic_required_account() && (!account.enabled() || !account.model_access().allows(model.as_str())
                     || !matches!(account.credential_state(), ovload_core::account::CredentialState::Ready | ovload_core::account::CredentialState::Unknown)))
             {
                 return Err(ProviderError::new(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent));
             }
+            Ok(())
+        };
+        validate_account_scope(&active_account, active_account.revision())?;
+
+        let operation_kind = operation.kind();
+        let image_request = matches!(&operation, Operation::GenerateImage(_));
+        let requested_effort = extract_requested_effort(&operation)?;
+        let resolve_model = |account: &ovload_core::account::ProviderAccount| {
             provider.catalog_cooldown_scope(account, &model, requested_effort.as_deref(), operation_kind)
                 .filter(|scope| scope == &selected.cooldown_scope)
-                .filter(|_| provider.resolve_upstream_model(account, &model, requested_effort.as_deref(), operation_kind)
-                    .as_deref() == Some(resolved_model.as_str()))
+                .and_then(|_| provider.resolve_upstream_model(account, &model, requested_effort.as_deref(), operation_kind))
                 .ok_or_else(|| ProviderError::new(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent))
         };
-        valid_scope(&active_account, active_account.revision())?;
+        let resolved_model = resolve_model(&active_account)?;
+        let validate_refresh_scope = |account: &ovload_core::account::ProviderAccount, revision| {
+            validate_account_scope(account, revision)?;
+            if resolve_model(account)? != resolved_model {
+                return Err(ProviderError::new(ProviderErrorKind::NoEligibleAccount, UpstreamSendState::NotSent));
+            }
+            Ok(())
+        };
         let rest = active_account.authentication_kind() == "api_key";
         let catalog = provider.account_catalogs.published(active_account.id(), active_account.revision());
         let catalog_model = catalog.as_ref().and_then(|entry| entry.catalog.model(&resolved_model));
@@ -357,7 +369,7 @@ pub fn stream_attempt(
             let mut attempt = 0u8;
             loop {
                 context.revalidate_model_key().await?;
-                valid_scope(&provider.repository().get_account(active_account.id()).await?, active_account.revision())?;
+                validate_refresh_scope(&provider.repository().get_account(active_account.id()).await?, active_account.revision())?;
                 if let Some(project_id) = &project_id {
                     apply_quota_project_header(&mut headers, project_id, active_envelope.quota_project_id.as_ref())
                         .map_err(|_| ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
@@ -391,7 +403,7 @@ pub fn stream_attempt(
 
                 if !image_request && matches!(st, 502..=504) && let Some(secondary) = secondary {
                     context.revalidate_model_key().await?;
-                    valid_scope(&provider.repository().get_account(active_account.id()).await?, active_account.revision())?;
+                    validate_refresh_scope(&provider.repository().get_account(active_account.id()).await?, active_account.revision())?;
                     (st, ver, req_id, stream) = dispatch_single_origin(
                         &provider,
                         &active_account,
@@ -420,7 +432,7 @@ pub fn stream_attempt(
                         let (refreshed_account, refreshed_env) = provider
                             .refresh_attempt_credential(active_account.clone(), true)
                             .await?;
-                        valid_scope(&refreshed_account, refreshed_account.revision())?;
+                        validate_refresh_scope(&refreshed_account, refreshed_account.revision())?;
                         active_account = refreshed_account;
                         active_envelope = refreshed_env;
                         let bearer = format!(
@@ -459,7 +471,7 @@ pub fn stream_attempt(
             headers.insert(API_KEY_HEADER, active_envelope.api_key_header()
                 .map_err(|_| ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent))?);
             context.revalidate_model_key().await?;
-            valid_scope(&provider.repository().get_account(active_account.id()).await?, active_account.revision())?;
+            validate_refresh_scope(&provider.repository().get_account(active_account.id()).await?, active_account.revision())?;
             let response = client.post(url).headers(headers).body(final_body).send().await
                 .map_err(|error| {
                     let state = if error.is_connect() { UpstreamSendState::NotSent } else { UpstreamSendState::Ambiguous };
@@ -1377,6 +1389,456 @@ fn requests_image_modality<'a>(mut modalities: impl Iterator<Item = &'a str>) ->
 #[cfg(test)]
 mod stream_completion_tests {
     use super::*;
+
+    mod unpolled_ports {
+        use std::{sync::Arc, time::Duration};
+
+        use futures::future::BoxFuture;
+        use ovload_core::{
+            account::{
+                AccountStateChange, CredentialCasOutcome, CredentialCasUpdate, CredentialRevision,
+                LoadedCredential, NewProviderAccount, OpaqueProviderData, ProviderAccount,
+                ProviderAccountId, ProviderAccountStore, ProviderAccountUpdate, ProviderRefreshQuery,
+                QuotaAccessChange, QuotaObservation, QuotaObservationTouch, QuotaWriteOutcome,
+            },
+            diagnostics::{OperationalDiagnostics, OperationalFailure},
+            error::StoreError,
+            policy::ClientApiKeyId,
+            provider_ports::{
+                NewOAuthPendingFlow, OAuthPendingBinding, OAuthPendingClaimOutcome,
+                OAuthPendingConsumeOutcome, OAuthPendingFlowPort, OAuthPendingPutOutcome,
+                OAuthPendingReleaseOutcome, ProviderArtifactProfile, ProviderArtifactProfileCachePort,
+                ProviderCatalogCacheKey, ProviderCatalogCachePort, ProviderConcurrencyPool,
+                ProviderCooldown, ProviderCooldownPort, ProviderCooldownScope, ProviderCredentialState,
+                ProviderCredentialStatePort, ProviderLeaseAcquisition, ProviderLeasePort,
+                ProviderLeaseRequest, ProviderRefreshPolicy, ProviderRuntimePolicyPort,
+                ProviderSchedulingState, ProviderScopedCooldown, ProviderSessionAffinityKey,
+                ProviderSessionAffinityPort, ProviderSessionAlias, ProviderSessionBinding,
+                ProviderSessionExclusionPort, ProviderSessionExclusions, ProviderStoreError,
+                ProviderStorePorts,
+            },
+            routing::ProviderKind,
+        };
+
+        type PortFuture<'a, T> = BoxFuture<'a, Result<T, ProviderStoreError>>;
+
+        struct UnpolledPorts;
+
+        // Building stream metadata must not call any backing store.
+        macro_rules! reject_port_calls {
+            (async $port:ident { $(fn $method:ident($($args:tt)*) -> $result:ty;)* }) => {
+                #[async_trait::async_trait]
+                impl $port for UnpolledPorts {
+                    $(async fn $method($($args)*) -> $result {
+                        panic!(concat!("unexpected store call: ", stringify!($method)))
+                    })*
+                }
+            };
+            ($port:ident { $(fn $method:ident $(<$lifetime:lifetime>)? ($($args:tt)*) -> $result:ty;)* }) => {
+                impl $port for UnpolledPorts {
+                    $(fn $method $(<$lifetime>)? ($($args)*) -> $result {
+                        panic!(concat!("unexpected store call: ", stringify!($method)))
+                    })*
+                }
+            };
+        }
+
+        reject_port_calls!(async ProviderAccountStore {
+            fn create_account(&self, _: NewProviderAccount) -> Result<(), StoreError>;
+            fn get_account(
+                &self,
+                _: &ProviderAccountId,
+            ) -> Result<Option<ProviderAccount>, StoreError>;
+            fn list_accounts(&self) -> Result<Vec<ProviderAccount>, StoreError>;
+            fn list_for_provider(
+                &self,
+                _: &ProviderKind,
+                _: Option<&[ProviderAccountId]>,
+            ) -> Result<Vec<ProviderAccount>, StoreError>;
+            fn list_refresh_candidates(
+                &self,
+                _: ProviderRefreshQuery,
+            ) -> Result<Vec<LoadedCredential>, StoreError>;
+            fn load_credential(
+                &self,
+                _: &ProviderAccountId,
+                _: CredentialRevision,
+            ) -> Result<LoadedCredential, StoreError>;
+            fn load_current_credential(
+                &self,
+                _: &ProviderAccountId,
+            ) -> Result<LoadedCredential, StoreError>;
+            fn compare_and_swap_credential(
+                &self,
+                _: CredentialCasUpdate,
+            ) -> Result<CredentialCasOutcome, StoreError>;
+            fn get_quotas(
+                &self,
+                _: &[ProviderAccountId],
+            ) -> Result<Vec<QuotaObservation>, StoreError>;
+            fn compare_and_swap_quota(
+                &self,
+                _: QuotaObservation,
+            ) -> Result<QuotaWriteOutcome, StoreError>;
+            fn touch_quota_observation(
+                &self,
+                _: QuotaObservationTouch,
+            ) -> Result<QuotaWriteOutcome, StoreError>;
+            fn apply_quota_access(
+                &self,
+                _: QuotaAccessChange,
+            ) -> Result<QuotaWriteOutcome, StoreError>;
+            fn apply_state_change(&self, _: AccountStateChange) -> Result<(), StoreError>;
+            fn update_account(&self, _: ProviderAccountUpdate) -> Result<(), StoreError>;
+            fn set_enabled(&self, _: &ProviderAccountId, _: bool) -> Result<(), StoreError>;
+            fn delete_account(&self, _: &ProviderAccountId) -> Result<(), StoreError>;
+        });
+
+        reject_port_calls!(async OperationalDiagnostics {
+            fn record_failure(&self, _: OperationalFailure) -> Result<(), StoreError>;
+        });
+
+        reject_port_calls!(ProviderSessionAffinityPort {
+            fn load<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a ProviderSessionAffinityKey,
+            ) -> PortFuture<'a, Option<ProviderSessionBinding>>;
+            fn compare_and_bind<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a ProviderSessionAffinityKey,
+                _: Option<&'a ProviderSessionBinding>,
+                _: &'a ProviderAccountId,
+                _: Duration,
+            ) -> PortFuture<'a, Option<ProviderSessionBinding>>;
+            fn load_alias<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a ProviderSessionAffinityKey,
+            ) -> PortFuture<'a, Option<ProviderSessionAlias>>;
+            fn bind_alias<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a ProviderSessionAffinityKey,
+                _: &'a ProviderSessionAlias,
+                _: Duration,
+            ) -> PortFuture<'a, bool>;
+        });
+
+        reject_port_calls!(ProviderSessionExclusionPort {
+            fn load<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a ProviderSessionAffinityKey,
+            ) -> PortFuture<'a, Option<ProviderSessionExclusions>>;
+            fn record_failure<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a ProviderSessionAffinityKey,
+                _: &'a ProviderAccountId,
+                _: Duration,
+            ) -> PortFuture<'a, ProviderSessionExclusions>;
+            fn clear<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a ProviderSessionAffinityKey,
+                _: &'a str,
+            ) -> PortFuture<'a, bool>;
+        });
+
+        reject_port_calls!(ProviderCatalogCachePort {
+            fn replace<'a>(
+                &'a self,
+                _: &'a ProviderCatalogCacheKey,
+                _: &'a OpaqueProviderData,
+                _: Duration,
+            ) -> PortFuture<'a, ()>;
+            fn read<'a>(
+                &'a self,
+                _: &'a ProviderCatalogCacheKey,
+            ) -> PortFuture<'a, Option<OpaqueProviderData>>;
+        });
+
+        reject_port_calls!(ProviderArtifactProfileCachePort {
+            fn replace_if_newer(
+                &self,
+                _: ProviderArtifactProfile,
+                _: Duration,
+            ) -> PortFuture<'_, bool>;
+            fn read<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a str,
+            ) -> PortFuture<'a, Option<ProviderArtifactProfile>>;
+        });
+
+        reject_port_calls!(ProviderCooldownPort {
+            fn put_if_later(&self, _: ProviderCooldown) -> PortFuture<'_, bool>;
+            fn read<'a>(
+                &'a self,
+                _: &'a ProviderAccountId,
+            ) -> PortFuture<'a, Option<ProviderCooldown>>;
+            fn clear<'a>(
+                &'a self,
+                _: &'a ProviderAccountId,
+                _: CredentialRevision,
+            ) -> PortFuture<'a, bool>;
+            fn put_scoped_if_later(&self, _: ProviderScopedCooldown) -> PortFuture<'_, bool>;
+            fn read_scoped<'a>(
+                &'a self,
+                _: &'a ProviderAccountId,
+                _: &'a ProviderCooldownScope,
+            ) -> PortFuture<'a, Option<ProviderScopedCooldown>>;
+            fn clear_scoped<'a>(
+                &'a self,
+                _: &'a ProviderAccountId,
+                _: &'a ProviderCooldownScope,
+                _: CredentialRevision,
+            ) -> PortFuture<'a, bool>;
+            fn clear_all<'a>(&'a self, _: &'a ProviderAccountId) -> PortFuture<'a, bool>;
+            fn record_capacity_failure<'a>(
+                &'a self,
+                _: &'a ProviderAccountId,
+                _: Duration,
+                _: u32,
+            ) -> PortFuture<'a, u32>;
+            fn clear_after_success<'a>(
+                &'a self,
+                _: &'a ProviderAccountId,
+                _: CredentialRevision,
+            ) -> PortFuture<'a, ()>;
+            fn capacity_peak_in_flight<'a>(
+                &'a self,
+                _: &'a ProviderAccountId,
+            ) -> PortFuture<'a, Option<u32>>;
+        });
+
+        reject_port_calls!(ProviderCredentialStatePort {
+            fn replace(&self, _: ProviderCredentialState) -> PortFuture<'_, ()>;
+            fn read<'a>(
+                &'a self,
+                _: &'a ProviderAccountId,
+            ) -> PortFuture<'a, Option<ProviderCredentialState>>;
+            fn clear<'a>(&'a self, _: &'a ProviderAccountId) -> PortFuture<'a, bool>;
+            fn record_refresh_backoff<'a>(
+                &'a self,
+                _: &'a ProviderAccountId,
+                _: Duration,
+            ) -> PortFuture<'a, u32>;
+            fn clear_refresh_backoff<'a>(&'a self, _: &'a ProviderAccountId) -> PortFuture<'a, ()>;
+        });
+
+        reject_port_calls!(ProviderLeasePort {
+            fn load_state<'a>(
+                &'a self,
+                _: &'a ClientApiKeyId,
+                _: &'a ProviderKind,
+                _: &'a [ProviderAccountId],
+                _: ProviderConcurrencyPool,
+            ) -> PortFuture<'a, ProviderSchedulingState>;
+            fn try_acquire(
+                &self,
+                _: ProviderLeaseRequest,
+            ) -> PortFuture<'_, ProviderLeaseAcquisition>;
+        });
+
+        reject_port_calls!(OAuthPendingFlowPort {
+            fn put_if_absent(&self, _: NewOAuthPendingFlow) -> PortFuture<'_, OAuthPendingPutOutcome>;
+            fn claim_if_owner<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a OAuthPendingBinding,
+                _: &'a OAuthPendingBinding,
+                _: &'a OAuthPendingBinding,
+                _: Duration,
+            ) -> PortFuture<'a, OAuthPendingClaimOutcome>;
+            fn release_claim<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a OAuthPendingBinding,
+                _: &'a OAuthPendingBinding,
+                _: &'a OAuthPendingBinding,
+            ) -> PortFuture<'a, OAuthPendingReleaseOutcome>;
+            fn consume_claim<'a>(
+                &'a self,
+                _: &'a ProviderKind,
+                _: &'a OAuthPendingBinding,
+                _: &'a OAuthPendingBinding,
+                _: &'a OAuthPendingBinding,
+            ) -> PortFuture<'a, OAuthPendingConsumeOutcome>;
+        });
+
+        reject_port_calls!(ProviderRuntimePolicyPort {
+            fn load_refresh_policy(&self) -> PortFuture<'_, ProviderRefreshPolicy>;
+        });
+
+        pub(super) fn new() -> ProviderStorePorts {
+            let ports = Arc::new(UnpolledPorts);
+            ProviderStorePorts::new(
+                ports.clone(),
+                ports.clone(),
+                ports.clone(),
+                ports.clone(),
+                ports.clone(),
+                ports.clone(),
+                ports.clone(),
+                ports.clone(),
+                ports.clone(),
+                ports.clone(),
+                ports,
+            )
+        }
+    }
+
+    #[test]
+    fn stream_attempt_confirms_model_bound_and_model_less_candidates() {
+        use ovload_core::{
+            account::{CredentialRevision, ProviderAccount, ProviderAccountId},
+            engine::{AccountAttemptContext, ModelRequestId, RequestAttemptContext},
+            lifecycle::Deadline,
+            operation::{
+                GenerateRequest, ImageRequest, ImageRequestKind, OperationKind, ProtocolPayload,
+                RawJsonPayload,
+            },
+            policy::ClientApiKeyId,
+            provider_ports::ProviderCooldownScope,
+            routing::{
+                ConfigRevision, ModelCapabilities, ProviderKind, ProviderModel, PublicModelId,
+                RuntimeAccount, RuntimeAccountDirectory, RuntimeSnapshot,
+            },
+            settings::SettingsValues,
+        };
+
+        let kind = ProviderKind::new("gemini").unwrap();
+        let provider = Arc::new(GeminiProvider::new(
+            kind.clone(),
+            crate::GeminiConfig::default(),
+            unpolled_ports::new(),
+            Arc::new(crate::transport::http2::GatewayHttp2Transport::new(1).unwrap()),
+        ));
+        let model = UpstreamModelId::new("gemini-4-neon").unwrap();
+        let account_id = ProviderAccountId::new("acct_gemini").unwrap();
+        let account = ProviderAccount::new(
+            account_id.clone(),
+            kind.clone(),
+            "Antigravity".to_owned(),
+            None,
+            "oauth".to_owned(),
+            CredentialRevision::new(1).unwrap(),
+            None,
+        );
+        let body = serde_json::json!({"input": "hello", "reasoning_effort": "medium"});
+        let operation = Operation::Generate(GenerateRequest::from_protocol_payload(
+            ProtocolPayload::json_object("openai", body.as_object().unwrap().clone()).unwrap(),
+        ));
+        let catalog = crate::transport::catalog::GeminiCatalogSnapshot::from_catalog_entries([(
+            "gemini-4-neon-medium".to_owned(),
+            None,
+            Some(model.as_str().to_owned()),
+        )]);
+        let revision = account.revision();
+        let write = provider.account_catalogs.begin(&account_id, revision);
+        provider.account_catalogs.commit(&write, revision, catalog).unwrap();
+        let effort = extract_requested_effort(&operation).unwrap();
+        assert_eq!(
+            provider
+                .resolve_upstream_model(&account, &model, effort.as_deref(), operation.kind())
+                .as_deref(),
+            Some("gemini-4-neon-medium")
+        );
+
+        let snapshot = RuntimeSnapshot::new(
+            ConfigRevision::new(1).unwrap(),
+            SettingsValues::new(3, "smart", Default::default(), None, None),
+            vec![kind.clone()],
+            vec![ProviderModel::new(
+                kind.clone(),
+                model.clone(),
+                ModelCapabilities::new(BTreeSet::from([OperationKind::Generate]), None),
+            )],
+            Vec::new(),
+        )
+        .unwrap()
+        .with_account_directory(Arc::new(RuntimeAccountDirectory::new(
+            [(account_id.clone(), RuntimeAccount::new(kind.clone(), BTreeSet::new()))].into(),
+        )));
+        let plan = snapshot
+            .plan(
+                &PublicModelId::new(model.as_str()).unwrap(),
+                &operation,
+                snapshot.all_account_scope(),
+                &Default::default(),
+            )
+            .unwrap();
+        let candidate = &plan.candidates()[0];
+        let lease = |model| {
+            Arc::new(SelectedGeminiAccount {
+                account: account.clone(),
+                cooldown_scope: ProviderCooldownScope::upstream_model(model),
+                _guard: Box::new(()),
+            })
+        };
+        let context = |model: &UpstreamModelId, account_context| {
+            AttemptContext::new(
+                RequestAttemptContext::new(
+                    ModelRequestId::new("req_gemini_metadata").unwrap(),
+                    ClientApiKeyId::new("key_gemini").unwrap(),
+                )
+                .with_requested_model(Some(PublicModelId::new(model.as_str()).unwrap())),
+                std::num::NonZeroU32::MIN,
+                Deadline::default(),
+                plan.account_selection_policy(),
+                account_context,
+                None,
+                Default::default(),
+            )
+        };
+        let stream = stream_attempt(
+            Arc::clone(&provider),
+            lease(model.clone()),
+            candidate.upstream_model().cloned(),
+            model.clone(),
+            context(&model, AccountAttemptContext::default()),
+            operation,
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(stream.metadata().confirms(candidate));
+        assert_eq!(stream.metadata().upstream_model(), Some(&model));
+
+        let image_model = UpstreamModelId::new("gemini-image").unwrap();
+        let image = Operation::GenerateImage(ImageRequest::from_raw_json(
+            ImageRequestKind::Generation,
+            RawJsonPayload::new("openai", Bytes::from_static(br#"{"prompt":"hello"}"#)).unwrap(),
+        ));
+        let diagnostic_plan = snapshot
+            .plan_provider_endpoint(
+                &kind,
+                None,
+                &image,
+                snapshot.all_account_scope(),
+                &Default::default(),
+            )
+            .unwrap();
+        let diagnostic_candidate = &diagnostic_plan.candidates()[0];
+        assert_eq!(diagnostic_candidate.upstream_model(), None);
+        let stream = stream_attempt(
+            provider,
+            lease(image_model.clone()),
+            None,
+            image_model.clone(),
+            context(
+                &image_model,
+                AccountAttemptContext::diagnostic(BTreeSet::new(), account_id, None),
+            ),
+            image,
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(stream.metadata().confirms(diagnostic_candidate));
+        assert_eq!(stream.metadata().upstream_model(), None);
+    }
 
     #[test]
     fn native_rest_sse_rejects_truncated_usage_after_finish_reason() {

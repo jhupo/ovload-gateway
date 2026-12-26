@@ -263,10 +263,9 @@ impl AccountScheduler for GeminiAccountScheduler {
             ));
         }
         validate_operation(request.operation())?;
-        let model = request
-            .candidate()
-            .upstream_model()
-            .cloned()
+        let candidate_model = request.candidate().upstream_model().cloned();
+        let model = candidate_model
+            .clone()
             .or_else(|| {
                 if context.is_diagnostic_required_account()
                     && matches!(request.operation(), Operation::GenerateImage(_))
@@ -319,6 +318,7 @@ impl AccountScheduler for GeminiAccountScheduler {
                                 crate::provider::dispatch::stream_attempt(
                                     provider,
                                     selected,
+                                    candidate_model,
                                     model,
                                     terminal_context,
                                     operation,
