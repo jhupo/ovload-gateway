@@ -2605,6 +2605,15 @@ async fn consume_charged_prefix(session: &mut dyn ExecutionSession) {
 }
 
 fn assert_cleanup_completed(admissions: &Admissions, budget: &Budget, request_id: &ModelRequestId) {
+    assert_cleanup_completed_with_amount(admissions, budget, request_id, known_charge());
+}
+
+fn assert_cleanup_completed_with_amount(
+    admissions: &Admissions,
+    budget: &Budget,
+    request_id: &ModelRequestId,
+    expected_amount: Decimal,
+) {
     assert!(!admissions.active.load(Ordering::SeqCst));
     assert_eq!(admissions.releases.load(Ordering::SeqCst), 1);
     assert_eq!(budget.settlements.load(Ordering::SeqCst), 1);
@@ -2612,7 +2621,7 @@ fn assert_cleanup_completed(admissions: &Admissions, budget: &Budget, request_id
     assert_eq!(charges.len(), 1);
     assert_eq!(charges[0].request_id, *request_id);
     assert_eq!(charges[0].key_id.as_str(), "key_start_test");
-    assert_eq!(charges[0].amount_usd, known_charge());
+    assert_eq!(charges[0].amount_usd, expected_amount);
 }
 
 #[test]
@@ -2721,7 +2730,12 @@ fn detached_cleanup_settles_cancelled_execution_and_resumes_existing_settlement(
                 .send(())
                 .expect("detached cleanup retains settlement");
             detached.await;
-            assert_cleanup_completed(&admissions, &budget, &started.request_id);
+            assert_cleanup_completed_with_amount(
+                &admissions,
+                &budget,
+                &started.request_id,
+                Decimal::ZERO,
+            );
         }
     });
 }
