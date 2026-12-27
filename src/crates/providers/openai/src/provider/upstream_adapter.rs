@@ -170,11 +170,21 @@ impl UpstreamAccountConnection for SelectedConnection {
                 _ => None,
             };
             if let Some(failure) = failure {
-                let _ = self
+                if let Err(error) = self
                     .provider
                     .selector
                     .record_failure(self.lease.account(), failure, None)
-                    .await;
+                    .await
+                {
+                    tracing::warn!(
+                        provider = PROVIDER_NAME,
+                        account_id = %self.lease.account_id(),
+                        credential_revision = self.lease.account().revision().get(),
+                        failure = ?failure,
+                        error = %error,
+                        "Failed to persist OpenAI account failure state from upstream adapter"
+                    );
+                }
                 if error.kind() == ProviderErrorKind::QuotaExhausted {
                     schedule_authoritative_quota_refresh_after_failure(
                         &self.provider.quota,

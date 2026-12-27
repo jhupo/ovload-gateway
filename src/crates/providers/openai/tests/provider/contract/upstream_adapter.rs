@@ -1344,6 +1344,12 @@ async fn upstream_adapter_reloads_rotated_credentials_and_proxy_without_acceptin
         failed.last_error_reason(),
         Some(ovload_core::account::AccountErrorReason::AccessTokenExpired)
     );
+    assert_eq!(
+        failed
+            .status_projection(SystemTime::now(), None)
+            .status,
+        ovload_core::account::AccountStatus::Error
+    );
     assert!(failed.next_refresh_at().is_some());
     assert!(upstream.received_requests().await.unwrap().is_empty());
 }
