@@ -120,6 +120,10 @@ function MonitoringContent() {
       try {
         const next = JSON.parse((event as MessageEvent<string>).data) as MonitoringSnapshot
         queryClient.setQueryData(snapshotQueryKey, next)
+        const nextPage = Math.max(0, next.activeSummary.page - 1)
+        if (nextPage < activePage) {
+          setActivePage(nextPage)
+        }
       } catch {
         // Ignore malformed tick payloads and let next event refresh state.
       }
@@ -143,11 +147,6 @@ function MonitoringContent() {
   const clampedPage = snapshot.data
     ? Math.max(0, snapshot.data.activeSummary.page - 1)
     : activePage
-  useEffect(() => {
-    if (snapshot.data && clampedPage < activePage) {
-      setActivePage(clampedPage)
-    }
-  }, [snapshot.data, clampedPage, activePage])
 
   const summary = useQuery({
     queryKey: ['admin-observability', session?.id, 'monitoring', window],

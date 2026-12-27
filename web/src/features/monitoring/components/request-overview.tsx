@@ -228,7 +228,7 @@ function RequestDetailDialogContent({
       ? Math.max(0, attempts.attemptCount - logical.requestCount)
       : undefined
 
-  let metrics: [string, string][] = []
+  let metrics: [string, string][]
   if (cardKey === 'success') {
     metrics = [
       [t('monitoring.requests.sla'), pct(overview.data?.health.successRate)],
