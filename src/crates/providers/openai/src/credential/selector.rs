@@ -1502,7 +1502,8 @@ impl CodexCredentialSelector {
             return;
         }
         let observed_at = SystemTime::now();
-        if current.credential_state() != CredentialState::Ready
+        if (current.credential_state() != CredentialState::Ready
+            || current.last_error_reason() == Some(AccountErrorReason::AccessTokenExpired))
             && let Err(error) = self
                 .repository
                 .apply_state(&current, CredentialState::Ready, observed_at)

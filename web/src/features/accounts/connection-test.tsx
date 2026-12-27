@@ -187,6 +187,7 @@ export function AccountConnectionTest({
         setPending(false)
         setFinished(Date.now())
       }
+      void invalidateAccountQueries(client, owner)
     }
   }
 

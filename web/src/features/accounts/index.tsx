@@ -588,7 +588,6 @@ function AccountsContent() {
             account={testing}
             onClose={() => {
               setTesting(null)
-              void invalidateAccountQueries(client, owner)
               focusAccount(testing.id)
             }}
           />

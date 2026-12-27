@@ -64,11 +64,15 @@ describe('SwitchLabeled', () => {
         await new Promise(requestAnimationFrame)
         const bounds = track.getBoundingClientRect()
         const rect = thumb.getBoundingClientRect()
+        const hidden = track.querySelector('[aria-hidden="true"]')!
+        expect(getComputedStyle(hidden).opacity).toBe('0')
         expect(rect.left).toBeGreaterThanOrEqual(bounds.left)
         expect(rect.right).toBeLessThanOrEqual(bounds.right)
       } while (performance.now() - start < 250)
       const bounds = track.getBoundingClientRect()
       const rect = thumb.getBoundingClientRect()
+      const visible = track.querySelector('[aria-hidden="false"]')!
+      expect(getComputedStyle(visible).opacity).toBe('1')
       expect(checked ? bounds.right - rect.right : rect.left - bounds.left).toBeCloseTo(5, 0)
     }
   })

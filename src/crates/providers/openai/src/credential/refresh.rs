@@ -659,11 +659,16 @@ impl CodexCredentialRefreshService {
         let message = upstream_message
             .filter(|message| !message.trim().is_empty())
             .map(str::to_owned);
-        let error_reason = upstream.map(|_| {
-            account
-                .credential_state()
-                .error_reason()
-                .unwrap_or(AccountErrorReason::AccessTokenExpired)
+        // A transient failure during proactive refresh does not reject the access token.
+        let error_reason = upstream.and_then(|failure| {
+            account.credential_state().error_reason().or_else(|| {
+                (failure.status() == 401
+                    || account.last_error_reason() == Some(AccountErrorReason::AccessTokenExpired)
+                    || account
+                        .access_token_expires_at()
+                        .is_some_and(|expiry| expiry <= SystemTime::now()))
+                .then_some(AccountErrorReason::AccessTokenExpired)
+            })
         });
         match self
             .repository

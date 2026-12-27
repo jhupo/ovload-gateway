@@ -32,6 +32,9 @@ const SwitchLabeled = ({
   const [uncontrolled, setUncontrolled] = useState(defaultChecked)
   const checked = checkedProp ?? uncontrolled
   const longestLabel = Math.max(onLabel.length, offLabel.length)
+  // Hide the outgoing label immediately and reveal the new one behind the thumb.
+  const revealLabel =
+    'motion-safe:transition-opacity motion-safe:delay-75 motion-safe:duration-75'
 
   const updateChecked = (next: boolean) => {
     if (checkedProp === undefined) setUncontrolled(next)
@@ -59,8 +62,8 @@ const SwitchLabeled = ({
       >
         <span
           className={cn(
-            'absolute start-2 text-xs font-medium tracking-wide text-primary-foreground uppercase motion-safe:transition-opacity',
-            !checked && 'opacity-0'
+            'absolute start-2 text-xs font-medium tracking-wide text-primary-foreground uppercase',
+            checked ? revealLabel : 'opacity-0'
           )}
           aria-hidden={!checked}
         >
@@ -68,8 +71,8 @@ const SwitchLabeled = ({
         </span>
         <span
           className={cn(
-            'absolute end-2 text-xs font-medium tracking-wide text-foreground uppercase motion-safe:transition-opacity',
-            checked && 'opacity-0'
+            'absolute end-2 text-xs font-medium tracking-wide text-foreground uppercase',
+            checked ? 'opacity-0' : revealLabel
           )}
           aria-hidden={checked}
         >
@@ -77,7 +80,7 @@ const SwitchLabeled = ({
         </span>
         <SwitchPrimitive.Thumb
           className={cn(
-            'pointer-events-none absolute start-1 z-10 flex shrink-0 items-center justify-center rounded-full bg-background shadow-sm motion-safe:transition-[inset-inline-start] motion-safe:duration-150 motion-safe:ease-out',
+            'pointer-events-none absolute start-1 z-10 flex shrink-0 items-center justify-center rounded-full bg-background shadow-sm motion-safe:transition-[inset-inline-start] motion-safe:duration-150 motion-safe:ease-in-out',
             size === 'sm'
               ? 'size-4 data-[state=checked]:start-[calc(100%-1.25rem)]'
               : 'size-6 data-[state=checked]:start-[calc(100%-1.75rem)]',

@@ -711,10 +711,12 @@ pub fn resolve_account_status(
         return status_projection(AccountStatus::Disabled);
     }
     let credential_error = facts.credential_state.error_reason().or_else(|| {
-        facts
-            .access_token_expires_at
-            .is_some_and(|expires_at| expires_at <= now)
-            .then_some(AccountErrorReason::AccessTokenExpired)
+        // An upstream rejection can precede expiry while OAuth recovery is pending.
+        (facts.last_error_reason == Some(AccountErrorReason::AccessTokenExpired)
+            || facts
+                .access_token_expires_at
+                .is_some_and(|expires_at| expires_at <= now))
+        .then_some(AccountErrorReason::AccessTokenExpired)
     });
     if let Some(default_reason) = credential_error {
         return AccountStatusProjection {

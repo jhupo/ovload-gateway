@@ -544,25 +544,11 @@ async fn scheduled_refresh_persists_the_original_upstream_error_message() {
     );
 }
 
-#[tokio::test]
-async fn scheduled_refresh_persists_retryable_message_inside_the_two_hour_window() {
-    let store = Arc::new(MemoryAccountStore::default());
-    let policy = MutableRuntimePolicy::new(Duration::from_secs(5 * 60));
-    let upstream_message = "Invalid refresh token.";
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
-            "error": {
-                "message": upstream_message,
-                "type": "invalid_request_error",
-                "code": "invalid_refresh_token"
-            }
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let service = CodexCredentialRefreshService::new(
+fn http_refresh_service(
+    store: &Arc<MemoryAccountStore>,
+    server: &MockServer,
+) -> CodexCredentialRefreshService {
+    CodexCredentialRefreshService::new(
         store.repository(),
         Arc::new(OpenAiTokenClient::new(
             reqwest::Client::builder()
@@ -577,9 +563,57 @@ async fn scheduled_refresh_persists_retryable_message_inside_the_two_hour_window
         )),
         Arc::new(RefreshLeases),
         Arc::new(RefreshCredentialState),
-        policy,
+        MutableRuntimePolicy::new(Duration::from_secs(5 * 60)),
         Arc::new(crate::RecordingDiagnostics::default()),
+    )
+}
+
+#[tokio::test]
+async fn proactive_refresh_outage_does_not_reject_a_valid_access_token() {
+    let store = Arc::new(MemoryAccountStore::default());
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let service = http_refresh_service(&store, &server);
+    let id = "acct_proactive_refresh";
+    seed_refreshable_account(
+        &store,
+        id,
+        SystemTime::now() + Duration::from_secs(60),
+        None,
+    )
+    .await;
+    service.refresh_due().await.unwrap();
+    let account = store.account(id).unwrap();
+    assert!(account.next_refresh_at().is_some());
+    assert_eq!(
+        account.status_projection(SystemTime::now(), None).status,
+        AccountStatus::Normal
     );
+}
+
+#[tokio::test]
+async fn scheduled_refresh_persists_retryable_message_inside_the_two_hour_window() {
+    let store = Arc::new(MemoryAccountStore::default());
+    let upstream_message = "Invalid refresh token.";
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+            "error": {
+                "message": upstream_message,
+                "type": "invalid_request_error",
+                "code": "invalid_refresh_token"
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let service = http_refresh_service(&store, &server);
     let account_id = "acct_retryable_unauthorized";
     let expires_at = SystemTime::now()
         .checked_sub(Duration::from_secs(30 * 60))

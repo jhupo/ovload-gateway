@@ -1,6 +1,26 @@
 import { expect, test } from '../../web/node_modules/@playwright/test'
 import { mockManagementDirectory } from './management-directory-fixture'
 
+test('refreshes the account directory as soon as an upstream test rejects the token', async ({ page }) => {
+  await mockManagementDirectory(page, 'zh')
+  await page.route('**/api/admin/accounts/connection-test/models', route => route.fulfill({
+    json: { code: 200, data: { models: [{ id: 'fixture', label: 'Fixture', kind: 'text' }] } },
+  }))
+  await page.route('**/api/admin/accounts/connection-test', route => route.fulfill({
+    contentType: 'text/event-stream',
+    body: 'data: {"type":"error","error":"token_revoked","upstreamStatus":401}\n\n',
+  }))
+  await page.goto('/accounts')
+  await page.locator('[data-account-actions="account-1"]').filter({ visible: true }).click()
+  await page.getByRole('menuitem', { name: '连接测试', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '测试账号连接' })
+  const refresh = page.waitForRequest(request => new URL(request.url()).pathname === '/api/admin/accounts', { timeout: 5000 })
+  await dialog.getByRole('button', { name: '开始测试' }).click()
+  await expect(dialog.getByRole('log')).toContainText('HTTP 401')
+  await refresh
+  await expect(dialog).toBeVisible()
+})
+
 for (const mobile of [false, true]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`upstream accounts ${mobile ? 'mobile' : 'desktop'} ${theme}`, async ({ page }, testInfo) => {

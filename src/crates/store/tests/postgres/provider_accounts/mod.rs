@@ -702,6 +702,29 @@ async fn credential_error_message_is_persisted_and_cleared_on_recovery() {
     .expect("read recoverable refresh failure");
     assert_eq!(recoverable.0.as_deref(), Some("access_token_expired"));
     assert_eq!(recoverable.1.as_deref(), Some("Invalid refresh token."));
+    let directory = admin_account_store(&database.pool);
+    let errors = AccountListQuery {
+        page: 1,
+        page_size: PageSize::new(10).unwrap(),
+        provider_kind: None,
+        group_filter: None,
+        search: None,
+        status: Some(AccountStatus::Error),
+        sort: None,
+    };
+    let page = directory
+        .list_accounts(errors.clone(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        (page.total, page.summary.error, page.summary.normal),
+        (1, 1, 0)
+    );
+    assert_eq!(page.items[0].projection.status, AccountStatus::Error);
+    assert_eq!(
+        page.items[0].projection.error_reason,
+        Some(AccountErrorReason::AccessTokenExpired)
+    );
 
     repository
         .apply_state_change(AccountStateChange {
@@ -722,6 +745,14 @@ async fn credential_error_message_is_persisted_and_cleared_on_recovery() {
             .await
             .expect("read cleared error message");
     assert_eq!(cleared, None);
+    let page = directory
+        .list_accounts(errors, Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        (page.total, page.summary.error, page.summary.normal),
+        (0, 0, 1)
+    );
 
     database.close().await;
 }

@@ -13,10 +13,10 @@ use std::time::{Duration, SystemTime};
 use futures::executor::block_on;
 use ovload_core::account::{
     AccountAttemptFeedback, AccountConcurrencyLimit, AccountErrorReason, AccountFeedbackStats,
-    AccountSelectionPolicy, AccountStateChange, AccountWeight, CredentialState, OpaqueProviderData,
-    ProviderAccount, ProviderAccountId, ProviderAccountStore as _, QuotaAccessChange,
-    QuotaAccessState, QuotaEvidence, QuotaObservation, QuotaState, QuotaWriteOutcome,
-    RotationStrategy,
+    AccountSelectionPolicy, AccountStateChange, AccountStatus, AccountWeight, CredentialState,
+    OpaqueProviderData, ProviderAccount, ProviderAccountId, ProviderAccountStore as _,
+    QuotaAccessChange, QuotaAccessState, QuotaEvidence, QuotaObservation, QuotaState,
+    QuotaWriteOutcome, RotationStrategy,
 };
 use ovload_core::engine::continuation::{
     ContinuationBinding, NativeContinuationPin, PreviousResponseId,
@@ -1233,6 +1233,19 @@ fn early_oauth_credential_expiry_schedules_immediate_refresh() {
     let next_refresh = retained.next_refresh_at().expect("scheduled refresh");
     assert!(next_refresh >= before && next_refresh <= SystemTime::now());
     assert!(next_refresh < account.next_refresh_at().unwrap());
+    let status =
+        |account: &ProviderAccount| account.status_projection(SystemTime::now(), None).status;
+    assert_eq!(status(&retained), AccountStatus::Error);
+    block_on(selector.record_success(&account));
+    assert_eq!(
+        status(&store.account("acct_primary").unwrap()),
+        AccountStatus::Error
+    );
+    block_on(selector.record_success(&retained));
+    assert_eq!(
+        status(&store.account("acct_primary").unwrap()),
+        AccountStatus::Normal
+    );
 }
 
 #[test]
