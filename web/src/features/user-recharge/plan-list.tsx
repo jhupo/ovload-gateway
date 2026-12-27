@@ -31,11 +31,9 @@ const icons = [
 
 export function PlanList({
   methods,
-  simulation,
   checkout,
 }: {
   methods: RechargeMethod[]
-  simulation: boolean
   checkout: PaymentOrderState
 }) {
   const { t, i18n } = useTranslation()
@@ -74,7 +72,7 @@ export function PlanList({
   const planId = selected?.id
   const revision = selected?.revision
   const quote = useQuery({
-    queryKey: ['subscription-quote', owner, planId, revision, method, simulation],
+    queryKey: ['subscription-quote', owner, planId, revision, method],
     enabled: !expired && !!planId && revision !== undefined && !!method,
     queryFn: ({ signal }) => {
       if (!planId || revision === undefined)
@@ -85,16 +83,10 @@ export function PlanList({
     retry: false,
   })
   const price = quote.isSuccess && !quote.isFetching ? quote.data : undefined
-  const preview = simulation || !!price?.simulation
   async function purchase() {
     if (expired || (selected?.saleEndsAt && Date.parse(selected.saleEndsAt) <= Date.now())) return
     if (busy || !price || !planId || revision === undefined || !method) return
     if (!checkout.canCheckout(price.mobileRedirect)) return
-    if (preview) {
-      checkout.startPreview({ method, totalCny: price.totalCny, planName: selected?.name }, price.mobileRedirect)
-      setSelected(null)
-      return
-    }
     const result = await checkout.submitIntent({
       planId,
       revision,
@@ -227,7 +219,7 @@ export function PlanList({
             {t('userRecharge.duration', { count: selected?.days })}
           </span>
         }
-        confirmText={tr(preview ? 'previewPayment' : 'confirmPayment')}
+        confirmText={tr('confirmPayment')}
         disabled={busy || expired || !price}
         isLoading={checkout.pending}
         handleConfirm={() => void purchase()}

@@ -315,8 +315,13 @@ export type UsageSummary = {
   }
   attempts: {
     attemptCount: number
+    successCount?: number
     failureCount: number
+    cancelledCount?: number
+    incompleteCount?: number
     rateLimitedCount: number
+    authFailureCount?: number
+    provider5xxCount?: number
     costCoverage: CostCoverage
     costs: Cost[]
   }

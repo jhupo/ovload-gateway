@@ -33,7 +33,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { MonthAndYearCalendar } from '@/components/shadcn-space/calendar/calendar-05'
 import { moneyToCents, positiveInteger } from './data'
 
-const codeTypes = ['balance', 'subscription', 'invitation'] as const
+const codeTypes = ['balance', 'subscription'] as const
 
 export function CodeGenerator({
   onClose,
@@ -171,11 +171,7 @@ export function CodeGenerator({
                   {tr('invalid')}
                 </p>
               )}
-              <div
-                className={
-                  type === 'invitation' ? 'space-y-2 sm:col-span-2' : 'space-y-2'
-                }
-              >
+              <div className='space-y-2'>
                 <Label htmlFor='code-type'>{tr('type')}</Label>
                 <Select
                   value={type}

@@ -6,7 +6,6 @@ import { payments } from '@/api/payments'
 import { useIdentitySession } from '@/stores/identity-session'
 import { formatBalanceUsd } from '@/lib/usd'
 import { useWallet } from '@/hooks/use-wallet'
-import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { QueryState } from '@/components/query-state'
 import { BalanceForm } from './balance-form'
@@ -83,9 +82,6 @@ function UserRechargeContent({ owner }: { owner: string }) {
                 </TabsTrigger>
               )}
             </TabsList>
-            {settings.simulation && (
-              <Badge variant='secondary'>{t('userRecharge.simulation')}</Badge>
-            )}
             {active === 'balance' && (
               <div className='flex w-full items-center gap-2 text-sm text-muted-foreground sm:w-auto'>
                 <Wallet className='size-4' />
@@ -113,7 +109,7 @@ function UserRechargeContent({ owner }: { owner: string }) {
           )}
           {plans && (
             <TabsContent value='plans' className='m-0'>
-              <PlanList methods={settings.methods} simulation={settings.simulation} checkout={checkout} />
+              <PlanList methods={settings.methods} checkout={checkout} />
             </TabsContent>
           )}
         </Tabs>

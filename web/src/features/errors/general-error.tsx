@@ -1,7 +1,7 @@
-import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { useErrorNavigation } from './error-navigation'
 
 type GeneralErrorProps = React.HTMLAttributes<HTMLDivElement> & {
   minimal?: boolean
@@ -11,8 +11,7 @@ export function GeneralError({
   className,
   minimal = false,
 }: GeneralErrorProps) {
-  const navigate = useNavigate()
-  const { history } = useRouter()
+  const { goBack, goHome } = useErrorNavigation()
   const { t } = useTranslation()
   return (
     <div className={cn('h-svh w-full', className)}>
@@ -26,10 +25,10 @@ export function GeneralError({
         </p>
         {!minimal && (
           <div className='mt-6 flex gap-4'>
-            <Button variant='outline' onClick={() => history.go(-1)}>
+            <Button variant='outline' onClick={goBack}>
               {t('errors.go_back')}
             </Button>
-            <Button onClick={() => navigate({ to: '/' })}>
+            <Button onClick={goHome}>
               {t('errors.back_to_home')}
             </Button>
           </div>

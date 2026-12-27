@@ -233,9 +233,13 @@ async fn load(
     cipher: Option<&ProviderCredentialCipher>,
 ) -> IdentityResult<ModelKeyRecord> {
     let query = if lock {
-        "select * from client_api_keys where tenant_id=$1 and user_id=$2 and id=$3 for update"
+        "select k.*, k.billing_mode as billing_source, s.plan->>'name' as subscription_name
+         from client_api_keys k left join commerce_subscriptions s on s.id=k.subscription_id
+         where k.tenant_id=$1 and k.user_id=$2 and k.id=$3 for update of k"
     } else {
-        "select * from client_api_keys where tenant_id=$1 and user_id=$2 and id=$3"
+        "select k.*, k.billing_mode as billing_source, s.plan->>'name' as subscription_name
+         from client_api_keys k left join commerce_subscriptions s on s.id=k.subscription_id
+         where k.tenant_id=$1 and k.user_id=$2 and k.id=$3"
     };
     let row = sqlx::query(query)
         .bind(owner.tenant_id.as_uuid())
@@ -271,6 +275,9 @@ fn record(
         None
     };
     Ok(ModelKeyRecord {
+        billing_source: row.try_get("billing_source").map_err(db_error)?,
+        subscription_id: row.try_get("subscription_id").map_err(db_error)?,
+        subscription_name: row.try_get("subscription_name").map_err(db_error)?,
         config_revision,
         id,
         secret,

@@ -52,11 +52,11 @@ pub(super) async fn read(
     let rows = sqlx::query("select to_timestamp(floor(extract(epoch from m.started_at)::double precision/$5::double precision)*$5::double precision) as bucket,
         count(*)::bigint as requests,count(*) filter(where m.outcome='succeeded')::bigint as succeeded,
         count(*) filter(where m.outcome='failed')::bigint as failed,
-        case when count(m.total_tokens)=count(*) then sum(m.total_tokens)::bigint end as tokens,
-        count(m.request_observation_json #>> '{timings,local,latencyMs}')::bigint as latency_samples,
-        count(m.request_observation_json #>> '{timings,local,firstTokenMs}')::bigint as first_token_samples,
-        avg((m.request_observation_json #>> '{timings,local,latencyMs}')::double precision) as latency_ms,
-        avg((m.request_observation_json #>> '{timings,local,firstTokenMs}')::double precision) as first_token_ms
+        coalesce(sum(m.total_tokens) filter(where m.outcome='succeeded' and coalesce(m.request_observation_json #>> '{request,requestKind}', '') <> 'prewarm'), 0)::bigint as tokens,
+        count(m.request_observation_json #>> '{timings,local,latencyMs}') filter(where m.outcome='succeeded' and coalesce(m.request_observation_json #>> '{request,requestKind}', '') <> 'prewarm')::bigint as latency_samples,
+        count(m.request_observation_json #>> '{timings,local,firstTokenMs}') filter(where m.outcome='succeeded' and coalesce(m.request_observation_json #>> '{request,requestKind}', '') <> 'prewarm')::bigint as first_token_samples,
+        avg((m.request_observation_json #>> '{timings,local,latencyMs}')::double precision) filter(where m.outcome='succeeded' and coalesce(m.request_observation_json #>> '{request,requestKind}', '') <> 'prewarm') as latency_ms,
+        avg((m.request_observation_json #>> '{timings,local,firstTokenMs}')::double precision) filter(where m.outcome='succeeded' and coalesce(m.request_observation_json #>> '{request,requestKind}', '') <> 'prewarm') as first_token_ms
         from model_requests m where m.owns_client_admission and m.started_at >= $1 and m.started_at < $2
         and ($3::text[] is null or m.provider_kind=any($3)) and ($4::text is null or (m.request_observation_json #> '{routing,groupRefs}') ? $4)
         group by bucket order by bucket")
@@ -95,7 +95,7 @@ pub(super) async fn read(
         from model_requests m join identity_users u on u.id=m.user_id and u.tenant_id=m.tenant_id
         where m.owns_client_admission and m.outcome='running'
         and ($1::text[] is null or m.provider_kind=any($1)) and ($2::text is null or (m.request_observation_json #> '{routing,groupRefs}') ? $2)
-        group by m.user_id,u.display_name,m.provider_kind,u.max_concurrency,wait_state order by concurrent desc,m.user_id")
+        group by m.user_id,u.display_name,m.provider_kind,u.max_concurrency,wait_state order by concurrent desc,m.user_id,m.provider_kind nulls last,wait_state")
         .bind(provider.as_deref().map(provider_filter_kinds)).bind(&group).bind(&account_waits).fetch_all(&mut *tx).await.map_err(db_error)?;
     let mut active = Vec::new();
     for row in rows {
@@ -117,7 +117,7 @@ pub(super) async fn read(
             }
         }
         if !counts.is_empty() {
-            let users=sqlx::query("select id::text,display_name,max_concurrency from identity_users where id::text=any($1)")
+            let users=sqlx::query("select id::text,display_name,max_concurrency from identity_users where id::text=any($1) order by id")
                 .bind(counts.keys().cloned().collect::<Vec<_>>()).fetch_all(&mut *tx).await.map_err(db_error)?;
             for row in users {
                 let id: String = row.try_get("id").map_err(db_error)?;

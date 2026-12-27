@@ -64,13 +64,13 @@ pub(super) async fn read(
             "select p.id,null::uuid user_id,p.created_at stamp,p.document->>'name' search,case when p.document->>'published'='true' and coalesce((p.document->>'saleEndsAt')::timestamptz,'infinity')>now() then 'published' else 'unpublished' end status,'plan' kind,p.id::text plan,'' method,(p.document->>'priceCents')::numeric amount,p.document->>'name' name,(p.document->>'sort')::int sort from commerce_plans p where not p.deleted"
         }
         "codes" => {
-            "select c.id,null::uuid user_id,c.created_at stamp,concat_ws(' ',c.code,c.notes,(select string_agg(u.email,' ') from commerce_redemptions r join identity_users u on u.id=r.user_id where r.code_id=c.id)) search,case when c.disabled then 'disabled' when c.expires_at<=now() then 'expired' when c.max_uses>0 and n.used>=c.max_uses then 'exhausted' when n.used>0 then 'partial' else 'unused' end status,c.kind kind,coalesce(c.plan_id::text,'') plan,'' method,c.value amount,c.code name,0 sort from commerce_codes c cross join lateral (select count(*) used from commerce_redemptions r where r.code_id=c.id) n where not c.deleted"
+            "select c.id,null::uuid user_id,c.created_at stamp,concat_ws(' ',c.code,c.notes,(select string_agg(u.email,' ') from commerce_redemptions r join identity_users u on u.id=r.user_id where r.code_id=c.id)) search,case when c.disabled then 'disabled' when c.expires_at<=now() then 'expired' when c.max_uses>0 and n.used>=c.max_uses then 'exhausted' when n.used>0 then 'partial' else 'unused' end status,c.kind kind,coalesce(c.plan_id::text,'') plan,'' method,c.value amount,c.code name,0 sort from commerce_codes c cross join lateral (select count(*) used from commerce_redemptions r where r.code_id=c.id) n where not c.deleted and c.kind in ('balance','subscription')"
         }
         "code-history" => {
-            "select r.id,r.user_id,r.created_at stamp,concat_ws(' ',u.display_name,u.email) search,'' status,'' kind,r.code_id::text plan,'' method,0 amount,u.display_name name,0 sort from commerce_redemptions r join identity_users u on u.id=r.user_id"
+            "select r.id,r.user_id,r.created_at stamp,concat_ws(' ',u.display_name,u.email) search,'' status,'' kind,r.code_id::text plan,'' method,0 amount,u.display_name name,0 sort from commerce_redemptions r join identity_users u on u.id=r.user_id join commerce_codes c on c.id=r.code_id where c.kind in ('balance','subscription')"
         }
         "redemptions" => {
-            "select r.id,r.user_id,r.created_at stamp,concat_ws(' ',c.code,c.kind) search,'' status,c.kind kind,'' plan,'' method,c.value amount,c.code name,0 sort from commerce_redemptions r join commerce_codes c on c.id=r.code_id"
+            "select r.id,r.user_id,r.created_at stamp,concat_ws(' ',c.code,c.kind) search,'' status,c.kind kind,'' plan,'' method,c.value amount,c.code name,0 sort from commerce_redemptions r join commerce_codes c on c.id=r.code_id where c.kind in ('balance','subscription')"
         }
         "users" => {
             "select u.id,u.id user_id,u.created_at stamp,concat_ws(' ',u.id,u.display_name,u.email) search,u.status status,'' kind,'' plan,'' method,0 amount,u.display_name name,0 sort from identity_users u"

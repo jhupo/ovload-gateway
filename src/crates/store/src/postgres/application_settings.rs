@@ -360,17 +360,14 @@ impl ApplicationSettingsStore for PgApplicationSettings {
             {
                 return Err(IdentityError::Invalid);
             }
-            let live = values["simulation"] != true;
-            if live
-                && values["wechatEnabled"] == true
+            if values["wechatEnabled"] == true
                 && wechat::SECRET_NAMES
                     .iter()
                     .any(|name| d.secrets[*name].as_str().is_none())
             {
                 return Err(IdentityError::Invalid);
             }
-            if live
-                && values["enabled"] == true
+            if values["enabled"] == true
                 && ["privateKey", "publicKey"]
                     .iter()
                     .any(|k| d.secrets[*k].as_str().is_none_or(str::is_empty))

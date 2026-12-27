@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useTranslation } from 'react-i18next'
 import { checkoutLink } from '@/api/payments'
@@ -14,7 +13,6 @@ import {
 } from '@/components/ui/dialog'
 import { QueryState } from '@/components/query-state'
 import { RequestErrorToast } from '@/components/request-error-toast'
-import { PaymentMethodIcon } from './payment-methods'
 import type { PaymentOrderState } from './use-payment-order'
 
 export function PaymentOrder({ checkout }: { checkout: PaymentOrderState }) {
@@ -23,8 +21,6 @@ export function PaymentOrder({ checkout }: { checkout: PaymentOrderState }) {
   const { date } = useRecordFormat()
   const {
     intent,
-    preview: activePreview,
-    closePreview,
     inWechat,
     pending,
     submitIntent,
@@ -35,10 +31,7 @@ export function PaymentOrder({ checkout }: { checkout: PaymentOrderState }) {
     show,
     setShow,
   } = checkout
-  const open = !!activePreview || show
-  const [preview, setPreview] = useState(activePreview)
-  if (open && preview !== activePreview) setPreview(activePreview)
-  const current = preview ? undefined : order.data
+  const current = order.data
   const wechat = current?.method === 'wechat'
   const validUrl = current && checkoutLink(current)
   const redirect = current?.checkout?.mode === 'redirect'
@@ -74,71 +67,17 @@ export function PaymentOrder({ checkout }: { checkout: PaymentOrderState }) {
           {t('integrationSettings.currentOrder')}
         </Button>
       )}
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          if (!next && activePreview) closePreview()
-          setShow(next)
-        }}
-      >
-        <DialogContent
-          showCloseButton={!preview?.redirect}
-          fixedHeight={!preview}
-          className={
-            preview?.redirect
-              ? 'h-dvh max-h-dvh max-w-full grid-rows-[auto_1fr_auto] rounded-none border-0 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:max-w-full'
-              : preview
-                ? 'max-h-[90dvh] sm:max-w-md'
-                : 'h-[min(90dvh,32rem)] justify-between sm:max-w-md'
-          }
-        >
+      <Dialog open={show} onOpenChange={setShow}>
+        <DialogContent fixedHeight className='h-[min(90dvh,32rem)] justify-between sm:max-w-md'>
           <DialogHeader>
             <DialogTitle className='wrap-anywhere'>
-              {preview?.planName ?? current?.planName ?? tr('balanceRecharge')}
+              {current?.planName ?? tr('balanceRecharge')}
             </DialogTitle>
             <DialogDescription>
-              {preview ? tr('simulation') : (
-                <span className='font-mono text-xs whitespace-nowrap'>{current?.number}</span>
-              )}
+              <span className='font-mono text-xs whitespace-nowrap'>{current?.number}</span>
             </DialogDescription>
           </DialogHeader>
-          {preview?.redirect && (
-            <>
-              <div className='flex flex-col items-center justify-center gap-5'>
-                <div className='flex items-center gap-2 font-medium'>
-                  <PaymentMethodIcon method={preview.method} />
-                  {tr(preview.method)}
-                </div>
-                <strong className='text-4xl tracking-tight tabular-nums'>
-                  ¥{preview.totalCny}
-                </strong>
-              </div>
-              <Button className='h-12' onClick={closePreview}>
-                {tr('returnToRecharge')}
-              </Button>
-            </>
-          )}
-          {preview && !preview.redirect && (
-            <>
-              <div className='flex items-center justify-between gap-3'>
-                <strong className='text-xl tabular-nums'>
-                  ¥{preview.totalCny}
-                </strong>
-                {tr(preview.method)}
-              </div>
-              <div className='mx-auto rounded-md bg-white p-4'>
-                <QRCodeSVG
-                  value={tr('simulation')}
-                  size={192}
-                  title={tr('previewPayment')}
-                />
-              </div>
-              <DialogFooter>
-                <Button onClick={closePreview}>{t('common.close')}</Button>
-              </DialogFooter>
-            </>
-          )}
-          {!preview && (order.isPending || order.isError) && (
+          {(order.isPending || order.isError) && (
             <QueryState
               error={order.error}
               busy={order.isFetching || pending}

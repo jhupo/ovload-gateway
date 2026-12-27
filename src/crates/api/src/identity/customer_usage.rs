@@ -7,10 +7,15 @@ use axum::{
         rejection::{PathRejection, QueryRejection},
     },
     http::header,
-    response::{IntoResponse, Response},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::get,
 };
 use chrono::{DateTime, Utc};
+use futures::stream;
+use std::{convert::Infallible, time::Duration};
 use ovload_admin::model::{
     customer_usage::{CustomerUsageFilter, CustomerUsageRecord, CustomerUsageSummary},
     identity_access::{IdentityAudience, IdentityError},
@@ -32,7 +37,8 @@ pub(super) fn router<S: SessionState + Clone + Send + Sync + 'static>(
     if audience != IdentityAudience::Customer {
         return Router::new()
             .route("/usage/ranking", get(ranking::<S>))
-            .route("/monitoring", get(monitoring::<S>));
+            .route("/monitoring", get(monitoring::<S>))
+            .route("/monitoring/stream", get(monitoring_stream::<S>));
     }
     Router::new()
         .route("/usage", get(list::<S>))
@@ -124,6 +130,106 @@ async fn monitoring<S: SessionState>(
         .map_err(|e| request.error(e))?;
     paginate_active(&mut result, page, size);
     Ok(Json(result).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MonitoringStreamQuery {
+    window: Option<String>,
+    provider: Option<String>,
+    group_id: Option<String>,
+    active_page: Option<usize>,
+    active_page_size: Option<usize>,
+}
+
+async fn monitoring_stream<S: SessionState + Clone + Send + Sync + 'static>(
+    State(state): State<S>,
+    request: IdentityRequest,
+    query: Result<Query<MonitoringStreamQuery>, QueryRejection>,
+) -> Result<Response, IdentityHttpError> {
+    let Query(query) = query.map_err(|_| request.error(IdentityError::Invalid))?;
+    let window_seconds: i64 = match query.window.as_deref().unwrap_or("1h") {
+        "1h" => 3_600,
+        "24h" => 86_400,
+        "7d" => 604_800,
+        "30d" => 2_592_000,
+        _ => return Err(request.error(IdentityError::Invalid)),
+    };
+    let page = query.active_page.unwrap_or(1);
+    let size = query.active_page_size.unwrap_or(20);
+    if !(1..=100_000).contains(&page) || !(1..=100).contains(&size) {
+        return Err(request.error(IdentityError::Invalid));
+    }
+    let session = request
+        .authenticate(state.admin_services().identity())
+        .await?;
+    let provider = query.provider;
+    let group_id = query.group_id;
+    let mut interval = tokio::time::interval(Duration::from_secs(2));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let event_stream = stream::unfold(
+        (state, session, interval, provider, group_id, window_seconds, page, size, false),
+        |(state, session, mut interval, provider, group_id, window_seconds, page, size, stopped)| async move {
+            if stopped {
+                return None;
+            }
+            interval.tick().await;
+            let now = Utc::now();
+            let from = now - chrono::Duration::seconds(window_seconds);
+            let mut events = Vec::with_capacity(2);
+            let mut stop_after = false;
+            if let Ok(filter) = CustomerUsageFilter::new(from, now, None, None, None) {
+                match state
+                    .admin_services()
+                    .customer_usage()
+                    .monitoring(&session, &filter, provider.clone(), group_id.clone())
+                    .await
+                {
+                    Ok(mut snapshot) => {
+                        paginate_active(&mut snapshot, page, size);
+                        events.push(Ok::<Event, Infallible>(
+                            Event::default().event("snapshot").data(snapshot.to_string()),
+                        ));
+                    }
+                    Err(IdentityError::Unauthorized | IdentityError::Forbidden) => {
+                        events.push(Ok(Event::default().event("auth_error").data("{}")));
+                        stop_after = true;
+                    }
+                    Err(_) => {}
+                }
+            }
+            if !stop_after
+                && let Some((store, runtime)) = state.admin_services().monitoring()
+            {
+                match store.resources(&session).await {
+                    Ok(mut resources) => {
+                        resources["process"] = runtime.snapshot();
+                        events.push(Ok(
+                            Event::default().event("resources").data(resources.to_string()),
+                        ));
+                    }
+                    Err(IdentityError::Unauthorized | IdentityError::Forbidden) => {
+                        events.push(Ok(Event::default().event("auth_error").data("{}")));
+                        stop_after = true;
+                    }
+                    Err(_) => {}
+                }
+            }
+            Some((
+                stream::iter(events),
+                (state, session, interval, provider, group_id, window_seconds, page, size, stop_after),
+            ))
+        },
+    );
+    let event_stream = futures::StreamExt::flatten(event_stream);
+    let mut response = Sse::new(event_stream)
+        .keep_alive(KeepAlive::default())
+        .into_response();
+    response.headers_mut().insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        header::HeaderValue::from_static("no"),
+    );
+    Ok(response)
 }
 
 fn paginate_active(result: &mut Value, page: usize, size: usize) {

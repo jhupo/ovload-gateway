@@ -1,8 +1,13 @@
-import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pause, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { loadMonitoring } from '@/api/monitoring'
+import {
+  loadMonitoring,
+  openMonitoringStream,
+  type MonitoringSnapshot,
+  type SystemResources,
+} from '@/api/monitoring'
 import { observability } from '@/api/observability'
 import { allows, useIdentitySession } from '@/stores/identity-session'
 import { useSettingsGroups } from '@/hooks/use-settings-options'
@@ -26,7 +31,7 @@ import { RequestOverview } from './components/request-overview'
 import { SystemLogs } from './components/system-logs'
 import { SystemStatus } from './components/system-status'
 
-const refreshCadences = ['1000', '2000', '5000', '10000', '30000', 'off'] as const
+const refreshCadences = ['live', '10000', '30000', 'off'] as const
 type RefreshCadence = (typeof refreshCadences)[number]
 
 const windowSeconds: Record<MonitoringWindow, number> = {
@@ -36,11 +41,11 @@ const windowSeconds: Record<MonitoringWindow, number> = {
   '30d': 2592000,
 }
 
-function buildRange(window: MonitoringWindow) {
-  const now = Date.now()
+function buildMinuteRange(window: MonitoringWindow, anchorMs = Date.now()) {
+  const toMs = Math.floor(anchorMs / 60_000) * 60_000
   return {
-    from: new Date(now - windowSeconds[window] * 1000).toISOString(),
-    to: new Date(now).toISOString(),
+    from: new Date(toMs - windowSeconds[window] * 1000).toISOString(),
+    to: new Date(toMs).toISOString(),
   }
 }
 
@@ -51,11 +56,12 @@ export function Monitoring() {
 
 function MonitoringContent() {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const session = useIdentitySession((state) => state.session)
   useIdentitySession((state) => state.grants)
   const canRead = session?.audience === 'management' && allows('usage.read')
   const [window, setWindow] = useState<MonitoringWindow>('1h')
-  const [cadence, setCadence] = useState<RefreshCadence>('2000')
+  const [cadence, setCadence] = useState<RefreshCadence>('live')
   const [logAnchorMs, setLogAnchorMs] = useState(() => Date.now())
   const [provider, setProvider] = useState('all')
   const [group, setGroup] = useState('all')
@@ -63,12 +69,14 @@ function MonitoringContent() {
   const [activePageSize, setActivePageSize] = useState(10)
   const groups = useSettingsGroups()
 
-  const liveMs: number | false = cadence === 'off' ? false : Number(cadence)
+  const isLive = cadence === 'live'
+  const pollMs: number | false =
+    cadence === 'off' || isLive ? false : Number(cadence)
   const summaryMs: number | false =
-    liveMs === false ? false : Math.max(liveMs * 2, 15_000)
+    cadence === 'off' ? false : isLive ? 15_000 : Math.max(Number(cadence), 15_000)
 
-  const snapshot = useQuery({
-    queryKey: [
+  const snapshotQueryKey = useMemo(
+    () => [
       'monitoring-snapshot',
       session?.id,
       window,
@@ -77,8 +85,13 @@ function MonitoringContent() {
       activePage,
       activePageSize,
     ],
+    [session?.id, window, provider, group, activePage, activePageSize]
+  )
+
+  const snapshot = useQuery({
+    queryKey: snapshotQueryKey,
     queryFn: ({ signal }) => {
-      const { from, to } = buildRange(window)
+      const { from, to } = buildMinuteRange(window)
       const snapshotParams = new URLSearchParams({ from, to })
       if (provider !== 'all') snapshotParams.set('provider', provider)
       if (group !== 'all') snapshotParams.set('group_id', group)
@@ -88,14 +101,58 @@ function MonitoringContent() {
     },
     enabled: canRead,
     retry: false,
-    refetchInterval: liveMs,
+    placeholderData: keepPreviousData,
+    refetchInterval: pollMs,
     refetchIntervalInBackground: false,
   })
+
+  useEffect(() => {
+    if (!canRead || !isLive || !session?.id) return
+    const streamParams = new URLSearchParams({
+      window,
+      active_page: String(activePage + 1),
+      active_page_size: String(activePageSize),
+    })
+    if (provider !== 'all') streamParams.set('provider', provider)
+    if (group !== 'all') streamParams.set('group_id', group)
+    const source = openMonitoringStream(streamParams)
+    source.addEventListener('snapshot', (event) => {
+      try {
+        const next = JSON.parse((event as MessageEvent<string>).data) as MonitoringSnapshot
+        queryClient.setQueryData(snapshotQueryKey, next)
+      } catch {
+        // Ignore malformed tick payloads and let next event refresh state.
+      }
+    })
+    source.addEventListener('resources', (event) => {
+      try {
+        const next = JSON.parse((event as MessageEvent<string>).data) as SystemResources
+        queryClient.setQueryData(['monitoring-resources', session.id], next)
+      } catch {
+        // Ignore malformed tick payloads and let next event refresh state.
+      }
+    })
+    source.addEventListener('auth_error', () => {
+      source.close()
+    })
+    return () => {
+      source.close()
+    }
+  }, [canRead, isLive, session?.id, window, provider, group, activePage, activePageSize, queryClient, snapshotQueryKey])
+
+  const clampedPage = snapshot.data
+    ? Math.max(0, snapshot.data.activeSummary.page - 1)
+    : activePage
+  useEffect(() => {
+    if (snapshot.data && clampedPage < activePage) {
+      setActivePage(clampedPage)
+    }
+  }, [snapshot.data, clampedPage, activePage])
 
   const summary = useQuery({
     queryKey: ['admin-observability', session?.id, 'monitoring', window],
     queryFn: ({ signal }) => {
-      const { from, to } = buildRange(window)
+      const { from, to } = buildMinuteRange(window)
       const params = new URLSearchParams({
         startTime: from,
         endTime: to,
@@ -105,9 +162,18 @@ function MonitoringContent() {
     },
     enabled: canRead,
     retry: false,
+    placeholderData: keepPreviousData,
     refetchInterval: summaryMs,
     refetchIntervalInBackground: false,
   })
+
+  const usageRangeParams = useMemo(() => {
+    const { from, to } = buildMinuteRange(window, logAnchorMs)
+    const p = new URLSearchParams({ startTime: from, endTime: to })
+    if (provider !== 'all') p.set('provider', provider)
+    if (group !== 'all') p.set('groupId', group)
+    return p
+  }, [window, provider, group, logAnchorMs])
 
   const usage = useQuery({
     queryKey: [
@@ -119,7 +185,7 @@ function MonitoringContent() {
       group,
     ],
     queryFn: ({ signal }) => {
-      const { from, to } = buildRange(window)
+      const { from, to } = buildMinuteRange(window)
       const p = new URLSearchParams({ startTime: from, endTime: to })
       if (provider !== 'all') p.set('provider', provider)
       if (group !== 'all') p.set('groupId', group)
@@ -127,6 +193,7 @@ function MonitoringContent() {
     },
     enabled: canRead,
     retry: false,
+    placeholderData: keepPreviousData,
     refetchInterval: summaryMs,
     refetchIntervalInBackground: false,
   })
@@ -176,6 +243,7 @@ function MonitoringContent() {
               }}
               window={window}
               onWindowChange={(value) => {
+                setLogAnchorMs(Date.now())
                 setWindow(value)
               }}
             />
@@ -206,12 +274,11 @@ function MonitoringContent() {
                     <SelectItem key={value} value={value}>
                       {value === 'off'
                         ? t('adminObservability.refreshOff')
-                        : t(
-                            Number(value) <= 5000
-                              ? 'adminObservability.liveRefreshEvery'
-                              : 'adminObservability.refreshEvery',
-                            { seconds: Number(value) / 1000 }
-                          )}
+                        : value === 'live'
+                          ? t('adminObservability.liveStream')
+                          : t('adminObservability.refreshEvery', {
+                              seconds: Number(value) / 1000,
+                            })}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -255,16 +322,12 @@ function MonitoringContent() {
                 retry={() => void summary.refetch()}
               />
             )}
-            <RequestOverview data={usage.data} snapshot={snapshot.data} />
+            <RequestOverview data={usage.data} rangeParams={usageRangeParams} />
             <div className='grid min-w-0 grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-[minmax(360px,1fr)_minmax(460px,1.65fr)]'>
               <ActiveRequests
                 rows={snapshot.data?.active}
                 summary={snapshot.data?.activeSummary}
-                page={
-                  snapshot.data
-                    ? snapshot.data.activeSummary.page - 1
-                    : activePage
-                }
+                page={clampedPage}
                 size={activePageSize}
                 onPageChange={setActivePage}
                 onPageSizeChange={(value) => {
@@ -276,7 +339,7 @@ function MonitoringContent() {
             </div>
             <SystemStatus
               capacity={summary.data?.capacityInfo}
-              refetchInterval={liveMs}
+              refetchInterval={pollMs}
             />
             <SystemLogs
               key={`${window}:${provider}:${group}`}

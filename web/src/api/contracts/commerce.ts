@@ -24,7 +24,7 @@ const order = z.object({
 })
 export type Order = z.infer<typeof order>
 
-const codeType = z.enum(['balance', 'concurrency', 'subscription', 'invitation'])
+const codeType = z.enum(['balance', 'subscription'])
 export type CodeType = z.infer<typeof codeType>
 
 const redemption = z.object({

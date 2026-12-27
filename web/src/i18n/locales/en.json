@@ -528,7 +528,10 @@
     "revokeGroup": "Revoke group access",
     "revokeGroupNamed": "Revoke access to {{name}}",
     "revokeGroupWarning": "This also revokes the user's keys in {{name}}.",
-    "groupRevoked": "Group access revoked"
+    "groupRevoked": "Group access revoked",
+    "selectSubscription": "Select subscription",
+    "inactiveSubscription": "Inactive",
+    "validationSubscription": "Select an active subscription."
   },
   "identity": {
     "registrationPolicy": "Customer registration policy",
@@ -659,9 +662,7 @@
     "balance": "Account balance",
     "plan": "Subscription plan",
     "benefit": "Redeemed benefit",
-    "time": "Redeemed",
-    "concurrency": "Concurrency",
-    "invitation": "Registration invitation"
+    "time": "Redeemed"
   },
   "personalReferrals": {
     "transferDescription": "Transfer all available referral earnings ({{amount}}) to your account balance?",
@@ -707,9 +708,6 @@
     "time": "Time"
   },
   "userRecharge": {
-    "simulation": "Preview only · No charge or account credit",
-    "previewPayment": "Preview payment",
-    "returnToRecharge": "Back to recharge and plans",
     "paymentBrowser": "Open this page in your mobile browser to pay.",
     "linkExpired": "Payment link expired. Refresh the order status.",
     "mobileTitle": "Billing",
@@ -1592,6 +1590,7 @@
     "refreshCadence": "Auto-refresh interval",
     "refreshEvery": "Auto {{seconds}}s",
     "liveRefreshEvery": "Live {{seconds}}s",
+    "liveStream": "Live SSE",
     "refreshOff": "Pause refresh",
     "retry": "Retry",
     "forbidden": "Permission denied",
@@ -1774,7 +1773,15 @@
       "max": "Max",
       "rateLimits": "429/529",
       "upstreamErrors": "Upstream errors",
-      "excludingRateLimits": "Errors excl. 429/529"
+      "excludingRateLimits": "Errors excl. 429/529",
+      "completionRate": "Completion",
+      "serviceFailures": "Service failures",
+      "retries": "Retries",
+      "upstream5xx": "Upstream 5xx",
+      "authFailures": "Auth failures",
+      "viewUsage": "View usage",
+      "providerBreakdown": "By provider",
+      "failureBreakdown": "By failure class"
     },
     "normal": "Healthy",
     "systemStatus": "System status",
@@ -2578,11 +2585,8 @@
     "generatePreview": "Generate preview codes",
     "type": "Type",
     "balance": "Balance",
-    "concurrency": "Concurrency",
     "subscription": "Subscription",
-    "invitation": "Invitation",
     "amount": "Amount (OVL)",
-    "threads": "Additional concurrency",
     "plan": "Subscription plan",
     "days": "days",
     "count": "Quantity (1–100)",
@@ -2595,14 +2599,13 @@
     "invalid": "Check amount, quantity and limits. Per-user uses cannot exceed total uses. Expiry must be in the future.",
     "discard": "Discard unsaved changes",
     "code": "Code",
+    "id": "ID",
     "benefit": "Benefit",
     "usage": "Used / total",
     "status": "Status",
     "time": "Time",
     "actions": "Actions",
     "created": "Created",
-    "userLimit": "{{count}} per user",
-    "registration": "Registration access",
     "unused": "Unused",
     "partial": "In use",
     "exhausted": "Exhausted",

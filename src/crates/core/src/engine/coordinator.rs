@@ -441,6 +441,7 @@ where
             upstream_complete: false,
             finalization: None,
             finalized_at: None,
+            cancelled_outcome: false,
             image_generation_requested,
             last_retryable_failure: None,
             last_retryable_failure_events: Vec::new(),
@@ -611,6 +612,7 @@ pub struct ResponseExecutionSession<S: ?Sized> {
     upstream_complete: bool,
     finalization: Option<RequestFinalization>,
     finalized_at: Option<SystemTime>,
+    cancelled_outcome: bool,
     image_generation_requested: bool,
     /// 最近一次为无感恢复而被丢弃的原始上游错误；只在后续空选路时成为终态
     last_retryable_failure: Option<ProviderError>,
@@ -904,10 +906,13 @@ where
     #[must_use]
     pub fn budget_charge(&self) -> super::budget::ClientBudgetCharge {
         // 超出数据库可表示范围时保留最大金额，避免溢出后误记为零
-        let amount_usd = self
-            .budget_prior_attempts_usd
-            .checked_add(self.budget_attempt_usd())
-            .unwrap_or(Decimal::MAX);
+        let amount_usd = if self.cancelled_outcome {
+            Decimal::ZERO
+        } else {
+            self.budget_prior_attempts_usd
+                .checked_add(self.budget_attempt_usd())
+                .unwrap_or(Decimal::MAX)
+        };
         super::budget::ClientBudgetCharge {
             key_id: self.client_api_key_ref.clone(),
             request_id: self.request_id.clone(),
@@ -2675,6 +2680,7 @@ where
     async fn persist_finalization(&mut self, finalization: ModelRequestFinalization) {
         self.response_commit.finish();
         self.finalized_at = Some(finalization.completed_at);
+        self.cancelled_outcome = matches!(finalization.outcome, ExecutionOutcome::Cancelled);
         let observed_provider = self
             .current
             .as_ref()

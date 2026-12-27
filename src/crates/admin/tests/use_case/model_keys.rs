@@ -84,6 +84,9 @@ impl ModelKeyStore for IssuanceStore {
             return Err(IdentityError::Invalid);
         }
         let record = ModelKeyRecord {
+            billing_source: command.billing_source.clone(),
+            subscription_id: command.subscription_id,
+            subscription_name: None,
             secret: None,
             config_revision: Revision::new(1).unwrap(),
             id: command.id.clone(),
@@ -178,6 +181,8 @@ fn actor() -> IdentitySession {
 
 fn command() -> CreateModelKey {
     CreateModelKey {
+        billing_source: "wallet".into(),
+        subscription_id: None,
         group_id: AccountGroupId::new("grp_00000000000000000000000000000001").unwrap(),
         name: "Owned key".into(),
         limits: RateLimits {

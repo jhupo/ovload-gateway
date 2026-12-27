@@ -162,50 +162,29 @@ async fn direct_checkout_fulfills_a_signed_provider_order_once_without_wallet_en
 }
 
 #[tokio::test]
-async fn simulated_payments_quote_both_channels_without_creating_orders() {
-    let Some(db) = TestDatabase::create("payment_preview").await else {
+async fn disabled_payment_channels_cannot_quote_or_create_orders() {
+    let Some(db) = TestDatabase::create("payment_disabled").await else {
         return;
     };
     let identity = PgIdentityStore::new(db.pool.clone());
     let admin = operator(&db.pool, None, vec!["identity.users.manage"]).await;
-    let owner = customer(&identity, admin, "PaymentPreview").await;
+    let owner = customer(&identity, admin, "PaymentDisabled").await;
     let session = commerce_session(&identity, &owner).await;
     let store = PgApplicationSettings::new(db.pool.clone(), credential_cipher());
-    let mut settings = defaults("payment").unwrap();
-    settings["simulation"] = true.into();
-    settings["enabled"] = true.into();
-    settings["wechatEnabled"] = true.into();
-    settings["wechatH5"] = true.into();
-    settings["mobileDeepLink"] = true.into();
-    settings["subscriptionEnabled"] = true.into();
-    settings["subscriptionRate"] = "7".into();
-    ovload_admin::model::application_settings::validate("payment", &settings).unwrap();
-    let plan = Uuid::now_v7();
-    sqlx::query("insert into commerce_plans(id,document) values($1,$2)")
-        .bind(plan)
-        .bind(json!({"name":"Pro","priceCents":1100,"days":30,"published":true}))
-        .execute(&db.pool)
-        .await
-        .unwrap();
-    sqlx::query("insert into application_settings(kind,values) values('payment',$1) on conflict(kind) do update set values=excluded.values")
-        .bind(&settings).execute(&db.pool).await.unwrap();
     let pay = |body| store.payment_command(&session, body, "https://example.invalid", None);
     let config = pay(json!({"action":"config"})).await.unwrap();
-    assert_eq!(config["simulation"], true);
-    assert_eq!(config["methods"], json!(["alipay", "wechat"]));
+    assert_eq!(config["methods"], json!([]));
+    assert_eq!(config["enabled"], false);
+    assert_eq!(config["subscriptionEnabled"], false);
     for method in ["alipay", "wechat"] {
-        for (action, create) in [("quote", "create"), ("quotePlan", "createPlan")] {
-            let mut input =
-                json!({"action":action,"method":method,"amount":"100","planId":plan,"revision":1});
-            let quote = pay(input.clone()).await.unwrap();
-            assert_eq!(quote["simulation"], true);
-            assert_eq!(quote["mobileRedirect"], true);
-            input["action"] = create.into();
-            input["idempotencyKey"] = json!(Uuid::now_v7());
-            input["settingsRevision"] = quote["settingsRevision"].clone();
+        for action in ["quote", "create", "quotePlan", "createPlan"] {
+            let input = json!({
+                "action": action, "method": method, "amount": "100",
+                "idempotencyKey": Uuid::now_v7(), "settingsRevision": 1
+            });
             assert!(matches!(
                 pay(input).await,
-                Err(ovload_admin::model::identity_access::IdentityError::Conflict)
+                Err(ovload_admin::model::identity_access::IdentityError::Unavailable)
             ));
         }
     }
@@ -214,7 +193,5 @@ async fn simulated_payments_quote_both_channels_without_creating_orders() {
         .await
         .unwrap();
     assert_eq!(count, 0);
-    settings["simulation"] = false.into();
-    assert!(ovload_admin::model::application_settings::validate("payment", &settings).is_err());
     db.close().await;
 }

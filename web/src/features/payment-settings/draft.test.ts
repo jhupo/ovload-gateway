@@ -29,16 +29,15 @@ test.each(['qrcode', 'redirect'] as const)(
   }
 )
 
-test('disables legacy simulation on save and validates enabled providers', () => {
-  const legacy = readPaymentDraft({ simulation: true })
-  expect(normalizePaymentDraft(legacy).simulation).toBe(false)
-  expect(paymentErrors({ ...legacy, enabled: true }, {}, {})).toMatchObject({
+test('requires valid credentials for enabled payment providers', () => {
+  const draft = readPaymentDraft({})
+  expect(paymentErrors({ ...draft, enabled: true }, {}, {})).toMatchObject({
     alipayAppId: 'invalidAlipayId',
     alipaySellerId: 'invalidAlipayId',
     privateKey: 'missingSecret',
     publicKey: 'missingSecret',
   })
-  expect(paymentErrors({ ...legacy, wechatEnabled: true }, {}, {})).toMatchObject({
+  expect(paymentErrors({ ...draft, wechatEnabled: true }, {}, {})).toMatchObject({
     wechatAppId: 'invalidWechatField',
     wechatMchId: 'invalidWechatField',
     wechatPrivateKey: 'missingSecret',

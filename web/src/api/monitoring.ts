@@ -17,7 +17,7 @@ export type LogConfig = {
   level: string
   retentionDays: number
 }
-type SystemResources = {
+export type SystemResources = {
   database: { size: number; idle: number; max: number }
   redis: {
     connected: number | null
@@ -128,4 +128,10 @@ export async function loadMonitoring(
       { signal }
     )
   ).data
+}
+
+export function openMonitoringStream(params: URLSearchParams) {
+  return new EventSource(`/api/admin/v1/monitoring/stream?${params}`, {
+    withCredentials: true,
+  })
 }

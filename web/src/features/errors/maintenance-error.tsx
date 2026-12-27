@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
+import { homePathForSession } from './error-navigation'
 
 export function MaintenanceError() {
   const { t } = useTranslation()
@@ -15,7 +16,7 @@ export function MaintenanceError() {
           <Button variant='outline' onClick={() => window.location.reload()}>
             {t('errors.check_again')}
           </Button>
-          <Button onClick={() => window.location.assign('/')}>
+          <Button onClick={() => window.location.assign(homePathForSession())}>
             {t('errors.back_to_home')}
           </Button>
         </div>

@@ -6,7 +6,6 @@ const userOfferSchema = tierSchema.extend({ userId: z.string().max(80) })
 export type UserOffer = z.infer<typeof userOfferSchema>
 export const paymentSchema = z.object({
   version: z.literal(1),
-  simulation: z.boolean().default(false),
   enabled: z.boolean(),
   wechatEnabled: z.boolean().default(false),
   wechatH5: z.boolean().default(false),
@@ -55,7 +54,6 @@ export type NumericField = keyof typeof numericFields
 export function createPaymentDraft(): PaymentDraft {
   return {
     version: 1,
-    simulation: false,
     enabled: false,
     wechatEnabled: false,
     wechatH5: false,
@@ -260,7 +258,6 @@ export function normalizePaymentDraft(draft: PaymentDraft): PaymentDraft {
     parsed[name] = canonical(parsed[name])
   return {
     ...parsed,
-    simulation: false,
     alipayAppId: parsed.alipayAppId.trim(),
     alipaySellerId: parsed.alipaySellerId.trim(),
     userOffers: parsed.userOffers.map(normalizeUserOffer),

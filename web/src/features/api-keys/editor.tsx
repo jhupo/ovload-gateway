@@ -1,10 +1,13 @@
 import { useState, type ComponentProps } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
 import { isFuture } from 'date-fns'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { commercePageKey, exportCommercePages } from '@/api/commerce'
 import type { ModelKey, ModelKeyGroup, ModelKeyInput } from '@/api/model-keys'
-import { hasIdentitySession } from '@/stores/identity-session'
+import { hasIdentitySession, useIdentitySession } from '@/stores/identity-session'
+import { useRecordFormat } from '@/hooks/use-record-format'
 import { DateTimePicker } from '@/components/date-time-picker'
 import { Button } from '@/components/ui/button'
 import {
@@ -25,6 +28,7 @@ import {
 } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { FieldLayout } from '@/components/field-layout'
+import { QueryState } from '@/components/query-state'
 
 export function KeyEditor({
   record,
@@ -45,15 +49,30 @@ export function KeyEditor({
 }) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`liveKeys.${key}`)
+  const { date } = useRecordFormat()
+  const sessionId = useIdentitySession((state) => state.session?.id)
   const [initial] = useState(() => ({
     name: record?.name ?? '',
     group: record?.group_id ?? groups[0]?.id ?? '',
     concurrency: String(record?.limits.max_concurrency ?? 4),
     rpm: String(record?.limits.requests_per_minute ?? 60),
+    billing: record?.billing_source ?? 'wallet',
+    subscription: record?.subscription_id ?? '',
     expires: record?.expires_at?.slice(0, 16) ?? '',
   }))
   const [draft, setDraft] = useState(initial)
-  const [invalid, setInvalid] = useState<keyof typeof draft | null>(null)
+  const subscriptions = useQuery({
+    queryKey: [...commercePageKey('customer', sessionId, 'records'), 'active-key-options'],
+    queryFn: ({ signal }) => exportCommercePages(
+      { audience: 'customer', sessionId, scope: 'records', params: new URLSearchParams({ status: 'active' }) },
+      (page) => page.records,
+      signal
+    ),
+    enabled: !!sessionId && draft.billing === 'subscription',
+  })
+  const activeSubscriptions = subscriptions.data ?? []
+  const boundSubscription = record?.subscription_id
+  const [invalid, setInvalid] = useState<Exclude<keyof typeof draft, 'billing'> | null>(null)
   const [discard, setDiscard] = useState(false)
   const dirty = JSON.stringify(initial) !== JSON.stringify(draft)
   const blocker = useBlocker({
@@ -66,9 +85,9 @@ export function KeyEditor({
     if (dirty) setDiscard(true)
     else onClose()
   }
-  const change = (field: keyof typeof draft, value: string) => {
+  const change = <Field extends keyof typeof draft,>(field: Field, value: (typeof draft)[Field]) => {
     setDraft((previous) => ({ ...previous, [field]: value }))
-    if (invalid === field) setInvalid(null)
+    if (invalid === field || (field === 'billing' && invalid === 'subscription')) setInvalid(null)
   }
   function submit() {
     const expiresChanged = draft.expires !== initial.expires
@@ -94,7 +113,12 @@ export function KeyEditor({
               : expiresAt !== null &&
                   !isFuture(expiresAt)
                 ? 'expires'
-                : null
+                : draft.billing === 'subscription' &&
+                    !activeSubscriptions.some((subscription) =>
+                      subscription.id === draft.subscription && Date.parse(subscription.end) > Date.now()
+                    )
+                  ? 'subscription'
+                  : null
     setInvalid(issue)
     if (issue) {
       toast.error(validationMessage(issue), { id: 'api-key-validation' })
@@ -104,6 +128,8 @@ export function KeyEditor({
     onSave(
       {
         name: draft.name.trim(),
+        billing_source: draft.billing,
+        subscription_id: draft.billing === 'subscription' ? draft.subscription : null,
         limits: {
           max_concurrency: Number(draft.concurrency),
           requests_per_minute: Number(draft.rpm),
@@ -115,7 +141,7 @@ export function KeyEditor({
       draft.group
     )
   }
-  function validationMessage(field: keyof typeof draft): string {
+  function validationMessage(field: Exclude<keyof typeof draft, 'billing'>): string {
     switch (field) {
       case 'name':
         return t('liveKeys.validationName')
@@ -127,6 +153,8 @@ export function KeyEditor({
         return t('liveKeys.validationRpm')
       case 'expires':
         return t('liveKeys.validationExpires')
+      case 'subscription':
+        return t('liveKeys.validationSubscription')
     }
   }
   function fieldProps(field: keyof typeof draft) {
@@ -137,7 +165,7 @@ export function KeyEditor({
       'aria-describedby': invalid === field ? `${id}-error` : undefined,
     }
   }
-  const errorFor = (field: keyof typeof draft) =>
+  const errorFor = (field: Exclude<keyof typeof draft, 'billing'>) =>
     invalid === field ? validationMessage(field) : null
   return (
     <>
@@ -200,6 +228,49 @@ export function KeyEditor({
                 </Select>
               )}
             </FieldLayout>
+            <FieldLayout id='live-key-billing' label={tr('billing')}>
+              <Select
+                value={draft.billing}
+                onValueChange={(value) => change('billing', value === 'subscription' ? 'subscription' : 'wallet')}
+              >
+                <SelectTrigger id='live-key-billing' className='w-full'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='wallet'>{tr('wallet')}</SelectItem>
+                  <SelectItem value='subscription'>{tr('subscription')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </FieldLayout>
+            {draft.billing === 'subscription' && (
+              <FieldLayout
+                id='live-key-subscription'
+                label={tr('selectSubscription')}
+                error={errorFor('subscription')}
+              >
+                <Select value={draft.subscription} onValueChange={(value) => change('subscription', value)}>
+                  <SelectTrigger {...fieldProps('subscription')} className='w-full min-w-0'>
+                    <SelectValue placeholder={subscriptions.isPending ? t('common.loading') : tr('selectSubscription')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {boundSubscription && !activeSubscriptions.some((subscription) => subscription.id === boundSubscription) && (
+                      <SelectItem value={boundSubscription} disabled>
+                        {record?.subscription_name || boundSubscription}
+                        {subscriptions.isSuccess && ' · ' + tr('inactiveSubscription')}
+                      </SelectItem>
+                    )}
+                    {activeSubscriptions.map((subscription) => (
+                      <SelectItem key={subscription.id} value={subscription.id}>
+                        {subscription.plan.name} · #{subscription.displayId} · {date(subscription.end)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {subscriptions.isError && (
+                  <QueryState error={subscriptions.error} retry={subscriptions.refetch} busy={subscriptions.isFetching} />
+                )}
+              </FieldLayout>
+            )}
             <div className='grid gap-4 min-[380px]:grid-cols-2'>
               {(['concurrency', 'rpm'] as const).map((field) => (
                 <FieldLayout key={field} id={`live-key-${field}`} label={tr(field)} error={errorFor(field)}>

@@ -56,7 +56,7 @@ pub(super) async fn command(
         "config" => {
             tx.commit().await.map_err(db_error)?;
             return Ok(
-                json!({"methods":methods,"simulation":settings.simulation,"enabled":settings.balance_enabled && !methods.is_empty(),"subscriptionEnabled":settings.subscription_enabled && !methods.is_empty(),"minAmount":settings.min_amount,"maxAmount":settings.max_amount,"dailyLimit":settings.daily_limit,"rechargeMultiplier":settings.recharge_multiplier,"subscriptionRate":settings.subscription_rate,"feeRate":settings.fee_rate,"tiers":settings.tiers,"userOffers":settings.user_offers.iter().filter(|o|o.user_id==Some(user)).collect::<Vec<_>>() }),
+                json!({"methods":methods,"enabled":settings.balance_enabled && !methods.is_empty(),"subscriptionEnabled":settings.subscription_enabled && !methods.is_empty(),"minAmount":settings.min_amount,"maxAmount":settings.max_amount,"dailyLimit":settings.daily_limit,"rechargeMultiplier":settings.recharge_multiplier,"subscriptionRate":settings.subscription_rate,"feeRate":settings.fee_rate,"tiers":settings.tiers,"userOffers":settings.user_offers.iter().filter(|o|o.user_id==Some(user)).collect::<Vec<_>>() }),
             );
         }
         "orders" => {
@@ -75,7 +75,6 @@ pub(super) async fn command(
                 return Err(IdentityError::Unavailable);
             }
             let (mut quote, _) = quote_product(&mut tx, &settings, user, &input, is_plan).await?;
-            quote["simulation"] = json!(settings.simulation);
             quote["mobileRedirect"] = json!(if method == "wechat" {
                 settings.wechat_h5
             } else {
@@ -89,7 +88,6 @@ pub(super) async fn command(
             tx.commit().await.map_err(db_error)?;
             return Ok(quote);
         }
-        "create" | "createPlan" if settings.simulation => return Err(IdentityError::Conflict),
         "create" | "createPlan" => {}
         "refresh" => {
             let id = parse_id(&input, "id")?;
@@ -110,7 +108,6 @@ pub(super) async fn command(
                 } else if trade["trade_status"] == "WAIT_BUYER_PAY"
                     && config["h5Checkout"] == true
                     && expired
-                    && !settings.simulation
                     && settings.wechat_enabled
                     && settings.wechat_h5
                 {

@@ -42,6 +42,11 @@ impl AnalyticsSnapshot<'_> {
             || filter.model_contains.is_some()
             || filter.client_api_key_name.is_some()
             || filter.provider_account_name.is_some()
+            || filter.user_email.is_some()
+            || filter.group_id.is_some()
+            || filter.billing_mode.is_some()
+            || filter.user_id.is_some()
+            || filter.tenant_id.is_some()
             || matches!(
                 dimension,
                 Some(DiagnosticDimension::Failure | DiagnosticDimension::Status)

@@ -10,7 +10,6 @@ import { UsageBillingCell, UsageLatencyCell, UsageModelCell, UsageTokenCell } fr
 export function UsageStatus({ record }: { record: UsageRecord }) {
   const { t } = useTranslation()
   const outcome = record.logicalOutcome
-  const succeeded = outcome === 'succeeded'
   const variant = ({
     succeeded: 'success',
     failed: 'destructive',
@@ -18,13 +17,6 @@ export function UsageStatus({ record }: { record: UsageRecord }) {
     incomplete: 'warning',
     cancelled: 'neutral',
   } as Record<string, 'success' | 'destructive' | 'info' | 'warning' | 'neutral'>)[outcome] ?? 'neutral'
-  const errorStatusCode =
-    record.upstreamStatusCode != null && record.upstreamStatusCode >= 400
-      ? record.upstreamStatusCode
-      : record.clientStatusCode != null && record.clientStatusCode >= 400
-        ? record.clientStatusCode
-        : null
-  const error = [errorStatusCode, record.errorCode].filter(Boolean).join(' · ')
   const statusCode = record.clientStatusCode ?? record.upstreamStatusCode
   const title = [
     statusCode == null ? null : `HTTP ${statusCode}`,
@@ -45,11 +37,6 @@ export function UsageStatus({ record }: { record: UsageRecord }) {
       >
         {t('adminObservability.outcomes.' + outcome, { defaultValue: outcome })}
       </Badge>
-      {!succeeded && error && (
-        <span className='max-w-[180px] truncate self-stretch font-mono text-[11px] text-destructive'>
-          {error}
-        </span>
-      )}
     </div>
   )
 }

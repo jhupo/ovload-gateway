@@ -34,7 +34,7 @@ pub fn defaults(kind: &str) -> IdentityResult<Value> {
             json!({"smtpHost":"","smtpPort":"587","smtpUsername":"","smtpUseTls":true,"senderEmail":"","senderName":"","templates":{}}),
         ),
         "payment" => Ok(
-            json!({"version":1,"simulation":false,"enabled":false,"wechatEnabled":false,"wechatH5":false,"wechatAppId":"","wechatMchId":"","wechatMerchantSerial":"","wechatPublicKeyId":"","balanceEnabled":true,"subscriptionEnabled":false,"minAmount":"1","maxAmount":"10000","dailyLimit":"50000","orderTimeout":"30","maxPending":"3","rechargeMultiplier":"1","subscriptionRate":"0","feeRate":"0","cancelLimitEnabled":false,"cancelMax":"10","cancelWindow":"1","cancelUnit":"day","cancelMode":"rolling","forceQr":false,"mobileDeepLink":false,"alipayAppId":"","alipaySellerId":"","alipayMode":"qrcode","userOffers":[],"tiers":[]}),
+            json!({"version":1,"enabled":false,"wechatEnabled":false,"wechatH5":false,"wechatAppId":"","wechatMchId":"","wechatMerchantSerial":"","wechatPublicKeyId":"","balanceEnabled":true,"subscriptionEnabled":false,"minAmount":"1","maxAmount":"10000","dailyLimit":"50000","orderTimeout":"30","maxPending":"3","rechargeMultiplier":"1","subscriptionRate":"0","feeRate":"0","cancelLimitEnabled":false,"cancelMax":"10","cancelWindow":"1","cancelUnit":"day","cancelMode":"rolling","forceQr":false,"mobileDeepLink":false,"alipayAppId":"","alipaySellerId":"","alipayMode":"qrcode","userOffers":[],"tiers":[]}),
         ),
         "audit" => Ok(json!({})),
         _ => Err(IdentityError::Invalid),
@@ -161,7 +161,6 @@ pub struct MailSettings {
 pub struct PaymentSettings {
     pub version: u8,
     #[serde(default)]
-    pub simulation: bool,
     pub enabled: bool,
     #[serde(default)]
     pub wechat_enabled: bool,
@@ -275,8 +274,7 @@ impl PaymentSettings {
                 return Err(IdentityError::Invalid);
             }
         }
-        if !self.simulation
-            && self.wechat_enabled
+        if self.wechat_enabled
             && (!self.wechat_app_id.starts_with("wx")
                 || self.wechat_app_id.len() != 18
                 || !self
@@ -320,8 +318,7 @@ impl PaymentSettings {
         {
             return Err(IdentityError::Invalid);
         }
-        if !self.simulation
-            && self.enabled
+        if self.enabled
             && (self.alipay_app_id.is_empty() || self.alipay_seller_id.is_empty())
         {
             return Err(IdentityError::Invalid);

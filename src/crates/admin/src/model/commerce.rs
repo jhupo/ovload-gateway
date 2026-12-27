@@ -61,17 +61,13 @@ pub enum CommerceCommand {
 #[serde(rename_all = "snake_case")]
 pub enum CodeKind {
     Balance,
-    Concurrency,
     Subscription,
-    Invitation,
 }
 impl CodeKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Balance => "balance",
-            Self::Concurrency => "concurrency",
             Self::Subscription => "subscription",
-            Self::Invitation => "invitation",
         }
     }
 }

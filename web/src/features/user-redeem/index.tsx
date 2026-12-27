@@ -51,12 +51,7 @@ export function UserRedeem() {
     maskedCode: r.code.slice(0, 4) + '…' + r.code.slice(-4),
     type: r.type === 'subscription' ? 'plan' : r.type,
     creditCents: r.type === 'balance' ? r.value : null,
-    plan:
-      r.type === 'concurrency'
-        ? '+' + r.value + ' ' + t('redemption.concurrency')
-        : r.type === 'invitation'
-          ? tr('invitation')
-          : r.planName,
+    plan: r.planName,
     redeemedAt: r.at,
   }))
   const columns: ColumnDef<PersonalRedemption>[] = [
@@ -178,7 +173,7 @@ export function UserRedeem() {
             facetedFilters={[{
               columnId: 'type',
               title: tr('type'),
-              options: ['balance', 'plan', 'concurrency', 'invitation'].map((value) => ({
+              options: ['balance', 'plan'].map((value) => ({
                 label: tr(value), value,
               })),
             }]}

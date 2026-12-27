@@ -93,9 +93,16 @@ export function ApiKeyTable({
     </Badge>
   )
   const billingBadge = (record: ModelKey) => (
-    <Badge variant={record.billing_source === 'subscription' ? 'info' : 'neutral'}>
-      {tr(record.billing_source)}
-    </Badge>
+    <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
+      <Badge variant={record.billing_source === 'subscription' ? 'info' : 'neutral'}>
+        {tr(record.billing_source)}
+      </Badge>
+      {record.billing_source === 'subscription' && record.subscription_name && (
+        <span className='max-w-40 truncate text-xs text-muted-foreground' title={record.subscription_name}>
+          {record.subscription_name}
+        </span>
+      )}
+    </div>
   )
   const todayCost = (record: ListedModelKey) => t('liveKeys.todayCost', { amount: formatUsd(record.today_usd, i18n.language) })
   const lifetimeCost = (record: ListedModelKey) => t('liveKeys.lifetimeCost', { amount: formatUsd(record.lifetime_usd, i18n.language) })

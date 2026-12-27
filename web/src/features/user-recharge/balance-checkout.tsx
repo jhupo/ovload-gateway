@@ -18,13 +18,11 @@ import { MobileSettingsActions } from '@/components/settings-actions'
 
 export function BalanceCheckout({
   method,
-  simulation,
   quote,
   calculating,
   disabled,
 }: {
   method: RechargeMethod
-  simulation: boolean
   quote?: PaymentQuote
   calculating: boolean
   disabled: boolean
@@ -82,7 +80,7 @@ export function BalanceCheckout({
       disabled={disabled}
       className='h-11 w-full max-[360px]:text-xs max-md:px-2'
     >
-      {tr(simulation ? 'previewPayment' : 'confirmPayment')}
+      {tr('confirmPayment')}
       <ArrowRight className='max-[400px]:hidden' />
     </Button>
   )

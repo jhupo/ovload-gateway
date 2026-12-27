@@ -34,7 +34,7 @@ export function ActiveRequests({
     <section
       data-testid='active-requests'
       aria-labelledby='active-requests-title'
-      className='flex max-h-[256px] min-w-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm xl:h-[312px] xl:max-h-none [&_[data-slot=table-container]]:min-h-0 [&_[data-slot=table-container]]:flex-1 [&_[data-slot=table-container]]:overflow-x-hidden [&_[data-slot=table-container]]:overflow-y-auto'
+      className='flex h-[312px] min-w-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm [&_[data-slot=table-container]]:min-h-0 [&_[data-slot=table-container]]:flex-1 [&_[data-slot=table-container]]:overflow-x-hidden [&_[data-slot=table-container]]:overflow-y-auto'
     >
       <div className='flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b px-4 py-2 sm:px-5'>
         {/* ai-design-check-ignore-next-line use-shared-looks -- Existing section heading; the project has no shared Heading component. */}
@@ -84,10 +84,11 @@ export function ActiveRequests({
         <TableBody>
           {(rows ?? []).map((request) => (
             <TableRow
-              key={`${request.id}:${request.provider}:${request.status}`}
+              key={`${request.id}:${request.provider ?? 'pending'}`}
               data-testid='active-request-row'
+              className='h-11'
             >
-              <TableCell className='overflow-hidden px-2 py-3'>
+              <TableCell className='overflow-hidden px-2 py-2'>
                 <span
                   className='block truncate text-xs font-medium'
                   title={request.user}
@@ -95,7 +96,7 @@ export function ActiveRequests({
                   {request.user}
                 </span>
               </TableCell>
-              <TableCell className='px-1 text-xs wrap-anywhere whitespace-normal'>
+              <TableCell className='truncate px-1 text-xs'>
                 {request.provider
                   ? accountProviderLabel(request.provider)
                   : '-'}
@@ -121,7 +122,7 @@ export function ActiveRequests({
                       className='h-1.5 flex-1'
                     />
                   )}
-                  <span className='min-w-0 text-xs wrap-anywhere whitespace-normal tabular-nums'>
+                  <span className='shrink-0 text-xs whitespace-nowrap tabular-nums'>
                     {request.concurrent}
                     {request.status === 'processing'
                       ? `/${request.limit || '—'}`
@@ -130,15 +131,15 @@ export function ActiveRequests({
                 </div>
               </TableCell>
               <TableCell className='px-1 text-left'>
-                <Badge variant='outline' className='max-w-full px-1.5 wrap-anywhere whitespace-normal'>
+                <Badge variant='outline' className='max-w-full px-1.5 whitespace-nowrap'>
                   {t(`monitoring.activeRequests.statuses.${request.status}`)}
                 </Badge>
               </TableCell>
             </TableRow>
           ))}
           {!rows?.length && (
-            <TableRow>
-              <TableCell colSpan={4} className='h-36'>
+            <TableRow className='hover:bg-transparent'>
+              <TableCell colSpan={4} className='h-[176px]'>
                 <div className='flex justify-center'>
                   <span className='text-sm text-muted-foreground'>
                     {t('data_table.no_results')}
@@ -149,17 +150,17 @@ export function ActiveRequests({
           )}
         </TableBody>
       </Table>
-      {!!summary?.total && (
+      <div className='flex min-h-12 shrink-0 items-center border-t px-3 py-1.5'>
         <DataTablePaginationControls
           compact
           pageIndex={page}
           pageSize={size}
-          pageCount={Math.ceil((summary?.total ?? 0) / size)}
+          pageCount={Math.max(1, Math.ceil((summary?.total ?? 0) / size))}
           onPageChange={onPageChange}
           onPageSizeChange={onPageSizeChange}
-          className='shrink-0 border-t px-3 py-2'
+          className='w-full'
         />
-      )}
+      </div>
     </section>
   )
 }

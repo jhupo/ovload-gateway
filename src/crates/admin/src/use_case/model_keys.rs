@@ -88,6 +88,7 @@ impl ModelKeyService {
             "group": command.group_id.as_str(), "name": command.name,
             "limits": command.limits, "expires_at": command.expires_at,
             "reason": command.reason,
+            "billing_source": command.billing_source, "subscription_id": command.subscription_id,
         }))?;
         let (secret, digest, prefix) = generate_secret()?;
         let result = self
@@ -96,6 +97,8 @@ impl ModelKeyService {
                 actor,
                 owner,
                 NewModelKey {
+                    billing_source: command.billing_source,
+                    subscription_id: command.subscription_id,
                     secret: secret.clone(),
                     id: new_id()?,
                     group_id: command.group_id,

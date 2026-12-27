@@ -1,5 +1,5 @@
 import { redirect } from '@tanstack/react-router'
-import { restoreBrowserSession } from '@/stores/identity-session'
+import { restoreBrowserSession, useIdentitySession } from '@/stores/identity-session'
 import { pendingDatabaseRestore } from '@/lib/database-restore'
 import { managementHomePath } from './route-authority'
 
@@ -36,7 +36,8 @@ export function returnLocation(value: unknown, audience: 'customer' | 'managemen
 
 export async function redirectSignedIn(returnTo?: string) {
   if (pendingDatabaseRestore()) return
-  const session = await restoreBrowserSession()
+  const existing = useIdentitySession.getState().session
+  const session = existing ?? await restoreBrowserSession()
   if (session) {
     const destination = returnLocation(returnTo, session.audience)
     if (destination) throw redirect({ href: destination, replace: true })

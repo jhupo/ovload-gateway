@@ -7,6 +7,8 @@ export type ModelKey = {
   user_id: string
   group_id: string
   billing_source: 'wallet' | 'subscription'
+  subscription_id: string | null
+  subscription_name?: string | null
   name: string
   prefix: string
   secret?: string | null
@@ -27,7 +29,11 @@ export type ListedModelKey = ModelKey & {
   today_usd: string
   lifetime_usd: string
 }
-export type ModelKeyInput = Pick<ModelKey, 'name' | 'limits' | 'expires_at'>
+export type ModelKeyInput = Pick<
+  ModelKey, 'name' | 'limits' | 'expires_at' | 'billing_source' | 'subscription_id'
+>
+type ModelKeyUpdate = Omit<ModelKeyInput, 'billing_source' | 'subscription_id'> &
+  Partial<Pick<ModelKeyInput, 'billing_source' | 'subscription_id'>> & { enabled: boolean }
 export type IssuedModelKey = {
   key: ModelKey
   secret: string | null
@@ -86,7 +92,7 @@ export const modelKeys = {
       body: input,
       idempotencyKey,
     }).then(({ data }) => data),
-  update: (record: ModelKey, input: ModelKeyInput & { enabled: boolean }) =>
+  update: (record: ModelKey, input: ModelKeyUpdate) =>
     apiRequest<ModelKey>(
       'customer',
       `/api-keys/${encodeURIComponent(record.id)}`,

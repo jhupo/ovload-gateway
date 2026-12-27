@@ -528,7 +528,10 @@
     "revokeGroup": "撤销分组访问权限",
     "revokeGroupNamed": "撤销对 {{name}} 的访问权限",
     "revokeGroupWarning": "这也会吊销该用户在 {{name}} 中的密钥。",
-    "groupRevoked": "已撤销分组访问权限"
+    "groupRevoked": "已撤销分组访问权限",
+    "selectSubscription": "选择套餐",
+    "inactiveSubscription": "已失效",
+    "validationSubscription": "请选择有效套餐。"
   },
   "identity": {
     "email": "邮箱",
@@ -659,9 +662,7 @@
     "balance": "账户余额",
     "plan": "订阅套餐",
     "benefit": "兑换内容",
-    "time": "兑换时间",
-    "concurrency": "并发额度",
-    "invitation": "邀请注册"
+    "time": "兑换时间"
   },
   "personalReferrals": {
     "transferDescription": "将可用返利 {{amount}} 全部转入账户余额，确认转入？",
@@ -707,9 +708,6 @@
     "time": "时间"
   },
   "userRecharge": {
-    "simulation": "模拟支付 · 不扣款、不到账",
-    "previewPayment": "预览支付",
-    "returnToRecharge": "返回充值 / 订阅",
     "paymentBrowser": "请在手机系统浏览器中打开本页完成支付。",
     "linkExpired": "支付链接已失效，请刷新订单状态。",
     "mobileTitle": "充值 / 订阅",
@@ -1592,6 +1590,7 @@
     "refreshCadence": "自动刷新频率",
     "refreshEvery": "自动 {{seconds}}s",
     "liveRefreshEvery": "实时 {{seconds}}s",
+    "liveStream": "实时推送",
     "refreshOff": "暂停刷新",
     "retry": "重试",
     "forbidden": "没有访问权限",
@@ -1774,7 +1773,15 @@
       "max": "最大",
       "rateLimits": "429/529",
       "upstreamErrors": "上游错误",
-      "excludingRateLimits": "错误数（除 429/529）"
+      "excludingRateLimits": "错误数（除 429/529）",
+      "completionRate": "完成率",
+      "serviceFailures": "服务失败",
+      "retries": "重试次数",
+      "upstream5xx": "上游 5xx",
+      "authFailures": "鉴权失败",
+      "viewUsage": "查看使用记录",
+      "providerBreakdown": "按供应商分布",
+      "failureBreakdown": "按错误类型分布"
     },
     "normal": "正常",
     "systemStatus": "系统信息",
@@ -2578,11 +2585,8 @@
     "generatePreview": "生成预览码",
     "type": "类型",
     "balance": "余额",
-    "concurrency": "并发",
     "subscription": "订阅套餐",
-    "invitation": "邀请码",
     "amount": "兑换金额（OVL）",
-    "threads": "增加并发数",
     "plan": "订阅套餐",
     "days": "天",
     "count": "生成数量（1–100）",
@@ -2595,14 +2599,13 @@
     "invalid": "请检查金额、数量和次数限制；每用户次数不能大于总次数，到期时间须晚于现在。",
     "discard": "放弃未保存的内容",
     "code": "兑换码",
+    "id": "ID",
     "benefit": "兑换权益",
     "usage": "已兑 / 总次数",
     "status": "状态",
     "time": "时间",
     "actions": "操作",
     "created": "创建",
-    "userLimit": "每用户 {{count}} 次",
-    "registration": "注册资格",
     "unused": "未使用",
     "partial": "兑换中",
     "exhausted": "已兑完",

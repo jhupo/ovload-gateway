@@ -19,6 +19,9 @@ pub struct ModelKeyOwner {
 
 #[derive(Debug, Clone)]
 pub struct ModelKeyRecord {
+    pub billing_source: String,
+    pub subscription_id: Option<uuid::Uuid>,
+    pub subscription_name: Option<String>,
     pub config_revision: super::Revision,
     pub id: ClientApiKeyId,
     pub owner: ModelKeyOwner,
@@ -51,7 +54,6 @@ pub struct ModelKeyListItem {
     pub group_name: Option<String>,
     pub group_platform: Option<String>,
     pub retail_multiplier_bps: Option<i32>,
-    pub billing: ModelKeyBilling,
     pub today_usd: String,
     pub lifetime_usd: String,
 }
@@ -99,6 +101,8 @@ pub struct ModelKeyListQuery {
 
 #[derive(Debug)]
 pub struct CreateModelKey {
+    pub billing_source: String,
+    pub subscription_id: Option<uuid::Uuid>,
     pub group_id: AccountGroupId,
     pub name: String,
     pub limits: RateLimits,
@@ -109,6 +113,8 @@ pub struct CreateModelKey {
 
 #[derive(Debug, Clone)]
 pub struct NewModelKey {
+    pub billing_source: String,
+    pub subscription_id: Option<uuid::Uuid>,
     pub secret: SecretString,
     pub id: ClientApiKeyId,
     pub group_id: AccountGroupId,
@@ -124,6 +130,8 @@ pub struct NewModelKey {
 
 #[derive(Debug, Clone)]
 pub struct UpdateModelKey {
+    pub billing_source: Option<String>,
+    pub subscription_id: Option<uuid::Uuid>,
     pub id: ClientApiKeyId,
     pub expected_revision: u64,
     pub name: String,

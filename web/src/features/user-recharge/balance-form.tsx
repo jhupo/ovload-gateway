@@ -85,7 +85,6 @@ export function BalanceForm({
       owner,
       quotedAmount,
       method,
-      config.simulation,
       config.rechargeMultiplier,
       config.feeRate,
       config.tiers,
@@ -100,7 +99,6 @@ export function BalanceForm({
     !intent && valid && (trimmed !== quotedAmount || quote.isFetching)
   const current =
     valid && trimmed === quotedAmount && !quote.isError ? quote.data : undefined
-  const simulation = config.simulation || !!current?.simulation
   const disabled = locked || calculating || !current || !method
   return (
     <form
@@ -110,10 +108,6 @@ export function BalanceForm({
         e.preventDefault()
         if (disabled) return
         if (!checkout.canCheckout(current.mobileRedirect)) return
-        if (simulation) {
-          checkout.startPreview({ method, totalCny: current.totalCny }, current.mobileRedirect)
-          return
-        }
         void submitIntent({
           amount: trimmed,
           method,
@@ -223,7 +217,6 @@ export function BalanceForm({
       </Card>
       <BalanceCheckout
         method={method}
-        simulation={simulation}
         quote={current}
         calculating={calculating}
         disabled={disabled}

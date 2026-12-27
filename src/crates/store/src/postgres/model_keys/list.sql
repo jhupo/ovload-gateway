@@ -1,25 +1,18 @@
-with funding as materialized (
-    select exists (
-        select 1 from commerce_subscriptions s
-        where s.tenant_id = $1 and s.user_id = $2 and not s.revoked
-          and s.starts_at <= now() and s.ends_at > now()
-          and commerce_subscription_available(s, 0.0000000001)
-    ) as has_subscription
-), owned as (
+with owned as (
     select k.id, k.tenant_id, k.user_id, k.account_group_id, k.name, k.label, k.key_prefix, k.encrypted_secret,
            k.enabled, k.max_concurrency, k.requests_per_minute, k.expires_at,
            k.revoked_at, k.revision, k.created_at, k.updated_at, k.supersedes_key_id,
            g.name as group_name, g.platform as group_platform, g.retail_multiplier_bps,
-           funding.has_subscription,
+           k.billing_mode as billing_source, k.subscription_id, s.plan->>'name' as subscription_name,
            case when not k.enabled then 'disabled'
                 when k.expires_at <= now() then 'expired' else 'active' end as key_status
     from client_api_keys k
     left join account_groups g on g.id = k.account_group_id
-    cross join funding
+    left join commerce_subscriptions s on s.id = k.subscription_id
     where k.tenant_id = $1 and k.user_id = $2 and k.revoked_at is null
       and ($3 = '' or strpos(lower(concat_ws(' ', k.name, k.key_prefix)), lower($3)) > 0)
       and (cardinality($5::text[]) = 0 or k.account_group_id = any($5))
-      and ($11::boolean is null or funding.has_subscription = $11)
+      and ($11::text is null or k.billing_mode = $11)
 ), filtered as (
     select * from owned where cardinality($4::text[]) = 0 or key_status = any($4)
 ), bounds as (

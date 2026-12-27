@@ -280,6 +280,7 @@ export function SystemStatus({
                       /kind:\s*([A-Za-z0-9_]+),\s*owner:\s*"([^"]+)"/
                     )
                     const label = m ? `${m[1]} · ${m[2]}` : job.id
+                    const state = job.state.toLowerCase()
                     return (
                       <li
                         key={job.id}
@@ -294,9 +295,9 @@ export function SystemStatus({
                           </span>
                           <Badge
                             variant={
-                              job.state === 'failed'
+                              state === 'failed' || state === 'backingoff'
                                 ? 'destructive'
-                                : job.state === 'running'
+                                : state === 'running'
                                   ? 'success'
                                   : 'secondary'
                             }
@@ -358,6 +359,7 @@ export function SystemStatus({
                         /kind:\s*([A-Za-z0-9_]+),\s*owner:\s*"([^"]+)"/
                       )
                       const label = m ? `${m[1]} · ${m[2]}` : job.id
+                      const state = job.state.toLowerCase()
                       return (
                         <TableRow key={job.id}>
                           <TableCell
@@ -369,9 +371,9 @@ export function SystemStatus({
                           <TableCell className='py-2'>
                             <Badge
                               variant={
-                                job.state === 'failed'
+                                state === 'failed' || state === 'backingoff'
                                   ? 'destructive'
-                                  : job.state === 'running'
+                                  : state === 'running'
                                     ? 'success'
                                     : 'secondary'
                               }

@@ -10,13 +10,11 @@ const totals = z.object({
   totalCny: z.string(),
 })
 const planQuote = totals.extend({
-  simulation: z.boolean().default(false),
   mobileRedirect: z.boolean().default(false),
   settingsRevision: z.number().int(),
   subscriptionRate: z.string(),
 })
 const quote = totals.extend({
-  simulation: z.boolean().default(false),
   mobileRedirect: z.boolean().default(false),
   creditUsd: z.string(),
   bonusPercent: z.string(),
@@ -71,7 +69,6 @@ export function checkoutLink(payment: z.infer<typeof order>) {
 
 const offer = z.object({ amount: z.string(), percent: z.string() })
 const config = z.object({
-  simulation: z.boolean().default(false),
   methods: z.array(method),
   enabled: z.boolean(),
   subscriptionEnabled: z.boolean(),

@@ -44,12 +44,12 @@ pub(super) async fn view_selected(
         json!([])
     };
     let codes: Value = if user.is_none() && matches!(scope, "all" | "codes") {
-        sqlx::query_scalar("select coalesce(jsonb_agg(v order by created_at desc),'[]') from (select c.created_at,jsonb_build_object('id',c.id,'revision',c.revision,'code',c.code,'type',c.kind,'value',c.value,'planName',coalesce(c.plan_snapshot->>'name',''),'maxUses',c.max_uses,'perUser',c.per_user,'disabled',c.disabled,'expiresAt',c.expires_at,'createdAt',c.created_at,'notes',c.notes,'used',(select count(*) from commerce_redemptions used where used.code_id=c.id),'history',case when $1::uuid[] is null then (select coalesce(jsonb_agg(jsonb_build_object('id',r.id,'user',u.display_name,'email',u.email,'at',r.created_at) order by r.created_at desc),'[]') from commerce_redemptions r join identity_users u on u.id=r.user_id where r.code_id=c.id) else '[]'::jsonb end) v from commerce_codes c left join commerce_plans p on p.id=c.plan_id where not c.deleted and ($1::uuid[] is null or c.id=any($1))) s").bind(selected).fetch_one(&mut **tx).await.map_err(db_error)?
+        sqlx::query_scalar("select coalesce(jsonb_agg(v order by created_at desc),'[]') from (select c.created_at,jsonb_build_object('id',c.id,'revision',c.revision,'code',c.code,'type',c.kind,'value',c.value,'planName',coalesce(c.plan_snapshot->>'name',''),'maxUses',c.max_uses,'perUser',c.per_user,'disabled',c.disabled,'expiresAt',c.expires_at,'createdAt',c.created_at,'notes',c.notes,'used',(select count(*) from commerce_redemptions used where used.code_id=c.id),'history',case when $1::uuid[] is null then (select coalesce(jsonb_agg(jsonb_build_object('id',r.id,'user',u.display_name,'email',u.email,'at',r.created_at) order by r.created_at desc),'[]') from commerce_redemptions r join identity_users u on u.id=r.user_id where r.code_id=c.id) else '[]'::jsonb end) v from commerce_codes c left join commerce_plans p on p.id=c.plan_id where not c.deleted and c.kind in ('balance','subscription') and ($1::uuid[] is null or c.id=any($1))) s").bind(selected).fetch_one(&mut **tx).await.map_err(db_error)?
     } else {
         json!([])
     };
     let redemptions: Value = if scope == "all" || scope == "redemptions" {
-        sqlx::query_scalar("select coalesce(jsonb_agg(jsonb_build_object('id',r.id,'code',c.code,'type',c.kind,'value',c.value,'planName',coalesce(s.plan->>'name',''),'at',r.created_at) order by r.created_at desc),'[]') from commerce_redemptions r join commerce_codes c on c.id=r.code_id left join commerce_subscriptions s on s.id=r.subscription_id where r.user_id=$1 and ($2::uuid[] is null or r.id=any($2))").bind(user).bind(selected).fetch_one(&mut **tx).await.map_err(db_error)?
+        sqlx::query_scalar("select coalesce(jsonb_agg(jsonb_build_object('id',r.id,'code',c.code,'type',c.kind,'value',c.value,'planName',coalesce(s.plan->>'name',''),'at',r.created_at) order by r.created_at desc),'[]') from commerce_redemptions r join commerce_codes c on c.id=r.code_id left join commerce_subscriptions s on s.id=r.subscription_id where r.user_id=$1 and c.kind in ('balance','subscription') and ($2::uuid[] is null or r.id=any($2))").bind(user).bind(selected).fetch_one(&mut **tx).await.map_err(db_error)?
     } else {
         json!([])
     };
@@ -271,8 +271,7 @@ pub(super) async fn command(
                 || (kind == CodeKind::Subscription) != plan_id.is_some()
                 || value < 0
                 || value > 999_999_999
-                || matches!(kind, CodeKind::Balance | CodeKind::Concurrency) && value == 0
-                || kind == CodeKind::Concurrency && value > 100000
+                || kind == CodeKind::Balance && value == 0
             {
                 return Err(IdentityError::Invalid);
             }
@@ -308,7 +307,7 @@ pub(super) async fn command(
             if code.len() > 64 {
                 return Err(IdentityError::Invalid);
             }
-            let row=sqlx::query("select * from commerce_codes where code=upper($1) and not disabled and not deleted and (expires_at is null or expires_at>now()) for update").bind(code.trim()).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or(IdentityError::Invalid)?;
+            let row=sqlx::query("select * from commerce_codes where code=upper($1) and kind in ('balance','subscription') and not disabled and not deleted and (expires_at is null or expires_at>now()) for update").bind(code.trim()).fetch_optional(&mut **tx).await.map_err(db_error)?.ok_or(IdentityError::Invalid)?;
             let id: Uuid = row.get("id");
             let (total,used):(i64,i64)=sqlx::query_as("select count(*),count(*) filter(where user_id=$2) from commerce_redemptions where code_id=$1").bind(id).bind(user).fetch_one(&mut **tx).await.map_err(db_error)?;
             if row.get::<i32, _>("max_uses") > 0
@@ -320,9 +319,6 @@ pub(super) async fn command(
             let redemption = Uuid::now_v7();
             let kind: String = row.get("kind");
             let value: i64 = row.get("value");
-            if kind == "invitation" {
-                return Err(IdentityError::Invalid);
-            }
             let subscription = if kind == "subscription" {
                 let pid: Uuid = row.get("plan_id");
                 let p: Value = row.get("plan_snapshot");
@@ -340,10 +336,6 @@ pub(super) async fn command(
                     &format!("{}.{:02}", value / 100, value % 100),
                 )
                 .await?;
-            }
-            if kind == "concurrency" {
-                changed(sqlx::query("update identity_users set max_concurrency=max_concurrency+$2,revision=revision+1 where id=$1 and max_concurrency+$2<=100000").bind(user).bind(value).execute(&mut **tx).await.map_err(db_error)?.rows_affected())?;
-                sqlx::query("update identity_tenants set max_concurrency=greatest(max_concurrency,(select max_concurrency from identity_users where id=$2)),revision=revision+1 where id=$1").bind(tenant).bind(user).execute(&mut **tx).await.map_err(db_error)?;
             }
             json!({"id":redemption,"type":kind,"value":value})
         }

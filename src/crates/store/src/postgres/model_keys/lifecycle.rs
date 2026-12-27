@@ -31,11 +31,7 @@ pub(super) async fn list(
         .bind(i64::from(query.size))
         .bind(i64::from(query.page))
         .bind(query.timezone.name())
-        .bind(
-            query
-                .billing
-                .map(|value| matches!(value, ModelKeyBilling::Subscription)),
-        )
+        .bind(query.billing.map(ModelKeyBilling::as_str))
         .fetch_all(&mut *tx)
         .await
         .map_err(db_error)?;
@@ -56,11 +52,6 @@ pub(super) async fn list(
                 group_name: row.try_get("group_name").map_err(db_error)?,
                 group_platform: row.try_get("group_platform").map_err(db_error)?,
                 retail_multiplier_bps: row.try_get("retail_multiplier_bps").map_err(db_error)?,
-                billing: if row.try_get("has_subscription").map_err(db_error)? {
-                    ModelKeyBilling::Subscription
-                } else {
-                    ModelKeyBilling::Wallet
-                },
                 today_usd: row.try_get("today_usd").map_err(db_error)?,
                 lifetime_usd: row.try_get("lifetime_usd").map_err(db_error)?,
             });
@@ -141,12 +132,14 @@ pub(super) async fn create(
     // Runtime configuration always precedes key/group locks, matching imported writes.
     bump_revision(&mut tx).await?;
     grants::require(&mut tx, owner, &command.group_id).await?;
+    let subscription = billing_subscription(&mut tx, owner, &command.billing_source, command.subscription_id).await?;
     let encrypted_secret = store.seal_secret(&command.id, &command.secret)?;
-    sqlx::query("insert into client_api_keys(id,name,key_digest,key_prefix,tenant_id,user_id,account_group_id,wallet_tenant_id,max_concurrency,requests_per_minute,created_at,updated_at,encrypted_secret) values($1,$2,$3,$4,$5,$6,$7,$5,$8,$9,now(),now(),$10)")
+    sqlx::query("insert into client_api_keys(id,name,key_digest,key_prefix,tenant_id,user_id,account_group_id,wallet_tenant_id,max_concurrency,requests_per_minute,created_at,updated_at,encrypted_secret,billing_mode,subscription_id) values($1,$2,$3,$4,$5,$6,$7,$5,$8,$9,now(),now(),$10,$11,$12)")
         .bind(command.id.as_str()).bind(&command.name).bind(command.digest.as_slice()).bind(&command.prefix)
         .bind(owner.tenant_id.as_uuid()).bind(owner.user_id.as_uuid()).bind(command.group_id.as_str())
         .bind(integer(command.limits.max_concurrency)?).bind(integer(command.limits.requests_per_minute)?)
         .bind(encrypted_secret)
+        .bind(&command.billing_source).bind(subscription)
         .execute(&mut *tx).await.map_err(db_error)?;
     sqlx::query("update client_api_keys set expires_at=$2 where id=$1")
         .bind(command.id.as_str())
@@ -200,9 +193,18 @@ pub(super) async fn update(
     if command.enabled {
         grants::require(&mut tx, owner, &existing.group_id).await?;
     }
-    sqlx::query("update client_api_keys set name=$2,enabled=$3,max_concurrency=$4,requests_per_minute=$5,expires_at=$6,revision=revision+1,authority_generation=authority_generation+1,updated_at=clock_timestamp() where id=$1")
+    let (billing_source, subscription) = match command.billing_source.as_deref() {
+        Some(source) => (
+            source,
+            billing_subscription(&mut tx, owner, source, command.subscription_id).await?,
+        ),
+        None if command.subscription_id.is_some() => return Err(IdentityError::Invalid),
+        None => (existing.billing_source.as_str(), existing.subscription_id),
+    };
+    sqlx::query("update client_api_keys set name=$2,enabled=$3,max_concurrency=$4,requests_per_minute=$5,expires_at=$6,billing_mode=$7,subscription_id=$8,revision=revision+1,authority_generation=authority_generation+1,updated_at=clock_timestamp() where id=$1")
         .bind(command.id.as_str()).bind(&command.name).bind(command.enabled).bind(integer(command.limits.max_concurrency)?)
-        .bind(integer(command.limits.requests_per_minute)?).bind(command.expires_at).execute(&mut *tx).await.map_err(db_error)?;
+        .bind(integer(command.limits.requests_per_minute)?).bind(command.expires_at)
+        .bind(billing_source).bind(subscription).execute(&mut *tx).await.map_err(db_error)?;
     audit(
         &mut tx,
         actor,
@@ -216,6 +218,34 @@ pub(super) async fn update(
     let result = load(&mut tx, owner, &command.id, false, None).await?;
     tx.commit().await.map_err(db_error)?;
     Ok(result)
+}
+
+async fn billing_subscription(
+    tx: &mut Transaction<'_, Postgres>,
+    owner: ModelKeyOwner,
+    source: &str,
+    subscription: Option<Uuid>,
+) -> IdentityResult<Option<Uuid>> {
+    if source == "wallet" {
+        return if subscription.is_none() {
+            Ok(None)
+        } else {
+            Err(IdentityError::Invalid)
+        };
+    }
+    let id = subscription.filter(|_| source == "subscription").ok_or(IdentityError::Invalid)?;
+    sqlx::query_scalar(
+        "select id from commerce_subscriptions where id=$1 and tenant_id=$2 and user_id=$3
+         and not revoked and starts_at<=now() and ends_at>now() for share",
+    )
+    .bind(id)
+    .bind(owner.tenant_id.as_uuid())
+    .bind(owner.user_id.as_uuid())
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?
+    .map(Some)
+    .ok_or(IdentityError::Invalid)
 }
 
 pub(super) async fn revoke(
@@ -291,7 +321,7 @@ pub(super) async fn rotate(
     grants::require(&mut tx, owner, &old.group_id).await?;
     let encrypted_secret = store.seal_secret(&command.replacement_id, &command.secret)?;
     revoke_row(&mut tx, &command.id).await?;
-    sqlx::query("insert into client_api_keys(id,name,label,key_digest,key_prefix,tenant_id,user_id,account_group_id,wallet_tenant_id,enabled,max_concurrency,requests_per_minute,daily_limit_usd,weekly_limit_usd,provider_request_profiles_json,expires_at,supersedes_key_id,created_at,updated_at,encrypted_secret) select $2,name,label,$3,$4,tenant_id,user_id,account_group_id,wallet_tenant_id,$5,max_concurrency,requests_per_minute,daily_limit_usd,weekly_limit_usd,provider_request_profiles_json,expires_at,id,now(),now(),$6 from client_api_keys where id=$1")
+    sqlx::query("insert into client_api_keys(id,name,label,key_digest,key_prefix,tenant_id,user_id,account_group_id,wallet_tenant_id,enabled,max_concurrency,requests_per_minute,daily_limit_usd,weekly_limit_usd,provider_request_profiles_json,expires_at,supersedes_key_id,created_at,updated_at,encrypted_secret,billing_mode,subscription_id) select $2,name,label,$3,$4,tenant_id,user_id,account_group_id,wallet_tenant_id,$5,max_concurrency,requests_per_minute,daily_limit_usd,weekly_limit_usd,provider_request_profiles_json,expires_at,id,now(),now(),$6,billing_mode,subscription_id from client_api_keys where id=$1")
         .bind(command.id.as_str()).bind(command.replacement_id.as_str()).bind(command.digest.as_slice()).bind(&command.prefix)
         .bind(old.enabled).bind(encrypted_secret)
         .execute(&mut *tx).await.map_err(db_error)?;

@@ -99,6 +99,8 @@ impl OwnerQuery {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CreateInput {
+    billing_source: Option<String>,
+    subscription_id: Option<uuid::Uuid>,
     group_id: String,
     name: String,
     #[serde(default = "default_limits")]
@@ -110,6 +112,8 @@ pub(super) struct CreateInput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UpdateInput {
+    billing_source: Option<String>,
+    subscription_id: Option<uuid::Uuid>,
     name: String,
     enabled: bool,
     limits: RateLimits,
@@ -153,7 +157,9 @@ struct KeyView {
     tenant_id: String,
     user_id: String,
     group_id: String,
-    billing_source: &'static str,
+    billing_source: String,
+    subscription_id: Option<uuid::Uuid>,
+    subscription_name: Option<String>,
     name: String,
     prefix: String,
     secret: Option<String>,
@@ -193,7 +199,9 @@ impl From<ModelKeyRecord> for KeyView {
             tenant_id: record.owner.tenant_id.to_string(),
             user_id: record.owner.user_id.to_string(),
             group_id: record.group_id.as_str().to_owned(),
-            billing_source: "wallet",
+            billing_source: record.billing_source,
+            subscription_id: record.subscription_id,
+            subscription_name: record.subscription_name,
             name: record.name,
             prefix: record.prefix,
             secret: record
@@ -316,10 +324,7 @@ pub(super) async fn list<S: SessionState>(
             .items
             .into_iter()
             .map(|item| ListedKeyView {
-                key: KeyView {
-                    billing_source: item.billing.as_str(),
-                    ..item.record.into()
-                },
+                key: item.record.into(),
                 label: item.label,
                 group_name: item.group_name,
                 group_platform: item.group_platform,
@@ -378,6 +383,8 @@ pub(super) async fn create<S: SessionState>(
             &actor,
             query.owner(&request, &actor)?,
             CreateModelKey {
+                billing_source: input.billing_source.unwrap_or_else(|| "wallet".to_owned()),
+                subscription_id: input.subscription_id,
                 group_id: parse_group(&request, &input.group_id)?,
                 name: input.name,
                 limits: input.limits,
@@ -412,6 +419,8 @@ pub(super) async fn update<S: SessionState>(
             &actor,
             query.owner(&request, &actor)?,
             UpdateModelKey {
+                billing_source: input.billing_source,
+                subscription_id: input.subscription_id,
                 id: parse_id(&request, &id)?,
                 expected_revision: request.revision()?,
                 name: input.name,

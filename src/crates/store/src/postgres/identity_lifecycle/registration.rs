@@ -12,7 +12,7 @@ pub(super) async fn register(
     validate(&value)?;
     let mut tx = store.begin().await?;
     let policy = policy::lock(&mut tx).await?;
-    allowed(&mut tx, &policy, &value).await?;
+    let referral = resolve_referral(&mut tx, &policy, &value).await?;
     let consent = consent::validate(&mut tx, value.consent).await?;
     if (policy.verification_required || value.external_identity.is_some()) != challenge.is_some() {
         return Err(IdentityError::Conflict);
@@ -27,7 +27,7 @@ pub(super) async fn register(
             }
             challenges::insert(&mut tx, &challenge, None).await?;
         } else {
-            create(&mut tx, value, &policy, false, consent, Uuid::now_v7()).await?;
+            create(&mut tx, value, &policy, false, consent, Uuid::now_v7(), referral).await?;
         }
     }
     commit(tx).await
@@ -44,7 +44,7 @@ pub(super) async fn consume(
     }
     let mut tx = store.begin().await?;
     let policy = policy::lock(&mut tx).await?;
-    allowed(&mut tx, &policy, &value).await?;
+    let referral = resolve_referral(&mut tx, &policy, &value).await?;
     let consent = consent::validate(&mut tx, value.consent).await?;
     challenges::lock_current(&mut tx, &challenge).await?;
     let matches: bool =
@@ -58,7 +58,7 @@ pub(super) async fn consume(
         return Err(IdentityError::Unavailable);
     }
     if !exists(&mut tx, &value.email).await? {
-        create(&mut tx, value, &policy, true, consent, challenge.id).await?;
+        create(&mut tx, value, &policy, true, consent, challenge.id, referral).await?;
     }
     challenges::consume(&mut tx, challenge.id).await?;
     commit(tx).await
@@ -71,17 +71,38 @@ fn validate(value: &PreparedRegistration) -> IdentityResult<()> {
     text(&value.display_name, 160)?;
     checked_hash(&value.password_hash)
 }
-async fn allowed(
+async fn resolve_referral(
     tx: &mut Transaction<'_, Postgres>,
     policy: &RegistrationPolicy,
     value: &PreparedRegistration,
-) -> IdentityResult<()> {
-    let invitation: bool = sqlx::query_scalar("select exists(select 1 from commerce_codes c where code=upper($1) and kind='invitation' and not disabled and not deleted and (expires_at is null or expires_at>now()) and (max_uses=0 or (select count(*) from commerce_redemptions where code_id=c.id)<max_uses))")
-        .bind(value.invitation_code.as_deref().unwrap_or("").trim()).fetch_one(&mut **tx).await.map_err(db_error)?;
-    if (!policy.registration_enabled && !invitation) || !policy.permits_email(&value.email) {
+) -> IdentityResult<Option<(Uuid, String)>> {
+    if !policy.permits_email(&value.email) {
         return Err(IdentityError::Forbidden);
     }
-    Ok(())
+    let Some(code) = value.invitation_code.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
+        return if policy.registration_enabled {
+            Ok(None)
+        } else {
+            Err(IdentityError::Forbidden)
+        };
+    };
+    let referral = sqlx::query_as(
+        "select a.user_id, a.code from referral_accounts a
+         join identity_users u on u.id=a.user_id join identity_tenants t on t.id=u.tenant_id
+         where a.code=upper($1) and u.status='active' and t.status='active'
+           and (not $2 or exists(select 1 from workspace_settings
+                where kind='features' and values->'referral'->>'enabled'='true'))",
+    )
+    .bind(code)
+    .bind(policy.registration_enabled)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    referral.map(Some).ok_or(if policy.registration_enabled {
+        IdentityError::Invalid
+    } else {
+        IdentityError::Forbidden
+    })
 }
 async fn exists(tx: &mut Transaction<'_, Postgres>, email: &str) -> IdentityResult<bool> {
     sqlx::query_scalar("select exists(select 1 from identity_users where email=$1)")
@@ -97,6 +118,7 @@ async fn create(
     verified: bool,
     acceptance: Option<ovload_admin::model::legal::ConsentSubmission>,
     attempt_id: Uuid,
+    referral: Option<(Uuid, String)>,
 ) -> IdentityResult<()> {
     let tenant = TenantId::new(Uuid::now_v7());
     let user = UserId::new(Uuid::now_v7());
@@ -122,47 +144,14 @@ async fn create(
         .await
         .map_err(db_error)?;
     }
-    if let Some(code) = value
-        .invitation_code
-        .as_deref()
-        .filter(|v| !v.trim().is_empty())
-    {
-        if code.len() > 32
-            || !code
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
-        {
-            return Err(IdentityError::Invalid);
-        }
-        let invitation: Option<Uuid> = sqlx::query_scalar(
-            "select id from commerce_codes where code=upper($1) and kind='invitation' for update",
-        )
-        .bind(code.trim())
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(db_error)?;
-        if let Some(id) = invitation {
-            let valid: bool=sqlx::query_scalar("select not disabled and not deleted and (expires_at is null or expires_at>now()) and (max_uses=0 or (select count(*) from commerce_redemptions where code_id=$1)<max_uses) from commerce_codes where id=$1")
-                .bind(id).fetch_one(&mut **tx).await.map_err(db_error)?;
-            if !valid {
-                return Err(IdentityError::Invalid);
-            }
-            sqlx::query("insert into commerce_redemptions(id,code_id,tenant_id,user_id) values($1,$2,$3,$4)")
-                .bind(Uuid::now_v7()).bind(id).bind(tenant.as_uuid()).bind(user.as_uuid()).execute(&mut **tx).await.map_err(db_error)?;
-        } else {
-            let inviter: Option<Uuid> = sqlx::query_scalar("select a.user_id from referral_accounts a join identity_users u on u.id=a.user_id join identity_tenants t on t.id=u.tenant_id where a.code=upper($1) and u.status='active' and t.status='active' and exists(select 1 from workspace_settings where kind='features' and values->'referral'->>'enabled'='true')")
-            .bind(code).fetch_optional(&mut **tx).await.map_err(db_error)?;
-            let inviter = inviter.ok_or(IdentityError::Invalid)?;
-            sqlx::query(
-            "insert into referral_invitations(invitee_id,inviter_id,code) values($1,$2,upper($3))",
-        )
-        .bind(user.as_uuid())
-        .bind(inviter)
-        .bind(code)
-        .execute(&mut **tx)
-        .await
-        .map_err(db_error)?;
-        }
+    if let Some((inviter, code)) = referral {
+        sqlx::query("insert into referral_invitations(invitee_id,inviter_id,code) values($1,$2,$3)")
+            .bind(user.as_uuid())
+            .bind(inviter)
+            .bind(code)
+            .execute(&mut **tx)
+            .await
+            .map_err(db_error)?;
     }
     if let Some(acceptance) = acceptance {
         let channel = if value.external_identity.is_some() {

@@ -142,11 +142,13 @@ impl CustomerUsageStore for PgCustomerUsageStore {
         )
         .await?;
         let rows = sqlx::query("select m.user_id::text,m.tenant_id::text,u.display_name,u.email,count(*)::bigint as requests,
-            case when count(m.total_tokens)=count(*) then sum(m.total_tokens)::bigint end as tokens,
-            case when count(b.settled_usd) filter(where b.state='settled')=count(*) then sum(b.settled_usd)::text end as charge_usd
+            coalesce(sum(m.total_tokens) filter(where m.outcome='succeeded'), 0)::bigint as tokens,
+            coalesce(sum(b.settled_usd) filter(where b.state='settled'), 0)::text as charge_usd
             from model_requests m join identity_users u on u.id=m.user_id and u.tenant_id=m.tenant_id
             left join commerce_request_settlements b on b.operation_id=m.id and b.tenant_id=m.tenant_id and b.user_id=m.user_id and b.model_key_id=m.client_api_key_ref
-            where m.owns_client_admission and m.started_at >= $1 and m.started_at < $2 and ($3::text[] is null or m.provider_kind=any($3))
+            where m.owns_client_admission and m.started_at >= $1 and m.started_at < $2
+            and coalesce(m.request_observation_json #>> '{request,requestKind}', '') <> 'prewarm'
+            and ($3::text[] is null or m.provider_kind=any($3))
             group by m.user_id,m.tenant_id,u.display_name,u.email order by requests desc,m.tenant_id,m.user_id limit 1000")
             .bind(filter.from()).bind(filter.to()).bind(provider.as_deref().map(provider_filter_kinds)).fetch_all(&mut *tx).await.map_err(db_error)?;
         let mut result = Vec::with_capacity(rows.len());

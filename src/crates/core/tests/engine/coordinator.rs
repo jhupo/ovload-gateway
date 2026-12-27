@@ -6197,9 +6197,10 @@ fn cancelling_a_pending_failure_write_keeps_atomic_usage_and_cost() {
                 release.is_canceled(),
                 "explicit cancellation drops the pending write"
             );
-            assert_eq!(session.budget_charge().amount_usd.scaled(), 25);
+            assert_eq!(session.budget_charge().amount_usd.scaled(), 0);
             let state = store.state.lock().unwrap();
             assert_eq!(state.finalizations.len(), 1);
+            assert_eq!(state.finalizations[0].outcome, ExecutionOutcome::Cancelled);
             assert_eq!(state.finalizations[0].total_tokens, Some(7));
             assert_eq!(state.finalizations[0].cost_ticks, Some(25));
             assert_eq!(state.finalizations[0].send_state, UpstreamSendState::Sent);

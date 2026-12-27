@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useLocation, useNavigate, useRouter } from '@tanstack/react-router'
+import { useLocation, useRouter } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { commercePageKey } from '@/api/commerce'
@@ -10,7 +10,6 @@ import {
   paymentIntent,
   payments,
   type PaymentIntent,
-  type RechargeMethod,
 } from '@/api/payments'
 import { useIdentitySession } from '@/stores/identity-session'
 
@@ -54,40 +53,12 @@ export function usePaymentOrder() {
     })
   }, [client, owner])
   const [intent, setIntent] = useState(() => readIntent(owner))
-  const navigate = useNavigate()
   const router = useRouter()
-  const previewPage = useLocation({
-    select: (location) => location.hash === 'payment-preview',
-  })
-  type Preview = { method: RechargeMethod; totalCny: string; planName?: string }
-  const [previewData, setPreviewData] = useState<
-    (Preview & { redirect: boolean }) | null
-  >(null)
-  const preview = previewData?.redirect && !previewPage ? null : previewData
-  useEffect(() => {
-    if (previewPage && !previewData) {
-      void navigate({ hash: '', replace: true, resetScroll: false })
-    }
-  }, [navigate, previewData, previewPage])
   const inWechat = /MicroMessenger/i.test(navigator.userAgent)
   function canCheckout(mobileRedirect: boolean) {
     if (!mobileRedirect || !mobileBrowser() || !inWechat) return true
     toast.info(tr('paymentBrowser'))
     return false
-  }
-  function startPreview(data: Preview, mobileRedirect: boolean) {
-    const redirect = mobileBrowser() && mobileRedirect
-    setPreviewData({ ...data, redirect })
-    if (redirect)
-      void navigate({
-        to: '/user/recharge',
-        hash: 'payment-preview',
-        resetScroll: false,
-      })
-  }
-  function closePreview() {
-    if (preview?.redirect) router.history.back()
-    else setPreviewData(null)
   }
   const [pending, setPending] = useState(false)
   const [active, setActive] = useState<string | null>(() => {
@@ -270,10 +241,7 @@ export function usePaymentOrder() {
     order,
     cancel: () => updateOrder('cancel'),
     refresh: () => updateOrder('refresh'),
-    preview,
     canCheckout,
-    startPreview,
-    closePreview,
     inWechat,
     mobileBrowser,
     show: show && onCheckout,

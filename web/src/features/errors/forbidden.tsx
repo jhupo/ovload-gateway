@@ -1,10 +1,9 @@
-import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
+import { useErrorNavigation } from './error-navigation'
 
 export function ForbiddenError() {
-  const navigate = useNavigate()
-  const { history } = useRouter()
+  const { goBack, goHome } = useErrorNavigation()
   const { t } = useTranslation()
   return (
     <div className='h-svh'>
@@ -15,10 +14,10 @@ export function ForbiddenError() {
           {t('errors.forbidden_desc')}
         </p>
         <div className='mt-6 flex gap-4'>
-          <Button variant='outline' onClick={() => history.go(-1)}>
+          <Button variant='outline' onClick={goBack}>
             {t('errors.go_back')}
           </Button>
-          <Button onClick={() => navigate({ to: '/' })}>
+          <Button onClick={goHome}>
             {t('errors.back_to_home')}
           </Button>
         </div>

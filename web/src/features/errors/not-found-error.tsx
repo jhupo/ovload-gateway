@@ -1,12 +1,11 @@
-import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { LanguageSwitch } from '@/components/language-switch'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { useErrorNavigation } from './error-navigation'
 
 export function NotFoundError() {
-  const navigate = useNavigate()
-  const { history } = useRouter()
+  const { goBack, goHome } = useErrorNavigation()
   const { t } = useTranslation()
   return (
     <main className='relative flex min-h-svh flex-col items-center justify-center px-6'>
@@ -23,10 +22,10 @@ export function NotFoundError() {
           {t('errors.not_found_desc')}
         </p>
         <div className='mt-6 flex gap-3'>
-          <Button variant='outline' onClick={() => history.go(-1)}>
+          <Button variant='outline' onClick={goBack}>
             {t('errors.go_back')}
           </Button>
-          <Button onClick={() => navigate({ to: '/' })}>
+          <Button onClick={goHome}>
             {t('errors.back_to_home')}
           </Button>
         </div>

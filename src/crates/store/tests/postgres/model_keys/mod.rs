@@ -9,7 +9,7 @@ use ovload_admin::{
         identity_access::IdentityError,
         model_keys::{
             ModelKeyBilling, ModelKeyListQuery, ModelKeySort, NewModelKey, RevokeModelKey,
-            RotateModelKey,
+            RotateModelKey, UpdateModelKey,
         },
     },
     ports::model_keys::ModelKeyStore as _,
@@ -114,7 +114,8 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
     assert_eq!(key.group_name.as_deref(), Some(fixture.group.as_str()));
     assert_eq!(key.group_platform.as_deref(), Some("gemini"));
     assert_eq!(key.retail_multiplier_bps, Some(10_000));
-    assert!(matches!(key.billing, ModelKeyBilling::Wallet));
+    assert_eq!(key.record.billing_source, "wallet");
+    assert_eq!(key.record.subscription_id, None);
     assert_eq!(key.today_usd, "2.0000000000");
     assert_eq!(key.lifetime_usd, "5.0000000000");
 
@@ -146,35 +147,83 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
         .execute(&database.pool)
         .await
         .unwrap();
-    sqlx::query(
+    let subscription_id: uuid::Uuid = sqlx::query_scalar(
         "insert into commerce_subscriptions(id, tenant_id, user_id, plan_id, plan, ends_at)
-         values (gen_random_uuid(), $1, $2, $3,
-                 '{\"unlimited\":{\"daily\":true,\"weekly\":true,\"monthly\":true}}', now() + interval '1 day')",
+         values (gen_random_uuid(), $1, $2, $3, $4, now() + interval '1 day') returning id",
     )
     .bind(fixture.owner.tenant_id.as_uuid())
     .bind(fixture.owner.user_id.as_uuid())
     .bind(plan)
-    .execute(&database.pool)
+    .bind(serde_json::json!({
+        "name": "Fixture plan", "timezone": "UTC", "resetTime": "00:00",
+        "unlimited": {"daily": true, "weekly": true, "monthly": true}
+    }))
+    .fetch_one(&database.pool)
     .await
     .unwrap();
+    let update = |id: &str, expected_revision, source: Option<&str>| UpdateModelKey {
+        id: ClientApiKeyId::new(id).unwrap(),
+        expected_revision,
+        billing_source: source.map(str::to_owned),
+        subscription_id: source.map(|_| subscription_id),
+        name: id.into(),
+        enabled: true,
+        limits: key.record.limits,
+        expires_at: None,
+        reason: "fixture billing change".into(),
+    };
+    assert!(matches!(
+        store.update(&other.session, other.owner, update("key_other", 1, Some("subscription"))).await,
+        Err(IdentityError::Invalid)
+    ));
+    let bound = store
+        .update(&fixture.session, fixture.owner, update("key_alpha", key.record.revision, Some("subscription")))
+        .await
+        .unwrap();
+    let retained = store
+        .update(&fixture.session, fixture.owner, update("key_alpha", bound.revision, None))
+        .await
+        .unwrap();
+    assert_eq!(retained.subscription_id, Some(subscription_id));
     let subscription = store
         .list(&fixture.session, subscription_query())
         .await
         .unwrap();
-    assert_eq!(subscription.total, 2);
-    assert!(matches!(
-        subscription.items[0].billing,
-        ModelKeyBilling::Subscription
-    ));
-    assert_eq!(
-        store.list(&fixture.session, query(1)).await.unwrap().total,
-        0
-    );
+    assert_eq!(subscription.total, 1);
+    let listed = &subscription.items[0].record;
+    assert_eq!(listed.name, "key_alpha");
+    assert_eq!(listed.billing_source, "subscription");
+    assert_eq!(listed.subscription_id, Some(subscription_id));
+    assert_eq!(listed.subscription_name.as_deref(), Some("Fixture plan"));
+    let wallet = store.list(&fixture.session, query(1)).await.unwrap();
+    assert_eq!(wallet.total, 1);
+    assert_eq!(wallet.items[0].record.name, "key_gamma");
+
+    let admissions: (bool, bool) = sqlx::query_as(
+        "select commerce_execution_admit('key_alpha'), commerce_execution_admit('key_gamma')",
+    )
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(admissions, (true, false));
+    sqlx::query("insert into client_api_key_charge_events values ('req_selected_plan', 'key_alpha', now(), 1)")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let charge: (String, uuid::Uuid) = sqlx::query_as(
+        "select state, subscription_id from commerce_execution_charges where request_id='req_selected_plan'",
+    )
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(charge, ("subscription".into(), subscription_id));
     database.close().await;
 }
 
 fn create(fixture: &KeyFixture, id: &str, secret: &str) -> NewModelKey {
     NewModelKey {
+        billing_source: "wallet".into(),
+        subscription_id: None,
         secret: SecretString::from(secret.to_owned()),
         id: ClientApiKeyId::new(id).unwrap(),
         group_id: fixture.group.clone(),

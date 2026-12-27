@@ -114,13 +114,12 @@ export function RedemptionCodes() {
       hour12: false,
     }).format(new Date(v))
   const benefit = (r: RedemptionCode) =>
-    r.type === 'balance'
-      ? money(r.value)
-      : r.type === 'subscription'
-        ? r.planName
-        : r.type === 'concurrency'
-          ? `+${r.value}`
-          : tr('registration')
+    r.type === 'balance' ? money(r.value) : r.planName
+  const shortId = (r: RedemptionCode) => (
+    <span className='font-mono text-xs text-muted-foreground' title={r.id}>
+      #{r.id.slice(-8)}
+    </span>
+  )
   const copy = async (value: string) => {
     try {
       await navigator.clipboard.writeText(value)
@@ -145,9 +144,9 @@ export function RedemptionCodes() {
           <Copy className='size-3.5' />
         </Button>
       </div>
-      <p className='truncate text-xs text-muted-foreground'>
-        {r.notes || `#${r.id.slice(0, 8)}`}
-      </p>
+      {r.notes.trim() && (
+        <p className='truncate text-xs text-muted-foreground'>{r.notes}</p>
+      )}
     </div>
   )
   const times = (r: RedemptionCode) => (
@@ -230,6 +229,13 @@ export function RedemptionCodes() {
       ),
     },
     {
+      id: 'id',
+      size: 105,
+      header: tr('id'),
+      enableSorting: false,
+      cell: ({ row }) => shortId(row.original),
+    },
+    {
       accessorKey: 'code',
       size: 245,
       enableHiding: false,
@@ -264,14 +270,9 @@ export function RedemptionCodes() {
       meta: { label: tr('usage') },
       header: tr('usage'),
       cell: ({ row: { original: r } }) => (
-        <div className='space-y-1 text-xs'>
-          <div className='tabular-nums'>
-            {r.used ?? r.history.length} / {r.maxUses || '∞'}
-          </div>
-          <div className='text-muted-foreground'>
-            {t('redemption.userLimit', { count: r.perUser })}
-          </div>
-        </div>
+        <span className='text-xs tabular-nums'>
+          {r.used ?? r.history.length} / {r.maxUses || '∞'}
+        </span>
       ),
     },
     {
@@ -380,7 +381,7 @@ export function RedemptionCodes() {
           columnSizing='content'
           searchPlaceholder={tr('search')}
           facetedFilters={[
-            { columnId: 'type', values: ['balance', 'concurrency', 'subscription', 'invitation'] },
+            { columnId: 'type', values: ['balance', 'subscription'] },
             { columnId: 'status', values: ['unused', 'partial', 'exhausted', 'expired', 'disabled'] },
           ].map(({ columnId, values }) => ({
             columnId, title: tr(columnId), selectionMode: 'single',
@@ -407,7 +408,10 @@ export function RedemptionCodes() {
                 checked={row.getIsSelected()}
                 onCheckedChange={(v) => row.toggleSelected(v === true)}
               />
-              <div className='min-w-0 flex-1'>{identity(r)}</div>
+              <div className='min-w-0 flex-1'>
+                {table.getColumn('id')?.getIsVisible() && shortId(r)}
+                {identity(r)}
+              </div>
               {menu(r)}
             </div>
             <div className='flex flex-wrap items-center gap-2 text-xs'>
@@ -428,9 +432,6 @@ export function RedemptionCodes() {
                 <span>
                   {tr('usage')} {r.used ?? r.history.length}/
                   {r.maxUses || '∞'}
-                </span>
-                <span className='text-muted-foreground'>
-                  {t('redemption.userLimit', { count: r.perUser })}
                 </span>
               </div>
             )}

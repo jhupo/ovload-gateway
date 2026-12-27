@@ -77,19 +77,25 @@ pub(super) async fn reserve(
     let reserve = PrechargePolicy
         .reserve(Some(latest), &quote)
         .map_err(|_| RetailBillingError::Invalid)?;
-    let subscription: Option<uuid::Uuid> =
-        sqlx::query_scalar("select commerce_select_subscription($1,$2,$3::text::numeric)")
-            .bind(identity.tenant_id.as_uuid())
-            .bind(identity.user_id.as_uuid())
-            .bind(reserve.canonical())
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db_error)?;
+    let (requires_subscription, subscription): (bool, Option<uuid::Uuid>) = sqlx::query_as(
+        "select k.billing_mode='subscription', (select s.id from commerce_subscriptions s
+         where s.id=k.subscription_id and s.tenant_id=k.tenant_id and s.user_id=k.user_id
+           and not s.revoked and s.starts_at<=now() and s.ends_at>now()
+           and commerce_subscription_available(s,$2::text::numeric) for update)
+         from client_api_keys k where k.id=$1",
+    )
+    .bind(identity.key_id.as_str())
+    .bind(reserve.canonical())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db_error)?;
     let available = balance
         .scaled()
         .checked_sub(held.scaled())
         .ok_or(RetailBillingError::Unavailable)?;
-    if subscription.is_none() && reserve.scaled() > available {
+    if (requires_subscription && subscription.is_none())
+        || (!requires_subscription && reserve.scaled() > available)
+    {
         return Err(RetailBillingError::InsufficientFunds);
     }
     super::super::model_keys::lock_model_key_authority(&mut tx, identity, command.target().group())
