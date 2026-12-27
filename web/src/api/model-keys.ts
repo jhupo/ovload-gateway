@@ -6,7 +6,7 @@ export type ModelKey = {
   tenant_id: string
   user_id: string
   group_id: string
-  billing_source: 'wallet' | 'subscription'
+  billing_source: 'wallet' | 'subscription' | 'unconfirmed'
   subscription_id: string | null
   subscription_name?: string | null
   name: string
@@ -30,8 +30,8 @@ export type ListedModelKey = ModelKey & {
   lifetime_usd: string
 }
 export type ModelKeyInput = Pick<
-  ModelKey, 'name' | 'limits' | 'expires_at' | 'billing_source' | 'subscription_id'
->
+  ModelKey, 'name' | 'limits' | 'expires_at' | 'subscription_id'
+> & { billing_source: 'wallet' | 'subscription' }
 type ModelKeyUpdate = Omit<ModelKeyInput, 'billing_source' | 'subscription_id'> &
   Partial<Pick<ModelKeyInput, 'billing_source' | 'subscription_id'>> & { enabled: boolean }
 export type IssuedModelKey = {

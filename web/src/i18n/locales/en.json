@@ -529,6 +529,7 @@
     "revokeGroupNamed": "Revoke access to {{name}}",
     "revokeGroupWarning": "This also revokes the user's keys in {{name}}.",
     "groupRevoked": "Group access revoked",
+    "unconfirmed": "Confirm billing method",
     "selectSubscription": "Select subscription",
     "inactiveSubscription": "Inactive",
     "validationSubscription": "Select an active subscription."

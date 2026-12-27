@@ -2401,24 +2401,24 @@ mod errors {
     }
 
     #[tokio::test]
-    async fn manual_refresh_reports_known_upstream_failures_without_changing_account_state() {
+    async fn manual_refresh_only_expires_accounts_on_permanent_refresh_errors() {
         for (status, code, expected_kind, expected_message) in [
             (
                 401,
                 "refresh_token_reused",
-                Kind::BadGateway,
+                Kind::Invalid,
                 "刷新令牌已被使用，请重新授权",
             ),
             (
                 401,
                 "refresh_token_expired",
-                Kind::BadGateway,
+                Kind::Invalid,
                 "刷新令牌已过期，请重新授权",
             ),
             (
                 401,
                 "refresh_token_invalidated",
-                Kind::BadGateway,
+                Kind::Invalid,
                 "刷新令牌已被撤销，请重新授权",
             ),
             (
@@ -2491,7 +2491,13 @@ mod errors {
             assert_eq!(error.kind(), expected_kind, "HTTP {status} {code}");
             assert_eq!(error.public_message(), Some(expected_message));
             assert!(!format!("{error:?} {error}").contains("raw-secret-marker"));
-            assert_eq!(store.account("acct_refresh_error").unwrap(), before);
+            let after = store.account("acct_refresh_error").unwrap();
+            if expected_kind == Kind::Invalid {
+                assert_eq!(after.credential_state(), ovload_core::account::CredentialState::Expired);
+                assert_eq!(after.last_error_message(), None);
+            } else {
+                assert_eq!(after, before);
+            }
         }
     }
 

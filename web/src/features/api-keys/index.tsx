@@ -510,7 +510,7 @@ function ApiKeyActions({
           <DropdownMenuItem disabled={disabled} onSelect={() => openDialog('edit')}>
             {tr('edit')}
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={disabled || expired} onSelect={() => openDialog('toggle')}>
+          <DropdownMenuItem disabled={disabled || expired || record.billing_source === 'unconfirmed'} onSelect={() => openDialog('toggle')}>
             {toggleLabel}
           </DropdownMenuItem>
           <DropdownMenuSeparator />

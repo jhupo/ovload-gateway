@@ -529,6 +529,7 @@
     "revokeGroupNamed": "撤销对 {{name}} 的访问权限",
     "revokeGroupWarning": "这也会吊销该用户在 {{name}} 中的密钥。",
     "groupRevoked": "已撤销分组访问权限",
+    "unconfirmed": "待确认计费方式",
     "selectSubscription": "选择套餐",
     "inactiveSubscription": "已失效",
     "validationSubscription": "请选择有效套餐。"

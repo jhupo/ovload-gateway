@@ -198,7 +198,11 @@ pub(super) async fn update(
             source,
             billing_subscription(&mut tx, owner, source, command.subscription_id).await?,
         ),
-        None if command.subscription_id.is_some() => return Err(IdentityError::Invalid),
+        None if command.subscription_id.is_some()
+            || (command.enabled && existing.billing_source == "unconfirmed") =>
+        {
+            return Err(IdentityError::Invalid);
+        }
         None => (existing.billing_source.as_str(), existing.subscription_id),
     };
     sqlx::query("update client_api_keys set name=$2,enabled=$3,max_concurrency=$4,requests_per_minute=$5,expires_at=$6,billing_mode=$7,subscription_id=$8,revision=revision+1,authority_generation=authority_generation+1,updated_at=clock_timestamp() where id=$1")

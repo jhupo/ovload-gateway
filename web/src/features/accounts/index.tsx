@@ -159,6 +159,7 @@ function AccountsContent() {
     queryKey: ['upstream-accounts', owner, params.toString()],
     queryFn: ({ signal }) => upstreamAccounts.list(params, signal),
     enabled: !!owner && canRead,
+    refetchInterval: 15_000,
     retry: false,
   })
   const counts = directory.data?.summary
@@ -224,6 +225,8 @@ function AccountsContent() {
       if (command.action === 'delete') {
         setDeleting([])
         setRowSelection({})
+      }
+      if (command.action === 'delete' || command.action === 'refresh') {
         void invalidateAccountQueries(client, command.owner)
       }
       toast.error(

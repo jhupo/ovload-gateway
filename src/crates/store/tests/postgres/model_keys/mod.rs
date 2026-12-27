@@ -156,7 +156,8 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
     .bind(plan)
     .bind(serde_json::json!({
         "name": "Fixture plan", "timezone": "UTC", "resetTime": "00:00",
-        "unlimited": {"daily": true, "weekly": true, "monthly": true}
+        "weeklyCents": 1,
+        "unlimited": {"daily": true, "weekly": false, "monthly": true}
     }))
     .fetch_one(&database.pool)
     .await
@@ -199,6 +200,45 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
     assert_eq!(wallet.total, 1);
     assert_eq!(wallet.items[0].record.name, "key_gamma");
 
+    let admit = |id: &str| {
+        sqlx::query_scalar::<_, bool>("select commerce_execution_admit('key_alpha', $1)")
+            .bind(id.to_owned())
+            .fetch_one(&database.pool)
+    };
+    let (a, b) = tokio::join!(admit("race_a"), admit("race_b"));
+    let won = a.unwrap();
+    assert_ne!(won, b.unwrap());
+    let winner = if won { "race_a" } else { "race_b" };
+    assert!(admit(winner).await.unwrap());
+    sqlx::query("insert into client_api_key_charge_events values ($1, 'key_alpha', now(), 0)")
+        .bind(winner)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert!(!admit(winner).await.unwrap());
+    let limit = |cents: i32| {
+        sqlx::query("update commerce_subscriptions set plan=plan || jsonb_build_object('weeklyCents',$2::int) where id=$1")
+            .bind(subscription_id)
+            .bind(cents)
+            .execute(&database.pool)
+    };
+    limit(3).await.unwrap();
+    assert!(admit("cap_a").await.unwrap());
+    assert!(admit("cap_b").await.unwrap());
+    sqlx::query("insert into client_api_key_charge_events values ('cap_a','key_alpha',now(),1), ('cap_b','key_alpha',now(),1)")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let capped: bool = sqlx::query_scalar(
+        "select sum(amount_usd) = 0.03 and min(amount_usd) = 0.01 from commerce_execution_charges where subscription_id=$1",
+    )
+    .bind(subscription_id)
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert!(capped);
+    assert!(!admit("over_limit").await.unwrap());
+    limit(200).await.unwrap();
     let admissions: (bool, bool) = sqlx::query_as(
         "select commerce_execution_admit('key_alpha', 'req_selected_plan'), commerce_execution_admit('key_gamma', 'req_wallet_denied')",
     )
@@ -229,6 +269,15 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
     .await
     .unwrap();
     assert_eq!(remaining_bindings, 0);
+    sqlx::query("update client_api_keys set enabled=false, billing_mode='unconfirmed' where id='key_alpha'")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert!(!admit("unconfirmed").await.unwrap());
+    assert!(matches!(
+        store.update(&fixture.session, fixture.owner, update("key_alpha", retained.revision, None)).await,
+        Err(IdentityError::Invalid)
+    ));
     database.close().await;
 }
 

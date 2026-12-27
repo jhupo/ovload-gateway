@@ -90,6 +90,7 @@ export function KeyEditor({
     if (invalid === field || (field === 'billing' && invalid === 'subscription')) setInvalid(null)
   }
   function submit() {
+    if (draft.billing === 'unconfirmed') return
     const expiresChanged = draft.expires !== initial.expires
     const expiry = expiresChanged
       ? draft.expires && `${draft.expires}:00Z`
@@ -230,11 +231,11 @@ export function KeyEditor({
             </FieldLayout>
             <FieldLayout id='live-key-billing' label={tr('billing')}>
               <Select
-                value={draft.billing}
+                value={draft.billing === 'unconfirmed' ? '' : draft.billing}
                 onValueChange={(value) => change('billing', value === 'subscription' ? 'subscription' : 'wallet')}
               >
                 <SelectTrigger id='live-key-billing' className='w-full'>
-                  <SelectValue />
+                  <SelectValue placeholder={tr('unconfirmed')} />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value='wallet'>{tr('wallet')}</SelectItem>
@@ -299,7 +300,7 @@ export function KeyEditor({
             <Button variant='outline' disabled={pending} onClick={close}>
               {tr('cancel')}
             </Button>
-            <Button form='live-key-editor' type='submit' disabled={pending || saveDisabled}>
+            <Button form='live-key-editor' type='submit' disabled={pending || saveDisabled || draft.billing === 'unconfirmed'}>
               {tr(record ? 'save' : 'create')}
             </Button>
           </DialogFooter>

@@ -48,6 +48,31 @@ describe('SwitchLabeled', () => {
     }
   )
 
+  it.each([true, false])('keeps the thumb on the track during layout changes (contained: %s)', async (containedMotion) => {
+    await render(
+      <div style={{ display: 'flex', justifyContent: 'end', width: 320 }}>
+        <SwitchLabeled id='moving-switch' containedMotion={containedMotion} />
+      </div>
+    )
+    const track = document.getElementById('moving-switch')!
+    const thumb = track.querySelector<HTMLElement>('span[data-state]')!
+    for (const checked of [true, false]) {
+      track.click()
+      track.parentElement!.style.width = checked ? '180px' : '320px'
+      const start = performance.now()
+      do {
+        await new Promise(requestAnimationFrame)
+        const bounds = track.getBoundingClientRect()
+        const rect = thumb.getBoundingClientRect()
+        expect(rect.left).toBeGreaterThanOrEqual(bounds.left)
+        expect(rect.right).toBeLessThanOrEqual(bounds.right)
+      } while (performance.now() - start < 250)
+      const bounds = track.getBoundingClientRect()
+      const rect = thumb.getBoundingClientRect()
+      expect(checked ? bounds.right - rect.right : rect.left - bounds.left).toBeCloseTo(5, 0)
+    }
+  })
+
   it('supports native label activation and keyboard interaction', async () => {
     const change = vi.fn()
     const view = await render(

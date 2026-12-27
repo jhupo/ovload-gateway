@@ -154,19 +154,6 @@ impl PgClientBudgetStore {
         request_id: Option<&str>,
         pending: &[ClientBudgetCharge],
     ) -> Result<(), GatewayError> {
-        let funded: bool = sqlx::query_scalar("select commerce_execution_admit($1, $2)")
-            .bind(key_id.as_str())
-            .bind(request_id)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|source| unavailable().with_source(source))?;
-        if !funded {
-            return Err(GatewayError::new(
-                GatewayErrorKind::PolicyDenied,
-                "subscription quota and wallet balance are insufficient",
-            )
-            .with_client_code("insufficient_balance"));
-        }
         // 同一语句快照同时读取窗口和已落库请求，避免提交与队列移除之间重复计算费用
         // 普通准入只读，不等待后台结算持有的 Key 行锁
         let ids = pending
@@ -295,6 +282,20 @@ impl PgClientBudgetStore {
             tx.commit()
                 .await
                 .map_err(|source| unavailable().with_source(source))?;
+        }
+        // The reservation must be the last fallible operation before admission.
+        let funded: bool = sqlx::query_scalar("select commerce_execution_admit($1, $2)")
+            .bind(key_id.as_str())
+            .bind(request_id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|source| unavailable().with_source(source))?;
+        if !funded {
+            return Err(GatewayError::new(
+                GatewayErrorKind::PolicyDenied,
+                "subscription quota or wallet balance is insufficient",
+            )
+            .with_client_code("insufficient_balance"));
         }
         Ok(())
     }

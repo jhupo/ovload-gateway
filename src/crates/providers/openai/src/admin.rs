@@ -34,9 +34,9 @@ use ovload_admin::model::provider_credentials::{
 };
 use ovload_admin::ports::provider::{ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind};
 use ovload_core::account::{
-    CredentialCasUpdateParts, CredentialRevision, LoadedCredential, NewProviderAccount,
-    OpaqueProviderData, PlaintextCredential, ProviderAccount, ProviderAccountId,
-    ProviderAccountStore,
+    AccountStateChange, CredentialCasUpdateParts, CredentialRevision, CredentialState,
+    LoadedCredential, NewProviderAccount, OpaqueProviderData, PlaintextCredential, ProviderAccount,
+    ProviderAccountId, ProviderAccountStore,
 };
 use ovload_core::error::StoreErrorKind;
 use ovload_core::metering::Money;
@@ -624,11 +624,28 @@ impl ProviderAdmin for OpenAiAdminProvider {
             return Err(provider_admin_error(ProviderAdminErrorKind::Conflict)
                 .with_public_message("账号凭据已被更新，请刷新账号列表后重试"));
         }
-        let prepared = self
-            .credentials
-            .manual_refresh(current)
-            .await
-            .map_err(map_credential_admin_error)?;
+        let revision = current.account.revision();
+        let state = current.account.credential_state();
+        let prepared = match self.credentials.manual_refresh(current).await {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                if matches!(error, CodexCredentialAdminError::RefreshRejected { .. }) {
+                    self.accounts
+                        .apply_state_change(AccountStateChange {
+                            account_id,
+                            expected_revision: revision,
+                            expected_state: Some(state),
+                            credential_state: CredentialState::Expired,
+                            observed_at: SystemTime::now(),
+                            error_reason: CredentialState::Expired.error_reason(),
+                            message: None,
+                        })
+                        .await
+                        .map_err(map_store_error)?;
+                }
+                return Err(map_credential_admin_error(error));
+            }
+        };
         prepared_rotation(prepared, command.account.provider_kind)
     }
 

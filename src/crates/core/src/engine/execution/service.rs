@@ -1583,7 +1583,7 @@ impl DefaultExecutionService {
                     if waiting.elapsed().is_zero()
                         && let Some(budget) = &self.budget
                     {
-                        budget.admit_request(key.clone(), request_id).await?;
+                        budget.admit(key.clone()).await?;
                     }
                     waiting.wait(std::slice::from_ref(key)).await.map_err(|error| {
                         tracing::info!(request_id = request_id.as_str(), queue_layer = "client_key", queue_wait_ms = duration_ms(waiting.elapsed()), reason = %error, "Key 排队请求被拒绝");

@@ -104,7 +104,8 @@ export function AccountStatus({ account }: { account: UpstreamAccount }) {
   const { t, i18n } = useTranslation()
   const timezone = useSiteTimezone()
   const { quota } = account
-  const status = quota.rateLimitReason === 'capacity_freeze' ? 'frozen' : account.status
+  const terminal = account.status === 'error' || account.status === 'disabled'
+  const status = !terminal && quota.rateLimitReason === 'capacity_freeze' ? 'frozen' : account.status
   const recovery = quota.rateLimitedUntil
     ? new Intl.DateTimeFormat(i18n.language, { dateStyle: 'short', timeStyle: 'short', timeZone: timezone })
         .format(new Date(quota.rateLimitedUntil))
@@ -115,8 +116,8 @@ export function AccountStatus({ account }: { account: UpstreamAccount }) {
         <span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
         {t(`upstreamAccounts.statuses.${status}`)}
       </Badge>
-      {recovery && <span className='text-xs text-muted-foreground'>{t('upstreamAccounts.recoveryAt', { date: recovery })}</span>}
-      {quota.recoveryProbeRequired && <span className='text-xs text-muted-foreground'>{t('upstreamAccounts.probeRequired')}</span>}
+      {!terminal && recovery && <span className='text-xs text-muted-foreground'>{t('upstreamAccounts.recoveryAt', { date: recovery })}</span>}
+      {!terminal && quota.recoveryProbeRequired && <span className='text-xs text-muted-foreground'>{t('upstreamAccounts.probeRequired')}</span>}
     </div>
   )
 }
