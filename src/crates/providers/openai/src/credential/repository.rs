@@ -270,11 +270,7 @@ impl CodexCredentialRepository {
     ) -> Result<(), CredentialRepositoryError> {
         let credential_state = oauth_account_state(account, credential_state);
         let message = message.filter(|value| !value.trim().is_empty());
-        let error_reason = if credential_state == CredentialState::Ready {
-            message.as_ref().and(error_reason)
-        } else {
-            error_reason.or_else(|| credential_state.error_reason())
-        };
+        let error_reason = error_reason.or_else(|| credential_state.error_reason());
         self.store
             .apply_state_change(AccountStateChange {
                 expected_state: None,

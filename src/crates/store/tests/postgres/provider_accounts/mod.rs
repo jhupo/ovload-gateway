@@ -702,6 +702,18 @@ async fn credential_error_message_is_persisted_and_cleared_on_recovery() {
     .expect("read recoverable refresh failure");
     assert_eq!(recoverable.0.as_deref(), Some("access_token_expired"));
     assert_eq!(recoverable.1.as_deref(), Some("Invalid refresh token."));
+    repository
+        .apply_state_change(AccountStateChange {
+            expected_state: None,
+            message: None,
+            account_id: account_id.clone(),
+            expected_revision: revision,
+            credential_state: CredentialState::Ready,
+            observed_at: SystemTime::now(),
+            error_reason: Some(AccountErrorReason::AccessTokenExpired),
+        })
+        .await
+        .expect("persist rejection without an upstream message");
     let directory = admin_account_store(&database.pool);
     let errors = AccountListQuery {
         page: 1,
@@ -721,6 +733,7 @@ async fn credential_error_message_is_persisted_and_cleared_on_recovery() {
         (1, 1, 0)
     );
     assert_eq!(page.items[0].projection.status, AccountStatus::Error);
+    assert_eq!(page.items[0].projection.error_message, None);
     assert_eq!(
         page.items[0].projection.error_reason,
         Some(AccountErrorReason::AccessTokenExpired)
@@ -1011,8 +1024,8 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
         .await
         .expect("filter error accounts");
     assert_eq!(error_accounts.items.len(), 2);
-    assert_eq!(error_accounts.items[0].account.id, "acct_beta");
-    assert_eq!(error_accounts.items[1].account.id, "acct_invalid");
+    assert_eq!(error_accounts.items[0].account.id, "acct_invalid");
+    assert_eq!(error_accounts.items[1].account.id, "acct_beta");
     database.close().await;
 }
 
