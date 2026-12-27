@@ -428,6 +428,7 @@ const MAX_EXACT_JSON_INTEGER: u64 = 9_007_199_254_740_991;
 mod reasoning_effort_tests {
     use super::*;
     use serde_json::json;
+    use ovload_core::operation::ProtocolPayload;
 
     #[test]
     fn catalog_default_reasoning_effort_fills_only_missing_values() {
