@@ -844,6 +844,21 @@ impl ModelRequestRepository for PgExecutionStore {
         .execute(&self.pool)
         .await
         .map_err(|source| postgres_unavailable("recover expired model requests", source))?;
+        // Retain the original billing snapshot for late settlement. Allow one lease
+        // for buffered charges after normal completion or a missing observation.
+        sqlx::query(
+            "update commerce_admission_bindings b set held_usd = 0
+             where b.held_usd > 0 and coalesce(b.hold_renewed_at, b.admitted_at) <= $1
+               and not exists (
+                 select 1 from model_requests r where r.id = b.request_id
+                   and (r.outcome = 'running' or
+                        (r.completed_at > $1 and r.error_kind is distinct from 'process_interrupted'))
+               )",
+        )
+        .bind(now - ovload_core::lifecycle::REQUEST_LEASE_TTL)
+        .execute(&self.pool)
+        .await
+        .map_err(|source| postgres_unavailable("release abandoned subscription holds", source))?;
         Ok(ModelRequestRecoveryReport {
             requests: result.rows_affected(),
         })
@@ -880,6 +895,9 @@ impl ExecutionStore for PgExecutionStore {
                            update model_request_leases set lease_expires_at = now() + $2 * interval '1 millisecond'
                            where request_id = $1 and lease_expires_at > now()
                            returning request_id
+                         ), pending_observation as (
+                           update commerce_admission_bindings set hold_renewed_at = now()
+                           where request_id = $1 and held_usd > 0 and not exists(select 1 from renewed)
                          )
                          select exists(select 1 from renewed)
                            or not exists(select 1 from model_requests where id = $1 and outcome = 'running')",
