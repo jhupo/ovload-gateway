@@ -91,8 +91,8 @@ async fn subscription_holds_follow_quota_resets_and_request_leases() {
     assert!(!admit("blocked").await.unwrap());
     store.recover_expired(now + ttl * 2).await.unwrap();
     assert!(!admit("missing").await.unwrap());
-    assert!(admit("active").await.unwrap());
-    let request = super::execution::accepted_request("active");
+    let request = super::execution::accepted_request("req_active");
+    assert!(admit(request.id.as_str()).await.unwrap());
     sqlx::query("update commerce_admission_bindings set admitted_at=now()-interval '1 hour'")
         .execute(pool)
         .await
@@ -100,7 +100,7 @@ async fn subscription_holds_follow_quota_resets_and_request_leases() {
     let renewal = store.maintain_request(&request.id, request.deadline_at);
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while !sqlx::query_scalar::<_, bool>(
-            "select hold_renewed_at is not null from commerce_admission_bindings where request_id='active'",
+            "select hold_renewed_at is not null from commerce_admission_bindings where request_id='req_active'",
         )
         .fetch_one(pool)
         .await
@@ -115,10 +115,12 @@ async fn subscription_holds_follow_quota_resets_and_request_leases() {
     store.recover_expired(now).await.unwrap();
     assert!(!admit("blocked").await.unwrap());
     store.create_model_request(request).await.unwrap();
-    sqlx::query("update commerce_admission_bindings set hold_renewed_at=null where request_id='active'")
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update commerce_admission_bindings set hold_renewed_at=null where request_id='req_active'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     store.recover_expired(now).await.unwrap();
     assert!(!admit("blocked").await.unwrap());
     assert_eq!(store.recover_expired(now + ttl).await.unwrap().requests, 1);
@@ -141,7 +143,7 @@ async fn subscription_holds_follow_quota_resets_and_request_leases() {
         .await
         .unwrap();
     let late: bool = sqlx::query_scalar(
-        "insert into client_api_key_charge_events values ('active','key_zero_attempt',now(),0.01)
+        "insert into client_api_key_charge_events values ('req_active','key_zero_attempt',now(),0.01)
          returning amount_usd = 0",
     )
     .fetch_one(pool)
