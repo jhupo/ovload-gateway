@@ -76,6 +76,68 @@ use std::{
     time::{Instant, SystemTime},
 };
 
+fn resolve_reasoning_effort(
+    operation: &Operation,
+    observed: Option<String>,
+    default_effort: Option<&str>,
+) -> Option<String> {
+    observed.or_else(|| {
+        if matches!(operation, Operation::Generate(_)) {
+            default_effort
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        } else {
+            None
+        }
+    })
+}
+
+#[cfg(test)]
+mod reasoning_effort_tests {
+    use super::resolve_reasoning_effort;
+    use crate::operation::{
+        GenerateRequest, Operation, ProtocolPayload, RawJsonPayload, TokenCountRequest,
+    };
+    use bytes::Bytes;
+    use serde_json::json;
+
+    fn generate_operation(body: serde_json::Value) -> Operation {
+        let payload = ProtocolPayload::json_object(
+            "openai",
+            body.as_object().expect("request object").clone(),
+        )
+        .expect("protocol payload");
+        Operation::Generate(GenerateRequest::from_protocol_payload(payload))
+    }
+
+    #[test]
+    fn observation_effort_precedes_catalog_default_for_generate_requests() {
+        assert_eq!(
+            resolve_reasoning_effort(
+                &generate_operation(json!({"reasoning":{"effort":"high"}})),
+                Some("client-value".to_owned()),
+                Some(" medium "),
+            )
+            .as_deref(),
+            Some("client-value")
+        );
+        assert_eq!(
+            resolve_reasoning_effort(&generate_operation(json!({})), None, Some(" medium "))
+                .as_deref(),
+            Some("medium")
+        );
+    }
+
+    #[test]
+    fn catalog_effort_is_not_backfilled_for_non_generate_operations() {
+        let payload = RawJsonPayload::new("openai", Bytes::from_static(b"{}"))
+            .expect("raw payload");
+        let operation = Operation::CountTokens(TokenCountRequest::from_raw_json(payload));
+        assert_eq!(resolve_reasoning_effort(&operation, None, Some("medium")), None);
+    }
+}
+
 pub struct DefaultExecutionService {
     model_pricing_defaults: Arc<crate::metering::PricingOverrides>,
     content_audit: Option<Arc<dyn crate::content_audit::ContentAudit>>,
@@ -951,6 +1013,16 @@ impl DefaultExecutionService {
                     client.policy.key_id(),
                 )
             });
+        let default_reasoning_effort = plan
+            .candidates()
+            .first()
+            .and_then(|candidate| candidate.model_presentation())
+            .and_then(|presentation| presentation.default_reasoning_effort());
+        let reasoning_effort = resolve_reasoning_effort(
+            &operation,
+            observation.reasoning_effort.clone(),
+            default_reasoning_effort,
+        );
         let (request_kind, subagent_kind) = if let Some(nested) = authorization.nested.as_ref() {
             (
                 Some("plugin_child_model".to_owned()),
@@ -988,7 +1060,7 @@ impl DefaultExecutionService {
             client_ip: metadata.client_ip,
             user_agent: metadata.user_agent,
             request_host: metadata.request_host,
-            reasoning_effort: observation.reasoning_effort,
+            reasoning_effort,
             reasoning_preset: observation.reasoning_preset,
             request_kind,
             subagent_kind,
@@ -1573,6 +1645,23 @@ impl DefaultExecutionService {
         })?;
         let actor = ClientApiKeyId::new("admin_connection_test")
             .map_err(|_| GatewayError::new(GatewayErrorKind::Internal, "invalid admin actor"))?;
+        let observation_provider = plan
+            .candidates()
+            .first()
+            .map_or(&provider_kind, |candidate| candidate.provider());
+        let observation = self
+            .providers
+            .request_observation(observation_provider, &operation, &actor);
+        let default_reasoning_effort = plan
+            .candidates()
+            .first()
+            .and_then(|candidate| candidate.model_presentation())
+            .and_then(|presentation| presentation.default_reasoning_effort());
+        let reasoning_effort = resolve_reasoning_effort(
+            &operation,
+            observation.reasoning_effort,
+            default_reasoning_effort,
+        );
         let new_request = NewModelRequest {
             id: observed.probe_id.clone(),
             model_key_identity: None,
@@ -1588,12 +1677,12 @@ impl DefaultExecutionService {
             client_ip: None,
             user_agent: None,
             request_host: None,
-            reasoning_effort: None,
-            reasoning_preset: None,
+            reasoning_effort,
+            reasoning_preset: observation.reasoning_preset,
             request_kind: Some("account_connection_test".to_owned()),
             subagent_kind: None,
-            compact: false,
-            continuation: Default::default(),
+            compact: observation.compact,
+            continuation: observation.continuation,
             image_generation_requested: operation.image_generation_requested(),
             admission_decision_ms: None,
             started_at,

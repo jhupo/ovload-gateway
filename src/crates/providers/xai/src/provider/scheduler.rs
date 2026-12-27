@@ -157,6 +157,10 @@ impl GrokAccountScheduler {
             account_selection_wait_ms,
             context,
             frozen_requirements: Operation::Generate(generate.clone()).capability_requirements(),
+            default_reasoning_effort: candidate
+                .model_presentation()
+                .and_then(|presentation| presentation.default_reasoning_effort())
+                .map(str::to_owned),
         })
     }
 }

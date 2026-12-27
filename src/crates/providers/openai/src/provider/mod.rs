@@ -497,11 +497,23 @@ impl Provider for CodexProvider {
                 ..Default::default()
             };
         };
+        let payload = request.protocol_payload();
+        if payload.protocol() != "openai" {
+            return ProviderRequestObservation {
+                reasoning_effort: ovload_protocol::reasoning::extract_reasoning_effort(
+                    payload.body(),
+                    true,
+                ),
+                ..Default::default()
+            };
+        }
         let Ok(encoded) = encode_generate_request(request, "observability", None) else {
             return ProviderRequestObservation::default();
         };
         let semantics = encoded.semantics();
-        let reasoning_effort = semantics.reasoning_effort.clone();
+        let reasoning_effort = semantics.reasoning_effort.clone().or_else(|| {
+            ovload_protocol::reasoning::extract_reasoning_effort(payload.body(), true)
+        });
         let previous_response_id = encoded.previous_response_id();
         let continuation = ContinuationRequestObservation {
             affinity_hash: derive_codex_session_affinity(&encoded, client_api_key_id)

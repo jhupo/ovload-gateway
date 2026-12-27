@@ -198,6 +198,7 @@ impl AccountScheduler for CodexAccountScheduler {
             lease.authentication(),
             crate::credential::CodexRuntimeAuthentication::OAuth(_)
         );
+        let candidate_presentation = candidate.model_presentation().cloned();
         let model_presentation = if codex_oauth {
             let catalog_error = |_| {
                 provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
@@ -207,11 +208,12 @@ impl AccountScheduler for CodexAccountScheduler {
                     .account_model(lease.account(), upstream_model.as_str())
                     .map_err(catalog_error)?
                     .map(super::observation::codex_model_presentation)
+                    .or(candidate_presentation)
             } else {
-                None
+                candidate_presentation
             }
         } else {
-            candidate.model_presentation().cloned()
+            candidate_presentation
         };
         // Apply group routing to OAuth only, before attempt middleware can override it.
         if codex_oauth && generate.protocol_payload().protocol() == PROVIDER_NAME {

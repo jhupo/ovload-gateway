@@ -200,7 +200,23 @@ impl GrokResponsesRequest {
         upstream_model: &str,
         client_api_key_ref: &ClientApiKeyId,
     ) -> Result<Self, GrokRequestEncodeError> {
-        Self::encode_inner(request, upstream_model, client_api_key_ref, true, false)
+        Self::encode_inner(request, upstream_model, client_api_key_ref, true, false, None)
+    }
+
+    pub(crate) fn encode_with_default_reasoning_effort(
+        request: &GenerateRequest,
+        upstream_model: &str,
+        client_api_key_ref: &ClientApiKeyId,
+        default_effort: Option<&str>,
+    ) -> Result<Self, GrokRequestEncodeError> {
+        Self::encode_inner(
+            request,
+            upstream_model,
+            client_api_key_ref,
+            true,
+            false,
+            default_effort,
+        )
     }
 
     pub(super) fn encode_compaction_source(
@@ -208,7 +224,7 @@ impl GrokResponsesRequest {
         upstream_model: &str,
         client_api_key_ref: &ClientApiKeyId,
     ) -> Result<Self, GrokRequestEncodeError> {
-        Self::encode_inner(request, upstream_model, client_api_key_ref, false, true)
+        Self::encode_inner(request, upstream_model, client_api_key_ref, false, true, None)
     }
 
     fn encode_inner(
@@ -217,6 +233,7 @@ impl GrokResponsesRequest {
         client_api_key_ref: &ClientApiKeyId,
         allow_cache_route: bool,
         should_consume_terminal_compaction_trigger: bool,
+        default_effort: Option<&str>,
     ) -> Result<Self, GrokRequestEncodeError> {
         let payload = request.protocol_payload();
         if payload.protocol() != "openai" {
@@ -228,6 +245,22 @@ impl GrokResponsesRequest {
             return Err(GrokRequestEncodeError::UnsupportedPrewarm);
         }
         let mut body = payload.body().clone();
+        let explicit_effort = ovload_protocol::reasoning::has_explicit_reasoning_effort(&body);
+        if !explicit_effort
+            && let Some(default_effort) = default_effort
+                .map(str::trim)
+                .filter(|effort| !effort.is_empty())
+        {
+            match body.entry("reasoning".to_owned()).or_insert(Value::Null) {
+                Value::Object(reasoning) => {
+                    reasoning.insert("effort".to_owned(), Value::String(default_effort.to_owned()));
+                }
+                reasoning @ Value::Null => {
+                    *reasoning = serde_json::json!({"effort": default_effort});
+                }
+                _ => {}
+            }
+        }
         if should_consume_terminal_compaction_trigger {
             consume_terminal_compaction_trigger(&mut body)?;
         }
@@ -390,3 +423,62 @@ const MAX_TOTAL_BUFFERED_FUNCTION_ARGUMENTS_BYTES: usize = 4 << 20;
 const MAX_JSON_NUMBER_TEXT_BYTES: usize = 256;
 const MAX_EXACT_JSON_INTEGER_TEXT: &str = "9007199254740991";
 const MAX_EXACT_JSON_INTEGER: u64 = 9_007_199_254_740_991;
+
+#[cfg(test)]
+mod reasoning_effort_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn catalog_default_reasoning_effort_fills_only_missing_values() {
+        let client_key = ClientApiKeyId::new("reasoning-test").expect("client key");
+        for (body, expected) in [
+            (json!({"input":"hello"}), "high"),
+            (json!({"input":"hello", "reasoning":null}), "high"),
+            (json!({"input":"hello", "reasoning":{"summary":"auto"}}), "high"),
+            (json!({"input":"hello", "reasoning":{"effort":null}}), "high"),
+            (json!({"input":"hello", "reasoning":{"effort":"low"}}), "low"),
+        ] {
+            let request = GenerateRequest::from_protocol_payload(
+                ProtocolPayload::json_object(
+                    "openai",
+                    body.as_object().expect("request object").clone(),
+                )
+                .expect("protocol payload"),
+            );
+            let encoded = GrokResponsesRequest::encode_with_default_reasoning_effort(
+                &request,
+                "grok-model",
+                &client_key,
+                Some(" high "),
+            )
+            .expect("encoded request");
+            assert_eq!(encoded.body["reasoning"]["effort"], expected);
+        }
+
+        for effort in [json!("  "), json!({}), json!([]), json!(true)] {
+            let request = GenerateRequest::from_protocol_payload(
+                ProtocolPayload::json_object(
+                    "openai",
+                    json!({"input":"hello", "reasoning":{"effort":effort}})
+                        .as_object()
+                        .expect("request object")
+                        .clone(),
+                )
+                .expect("protocol payload"),
+            );
+            assert_eq!(
+                GrokResponsesRequest::encode_with_default_reasoning_effort(
+                    &request,
+                    "grok-model",
+                    &client_key,
+                    Some("high"),
+                )
+                .err(),
+                Some(GrokRequestEncodeError::InvalidRequestField {
+                    field: "reasoning.effort"
+                })
+            );
+        }
+    }
+}

@@ -164,6 +164,23 @@ pub(super) fn finalize_codex_responses_body(
     previous_instructions: Option<&CodexInstructionsFingerprint>,
     presentation: Option<&ovload_core::routing::ModelPresentation>,
 ) -> Result<Option<String>, super::client::CodexClientError> {
+    let explicit_effort = ovload_protocol::reasoning::has_explicit_reasoning_effort(body);
+    if !explicit_effort
+        && let Some(default_effort) = presentation
+            .and_then(|model| model.default_reasoning_effort())
+            .map(str::trim)
+            .filter(|effort| !effort.is_empty())
+    {
+        match body.entry("reasoning".to_owned()).or_insert(Value::Null) {
+            Value::Object(reasoning) => {
+                reasoning.insert("effort".to_owned(), Value::String(default_effort.to_owned()));
+            }
+            reasoning @ Value::Null => {
+                *reasoning = json!({"effort": default_effort});
+            }
+            _ => {}
+        }
+    }
     let previous_id = body.get("previous_response_id").and_then(Value::as_str);
     let continuing = previous_id.is_some();
     let mut digest = previous_instructions
@@ -323,6 +340,51 @@ fn lite_requests_fill_missing_or_null_reasoning() {
     let standard = ovload_core::routing::ModelPresentation::default();
     finalize_codex_responses_body(&mut body, None, Some(&standard)).unwrap();
     assert_eq!(body["parallel_tool_calls"], true);
+}
+
+#[cfg(test)]
+#[test]
+fn catalog_reasoning_effort_is_backfilled_without_overwriting_explicit_values() {
+    let presentation = ovload_core::routing::ModelPresentation::default()
+        .with_reasoning(Some(" medium ".to_owned()), Vec::new());
+    for mut value in [
+        json!({"input": "hello"}),
+        json!({"input": "hello", "reasoning": null}),
+        json!({"input": "hello", "reasoning": {"summary": "auto"}}),
+        json!({"input": "hello", "reasoning": {"effort": null}}),
+    ] {
+        let body = value.as_object_mut().unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        assert_eq!(body["reasoning"]["effort"], "medium");
+    }
+    for explicit in [json!("high"), json!(3)] {
+        let mut value = json!({"reasoning": {"effort": explicit}});
+        let body = value.as_object_mut().unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        assert_eq!(body["reasoning"]["effort"], explicit.clone());
+    }
+    for effort in [
+        json!("  "),
+        json!({}),
+        json!(true),
+        json!("high"),
+        json!(3),
+    ] {
+        let mut value = json!({"reasoning": {"effort": effort}});
+        let body = value.as_object_mut().unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        assert_eq!(body["reasoning"]["effort"], effort);
+    }
+    let lite = ovload_core::routing::ModelPresentation::default()
+        .with_reasoning(Some("medium".to_owned()), Vec::new())
+        .with_codex_options(None, true);
+    let mut value = json!({"reasoning": {"summary": "auto"}});
+    let body = value.as_object_mut().unwrap();
+    finalize_codex_responses_body(body, None, Some(&lite)).unwrap();
+    assert_eq!(
+        body["reasoning"],
+        json!({"summary":"auto", "effort":"medium", "context":"all_turns"})
+    );
 }
 
 #[cfg(test)]

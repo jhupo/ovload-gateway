@@ -13,3 +13,6 @@ pub mod claude;
 
 /// HTTP response metadata shared by provider protocols.
 pub mod http;
+
+/// Request-body extraction shared by provider observation paths.
+pub mod reasoning;

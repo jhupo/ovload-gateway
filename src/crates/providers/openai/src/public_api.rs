@@ -45,8 +45,8 @@ use ovload_core::engine::middleware::outbound::{
     Request as OutboundRequest, Target as OutboundTarget,
 };
 use ovload_core::engine::provider::{
-    AccountScheduler, Provider, ProviderCallMetadata, ProviderRequest, ProviderStream,
-    ScheduledProviderAttempt,
+    AccountScheduler, Provider, ProviderCallMetadata, ProviderRequest,
+    ProviderRequestObservation, ProviderStream, ScheduledProviderAttempt,
 };
 use ovload_core::engine::upstream_adapter::{
     UpstreamAccountConnection, UpstreamAdapter, UpstreamAdapterInvocation, UpstreamAdapterSelection,
@@ -2438,6 +2438,13 @@ impl Provider for OpenAiApiProvider {
     fn model_catalog_is_exhaustive(&self) -> bool {
         false
     }
+    fn request_observation(
+        &self,
+        operation: &Operation,
+        _client_api_key_id: &ovload_core::policy::ClientApiKeyId,
+    ) -> ProviderRequestObservation {
+        observe_openai_api_request(operation)
+    }
     async fn query_model_capabilities(
         &self,
     ) -> Result<Vec<ProviderModelCapabilities>, ProviderError> {
@@ -2491,6 +2498,67 @@ impl Provider for OpenAiApiProvider {
     }
     fn account_scheduler(self: Arc<Self>) -> Arc<dyn AccountScheduler> {
         Arc::new(OpenAiApiScheduler { provider: self })
+    }
+}
+
+fn observe_openai_api_request(operation: &Operation) -> ProviderRequestObservation {
+    let Operation::Generate(request) = operation else {
+        return ProviderRequestObservation::default();
+    };
+    let payload = request.protocol_payload();
+    let observed_effort =
+        ovload_protocol::reasoning::extract_reasoning_effort(payload.body(), true);
+    if payload.protocol() != "openai" {
+        return ProviderRequestObservation {
+            reasoning_effort: observed_effort,
+            ..Default::default()
+        };
+    }
+    let semantics = ovload_protocol::openai::codex_responses_request_semantics(
+        payload.body(),
+        payload.context(),
+    );
+    ProviderRequestObservation {
+        reasoning_effort: semantics.reasoning_effort.or(observed_effort),
+        reasoning_preset: semantics.reasoning_preset.map(str::to_owned),
+        request_kind: semantics.request_kind,
+        subagent_kind: semantics.subagent_kind,
+        compact: semantics.compact,
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn openai_api_observes_effort_across_responses_chat_and_claude_payloads() {
+    use ovload_core::operation::{GenerateRequest, ProtocolPayload};
+    use serde_json::json;
+
+    for (protocol, body, expected) in [
+        (
+            "openai",
+            json!({"reasoning":{"effort":"xhigh"}}),
+            "xhigh",
+        ),
+        ("openai", json!({"reasoning_effort":"medium"}), "medium"),
+        (
+            "claude",
+            json!({"output_config":{"effort":"high"}}),
+            "high",
+        ),
+    ] {
+        let payload = ProtocolPayload::json_object(
+            protocol,
+            body.as_object().expect("request body").clone(),
+        )
+        .expect("protocol payload");
+        let operation = Operation::Generate(GenerateRequest::from_protocol_payload(payload));
+        assert_eq!(
+            observe_openai_api_request(&operation)
+                .reasoning_effort
+                .as_deref(),
+            Some(expected)
+        );
     }
 }
 

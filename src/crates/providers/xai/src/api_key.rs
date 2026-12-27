@@ -1829,6 +1829,13 @@ impl Provider for XaiApiProvider {
     fn model_catalog_is_exhaustive(&self) -> bool {
         false
     }
+    fn request_observation(
+        &self,
+        operation: &Operation,
+        _client_api_key_id: &ovload_core::policy::ClientApiKeyId,
+    ) -> ovload_core::engine::provider::ProviderRequestObservation {
+        crate::provider::observe_xai_request(operation)
+    }
     async fn query_model_capabilities(
         &self,
     ) -> Result<Vec<ProviderModelCapabilities>, ProviderError> {

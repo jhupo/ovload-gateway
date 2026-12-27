@@ -2,6 +2,7 @@ import { Eye } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { UsageRecord } from '@/api/observability'
 import { accountProviderLabel as providerLabel } from '@/lib/upstream-platforms'
+import { ReasoningEffortBadge } from '@/components/data-table/usage-metric-cells'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { UsageBillingCell, UsageLatencyCell, UsageModelCell, UsageTokenCell } from './usage-cells'
@@ -68,6 +69,11 @@ export function MobileUsageRecord({
       <div className='flex items-start justify-between gap-2'>
         <div className='min-w-0 flex-1'>
           <UsageModelCell record={record} />
+          {record.reasoningEffort && (
+            <div className='mt-1 min-w-0'>
+              <ReasoningEffortBadge value={record.reasoningEffort} preset={record.reasoningPreset} />
+            </div>
+          )}
           <p className='mt-1 truncate text-[11px] text-muted-foreground'>
             {[
               record.accountName ??

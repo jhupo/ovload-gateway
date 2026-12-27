@@ -1,7 +1,31 @@
 import { Archive, ArrowDown, ArrowUp } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
 import { MetricDetail, MetricDetailRow } from './metric-detail'
+
+export function ReasoningEffortBadge({
+  value,
+  preset,
+}: {
+  value: string | null | undefined
+  preset?: string | null
+}) {
+  return value ? (
+    <span className='inline-flex max-w-full items-center gap-1'>
+      <Badge variant='outline' className='h-5 max-w-full px-1.5 font-mono text-[11px]'>
+        <span className='truncate'>{value}</span>
+      </Badge>
+      {preset && (
+        <Badge variant='secondary' className='h-5 max-w-full px-1.5 font-mono text-[11px]'>
+          <span className='truncate'>{preset}</span>
+        </Badge>
+      )}
+    </span>
+  ) : (
+    <span className='font-mono text-xs text-muted-foreground/50'>{'\u2014'}</span>
+  )
+}
 
 type TokenCounts = {
   inputTokens: number | null

@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import type { CustomerUsageRecord } from '@/api/customer-usage'
 import { Badge } from '@/components/ui/badge'
+import { ReasoningEffortBadge } from '@/components/data-table/usage-metric-cells'
 import {
   CustomerChargeCell,
   CustomerLatencyCell,
@@ -28,13 +29,7 @@ export function ModelName({
 
 export function Reasoning({ record }: { record: CustomerUsageRecord }) {
   const value = record.context?.reasoning_effort
-  return value ? (
-    <Badge variant='secondary' className='max-w-full font-mono' title={value}>
-      <span className='truncate'>{value}</span>
-    </Badge>
-  ) : (
-    <span className='text-muted-foreground'>—</span>
-  )
+  return <ReasoningEffortBadge value={value} />
 }
 
 export function RequestType({ record }: { record: CustomerUsageRecord }) {

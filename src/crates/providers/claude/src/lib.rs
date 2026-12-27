@@ -533,24 +533,14 @@ fn observe_operation(operation: &Operation) -> ProviderRequestObservation {
     };
     let payload = request.protocol_payload();
     let body = payload.body();
-    let reasoning_effort = [
-        body.get("output_config")
-            .and_then(|value| value.get("effort")),
-        body.get("reasoning").and_then(|value| value.get("effort")),
-        body.get("reasoning_effort"),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(Value::as_str)
-    .map(str::trim)
-    .find(|value| !value.is_empty())
-    .map(|value| {
-        if value.eq_ignore_ascii_case("extra_high") {
-            "xhigh".to_owned()
-        } else {
-            value.to_ascii_lowercase()
-        }
-    });
+    let reasoning_effort = ovload_protocol::reasoning::extract_reasoning_effort(body, false)
+        .map(|value| {
+            if value.eq_ignore_ascii_case("extra_high") {
+                "xhigh".to_owned()
+            } else {
+                value.to_ascii_lowercase()
+            }
+        });
     let is_openai = payload.protocol() == "openai";
     let semantics = if is_openai {
         ovload_protocol::openai::codex_responses_request_semantics(body, payload.context())

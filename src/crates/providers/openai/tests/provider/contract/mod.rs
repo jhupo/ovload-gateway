@@ -10774,6 +10774,23 @@ fn request_observation_preserves_the_raw_reasoning_effort() {
     }
 }
 
+#[test]
+fn request_observation_reads_effort_from_non_openai_generate_payloads() {
+    let store = Arc::new(MemoryAccountStore::default());
+    let provider = provider(&store);
+    let payload = ProtocolPayload::json_object(
+        "claude",
+        Map::from_iter([("output_config".to_owned(), json!({"effort":"high"}))]),
+    )
+    .expect("Claude payload");
+    let operation = Operation::Generate(GenerateRequest::from_protocol_payload(payload));
+    let client_key_id = ClientApiKeyId::new("key_openai_observation").expect("client key");
+
+    let observation = provider.request_observation(&operation, &client_key_id);
+
+    assert_eq!(observation.reasoning_effort.as_deref(), Some("high"));
+}
+
 #[tokio::test]
 async fn provider_compiles_catalog_presentation_for_codex_models() {
     let store = Arc::new(MemoryAccountStore::default());

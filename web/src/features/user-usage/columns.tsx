@@ -3,6 +3,7 @@ import { Eye } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CustomerUsageRecord } from '@/api/customer-usage'
 import { DataTableColumnHeader } from '@/components/data-table'
+import { ReasoningEffortBadge } from '@/components/data-table/usage-metric-cells'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useUsageFormat } from './format'
@@ -70,7 +71,15 @@ export function useUsageColumns(
         </span>
       ),
     },
-    field('reasoning_effort'),
+    {
+      id: 'reasoning_effort',
+      accessorFn: (row) => row.context?.reasoning_effort,
+      meta: { label: tr('reasoning_effort') },
+      header: tr('reasoning_effort'),
+      cell: ({ getValue }) => (
+        <ReasoningEffortBadge value={getValue<string | null>()} />
+      ),
+    },
     field('endpoint'),
     field('ip'),
     field('group_name'),

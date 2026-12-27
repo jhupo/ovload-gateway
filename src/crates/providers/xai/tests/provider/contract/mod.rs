@@ -2201,6 +2201,23 @@ async fn request_observation_preserves_raw_xai_reasoning_effort() {
 }
 
 #[tokio::test]
+async fn request_observation_reads_effort_from_non_openai_protocols() {
+    let provider = provider(StubSelector::success(), StubInferenceTransport::success()).await;
+    let payload = ProtocolPayload::json_object(
+        "claude",
+        object(json!({"output_config":{"effort":"high"}})),
+    )
+    .expect("Claude payload");
+    let operation = Operation::Generate(GenerateRequest::from_protocol_payload(payload));
+    let client_key_id =
+        ovload_core::policy::ClientApiKeyId::new("key_xai_observation").expect("client key");
+
+    let observation = provider.request_observation(&operation, &client_key_id);
+
+    assert_eq!(observation.reasoning_effort.as_deref(), Some("high"));
+}
+
+#[tokio::test]
 async fn request_observation_preserves_codex_semantics_for_xai() {
     let provider = provider(StubSelector::success(), StubInferenceTransport::success()).await;
     let payload = ProtocolPayload::json_object(

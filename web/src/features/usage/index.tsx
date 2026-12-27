@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DataTableFrame, DataTablePagination } from '@/components/data-table'
+import { ReasoningEffortBadge } from '@/components/data-table/usage-metric-cells'
 import { Main } from '@/components/layout/main'
 import { QueryState } from '@/components/query-state'
 import { DateFilter } from '@/components/date-filter'
@@ -371,6 +372,14 @@ function UsageContent() {
       accessorKey: 'model',
       header: tr('model'),
       cell: ({ row }) => <UsageModelCell record={row.original} />,
+    },
+    {
+      id: 'reasoningEffort',
+      accessorKey: 'reasoningEffort',
+      header: t('liveUsage.reasoning_effort'),
+      cell: ({ row }) => (
+        <ReasoningEffortBadge value={row.original.reasoningEffort} preset={row.original.reasoningPreset} />
+      ),
     },
     {
       id: 'route',

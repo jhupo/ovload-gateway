@@ -88,6 +88,34 @@ use stream::*;
 pub(crate) use stream::observe_output_timings;
 pub(crate) use workers::worker_contributions;
 
+pub(crate) fn observe_xai_request(operation: &Operation) -> ProviderRequestObservation {
+    let Operation::Generate(request) = operation else {
+        return ProviderRequestObservation::default();
+    };
+    let payload = request.protocol_payload();
+    let observed_effort = ovload_protocol::reasoning::extract_reasoning_effort(
+        payload.body(),
+        true,
+    );
+    if payload.protocol() != "openai" {
+        return ProviderRequestObservation {
+            reasoning_effort: observed_effort,
+            request_kind: Some("turn".to_owned()),
+            ..Default::default()
+        };
+    }
+    let semantics = codex_responses_request_semantics(payload.body(), payload.context());
+    ProviderRequestObservation {
+        requested_model: None,
+        reasoning_effort: semantics.reasoning_effort.or(observed_effort),
+        reasoning_preset: semantics.reasoning_preset.map(str::to_owned),
+        request_kind: semantics.request_kind,
+        subagent_kind: semantics.subagent_kind,
+        compact: semantics.compact,
+        continuation: Default::default(),
+    }
+}
+
 const HTTP_SSE_TRANSPORT: &str = "http_sse";
 const XAI_SESSION_STATE_MAX_BYTES: usize = 8 * 1024 * 1024;
 const XAI_SESSION_OUTPUT_LIMIT: usize = 4_096;
@@ -120,6 +148,7 @@ struct PreparedGrokAttempt {
     upstream_model: UpstreamModelId,
     selected: SelectedGrokSession,
     account_selection_wait_ms: u64,
+    default_reasoning_effort: Option<String>,
     context: AttemptContext,
 }
 
@@ -129,6 +158,7 @@ struct SelectedGrokAttempt {
     account_selection_wait_ms: u64,
     context: AttemptContext,
     frozen_requirements: CapabilityRequirements,
+    default_reasoning_effort: Option<String>,
 }
 
 impl GrokBuildProvider {
@@ -192,23 +222,7 @@ impl Provider for GrokBuildProvider {
         operation: &Operation,
         _client_api_key_id: &ovload_core::policy::ClientApiKeyId,
     ) -> ProviderRequestObservation {
-        let Operation::Generate(request) = operation else {
-            return ProviderRequestObservation::default();
-        };
-        let payload = request.protocol_payload();
-        if payload.protocol() != "openai" {
-            return ProviderRequestObservation::default();
-        }
-        let semantics = codex_responses_request_semantics(payload.body(), payload.context());
-        ProviderRequestObservation {
-            requested_model: None,
-            reasoning_effort: semantics.reasoning_effort,
-            reasoning_preset: semantics.reasoning_preset.map(str::to_owned),
-            request_kind: semantics.request_kind,
-            subagent_kind: semantics.subagent_kind,
-            compact: semantics.compact,
-            continuation: Default::default(),
-        }
+        observe_xai_request(operation)
     }
 
     async fn query_model_capabilities(
@@ -264,6 +278,7 @@ impl GrokBuildProvider {
             account_selection_wait_ms,
             context,
             frozen_requirements,
+            default_reasoning_effort,
         } = selected;
         let Operation::Generate(generate) = operation else {
             return Err(protocol_not_sent());
@@ -306,6 +321,7 @@ impl GrokBuildProvider {
             upstream_model,
             selected,
             account_selection_wait_ms,
+            default_reasoning_effort,
             context,
         };
         if crate::transport::compaction::has_terminal_compaction_trigger(&prepared.generate) {
@@ -330,12 +346,14 @@ impl GrokBuildProvider {
             upstream_model,
             selected,
             account_selection_wait_ms,
+            default_reasoning_effort,
             context,
         } = prepared;
-        let mut upstream_request = GrokResponsesRequest::encode(
+        let mut upstream_request = GrokResponsesRequest::encode_with_default_reasoning_effort(
             &generate,
             upstream_model.as_str(),
             context.client_api_key_ref(),
+            default_reasoning_effort.as_deref(),
         )
         .map_err(map_request_error)?;
         let wire_upstream_model = UpstreamModelId::new(
@@ -448,6 +466,7 @@ impl GrokBuildProvider {
             upstream_model,
             selected,
             account_selection_wait_ms,
+            default_reasoning_effort: _,
             context,
         } = prepared;
         validate_compaction_context(&context)?;

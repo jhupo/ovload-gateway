@@ -123,7 +123,6 @@ export function UserUsage() {
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(
     () => {
       const defaults = {
-        reasoning_effort: false,
         endpoint: false,
         ip: false,
         group_name: false,
@@ -133,7 +132,7 @@ export function UserUsage() {
       }
       try {
         const saved = JSON.parse(
-          localStorage.getItem('customer-usage-columns') ?? '{}'
+          localStorage.getItem('customer-usage-columns-v2') ?? '{}'
         )
         return {
           ...defaults,
@@ -149,7 +148,7 @@ export function UserUsage() {
   useEffect(() => {
     try {
       localStorage.setItem(
-        'customer-usage-columns',
+        'customer-usage-columns-v2',
         JSON.stringify(columnVisibility)
       )
     } catch {
