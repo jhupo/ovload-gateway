@@ -80,29 +80,44 @@ impl BufferedClientBudgetStore {
             },
         )
     }
+    async fn admit_inner(
+        &self,
+        key_id: ClientApiKeyId,
+        request_id: Option<String>,
+    ) -> Result<(), GatewayError> {
+        let pending = {
+            let state = self.queue.pending.lock().map_err(|_| unavailable())?;
+            if state.closing || state.count >= self.capacity.get() {
+                return Err(unavailable());
+            }
+            state
+                .by_key
+                .get(key_id.as_str())
+                .map(|charges| charges.values().cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        tokio::time::timeout(
+            ADMISSION_TIMEOUT,
+            self.inner
+                .admit_with_pending(key_id, request_id.as_deref(), &pending),
+        )
+        .await
+        .map_err(|source| unavailable().with_source(source))?
+    }
 }
 
 impl ClientBudgetPort for BufferedClientBudgetStore {
     fn admit(&self, key_id: ClientApiKeyId) -> BoxFuture<'_, Result<(), GatewayError>> {
-        Box::pin(async move {
-            let pending = {
-                let state = self.queue.pending.lock().map_err(|_| unavailable())?;
-                if state.closing || state.count >= self.capacity.get() {
-                    return Err(unavailable());
-                }
-                state
-                    .by_key
-                    .get(key_id.as_str())
-                    .map(|charges| charges.values().cloned().collect::<Vec<_>>())
-                    .unwrap_or_default()
-            };
-            tokio::time::timeout(
-                ADMISSION_TIMEOUT,
-                self.inner.admit_with_pending(key_id, &pending),
-            )
-            .await
-            .map_err(|source| unavailable().with_source(source))?
-        })
+        Box::pin(async move { self.admit_inner(key_id, None).await })
+    }
+
+    fn admit_request(
+        &self,
+        key_id: ClientApiKeyId,
+        request_id: &ovload_core::engine::ModelRequestId,
+    ) -> BoxFuture<'_, Result<(), GatewayError>> {
+        let req_id = request_id.as_str().to_owned();
+        Box::pin(async move { self.admit_inner(key_id, Some(req_id)).await })
     }
 
     fn settle(&self, charge: ClientBudgetCharge) -> BoxFuture<'_, Result<(), ClientBudgetError>> {

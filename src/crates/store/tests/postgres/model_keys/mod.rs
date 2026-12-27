@@ -200,12 +200,17 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
     assert_eq!(wallet.items[0].record.name, "key_gamma");
 
     let admissions: (bool, bool) = sqlx::query_as(
-        "select commerce_execution_admit('key_alpha'), commerce_execution_admit('key_gamma')",
+        "select commerce_execution_admit('key_alpha', 'req_selected_plan'), commerce_execution_admit('key_gamma', 'req_wallet_denied')",
     )
     .fetch_one(&database.pool)
     .await
     .unwrap();
     assert_eq!(admissions, (true, false));
+    // Switching key_alpha to wallet while req_selected_plan is in flight must not redirect its charge.
+    sqlx::query("update client_api_keys set billing_mode='wallet', subscription_id=null where id='key_alpha'")
+        .execute(&database.pool)
+        .await
+        .unwrap();
     sqlx::query("insert into client_api_key_charge_events values ('req_selected_plan', 'key_alpha', now(), 1)")
         .execute(&database.pool)
         .await
@@ -217,6 +222,13 @@ async fn numbered_key_pages_are_filtered_sorted_and_scoped_to_the_owner() {
     .await
     .unwrap();
     assert_eq!(charge, ("subscription".into(), subscription_id));
+    let remaining_bindings: i64 = sqlx::query_scalar(
+        "select count(*) from commerce_admission_bindings where request_id='req_selected_plan'",
+    )
+    .fetch_one(&database.pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining_bindings, 0);
     database.close().await;
 }
 

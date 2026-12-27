@@ -47,6 +47,15 @@ pub trait ClientBudgetPort: Send + Sync {
     /// 检查当前限额、已用金额与已接管的费用，不预占未来费用
     fn admit(&self, key_id: ClientApiKeyId) -> BoxFuture<'_, Result<(), GatewayError>>;
 
+    /// Admit a request while capturing its admission-time billing snapshot.
+    fn admit_request(
+        &self,
+        key_id: ClientApiKeyId,
+        _request_id: &ModelRequestId,
+    ) -> BoxFuture<'_, Result<(), GatewayError>> {
+        self.admit(key_id)
+    }
+
     /// 按网关请求 ID 幂等接管已取得费用；运行时入队后返回，由 Store 后台落库和重试
     fn settle(&self, charge: ClientBudgetCharge) -> BoxFuture<'_, Result<(), ClientBudgetError>>;
 }

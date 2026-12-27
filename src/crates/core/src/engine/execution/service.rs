@@ -950,7 +950,9 @@ impl DefaultExecutionService {
             (admission, Some(duration_ms(admission_started_at.elapsed())))
         };
         if let Some(budget) = &self.budget
-            && let Err(error) = budget.admit(request.client.policy.key_id().clone()).await
+            && let Err(error) = budget
+                .admit_request(request.client.policy.key_id().clone(), request_id)
+                .await
         {
             admission.release().await;
             return Err(error);
@@ -1581,7 +1583,7 @@ impl DefaultExecutionService {
                     if waiting.elapsed().is_zero()
                         && let Some(budget) = &self.budget
                     {
-                        budget.admit(key.clone()).await?;
+                        budget.admit_request(key.clone(), request_id).await?;
                     }
                     waiting.wait(std::slice::from_ref(key)).await.map_err(|error| {
                         tracing::info!(request_id = request_id.as_str(), queue_layer = "client_key", queue_wait_ms = duration_ms(waiting.elapsed()), reason = %error, "Key 排队请求被拒绝");

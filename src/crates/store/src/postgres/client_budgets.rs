@@ -151,10 +151,12 @@ impl PgClientBudgetStore {
     pub(super) async fn admit_with_pending(
         &self,
         key_id: ClientApiKeyId,
+        request_id: Option<&str>,
         pending: &[ClientBudgetCharge],
     ) -> Result<(), GatewayError> {
-        let funded: bool = sqlx::query_scalar("select commerce_execution_admit($1)")
+        let funded: bool = sqlx::query_scalar("select commerce_execution_admit($1, $2)")
             .bind(key_id.as_str())
+            .bind(request_id)
             .fetch_one(&self.pool)
             .await
             .map_err(|source| unavailable().with_source(source))?;
@@ -401,7 +403,16 @@ async fn settle_in_transaction(
 
 impl ClientBudgetPort for PgClientBudgetStore {
     fn admit(&self, key_id: ClientApiKeyId) -> BoxFuture<'_, Result<(), GatewayError>> {
-        Box::pin(async move { self.admit_with_pending(key_id, &[]).await })
+        Box::pin(async move { self.admit_with_pending(key_id, None, &[]).await })
+    }
+
+    fn admit_request(
+        &self,
+        key_id: ClientApiKeyId,
+        request_id: &ovload_core::engine::ModelRequestId,
+    ) -> BoxFuture<'_, Result<(), GatewayError>> {
+        let req_id = request_id.as_str().to_owned();
+        Box::pin(async move { self.admit_with_pending(key_id, Some(&req_id), &[]).await })
     }
 
     fn settle(&self, charge: ClientBudgetCharge) -> BoxFuture<'_, Result<(), ClientBudgetError>> {
