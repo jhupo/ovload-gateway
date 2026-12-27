@@ -132,11 +132,13 @@ async fn subscription_holds_follow_quota_resets_and_request_leases() {
     .await
     .unwrap();
     assert!(!admit("full").await.unwrap());
-    sqlx::query("update commerce_subscriptions set quota_generation=quota_generation+1 where id=$1")
-        .bind(subscription)
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update commerce_subscriptions set quota_generation=quota_generation+1 where id=$1",
+    )
+    .bind(subscription)
+    .execute(pool)
+    .await
+    .unwrap();
     assert!(admit("reset").await.unwrap());
     sqlx::query("update client_api_keys set billing_mode='wallet', subscription_id=null")
         .execute(pool)
@@ -149,7 +151,10 @@ async fn subscription_holds_follow_quota_resets_and_request_leases() {
     .fetch_one(pool)
     .await
     .unwrap();
-    assert!(late, "late charges must respect the exhausted original quota");
+    assert!(
+        late,
+        "late charges must respect the exhausted original quota"
+    );
     database.close().await;
 }
 
