@@ -2811,10 +2811,7 @@ async fn oauth_transport_settings_preserve_tokens_refresh_schedule_and_health() 
             .as_object()
             .unwrap()
     );
-    for (transport, allow_fast_mode) in [
-        ("http", true),
-        ("prefer_websocket", false),
-    ] {
+    for (transport, allow_fast_mode) in [("http", true), ("prefer_websocket", false)] {
         let prepared = admin
             .prepare_rotation(PrepareCredentialRotation {
                 account: account_record(&account),

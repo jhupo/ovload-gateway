@@ -7404,7 +7404,10 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
     assert!(req1.headers.get("x-codex-turn-state").is_none());
     assert_eq!(req2.headers["x-codex-turn-state"], "sticky-turn-state-v1");
     assert!(req_other.headers.get("x-codex-turn-state").is_none());
-    assert_eq!(req1.headers["x-codex-beta-features"], "remote_compaction_v2");
+    assert_eq!(
+        req1.headers["x-codex-beta-features"],
+        "remote_compaction_v2"
+    );
     let turn_meta: Value =
         serde_json::from_str(req1.headers["x-codex-turn-metadata"].to_str().unwrap()).unwrap();
     assert_eq!(turn_meta["session_id"], session1);

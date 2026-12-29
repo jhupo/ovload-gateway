@@ -103,7 +103,8 @@ fn log_refresh_deferred(
     retry_at: SystemTime,
 ) {
     let upstream_status = upstream.map(RefreshUpstreamFailure::status);
-    let upstream_reason = upstream.and_then(|failure| failure.code().or_else(|| failure.error_type()));
+    let upstream_reason =
+        upstream.and_then(|failure| failure.code().or_else(|| failure.error_type()));
     tracing::warn!(
         account_id = %account_id,
         attempt,

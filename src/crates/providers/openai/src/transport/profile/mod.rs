@@ -143,12 +143,10 @@ impl CodexWireProfile {
             return match &self.exact_user_agent {
                 None => base,
                 Some(exact)
-                    if exact
-                        .strip_prefix(&base)
-                        .is_some_and(|suffix| {
-                            suffix.starts_with(" (")
-                                && suffix.ends_with(&format!("; {})", self.codex_version))
-                        }) =>
+                    if exact.strip_prefix(&base).is_some_and(|suffix| {
+                        suffix.starts_with(" (")
+                            && suffix.ends_with(&format!("; {})", self.codex_version))
+                    }) =>
                 {
                     base
                 }
