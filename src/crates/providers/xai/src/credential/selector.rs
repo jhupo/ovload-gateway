@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use chrono::Utc;
 use ovload_core::account::{
-    AccountAffinity, AccountCandidate, AccountCapacitySnapshot, AccountEligibilityPolicy,
+    AccountAffinity, AccountCandidate, AccountCapacitySnapshot, AccountEligibilityPolicy, AccountErrorReason,
     AccountFeedbackStats, AccountSelectionContext, AccountSelector, CredentialState,
     ProviderAccount, ProviderAccountId, QuotaAccessState, QuotaEvidence, QuotaState,
 };
@@ -34,8 +34,6 @@ use crate::{
 const DEFAULT_RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(2 * 60);
 const MAX_RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
 const STREAM_INTERRUPTION_COOLDOWN: Duration = Duration::from_secs(30);
-const UNAUTHORIZED_COOLDOWN: Duration = Duration::from_secs(10 * 60);
-const ACCESS_DENIED_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 const PAYMENT_REQUIRED_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 const MODEL_CAPACITY_COOLDOWN: Duration = Duration::from_secs(3 * 60);
 const EMPTY_UPSTREAM_COOLDOWN: Duration = Duration::from_secs(4 * 60);
@@ -629,9 +627,22 @@ impl GrokSessionSelector for GrokAccountSessionSelector {
             }
             let observed_at = Utc::now();
             match failure {
-                GrokCredentialFailure::Unauthorized => {
-                    self.record_runtime_cooldown(session, UNAUTHORIZED_COOLDOWN)
-                        .await;
+                GrokCredentialFailure::Unauthorized | GrokCredentialFailure::AccessDenied => {
+                    let (credential_state, error_reason, message) = if matches!(failure, GrokCredentialFailure::Unauthorized) {
+                        (CredentialState::Expired, AccountErrorReason::AccessTokenExpired, "Upstream rejected the access token")
+                    } else {
+                        (CredentialState::Invalid, AccountErrorReason::CredentialInvalid, "Upstream account access was denied")
+                    };
+                    if let Err(error) = self.repository.update_state(&UpdateGrokCredentialState {
+                        account_id: session.account_id().clone(),
+                        expected_revision: session.credential_revision(),
+                        credential_state,
+                        error_reason: Some(error_reason),
+                        error_message: Some(message.to_owned()),
+                        observed_at,
+                    }).await {
+                        tracing::warn!(account_id = %session.account_id(), %error, "Grok credential state update failed");
+                    }
                 }
                 GrokCredentialFailure::QuotaExhausted
                 | GrokCredentialFailure::FreeQuotaExhausted => {
@@ -668,10 +679,6 @@ impl GrokSessionSelector for GrokAccountSessionSelector {
                         MAX_MODEL_COOLDOWN,
                     );
                     self.record_model_runtime_cooldown(session, upstream_model, retry_after)
-                        .await;
-                }
-                GrokCredentialFailure::AccessDenied => {
-                    self.record_runtime_cooldown(session, ACCESS_DENIED_COOLDOWN)
                         .await;
                 }
                 GrokCredentialFailure::ModelCapacity { upstream_model } => {

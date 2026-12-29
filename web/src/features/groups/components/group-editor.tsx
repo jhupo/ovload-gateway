@@ -25,7 +25,6 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { UpstreamPlatformSelect } from '@/components/upstream-platform-select'
 import { retailMultiplierText } from '../data/retail-multiplier'
 import { GroupBilling } from './group-billing'
-import { GroupModelPrices } from './group-model-prices'
 import { GroupRouting, type ModelRouteDraft } from './group-routing'
 
 function hasControl(value: string) {
@@ -68,8 +67,9 @@ export function GroupEditor({
     record?.fastMode ?? 'default'
   )
   const [pricing, setPricing] = useState<AccountGroup['pricing']>(
-    record?.pricing ?? { peak: null, modelPrices: {} }
+    record?.pricing ?? { peak: null }
   )
+  const [longContext, setLongContext] = useState(record?.longContext ?? false)
   const [images, setImages] = useState(record?.allowImageGeneration ?? true)
   const [multiplier, setMultiplier] = useState(
     retailMultiplierText(record?.retailMultiplierBps ?? 10000)
@@ -95,6 +95,7 @@ export function GroupEditor({
     color,
     visibility,
     fastMode,
+    longContext,
     images,
     multiplier,
     routes,
@@ -143,17 +144,6 @@ export function GroupEditor({
         ))
     )
       return validate('pricing')
-    if (
-      Object.entries(pricing.modelPrices).some(
-        ([model, rates]) =>
-          !model.trim() ||
-          /\s/.test(model) ||
-          Object.values(rates).some(
-            (v) => v !== undefined && (!/^\d+(\.\d{1,4})?$/.test(v) || Number(v) > 1000000)
-          )
-      )
-    )
-      return validate('pricing')
     const mappings: Record<string, string> = {}
     if (routes.length > 256) return validate('models')
     for (const route of routes) {
@@ -193,6 +183,7 @@ export function GroupEditor({
       color,
       visibility,
       fastMode,
+      longContext,
       allowImageGeneration: images,
       retailMultiplierBps: bps,
       modelRoutes: routes.length ? mappings : null,
@@ -353,17 +344,6 @@ export function GroupEditor({
                 />
               </section>
               <section
-                aria-labelledby='group-models-heading'
-                className='space-y-4 border-t pt-5'
-              >
-                <GroupModelPrices
-                  value={pricing.modelPrices}
-                  onChange={(modelPrices) =>
-                    setPricing({ ...pricing, modelPrices })
-                  }
-                />
-              </section>
-              <section
                 aria-labelledby='group-routing-heading'
                 className='space-y-4 border-t pt-5'
               >
@@ -377,6 +357,8 @@ export function GroupEditor({
                 <GroupRouting
                   fastMode={fastMode}
                   onFastModeChange={setFastMode}
+                  longContext={longContext}
+                  onLongContextChange={setLongContext}
                   live={live}
                   onLiveChange={setLive}
                   images={images}

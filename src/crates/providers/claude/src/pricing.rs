@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use ovload_admin::model::pricing::ProviderPricingCatalog;
 use ovload_core::metering::{
-    CalculatedCostAmounts, CalculatedCostBreakdown, CalculatedCostRates, Decimal, ModelPriceOverride, Money, TokenPrice, TokenPriceOverride, Usage,
+    BillingSurchargePolicy, CalculatedCostBreakdown, Decimal, ModelPriceOverride, TokenPrice,
+    TokenPriceOverride, Usage,
     evaluate_token_price_override, merge_model_price_override,
 };
 
@@ -48,12 +49,6 @@ const CLAUDE_HAIKU_35_RATES: BuiltinClaudeRates = BuiltinClaudeRates {
     cache_write_ticks: 10_000,
 };
 
-const CLAUDE_SONNET_4_LONG_RATES: BuiltinClaudeRates = BuiltinClaudeRates {
-    input_ticks: 60_000,
-    output_ticks: 225_000,
-    cache_read_ticks: 6_000,
-    cache_write_ticks: 75_000,
-};
 const CLAUDE_HAIKU_3_RATES: BuiltinClaudeRates = BuiltinClaudeRates {
     input_ticks: 2_500,
     output_ticks: 12_500,
@@ -179,8 +174,9 @@ pub(crate) fn evaluate(
     usage: &Usage,
     service_tier: Option<&str>,
     pricing: Option<&ModelPriceOverride>,
+    policy: BillingSurchargePolicy,
 ) -> Option<CalculatedCostBreakdown> {
-    evaluate_with_cache_ttl(model, usage, service_tier, pricing, 0)
+    evaluate_with_cache_ttl(model, usage, service_tier, pricing, 0, policy)
 }
 
 pub(crate) fn evaluate_with_cache_ttl(
@@ -189,6 +185,7 @@ pub(crate) fn evaluate_with_cache_ttl(
     service_tier: Option<&str>,
     pricing: Option<&ModelPriceOverride>,
     hourly_tokens: u64,
+    policy: BillingSurchargePolicy,
 ) -> Option<CalculatedCostBreakdown> {
     let tier = match service_tier.map(str::trim) {
         None | Some("default" | "auto" | "standard") => "default",
@@ -200,46 +197,19 @@ pub(crate) fn evaluate_with_cache_ttl(
     let builtin = builtin_rates(&model).and_then(builtin_model_override);
     let builtin_standard = builtin.as_ref().and_then(|price| price.bands.get("standard"));
     let standard = pricing.and_then(|price| price.bands.get("standard"));
-    let long_context = usage.input_tokens? > 200_000
-        && (model == "claude-sonnet-4" || model == "claude-sonnet-4-0"
-            || model.starts_with("claude-sonnet-4-2025") || model.starts_with("claude-sonnet-4-5"))
-        && standard.is_none_or(|standard| builtin_standard == Some(standard));
     // Routed pricing can contain the built-in band even without a custom rate.
     let custom_cache_write = standard.is_some_and(|standard| {
         builtin_standard.is_none_or(|builtin| builtin.cache_write != standard.cache_write)
     });
-    let mut resolved = merge_model_price_override(builtin, pricing)?;
-    if long_context {
-        resolved.bands.insert("standard".into(), token_prices(CLAUDE_SONNET_4_LONG_RATES)?);
-    }
-    let written = usage.cache_write_input_tokens.unwrap_or_default();
-    let short_write_tokens = written.checked_sub(hourly_tokens)?;
-    if hourly_tokens == 0 || custom_cache_write {
-        return Some(
-            evaluate_token_price_override(usage, tier, &resolved)?
-                .with_long_context_billing(long_context),
-        );
-    }
-
-    // The 1-hour rate is 2x input, rather than the default 1.25x write rate.
-    let multiplier = std::mem::replace(&mut resolved.multiplier_bps, 10_000);
-    let cost = evaluate_token_price_override(usage, tier, &resolved)?;
-    let rates = resolved.bands.get("standard")?;
-    let hourly_ticks = rates.input.ticks_per_token().checked_mul(2)?;
-    let write_ticks = u128::from(short_write_tokens)
-        .checked_mul(rates.cache_write.ticks_per_token())?
-        .checked_add(u128::from(hourly_tokens).checked_mul(hourly_ticks)?)?;
-    let total = cost.total_amount().amount().scaled()
-        .checked_sub(cost.cache_write_amount().amount().scaled())?.checked_add(write_ticks)?;
-    let money = |ticks| Some(Money::new(Decimal::from_scaled(ticks).ok()?, cost.total_amount().currency()));
-    let average_write_rate = write_ticks.checked_mul(1_000_000)?.checked_div(u128::from(written))?;
-    CalculatedCostBreakdown::new(
-        CalculatedCostAmounts::new(cost.input_amount(), cost.output_amount(), cost.cache_read_amount(),
-            money(write_ticks)?, money(total)?, money(total)?),
-        CalculatedCostRates::new(cost.input_price_per_million(), cost.output_price_per_million(),
-            cost.cache_read_price_per_million(), money(average_write_rate)?),
-        Some(tier.to_owned()), 100,
-    ).with_long_context_billing(long_context).with_custom_multiplier(multiplier)
+    usage.cache_write_input_tokens.unwrap_or_default().checked_sub(hourly_tokens)?;
+    let resolved = merge_model_price_override(builtin, pricing)?;
+    evaluate_token_price_override(
+        usage,
+        tier,
+        &resolved,
+        policy.rates(tier, usage.input_tokens? > 200_000),
+        if custom_cache_write { 0 } else { hourly_tokens },
+    )
 }
 
 #[cfg(test)]
@@ -261,7 +231,7 @@ mod tests {
 
     #[test]
     fn builtin_sonnet_standard_and_priority_tiers() {
-        let std_cost = evaluate("claude-sonnet-4-6", &sample_usage(), None, None)
+        let std_cost = evaluate("claude-sonnet-4-6", &sample_usage(), None, None, Default::default())
             .expect("sonnet standard pricing");
         // uncached=500 * $3/M = $0.0015, output=200 * $15/M = $0.003,
         // cache_read=400 * $0.3/M = $0.00012, cache_write=100 * $3.75/M = $0.000375
@@ -269,10 +239,10 @@ mod tests {
         assert_eq!(std_cost.total_amount().amount().canonical(), "0.004995");
         assert_eq!(std_cost.multiplier_percent(), 100);
 
-        let prio_cost = evaluate("claude-sonnet-4-6", &sample_usage(), Some("priority"), None)
+        let prio_cost = evaluate("claude-sonnet-4-6", &sample_usage(), Some("priority"), None, Default::default())
             .expect("sonnet priority pricing");
-        assert_eq!(prio_cost.total_amount().amount().canonical(), "0.004995");
-        assert_eq!(prio_cost.multiplier_percent(), 100);
+        assert_eq!(prio_cost.total_amount().amount().canonical(), "0.0074925");
+        assert_eq!(prio_cost.multiplier_percent(), 150);
     }
 
     #[test]
@@ -299,6 +269,7 @@ mod tests {
             &sample_usage(),
             Some("batch"),
             Some(&partial),
+            Default::default(),
         )
         .expect("batch tier uses the standard override");
         assert_eq!(flex.custom_multiplier_bps(), 12_000);
@@ -319,20 +290,30 @@ mod tests {
         };
         let builtin = pricing_catalog().remove(model).unwrap();
         let routed = merge_model_price_override(Some(builtin), None).unwrap();
-        let cost = evaluate(model, &usage, None, Some(&routed)).unwrap();
+        let cost = evaluate(model, &usage, None, Some(&routed), Default::default()).unwrap();
         assert!(cost.long_context_billing_applied());
         assert_eq!(cost.total_amount().amount().canonical(), "1.26");
 
         let mut custom = routed;
         custom.multiplier_bps = 12_000;
-        let cost = evaluate(model, &usage, None, Some(&custom)).unwrap();
+        let cost = evaluate(model, &usage, None, Some(&custom), Default::default()).unwrap();
         assert_eq!(cost.custom_multiplier_bps(), 12_000);
         assert!(cost.long_context_billing_applied());
 
         custom.bands.get_mut("standard").unwrap().input = "4".to_owned().try_into().unwrap();
-        let cost = evaluate(model, &usage, None, Some(&custom)).unwrap();
-        assert!(!cost.long_context_billing_applied());
-        assert_eq!(cost.total_amount().amount().canonical(), "1.008");
+        let cost = evaluate(model, &usage, None, Some(&custom), Default::default()).unwrap();
+        assert!(cost.long_context_billing_applied());
+        assert_eq!(cost.total_amount().amount().canonical(), "2.016");
+    }
+
+    #[test]
+    fn long_context_applies_to_other_models_only_above_the_threshold() {
+        for (input, multiplier) in [(200_000, 150), (200_001, 300)] {
+            let usage = Usage { input_tokens: Some(input), ..sample_usage() };
+            let cost = evaluate("claude-sonnet-4-6", &usage, Some("fast"), None, Default::default()).unwrap();
+            assert_eq!(cost.multiplier_percent(), multiplier);
+            assert_eq!(cost.long_context_billing_applied(), input > 200_000);
+        }
     }
 
     #[test]
@@ -347,13 +328,13 @@ mod tests {
             ..sample_usage()
         };
         let mut price = pricing_catalog().remove(model).unwrap();
-        let builtin = evaluate_with_cache_ttl(model, &usage, None, Some(&price), 100_000).unwrap();
+        let builtin = evaluate_with_cache_ttl(model, &usage, None, Some(&price), 100_000, Default::default()).unwrap();
         assert_eq!(builtin.cache_write_amount().amount().canonical(), "0.6");
 
         let standard = price.bands.get_mut("standard").unwrap();
         standard.input = "4".to_owned().try_into().unwrap();
         standard.cache_write = "0".to_owned().try_into().unwrap();
-        let custom = evaluate_with_cache_ttl(model, &usage, None, Some(&price), 100_000).unwrap();
+        let custom = evaluate_with_cache_ttl(model, &usage, None, Some(&price), 100_000, Default::default()).unwrap();
         assert_eq!(custom.cache_write_amount().amount().canonical(), "0");
         assert_eq!(custom.total_amount().amount().canonical(), "0");
     }
@@ -361,6 +342,6 @@ mod tests {
     #[test]
     fn deleted_override_disables_billing() {
         let deleted = ModelPriceOverride::deleted();
-        assert!(evaluate("claude-opus-4-6", &sample_usage(), None, Some(&deleted)).is_none());
+        assert!(evaluate("claude-opus-4-6", &sample_usage(), None, Some(&deleted), Default::default()).is_none());
     }
 }

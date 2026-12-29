@@ -105,7 +105,6 @@ mod tests {
                 peak_multiplier_bps: 20000,
                 off_peak_multiplier_bps: 10000,
             }),
-            model_prices: BTreeMap::new(),
         };
         assert!(controls.validate(&pricing).is_ok());
         let scope = FrozenAccountScope::new(Arc::default(), ClientRoutingScope::all_accounts())

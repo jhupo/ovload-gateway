@@ -122,17 +122,13 @@ fn custom_multiplier_rounds_components_once_and_snapshot_survives_conversion() {
     let adjusted = original.clone().with_custom_multiplier(5000).unwrap();
     assert_eq!(adjusted.total_amount().amount().scaled(), 3);
     assert_eq!(adjusted.standard_amount(), adjusted.total_amount());
+    let waived = original.clone().with_custom_multiplier(0).unwrap();
+    assert_eq!(waived.standard_amount(), waived.total_amount());
     let estimate = adjusted.calculated_cost().into_estimate();
     assert_eq!(estimate.breakdown(), Some(&adjusted));
     assert_eq!(estimate.total(), Some(adjusted.total_amount()));
     assert_eq!(
-        original
-            .clone()
-            .with_custom_multiplier(0)
-            .unwrap()
-            .total_amount()
-            .amount()
-            .scaled(),
+        waived.total_amount().amount().scaled(),
         0
     );
     assert!(original.with_custom_multiplier(1_000_001).is_none());

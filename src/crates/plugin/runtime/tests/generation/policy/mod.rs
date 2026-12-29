@@ -1275,7 +1275,7 @@ async fn real_request_plugins_rewrite_settings_in_onion_order() {
     let baseline = ExecutionSettings {
         runtime: SettingsValues::new(3, "smart", BTreeMap::new(), None, None)
             .with_request_profiles(profiles("key-default")),
-        fast_mode: FastMode::Disabled,
+        fast_mode: FastMode::Default,
         client_limits: RateLimits {
             max_concurrency: 2,
             requests_per_minute: 10,
@@ -1320,10 +1320,11 @@ async fn real_request_plugins_rewrite_settings_in_onion_order() {
                 baseline.timeout_ms,
             );
     let mut first = baseline_json.clone();
-    first["fast_mode"] = serde_json::json!("default");
+    first["fast_mode"] = serde_json::json!("enabled");
     first["runtime"]["max_account_rotations"] = serde_json::json!(0);
     first["runtime"]["model_mappings"] = serde_json::json!({"alias":"model-one"});
     let mut last = first.clone();
+    last["fast_mode"] = serde_json::json!("default");
     last["runtime"]["model_mappings"] = serde_json::json!({"alias":"model-two"});
     last["timeout_ms"] = serde_json::json!(90_000);
     // 显式写回宿主值也要记录覆盖，否则 Key 默认值会再次生效
@@ -1340,7 +1341,7 @@ async fn real_request_plugins_rewrite_settings_in_onion_order() {
     );
     let (cache, runtime) = setup_package(vec![
         InstanceFixture { id: "settings-first", configuration: serde_json::json!({"mode":"settings","expected_settings":baseline_json,"settings":first}), bindings: vec![binding(MIDDLEWARE_CONTRIBUTION,"request",0,PluginFailurePolicy::Reject)] },
-        InstanceFixture { id: "settings-second", configuration: serde_json::json!({"mode":"settings","expected_settings":first,"settings":last}), bindings: vec![binding(MIDDLEWARE_CONTRIBUTION,"request",1,PluginFailurePolicy::Reject)] },
+        InstanceFixture { id: "settings-second", configuration: serde_json::json!({"mode":"settings","expected_settings":first,"settings":last,"expected_fast_source":{"instance_id":"settings-first","order":1,"value":"enabled"}}), bindings: vec![binding(MIDDLEWARE_CONTRIBUTION,"request",1,PluginFailurePolicy::Reject)] },
         InstanceFixture { id: "settings-pass", configuration: serde_json::json!({"mode":"settings","expected_settings":last}), bindings: vec![binding(MIDDLEWARE_CONTRIBUTION,"request",2,PluginFailurePolicy::Reject)] },
     ], package.clone()).await;
     let generation = prepare(&runtime).await;
@@ -1382,7 +1383,7 @@ async fn real_request_plugins_rewrite_settings_in_onion_order() {
                         );
                         assert_eq!(
                             sources["execution"]["fast_mode"]["instance_id"],
-                            "settings-first"
+                            "settings-second"
                         );
                         assert_eq!(sources["execution"]["fast_mode"]["value"], "default");
                         assert_eq!(

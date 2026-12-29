@@ -435,14 +435,28 @@ async fn status_error(response: reqwest::Response) -> ProviderError {
 
     let status = response.status();
     let retry_after = relay_retry_after(response.headers());
-    let hard_quota = relay_status_may_report_hard_quota(status)
-        && tokio::time::timeout(
+    let body = if relay_status_may_report_hard_quota(status) {
+        tokio::time::timeout(
             Duration::from_secs(2),
             bounded_body(response, MAX_RELAY_ERROR_BODY_BYTES),
         )
         .await
-        .is_ok_and(|body| body.is_ok_and(|body| relay_has_hard_quota(&body)));
-    ProviderError::from_relay_http_status(status, hard_quota, retry_after)
+        .ok()
+        .and_then(Result::ok)
+    } else {
+        None
+    };
+    let hard_quota = body.as_deref().is_some_and(relay_has_hard_quota);
+    let error = ProviderError::from_relay_http_status(status, hard_quota, retry_after);
+    if error.kind() == ProviderErrorKind::PermissionDenied
+        && body.and_then(|body| serde_json::from_slice::<Value>(&body).ok()).is_some_and(|body| {
+            let detail = body.get("error").filter(|error| error.is_object()).unwrap_or(&body);
+            crate::provider::is_cyber_policy_code(detail.get("code").and_then(Value::as_str))
+        })
+    {
+        return error.with_upstream_code(OpaqueUpstreamValue::new("cyber_policy"));
+    }
+    error
 }
 
 async fn bounded_body(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, ProviderError> {
@@ -824,6 +838,7 @@ mod tests {
         for (index, (status, body, retry_after, kind, delay, cooldown)) in [
             (401, "", "", ProviderErrorKind::Unauthorized, None, None),
             (403, "", "", ProviderErrorKind::PermissionDenied, None, None),
+            (403, r#"{"error":{"code":"cyber_policy"}}"#, "", ProviderErrorKind::PermissionDenied, None, None),
             (
                 429,
                 r#"{"error":{"code":"insufficient_quota"}}"#,
@@ -866,6 +881,7 @@ mod tests {
             assert_eq!(error.send_state(), UpstreamSendState::Sent);
             assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429));
             assert_eq!(error.kind(), kind);
+            assert_eq!(crate::provider::is_account_permission_denial(&error), status == 403 && body.is_empty());
             assert_eq!(error.retry_after(), delay.map(Duration::from_secs));
             assert_eq!(error.relay_cooldown(), cooldown.map(Duration::from_secs));
         }
@@ -1111,6 +1127,7 @@ fn evaluate_pricing(
     usage: &Usage,
     service_tier: Option<&str>,
     pricing: Option<&ModelPriceOverride>,
+    policy: ovload_core::metering::BillingSurchargePolicy,
 ) -> Option<CalculatedCostBreakdown> {
     if usage.image_input_tokens.is_some_and(|v| v > 0)
         || usage.image_output_tokens.is_some_and(|v| v > 0)
@@ -1126,6 +1143,7 @@ fn evaluate_pricing(
         OpenAiBillingUsage::new(input, output, cached, written),
         service_tier,
         pricing,
+        policy,
     )
 }
 
@@ -1134,7 +1152,7 @@ pub(crate) fn auxiliary_usage_event(
     model: &str,
     explicit_pricing: Option<&ModelPriceOverride>,
 ) -> ProviderEvent {
-    let cost = evaluate_pricing(model, &usage, None, explicit_pricing);
+    let cost = evaluate_pricing(model, &usage, None, explicit_pricing, Default::default());
     let event = ProviderEvent::canonical(GatewayEvent::Usage(usage));
     match cost {
         Some(cost) => event.with_fact(GatewayEvent::CalculatedCost(cost.calculated_cost())),
@@ -1272,7 +1290,8 @@ impl OpenAiApiProvider {
         }
         let update = async {
             match failure.kind() {
-                ProviderErrorKind::Unauthorized => self
+                kind if kind == ProviderErrorKind::Unauthorized
+                    || crate::provider::is_account_permission_denial(failure) => self
                     .write_state(account, CredentialState::Invalid, false)
                     .await
                     .map(|_| ()),
@@ -1802,7 +1821,7 @@ fn run_native_stream(
                         &body,
                         tier.as_deref(),
                         context.model_pricing(&provider.kind, model),
-                    ))
+                    ).with_billing_policy(&context))
                 } else {
                     None
                 };
@@ -2283,6 +2302,7 @@ impl UpstreamAccountConnection for ManagedConnection {
             service_tier.or(self.requested_service_tier.as_deref()),
             self.context
                 .model_pricing(&self.provider.kind, self.model.as_str()),
+            ovload_core::metering::BillingSurchargePolicy::for_attempt(&self.context),
         )
         .map(|b| b.calculated_cost())
     }
@@ -2806,6 +2826,7 @@ impl ProviderAdmin for OpenAiApiProvider {
             &input.usage,
             input.service_tier.as_deref(),
             explicit_pricing,
+            Default::default(),
         ))
     }
     async fn preview_import_models(

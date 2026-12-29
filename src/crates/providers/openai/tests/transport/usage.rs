@@ -20,6 +20,21 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const OVERSIZED_BODY_ERROR: &str = "upstream usage response exceeded the body limit";
 
+#[test]
+fn fast_surcharge_rounds_the_charge_not_the_per_token_rate() {
+    let pricing = serde_json::from_value(serde_json::json!({
+        "multiplierBps": 10000,
+        "bands": {"standard": {"input":"0.0001", "output":"0", "cacheRead":"0", "cacheWrite":"0"}}
+    })).unwrap();
+    let cost = provider_openai::transport::usage::openai_billing_breakdown_with_override(
+        "gpt-5.4", billing_usage(100_000, 0, 0, 0), Some("priority"), Some(&pricing), Default::default(),
+    ).unwrap();
+    assert_eq!(cost.input_amount().amount().scaled(), 150_000);
+    assert_eq!(cost.total_amount().amount().scaled(), 150_000);
+    assert_eq!(cost.standard_amount().amount().scaled(), 100_000);
+    assert_eq!(cost.input_price_per_million().amount().canonical(), "0.00015");
+}
+
 fn billing_usage(
     input_tokens: u64,
     output_tokens: u64,
@@ -39,12 +54,12 @@ fn astra_billing_should_preserve_components_across_tiers_and_context_boundary() 
     // 每百万 token 的美元价格，依次为输入、缓存读取、缓存写入与输出
     for (tier, input, expected, multiplier) in [
         (None, 272_000, ["10", "1", "12.5", "50"], 100),
-        (None, 272_001, ["20", "2", "25", "75"], 100),
-        (Some("flex"), 272_000, ["5", "0.5", "6.25", "25"], 50),
-        (Some("flex"), 272_001, ["10", "1", "12.5", "37.5"], 50),
-        (Some("fast"), 272_000, ["20", "2", "25", "100"], 200),
-        (Some("fast"), 272_001, ["40", "4", "50", "150"], 200),
-        (Some("priority"), 272_001, ["40", "4", "50", "150"], 200),
+        (None, 272_001, ["20", "2", "25", "100"], 200),
+        (Some("flex"), 272_000, ["10", "1", "12.5", "50"], 100),
+        (Some("flex"), 272_001, ["20", "2", "25", "100"], 200),
+        (Some("fast"), 272_000, ["15", "1.5", "18.75", "75"], 150),
+        (Some("fast"), 272_001, ["30", "3", "37.5", "150"], 300),
+        (Some("priority"), 272_001, ["30", "3", "37.5", "150"], 300),
     ] {
         let breakdown =
             openai_billing_breakdown("gpt-6-astra", billing_usage(input, 5, 20, 10), tier)
@@ -55,14 +70,7 @@ fn astra_billing_should_preserve_components_across_tiers_and_context_boundary() 
             breakdown.cache_write_price_per_million(),
             breakdown.output_price_per_million(),
         ]
-        .map(|price| {
-            price
-                .amount()
-                .to_string()
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_owned()
-        });
+        .map(|price| price.amount().canonical());
         assert_eq!(prices, expected, "tier={tier:?}, input={input}");
         assert_eq!(breakdown.multiplier_percent(), multiplier);
     }
@@ -81,113 +89,30 @@ fn astra_billing_should_preserve_components_across_tiers_and_context_boundary() 
 }
 
 #[test]
-fn gpt_6_models_should_use_published_prices_across_tiers_and_context_boundary() {
-    // 每档依次核对每百万 Token 的输入、缓存读取、缓存写入和输出价格
-    for (model, cases) in [
-        (
-            "gpt-6.1-sol",
-            [
-                (None, 272_000, ["2", "0.1", "2.5", "10"]),
-                (None, 272_001, ["4", "0.2", "5", "15"]),
-                (Some("flex"), 272_000, ["1", "0.05", "1.25", "5"]),
-                (Some("flex"), 272_001, ["2", "0.1", "2.5", "7.5"]),
-                (Some("fast"), 272_000, ["4", "0.2", "5", "20"]),
-                (Some("priority"), 272_001, ["8", "0.4", "10", "30"]),
-            ],
-        ),
-        (
-            "gpt-6.1-terra",
-            [
-                (None, 272_000, ["1", "0.05", "1.25", "5"]),
-                (None, 272_001, ["2", "0.1", "2.5", "7.5"]),
-                (Some("flex"), 272_000, ["0.5", "0.025", "0.625", "2.5"]),
-                (Some("flex"), 272_001, ["1", "0.05", "1.25", "3.75"]),
-                (Some("fast"), 272_000, ["2", "0.1", "2.5", "10"]),
-                (Some("priority"), 272_001, ["4", "0.2", "5", "15"]),
-            ],
-        ),
-        (
-            "gpt-6-sol",
-            [
-                (None, 272_000, ["2", "0.2", "2.5", "10"]),
-                (None, 272_001, ["4", "0.4", "5", "15"]),
-                (Some("flex"), 272_000, ["1", "0.1", "1.25", "5"]),
-                (Some("flex"), 272_001, ["2", "0.2", "2.5", "7.5"]),
-                (Some("fast"), 272_000, ["4", "0.4", "5", "20"]),
-                (Some("priority"), 272_001, ["8", "0.8", "10", "30"]),
-            ],
-        ),
-        (
-            "gpt-6-luna",
-            [
-                (None, 272_000, ["0.1", "0.01", "0.125", "0.5"]),
-                (None, 272_001, ["0.2", "0.02", "0.25", "0.75"]),
-                (Some("flex"), 272_000, ["0.05", "0.005", "0.0625", "0.25"]),
-                (Some("flex"), 272_001, ["0.1", "0.01", "0.125", "0.375"]),
-                (Some("fast"), 272_000, ["0.2", "0.02", "0.25", "1"]),
-                (Some("priority"), 272_001, ["0.4", "0.04", "0.5", "1.5"]),
-            ],
-        ),
+fn gpt_6_models_use_catalog_standard_rates() {
+    for (model, expected) in [
+        ("gpt-6.1-sol", ["2", "0.1", "2.5", "10"]),
+        ("gpt-6.1-terra", ["1", "0.05", "1.25", "5"]),
+        ("gpt-6-sol", ["2", "0.2", "2.5", "10"]),
+        ("gpt-6-luna", ["0.1", "0.01", "0.125", "0.5"]),
     ] {
-        for (tier, input, expected) in cases {
-            let breakdown = openai_billing_breakdown(model, billing_usage(input, 5, 20, 10), tier)
-                .expect("published GPT-6 pricing");
-            let actual = [
-                breakdown.input_price_per_million(),
-                breakdown.cache_read_price_per_million(),
-                breakdown.cache_write_price_per_million(),
-                breakdown.output_price_per_million(),
-            ]
-            .map(|price| price.amount().canonical());
-            assert_eq!(actual, expected, "{model} {tier:?} {input}");
-            assert_eq!(
-                breakdown.long_context_billing_applied(),
-                input > 272_000,
-                "{model} {tier:?} {input}"
-            );
-        }
+        let cost = openai_billing_breakdown(model, billing_usage(272_000, 5, 20, 10), None).unwrap();
+        assert_eq!([
+            cost.input_price_per_million(), cost.cache_read_price_per_million(),
+            cost.cache_write_price_per_million(), cost.output_price_per_million(),
+        ].map(|price| price.amount().canonical()), expected, "{model}");
     }
 }
 
 #[test]
-fn ultrafast_billing_uses_published_prices_across_the_context_boundary() {
-    // 每档依次核对每百万 Token 的输入、缓存读取、缓存写入和输出价格
-    for (model, input, expected, total) in [
-        ("gpt-6-astra", 272_000, ["60", "6", "75", "300"], "16.32057"),
-        (
-            "gpt-6-astra",
-            272_001,
-            ["120", "12", "150", "450"],
-            "32.64051",
-        ),
-        (
-            "gpt-6.1-sol",
-            272_000,
-            ["12", "0.6", "15", "60"],
-            "3.264102",
-        ),
-        (
-            "gpt-6.1-sol",
-            272_001,
-            ["24", "1.2", "30", "90"],
-            "6.528078",
-        ),
-    ] {
-        let breakdown =
-            openai_billing_breakdown(model, billing_usage(input, 5, 20, 10), Some("ultrafast"))
-                .expect("published Ultrafast pricing");
-        let prices = [
-            breakdown.input_price_per_million(),
-            breakdown.cache_read_price_per_million(),
-            breakdown.cache_write_price_per_million(),
-            breakdown.output_price_per_million(),
-        ]
-        .map(|price| price.amount().canonical());
-        assert_eq!(prices, expected, "{model} {input}");
-        assert_eq!(breakdown.total_amount().amount().canonical(), total);
-        assert_eq!(breakdown.service_tier(), Some("ultrafast"));
-        assert_eq!(breakdown.multiplier_percent(), 600);
-        assert_eq!(breakdown.long_context_billing_applied(), input > 272_000);
+fn ultrafast_is_observed_without_the_priority_surcharge() {
+    for (input, multiplier) in [(272_000, 100), (272_001, 200)] {
+        let usage = billing_usage(input, 5, 20, 10);
+        let standard = openai_billing_breakdown("gpt-6-astra", usage, None).unwrap();
+        let cost = openai_billing_breakdown("gpt-6-astra", usage, Some("ultrafast")).unwrap();
+        assert_eq!(cost.total_amount(), standard.total_amount());
+        assert_eq!(cost.service_tier(), Some("ultrafast"));
+        assert_eq!(cost.multiplier_percent(), multiplier);
     }
 }
 
@@ -214,7 +139,7 @@ fn billing_breakdown_should_use_latest_gpt_5_6_and_cached_input_prices() {
     let terra_fast =
         openai_billing_breakdown("gpt-5.6-terra", billing_usage(1, 1, 0, 0), Some("fast"))
             .expect("gpt-5.6-terra fast pricing");
-    assert_eq!(terra_fast.total_amount().amount().scaled(), 280_000);
+    assert_eq!(terra_fast.total_amount().amount().scaled(), 210_000);
 
     let terra_long =
         openai_billing_breakdown("gpt-5.6-terra", billing_usage(272_001, 0, 0, 0), None)
@@ -241,12 +166,12 @@ fn billing_breakdown_should_apply_fast_and_flex_tiers_without_guessing_unknown_m
     let flex = openai_billing_breakdown("gpt-5.4", billing_usage(1, 1, 0, 0), Some("flex"))
         .expect("flex pricing");
 
-    assert_eq!(fast.total_amount().amount().scaled(), 350_000);
+    assert_eq!(fast.total_amount().amount().scaled(), 262_500);
     assert_eq!(fast.service_tier(), Some("fast"));
-    assert_eq!(fast.multiplier_percent(), 200);
+    assert_eq!(fast.multiplier_percent(), 150);
     assert!(!fast.long_context_billing_applied());
-    assert_eq!(flex.total_amount().amount().scaled(), 87_500);
-    assert_eq!(flex.multiplier_percent(), 50);
+    assert_eq!(flex.total_amount().amount().scaled(), 175_000);
+    assert_eq!(flex.multiplier_percent(), 100);
     assert!(openai_billing_breakdown("unknown-model", billing_usage(1, 1, 0, 0), None).is_none());
 }
 
@@ -264,28 +189,17 @@ fn billing_breakdown_should_use_official_fast_long_context_prices() {
             breakdown.output_price_per_million().amount().scaled(),
         ),
         (
-            200_000_000_000,
-            20_000_000_000,
-            250_000_000_000,
+            150_000_000_000,
+            15_000_000_000,
+            187_500_000_000,
             900_000_000_000,
         )
     );
 }
 
 #[test]
-fn billing_breakdown_should_fail_closed_for_unpublished_prices() {
-    assert_eq!(
-        (
-            openai_billing_breakdown("gpt-5.5", billing_usage(272_001, 1, 0, 0), Some("fast"))
-                .is_none(),
-            openai_billing_breakdown("gpt-5.5-pro", billing_usage(1, 1, 0, 0), Some("fast"))
-                .is_none(),
-            openai_billing_breakdown("gpt-5.3-codex-spark", billing_usage(1, 1, 0, 0), None)
-                .is_none(),
-            openai_billing_breakdown("gpt-4o", billing_usage(1, 1, 0, 0), Some("flex")).is_none(),
-        ),
-        (true, true, true, true)
-    );
+fn billing_fails_closed_without_a_standard_price() {
+    assert!(openai_billing_breakdown("gpt-5.3-codex-spark", billing_usage(1, 1, 0, 0), None).is_none());
 }
 
 #[test]
@@ -301,7 +215,7 @@ fn billing_breakdown_should_use_official_gpt_4o_fast_prices() {
             breakdown.total_amount().amount().scaled(),
             breakdown.multiplier_percent(),
         ),
-        (21_250_000_000, 170_000_000_000, 112_500, 191_250, 170,)
+        (18_750_000_000, 150_000_000_000, 112_500, 168_750, 150,)
     );
 }
 
@@ -312,7 +226,7 @@ fn billing_breakdown_should_use_published_flex_cache_price() {
 
     assert_eq!(
         breakdown.cache_read_price_per_million().amount().scaled(),
-        1_300_000_000
+        2_500_000_000
     );
 }
 
@@ -326,7 +240,7 @@ fn billing_breakdown_should_switch_only_after_the_long_context_threshold() {
     assert!(!boundary.long_context_billing_applied());
     assert!(long.long_context_billing_applied());
     assert!(
-        !openai_billing_breakdown("gpt-4o", billing_usage(272_001, 0, 0, 0), None)
+        openai_billing_breakdown("gpt-4o", billing_usage(272_001, 0, 0, 0), None)
             .expect("model without long-context pricing")
             .long_context_billing_applied()
     );
@@ -932,6 +846,7 @@ fn custom_price_has_exact_cache_and_multiplier_math() {
         billing_usage(100, 10, 20, 10),
         None,
         Some(&custom),
+        Default::default(),
     )
     .unwrap();
     assert_eq!(breakdown.input_amount().amount().canonical(), "0.000175");
@@ -948,7 +863,8 @@ fn custom_price_has_exact_cache_and_multiplier_math() {
             "custom-model",
             billing_usage(100, 10, 0, 0),
             Some("flex"),
-            Some(&custom)
+            Some(&custom),
+            Default::default(),
         )
         .is_some()
     );
@@ -967,11 +883,12 @@ fn a_long_request_uses_standard_even_when_legacy_tier_rates_exist() {
             billing_usage(300_000, 0, 0, 0),
             Some(tier),
             Some(&pricing),
+            Default::default(),
         )
         .unwrap();
-        assert_eq!(result.total_amount().amount().canonical(), "0.6");
+        assert_eq!(result.total_amount().amount().canonical(), if tier == "priority" { "1.8" } else { "1.2" });
         assert_eq!(result.standard_amount().amount().canonical(), "0.6");
-        assert!(!result.long_context_billing_applied());
+        assert!(result.long_context_billing_applied());
     }
 }
 
@@ -983,16 +900,16 @@ fn multiplier_only_scales_builtin_standard_for_any_tier() {
         for input in [100, 272_001] {
             let usage = billing_usage(input, 10, 20, 5);
             let original =
-                openai_billing_breakdown_with_override("gpt-6-astra", usage, None, None).unwrap();
+                openai_billing_breakdown_with_override("gpt-6-astra", usage, tier, None, Default::default()).unwrap();
             let adjusted =
-                openai_billing_breakdown_with_override("gpt-6-astra", usage, tier, Some(&custom))
+                openai_billing_breakdown_with_override("gpt-6-astra", usage, tier, Some(&custom), Default::default())
                     .unwrap();
             assert_eq!(
                 adjusted.total_amount().amount().scaled(),
                 original.total_amount().amount().scaled() * 2
             );
             assert_eq!(adjusted.multiplier_percent(), original.multiplier_percent());
-            assert!(!adjusted.long_context_billing_applied());
+            assert_eq!(adjusted.long_context_billing_applied(), input > 272_000);
         }
     }
     assert!(
@@ -1000,7 +917,8 @@ fn multiplier_only_scales_builtin_standard_for_any_tier() {
             "unknown-model",
             billing_usage(100, 10, 0, 0),
             None,
-            Some(&custom)
+            Some(&custom),
+            Default::default(),
         )
         .is_none()
     );
@@ -1015,7 +933,8 @@ fn deleted_price_never_falls_back_to_builtin_or_zero_cost() {
                 "gpt-5.4",
                 OpenAiBillingUsage::new(1000, 100, 0, 0),
                 tier,
-                Some(&deleted)
+                Some(&deleted),
+                Default::default(),
             )
             .is_none()
         );

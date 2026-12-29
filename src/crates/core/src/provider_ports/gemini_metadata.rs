@@ -35,4 +35,10 @@ pub trait GeminiAccountMetadataPort: Send + Sync {
         expected_revision: CredentialRevision,
         verify_url: Option<&'a str>,
     ) -> BoxFuture<'a, Result<bool, ProviderStoreError>>;
+
+    fn clear_action_required<'a>(
+        &'a self,
+        account_id: &'a ProviderAccountId,
+        expected_revision: CredentialRevision,
+    ) -> BoxFuture<'a, Result<(), ProviderStoreError>>;
 }

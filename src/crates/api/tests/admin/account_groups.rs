@@ -355,16 +355,12 @@ async fn response_json(response: axum::response::Response) -> Value {
 #[tokio::test]
 async fn fast_mode_group_updates_preserve_omitted_and_null_values() {
     let fixture = authenticated_fixture().await;
-    for (index, (value, expected)) in [
-        (Some(json!("disabled")), "disabled"),
-        (None, "disabled"),
-        (Some(json!("enabled")), "enabled"),
-        (None, "enabled"),
-        (Some(Value::Null), "enabled"),
-        (Some(json!("ultrafast")), "ultrafast"),
-        (None, "ultrafast"),
-        (Some(Value::Null), "ultrafast"),
-        (Some(json!("default")), "default"),
+    for (index, (value, long_context, expected, expected_long_context)) in [
+        (None, None, "default", false),
+        (Some(json!("enabled")), Some(true), "enabled", true),
+        (None, None, "enabled", true),
+        (Some(Value::Null), None, "enabled", true),
+        (Some(json!("default")), Some(false), "default", false),
     ]
     .into_iter()
     .enumerate()
@@ -372,6 +368,9 @@ async fn fast_mode_group_updates_preserve_omitted_and_null_values() {
         let mut body = json!({"id": PRIMARY_GROUP_ID, "name":"Policy", "description":null,"color":"#F43F5ECC", "visibility":"private", "retailMultiplierBps":10000, "modelRoutes":null,"configRevision":7+index});
         if let Some(value) = value {
             body["fastMode"] = value;
+        }
+        if let Some(value) = long_context {
+            body["longContext"] = json!(value);
         }
         let response = request(
             router(&fixture),
@@ -382,10 +381,9 @@ async fn fast_mode_group_updates_preserve_omitted_and_null_values() {
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response_json(response).await["data"]["record"]["fastMode"],
-            expected
-        );
+        let value = response_json(response).await;
+        assert_eq!(value["data"]["record"]["fastMode"], expected);
+        assert_eq!(value["data"]["record"]["longContext"], expected_long_context);
     }
 }
 
@@ -394,8 +392,8 @@ async fn fast_mode_rejects_invalid_values_and_creates_groups_in_each_mode() {
     let fixture = authenticated_fixture().await;
     for (mode, expected) in [
         (json!("enabled"), StatusCode::CREATED),
-        (json!("ultrafast"), StatusCode::CREATED),
-        (json!("disabled"), StatusCode::CREATED),
+        (json!("ultrafast"), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!("disabled"), StatusCode::UNPROCESSABLE_ENTITY),
         (json!("default"), StatusCode::CREATED),
         (json!("force"), StatusCode::UNPROCESSABLE_ENTITY),
         (json!(true), StatusCode::BAD_REQUEST),

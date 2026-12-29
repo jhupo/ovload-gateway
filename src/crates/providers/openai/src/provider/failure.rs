@@ -1495,11 +1495,14 @@ pub(super) fn map_upstream_failure(
     MappedProviderFailure {
         error,
         websocket_transport_retryable: false,
-        account_failure: account_failure(
-            category,
-            failure.retry_after_seconds,
-            failure.usage_limit_resets_at,
-        ),
+        account_failure: if !cyber_policy_failure
+            && category == CodexFailureCategory::PermissionDenied
+            && failure.status == Some(reqwest::StatusCode::FORBIDDEN)
+        {
+            Some(CodexAccountFailure::PermissionDenied)
+        } else {
+            account_failure(category, failure.retry_after_seconds, failure.usage_limit_resets_at)
+        },
         error_message: failure.client_message,
         cyber_policy_failure,
         // 普通 5xx 与未知流内错误不足以证明容量拒绝，不能用于冻结账号
@@ -1515,7 +1518,37 @@ pub(super) fn map_upstream_failure(
     }
 }
 
-pub(super) fn is_cyber_policy_code(code: Option<&str>) -> bool {
+#[cfg(test)]
+#[test]
+fn forbidden_account_errors_do_not_include_cyber_policy() {
+    for (body, expected) in [
+        (r#"{"error":{"code":"permission_denied","message":"Access denied"}}"#,
+         Some(CodexAccountFailure::PermissionDenied)),
+        (r#"{"error":{"code":"cyber_policy","message":"Request denied"}}"#, None),
+    ] {
+        let failure = CodexUpstreamFailure::from_response(
+            reqwest::StatusCode::FORBIDDEN,
+            body,
+            None,
+            &CodexUpstreamDiagnostics::default(),
+            None,
+            &[],
+            &[],
+            CodexUpstreamSendPhase::AfterPayload,
+        );
+        let mapped = map_upstream_failure(failure, None, ReplayBoundary::BeforeSemanticOutput);
+        assert_eq!(mapped.account_failure, expected);
+        assert_eq!(mapped.cyber_policy_failure, expected.is_none());
+    }
+}
+
+pub(crate) fn is_account_permission_denial(error: &ProviderError) -> bool {
+    error.kind() == ProviderErrorKind::PermissionDenied
+        && !is_cyber_policy_code(error.upstream_code().map(|code| code.as_str()))
+        && !is_cyber_policy_code(error.client_visible_upstream_error().and_then(|error| error.code()))
+}
+
+pub(crate) fn is_cyber_policy_code(code: Option<&str>) -> bool {
     code.is_some_and(|code| code.trim().eq_ignore_ascii_case("cyber_policy"))
 }
 

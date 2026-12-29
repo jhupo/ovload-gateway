@@ -715,23 +715,24 @@ impl CodexResponsesRequest {
     pub(crate) fn apply_fast_policy(
         &mut self,
         mode: FastMode,
+        account_allows_fast: bool,
         supports_priority: bool,
         supports_ultrafast: bool,
     ) -> bool {
         let tier = self.service_tier().map(str::trim);
         let is = |expected: &str| tier.is_some_and(|tier| tier.eq_ignore_ascii_case(expected));
-        let target = match mode {
-            FastMode::Disabled => None,
-            FastMode::Ultrafast if supports_ultrafast => Some("ultrafast"),
-            FastMode::Enabled | FastMode::Ultrafast if supports_priority => Some("priority"),
-            FastMode::Default if supports_priority && is("fast") => Some("priority"),
-            FastMode::Default | FastMode::Enabled | FastMode::Ultrafast
-                if is("default") || is("fast") =>
-            {
-                None
-            }
-            FastMode::Ultrafast if is("ultrafast") => None,
-            _ => return false,
+        let target = if !account_allows_fast {
+            None
+        } else if mode == FastMode::Enabled && supports_priority {
+            Some("priority")
+        } else if is("priority") || is("fast") {
+            supports_priority.then_some("priority")
+        } else if is("ultrafast") {
+            (mode == FastMode::Default && supports_ultrafast).then_some("ultrafast")
+        } else if is("default") {
+            None
+        } else {
+            return false;
         };
         if let Some(target) = target {
             if self.service_tier() == Some(target) {
@@ -858,20 +859,20 @@ fn fast_policy_selects_supported_tiers_and_omits_standard_routing() {
         (FastMode::Enabled, true, true, Some("ultrafast"), Some("priority")),
         (FastMode::Enabled, false, true, Some("default"), None),
         (FastMode::Enabled, false, false, Some("fast"), None),
-        (FastMode::Ultrafast, false, true, None, Some("ultrafast")),
-        (FastMode::Ultrafast, true, false, Some("flex"), Some("priority")),
-        (FastMode::Ultrafast, false, false, Some("ultrafast"), None),
-        (FastMode::Ultrafast, false, false, Some("default"), None),
-        (FastMode::Ultrafast, false, false, Some("fast"), None),
-        (FastMode::Ultrafast, false, false, Some("flex"), Some("flex")),
-        (FastMode::Disabled, true, true, Some("ultrafast"), None),
-        (FastMode::Disabled, true, true, Some("flex"), None),
-        (FastMode::Disabled, false, false, None, None),
+        (FastMode::Default, false, false, Some("ultrafast"), None),
+        (FastMode::Default, false, false, Some("priority"), None),
+        (FastMode::Default, false, true, Some("ultrafast"), Some("ultrafast")),
+        (FastMode::Default, false, false, Some("flex"), Some("flex")),
     ] {
         let mut request = CodexResponsesRequest::from_body(
             before.into_iter().map(|tier| ("service_tier".to_owned(), Value::String(tier.to_owned()))).collect(),
         );
-        assert_eq!(request.apply_fast_policy(mode, priority, ultrafast), before != after);
+        assert_eq!(request.apply_fast_policy(mode, true, priority, ultrafast), before != after);
         assert_eq!(request.service_tier(), after);
     }
+    let mut request = CodexResponsesRequest::from_body(
+        [("service_tier".to_owned(), Value::String("priority".to_owned()))].into_iter().collect(),
+    );
+    assert!(request.apply_fast_policy(FastMode::Enabled, false, true, true));
+    assert_eq!(request.service_tier(), None);
 }

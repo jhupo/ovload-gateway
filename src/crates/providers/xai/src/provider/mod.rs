@@ -75,6 +75,7 @@ use crate::{GrokCatalogCapabilityEvidence, GrokCatalogModel};
 
 mod continuation;
 mod failure;
+pub(crate) use failure::is_account_permission_denial;
 mod outbound;
 mod scheduler;
 mod stream;

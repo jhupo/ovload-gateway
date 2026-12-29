@@ -4,13 +4,6 @@ import type { AccountGroup } from '@/api/account-groups'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 
 export type ModelRouteDraft = {
@@ -22,6 +15,8 @@ export type ModelRouteDraft = {
 export function GroupRouting({
   fastMode,
   onFastModeChange,
+  longContext,
+  onLongContextChange,
   live,
   onLiveChange,
   images,
@@ -32,6 +27,8 @@ export function GroupRouting({
 }: {
   fastMode: AccountGroup['fastMode']
   onFastModeChange: (value: AccountGroup['fastMode']) => void
+  longContext: boolean
+  onLongContextChange: (value: boolean) => void
   live: boolean
   onLiveChange: (value: boolean) => void
   images: boolean
@@ -46,29 +43,21 @@ export function GroupRouting({
     <div className='space-y-5'>
       <div className='flex items-center justify-between gap-3'>
         <Label htmlFor='group-fast'>{t('groups.fast')}</Label>
-        <Select
-          value={fastMode}
-          onValueChange={(value) => {
-            if (
-              value === 'default' ||
-              value === 'enabled' ||
-              value === 'ultrafast' ||
-              value === 'disabled'
-            )
-              onFastModeChange(value)
-          }}
-        >
-          <SelectTrigger id='group-fast' className='w-36'>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {(['default', 'enabled', 'ultrafast', 'disabled'] as const).map((value) => (
-              <SelectItem key={value} value={value}>
-                {tr(`fast_${value}`)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <SwitchLabeled
+          id='group-fast'
+          containedMotion
+          checked={fastMode === 'enabled'}
+          onCheckedChange={(checked) => onFastModeChange(checked ? 'enabled' : 'default')}
+        />
+      </div>
+      <div className='flex items-center justify-between gap-3'>
+        <Label htmlFor='group-long-context'>{t('groups.long_context')}</Label>
+        <SwitchLabeled
+          id='group-long-context'
+          containedMotion
+          checked={longContext}
+          onCheckedChange={onLongContextChange}
+        />
       </div>
       <div className='flex items-center justify-between gap-3'>
         <Label htmlFor='group-live'>{t('groups.live')}</Label>

@@ -3,7 +3,7 @@
 //! OpenAI 用量解析、模型价格匹配与费用明细计算
 
 use ovload_core::metering::{
-    CalculatedCost, CalculatedCostAmounts, CalculatedCostBreakdown, CalculatedCostRates,
+    BillingSurchargePolicy, CalculatedCost, CalculatedCostAmounts, CalculatedCostBreakdown, CalculatedCostRates,
     CurrencyCode, Decimal, Money,
 };
 use ovload_protocol::openai::events::{TokenUsage, retry_after_seconds_from_body};
@@ -115,8 +115,6 @@ struct TokenRates {
 }
 
 impl TokenRates {
-    const ZERO: Self = Self::new(0, 0, 0);
-
     /// 参数单位为 USD / 1M Token 的万分之一，数值也恰好等于单 Token 的 USD ticks
     const fn new(input_ticks: u128, output_ticks: u128, cache_read_ticks: u128) -> Self {
         Self {
@@ -128,77 +126,20 @@ impl TokenRates {
         }
     }
 
-    const fn is_configured(self) -> bool {
-        self.explicit_cache
-            || self.input_ticks > 0
-            || self.output_ticks > 0
-            || self.cache_read_ticks > 0
-    }
 }
 
 #[derive(Clone, Copy)]
 struct ModelPricing {
     standard: TokenRates,
-    flex: TokenRates,
-    fast: TokenRates,
-    ultrafast: TokenRates,
-    long_standard: TokenRates,
-    long_flex: TokenRates,
-    long_fast: TokenRates,
-    long_ultrafast: TokenRates,
     cache_write_percent: u32,
-    unpriced_long_context: bool,
 }
 
 impl ModelPricing {
     const fn new(input: u128, output: u128, cache_read: u128) -> Self {
         Self {
             standard: TokenRates::new(input, output, cache_read),
-            flex: TokenRates::ZERO,
-            fast: TokenRates::ZERO,
-            ultrafast: TokenRates::ZERO,
-            long_standard: TokenRates::ZERO,
-            long_flex: TokenRates::ZERO,
-            long_fast: TokenRates::ZERO,
-            long_ultrafast: TokenRates::ZERO,
             cache_write_percent: 0,
-            unpriced_long_context: false,
         }
-    }
-
-    const fn with_flex(mut self, input: u128, output: u128, cache_read: u128) -> Self {
-        self.flex = TokenRates::new(input, output, cache_read);
-        self
-    }
-
-    const fn with_fast(mut self, input: u128, output: u128, cache_read: u128) -> Self {
-        self.fast = TokenRates::new(input, output, cache_read);
-        self
-    }
-
-    const fn with_ultrafast(mut self, input: u128, output: u128, cache_read: u128) -> Self {
-        self.ultrafast = TokenRates::new(input, output, cache_read);
-        self
-    }
-
-    const fn with_long(mut self, input: u128, output: u128, cache_read: u128) -> Self {
-        self.long_standard = TokenRates::new(input, output, cache_read);
-        self
-    }
-
-    const fn with_long_flex(mut self, input: u128, output: u128, cache_read: u128) -> Self {
-        self.long_flex = TokenRates::new(input, output, cache_read);
-        self
-    }
-
-    const fn with_long_fast(mut self, input: u128, output: u128, cache_read: u128) -> Self {
-        self.long_fast = TokenRates::new(input, output, cache_read);
-        self
-    }
-
-    const fn with_long_ultrafast(mut self, input: u128, output: u128, cache_read: u128) -> Self {
-        self.long_ultrafast = TokenRates::new(input, output, cache_read);
-        self
     }
 
     const fn with_cache_write(mut self, percent: u32) -> Self {
@@ -206,38 +147,6 @@ impl ModelPricing {
         self
     }
 
-    const fn with_unpriced_long_context(mut self) -> Self {
-        self.unpriced_long_context = true;
-        self
-    }
-
-    fn rates(self, tier: PricingTier, long_context: bool) -> Option<TokenRates> {
-        if long_context && self.unpriced_long_context {
-            return None;
-        }
-        // 只有公布长上下文价格的模型才在阈值处切换费率
-        // 若短上下文价格覆盖全部支持范围，长上下文栏的横线不代表额外的不可用档位
-        let uses_long_rates = long_context && self.long_standard.is_configured();
-        let rates = match (tier, uses_long_rates) {
-            (PricingTier::Standard, false) => self.standard,
-            (PricingTier::Flex, false) => self.flex,
-            (PricingTier::Fast, false) => self.fast,
-            (PricingTier::Ultrafast, false) => self.ultrafast,
-            (PricingTier::Standard, true) => self.long_standard,
-            (PricingTier::Flex, true) => self.long_flex,
-            (PricingTier::Fast, true) => self.long_fast,
-            (PricingTier::Ultrafast, true) => self.long_ultrafast,
-        };
-        rates.is_configured().then_some(rates)
-    }
-}
-
-#[derive(Clone, Copy)]
-enum PricingTier {
-    Standard,
-    Flex,
-    Fast,
-    Ultrafast,
 }
 
 #[derive(Clone, Copy)]
@@ -256,156 +165,90 @@ const PRICING_RULES: &[PricingRule] = &[
     PricingRule {
         model: "gpt-6.2-astra",
         pricing: ModelPricing::new(80_000, 400_000, 4_000)
-            .with_cache_write(125)
-            .with_long(160_000, 600_000, 8_000),
+            .with_cache_write(125),
     },
     PricingRule {
         model: "gpt-6.2-sol",
         pricing: ModelPricing::new(20_000, 100_000, 1_000)
-            .with_cache_write(125)
-            .with_long(40_000, 150_000, 2_000),
+            .with_cache_write(125),
     },
     // Astra：https://developers.openai.com/api/docs/models/gpt-6-astra
     // 已于 2026-09-09 对照官方价目表核验
     PricingRule {
         model: "gpt-6-astra",
         pricing: ModelPricing::new(100_000, 500_000, 10_000)
-            .with_cache_write(125)
-            .with_flex(50_000, 250_000, 5_000)
-            .with_fast(200_000, 1_000_000, 20_000)
-            .with_ultrafast(600_000, 3_000_000, 60_000)
-            .with_long(200_000, 750_000, 20_000)
-            .with_long_flex(100_000, 375_000, 10_000)
-            .with_long_fast(400_000, 1_500_000, 40_000)
-            .with_long_ultrafast(1_200_000, 4_500_000, 120_000),
+            .with_cache_write(125),
     },
     PricingRule {
         model: "gpt-6.1-sol",
         pricing: ModelPricing::new(20_000, 100_000, 1_000)
-            .with_cache_write(125)
-            .with_flex(10_000, 50_000, 500)
-            .with_fast(40_000, 200_000, 2_000)
-            .with_ultrafast(120_000, 600_000, 6_000)
-            .with_long(40_000, 150_000, 2_000)
-            .with_long_flex(20_000, 75_000, 1_000)
-            .with_long_fast(80_000, 300_000, 4_000)
-            .with_long_ultrafast(240_000, 900_000, 12_000),
+            .with_cache_write(125),
     },
     // https://developers.openai.com/api/docs/models/gpt-6.1-terra，核验日期 2026-10-27
     PricingRule {
         model: "gpt-6.1-terra",
         pricing: ModelPricing::new(10_000, 50_000, 500)
-            .with_cache_write(125)
-            .with_flex(5_000, 25_000, 250)
-            .with_fast(20_000, 100_000, 1_000)
-            .with_long(20_000, 75_000, 1_000)
-            .with_long_flex(10_000, 37_500, 500)
-            .with_long_fast(40_000, 150_000, 2_000),
+            .with_cache_write(125),
     },
     // https://developers.openai.com/api/docs/models/gpt-6-sol，核验日期 2026-09-24
     PricingRule {
         model: "gpt-6-sol",
         pricing: ModelPricing::new(20_000, 100_000, 2_000)
-            .with_cache_write(125)
-            .with_flex(10_000, 50_000, 1_000)
-            .with_fast(40_000, 200_000, 4_000)
-            .with_long(40_000, 150_000, 4_000)
-            .with_long_flex(20_000, 75_000, 2_000)
-            .with_long_fast(80_000, 300_000, 8_000),
+            .with_cache_write(125),
     },
     // https://developers.openai.com/api/docs/models/gpt-6-luna，核验日期 2026-09-24
     PricingRule {
         model: "gpt-6-luna",
         pricing: ModelPricing::new(1_000, 5_000, 100)
-            .with_cache_write(125)
-            .with_flex(500, 2_500, 50)
-            .with_fast(2_000, 10_000, 200)
-            .with_long(2_000, 7_500, 200)
-            .with_long_flex(1_000, 3_750, 100)
-            .with_long_fast(4_000, 15_000, 400),
+            .with_cache_write(125),
     },
     PricingRule {
         model: "gpt-5.6-sol",
         pricing: ModelPricing::new(50_000, 300_000, 5_000)
-            .with_cache_write(125)
-            .with_flex(25_000, 150_000, 2_500)
-            .with_fast(100_000, 600_000, 10_000)
-            .with_long(100_000, 450_000, 10_000)
-            .with_long_flex(50_000, 225_000, 5_000)
-            .with_long_fast(200_000, 900_000, 20_000),
+            .with_cache_write(125),
     },
     PricingRule {
         model: "gpt-5.6-terra",
         pricing: ModelPricing::new(20_000, 120_000, 2_000)
-            .with_cache_write(125)
-            .with_flex(10_000, 60_000, 1_000)
-            .with_fast(40_000, 240_000, 4_000)
-            .with_long(40_000, 180_000, 4_000)
-            .with_long_flex(20_000, 90_000, 2_000)
-            .with_long_fast(80_000, 360_000, 8_000),
+            .with_cache_write(125),
     },
     PricingRule {
         model: "gpt-5.6-luna",
         pricing: ModelPricing::new(2_000, 12_000, 200)
-            .with_cache_write(125)
-            .with_flex(1_000, 6_000, 100)
-            .with_fast(4_000, 24_000, 400)
-            .with_long(4_000, 18_000, 400)
-            .with_long_flex(2_000, 9_000, 200)
-            .with_long_fast(8_000, 36_000, 800),
+            .with_cache_write(125),
     },
     PricingRule {
         model: "gpt-5.6",
         pricing: ModelPricing::new(50_000, 300_000, 5_000)
-            .with_cache_write(125)
-            .with_flex(25_000, 150_000, 2_500)
-            .with_fast(100_000, 600_000, 10_000)
-            .with_long(100_000, 450_000, 10_000)
-            .with_long_flex(50_000, 225_000, 5_000)
-            .with_long_fast(200_000, 900_000, 20_000),
+            .with_cache_write(125),
     },
     PricingRule {
         model: "gpt-5.5-pro",
-        pricing: ModelPricing::new(300_000, 1_800_000, 0)
-            .with_flex(150_000, 900_000, 0)
-            .with_long(600_000, 2_700_000, 0),
+        pricing: ModelPricing::new(300_000, 1_800_000, 0),
     },
     PricingRule {
         model: "gpt-5.5",
-        pricing: ModelPricing::new(50_000, 300_000, 5_000)
-            .with_flex(25_000, 150_000, 2_500)
-            .with_fast(125_000, 750_000, 12_500)
-            .with_long(100_000, 450_000, 10_000)
-            .with_long_flex(50_000, 225_000, 5_000),
+        pricing: ModelPricing::new(50_000, 300_000, 5_000),
     },
     PricingRule {
         model: "gpt-5.4-mini",
-        pricing: ModelPricing::new(7_500, 45_000, 750)
-            .with_flex(3_750, 22_500, 375)
-            .with_fast(15_000, 90_000, 1_500),
+        pricing: ModelPricing::new(7_500, 45_000, 750),
     },
     PricingRule {
         model: "gpt-5.4-nano",
-        pricing: ModelPricing::new(2_000, 12_500, 200).with_flex(1_000, 6_250, 100),
+        pricing: ModelPricing::new(2_000, 12_500, 200),
     },
     PricingRule {
         model: "gpt-5.4-pro",
-        pricing: ModelPricing::new(300_000, 1_800_000, 0)
-            .with_flex(150_000, 900_000, 0)
-            .with_long(600_000, 2_700_000, 0)
-            .with_long_flex(300_000, 1_350_000, 0),
+        pricing: ModelPricing::new(300_000, 1_800_000, 0),
     },
     PricingRule {
         model: "gpt-5.4",
-        pricing: ModelPricing::new(25_000, 150_000, 2_500)
-            .with_flex(12_500, 75_000, 1_300)
-            .with_fast(50_000, 300_000, 5_000)
-            .with_long(50_000, 225_000, 5_000)
-            .with_long_flex(25_000, 112_500, 2_500),
+        pricing: ModelPricing::new(25_000, 150_000, 2_500),
     },
     PricingRule {
         model: "gpt-5.3-codex",
-        pricing: ModelPricing::new(17_500, 140_000, 1_750).with_fast(35_000, 280_000, 3_500),
+        pricing: ModelPricing::new(17_500, 140_000, 1_750),
     },
     PricingRule {
         model: "gpt-5.2-pro",
@@ -413,25 +256,19 @@ const PRICING_RULES: &[PricingRule] = &[
     },
     PricingRule {
         model: "gpt-5.2",
-        pricing: ModelPricing::new(17_500, 140_000, 1_750)
-            .with_flex(8_750, 70_000, 875)
-            .with_fast(35_000, 280_000, 3_500),
+        pricing: ModelPricing::new(17_500, 140_000, 1_750),
     },
     PricingRule {
         model: "gpt-5.1",
-        pricing: ModelPricing::new(12_500, 100_000, 1_250)
-            .with_flex(6_250, 50_000, 625)
-            .with_fast(25_000, 200_000, 2_500),
+        pricing: ModelPricing::new(12_500, 100_000, 1_250),
     },
     PricingRule {
         model: "gpt-5-mini",
-        pricing: ModelPricing::new(2_500, 20_000, 250)
-            .with_flex(1_250, 10_000, 125)
-            .with_fast(4_500, 36_000, 450),
+        pricing: ModelPricing::new(2_500, 20_000, 250),
     },
     PricingRule {
         model: "gpt-5-nano",
-        pricing: ModelPricing::new(500, 4_000, 50).with_flex(250, 2_000, 25),
+        pricing: ModelPricing::new(500, 4_000, 50),
     },
     PricingRule {
         model: "gpt-5-pro",
@@ -439,33 +276,31 @@ const PRICING_RULES: &[PricingRule] = &[
     },
     PricingRule {
         model: "gpt-5",
-        pricing: ModelPricing::new(12_500, 100_000, 1_250)
-            .with_flex(6_250, 50_000, 625)
-            .with_fast(25_000, 200_000, 2_500),
+        pricing: ModelPricing::new(12_500, 100_000, 1_250),
     },
     PricingRule {
         model: "gpt-4.1-mini",
-        pricing: ModelPricing::new(4_000, 16_000, 1_000).with_fast(7_000, 28_000, 1_750),
+        pricing: ModelPricing::new(4_000, 16_000, 1_000),
     },
     PricingRule {
         model: "gpt-4.1-nano",
-        pricing: ModelPricing::new(1_000, 4_000, 250).with_fast(2_000, 8_000, 500),
+        pricing: ModelPricing::new(1_000, 4_000, 250),
     },
     PricingRule {
         model: "gpt-4.1",
-        pricing: ModelPricing::new(20_000, 80_000, 5_000).with_fast(35_000, 140_000, 8_750),
+        pricing: ModelPricing::new(20_000, 80_000, 5_000),
     },
     PricingRule {
         model: "gpt-4o-2024-05-13",
-        pricing: ModelPricing::new(50_000, 150_000, 0).with_fast(87_500, 262_500, 0),
+        pricing: ModelPricing::new(50_000, 150_000, 0),
     },
     PricingRule {
         model: "gpt-4o-mini",
-        pricing: ModelPricing::new(1_500, 6_000, 750).with_fast(2_500, 10_000, 1_250),
+        pricing: ModelPricing::new(1_500, 6_000, 750),
     },
     PricingRule {
         model: "gpt-4o",
-        pricing: ModelPricing::new(25_000, 100_000, 12_500).with_fast(42_500, 170_000, 21_250),
+        pricing: ModelPricing::new(25_000, 100_000, 12_500),
     },
     PricingRule {
         model: "o1-pro",
@@ -485,15 +320,11 @@ const PRICING_RULES: &[PricingRule] = &[
     },
     PricingRule {
         model: "o3",
-        pricing: ModelPricing::new(20_000, 80_000, 5_000)
-            .with_flex(10_000, 40_000, 2_500)
-            .with_fast(35_000, 140_000, 8_750),
+        pricing: ModelPricing::new(20_000, 80_000, 5_000),
     },
     PricingRule {
         model: "o4-mini",
-        pricing: ModelPricing::new(11_000, 44_000, 2_750)
-            .with_flex(5_500, 22_000, 1_380)
-            .with_fast(20_000, 80_000, 5_000),
+        pricing: ModelPricing::new(11_000, 44_000, 2_750),
     },
     PricingRule {
         model: "gpt-4-turbo",
@@ -520,12 +351,11 @@ const PRICING_RULES: &[PricingRule] = &[
     PricingRule {
         model: "gpt-5.6-cyber",
         pricing: ModelPricing::new(125_000, 750_000, 12_500)
-            .with_cache_write(125)
-            .with_unpriced_long_context(),
+            .with_cache_write(125),
     },
     PricingRule {
         model: "gpt-5.5-cyber",
-        pricing: ModelPricing::new(125_000, 750_000, 12_500).with_unpriced_long_context(),
+        pricing: ModelPricing::new(125_000, 750_000, 12_500),
     },
     PricingRule {
         model: "chat-latest",
@@ -549,7 +379,7 @@ pub fn openai_billing_breakdown(
     usage: OpenAiBillingUsage,
     service_tier: Option<&str>,
 ) -> Option<CalculatedCostBreakdown> {
-    openai_billing_breakdown_with_context(model, usage, service_tier, true, None)
+    openai_billing_breakdown_with_override(model, usage, service_tier, None, Default::default())
 }
 
 /// 使用请求开始时冻结的价格覆盖，不读取管理存储
@@ -558,17 +388,8 @@ pub fn openai_billing_breakdown_with_override(
     model: &str,
     usage: OpenAiBillingUsage,
     service_tier: Option<&str>,
-    pricing: Option<&ovload_core::metering::ModelPriceOverride>,
-) -> Option<CalculatedCostBreakdown> {
-    openai_billing_breakdown_with_context(model, usage, service_tier, false, pricing)
-}
-
-fn openai_billing_breakdown_with_context(
-    model: &str,
-    usage: OpenAiBillingUsage,
-    service_tier: Option<&str>,
-    historical_tariff: bool,
     custom: Option<&ovload_core::metering::ModelPriceOverride>,
+    policy: BillingSurchargePolicy,
 ) -> Option<CalculatedCostBreakdown> {
     if custom.is_some_and(|price| price.deleted) {
         return None;
@@ -585,20 +406,14 @@ fn openai_billing_breakdown_with_context(
     let tool_ticks = web_search_amount_ticks(usage)?
         .checked_add(u128::from(usage.file_search_calls).checked_mul(FILE_SEARCH_CALL_TICKS)?)?;
     let pricing = model_pricing(model);
-    let normalized_tier = normalize_service_tier(service_tier);
-    let observed_tier = pricing_tier(normalized_tier.as_deref())?;
-    let long_context = historical_tariff && usage.input_tokens > LONG_CONTEXT_THRESHOLD;
-    let tier = if historical_tariff {
-        observed_tier
-    } else {
-        PricingTier::Standard
-    };
-    let (standard_rates, _) =
-        effective_rates(pricing, custom, PricingTier::Standard, long_context)?;
-    let (selected_rates, long_context_billing_applied) =
-        effective_rates(pricing, custom, tier, long_context)?;
+    let tier = normalize_service_tier(service_tier).unwrap_or_else(|| "default".to_owned());
+    if !matches!(tier.as_str(), "auto" | "default" | "standard" | "flex" | "fast" | "priority" | "ultrafast") {
+        return None;
+    }
+    let surcharge = policy.rates(&tier, usage.input_tokens > LONG_CONTEXT_THRESHOLD);
+    let standard_rates = effective_rates(pricing, custom)?;
     let cache_write_percent = pricing.map_or(0, |pricing| pricing.cache_write_percent);
-    let mut standard = token_amounts(
+    let standard = token_amounts(
         standard_rates,
         cache_write_percent,
         usage.input_tokens,
@@ -606,65 +421,50 @@ fn openai_billing_breakdown_with_context(
         usage.cached_input_tokens,
         usage.cache_write_input_tokens,
     )?;
-    let mut selected = token_amounts(
-        selected_rates,
-        cache_write_percent,
-        usage.input_tokens,
-        usage.output_tokens,
-        usage.cached_input_tokens,
-        usage.cache_write_input_tokens,
-    )?;
-    standard.total_ticks = standard.total_ticks.checked_add(tool_ticks)?;
-    selected.total_ticks = selected.total_ticks.checked_add(tool_ticks)?;
-    let multiplier_percent =
-        effective_multiplier_percent(selected.total_ticks, standard.total_ticks)?;
-    let cache_write_rate = cache_write_rate(selected_rates, cache_write_percent)?;
+    let input = surcharge.scale(standard.input_ticks)?;
+    let output = surcharge.scale(standard.output_ticks)?;
+    let cache_read = surcharge.scale(standard.cache_read_ticks)?;
+    let cache_write = surcharge.scale(standard.cache_write_ticks)?;
+    let total = input.checked_add(output)?.checked_add(cache_read)?
+        .checked_add(cache_write)?.checked_add(tool_ticks)?;
+    let per_million = |ticks: u128| usd_money(surcharge.scale(ticks.checked_mul(1_000_000)?)?);
 
     CalculatedCostBreakdown::new(
         CalculatedCostAmounts::new(
-            usd_money(selected.input_ticks)?,
-            usd_money(selected.output_ticks)?,
-            usd_money(selected.cache_read_ticks)?,
-            usd_money(selected.cache_write_ticks)?,
-            usd_money(standard.total_ticks)?,
-            usd_money(selected.total_ticks)?,
+            usd_money(input)?,
+            usd_money(output)?,
+            usd_money(cache_read)?,
+            usd_money(cache_write)?,
+            usd_money(standard.total_ticks.checked_add(tool_ticks)?)?,
+            usd_money(total)?,
         ),
         CalculatedCostRates::new(
-            usd_price_per_million(selected_rates.input_ticks)?,
-            usd_price_per_million(selected_rates.output_ticks)?,
-            usd_price_per_million(selected_rates.cache_read_ticks)?,
-            usd_price_per_million(cache_write_rate)?,
+            per_million(standard_rates.input_ticks)?,
+            per_million(standard_rates.output_ticks)?,
+            per_million(standard_rates.cache_read_ticks)?,
+            per_million(cache_write_rate(standard_rates, cache_write_percent)?)?,
         ),
-        Some(normalized_tier.unwrap_or_else(|| "default".to_owned())),
-        multiplier_percent,
+        Some(tier),
+        surcharge.percent,
     )
-    .with_long_context_billing(long_context_billing_applied)
+    .with_long_context_billing(surcharge.long_context)
     .with_custom_multiplier(custom.map_or(10_000, |pricing| pricing.multiplier_bps))
 }
 
 fn effective_rates(
     default: Option<ModelPricing>,
     custom: Option<&ovload_core::metering::ModelPriceOverride>,
-    tier: PricingTier,
-    long_context: bool,
-) -> Option<(TokenRates, bool)> {
+) -> Option<TokenRates> {
     if let Some(rates) = custom.and_then(|p| p.bands.get("standard")) {
-        return Some((
-            TokenRates {
+        return Some(TokenRates {
                 input_ticks: rates.input.ticks_per_token(),
                 output_ticks: rates.output.ticks_per_token(),
                 cache_read_ticks: rates.cache_read.ticks_per_token(),
                 cache_write_ticks: Some(rates.cache_write.ticks_per_token()),
                 explicit_cache: true,
-            },
-            false,
-        ));
+        });
     }
-    let default = default?;
-    Some((
-        default.rates(tier, long_context)?,
-        long_context && default.long_standard.is_configured(),
-    ))
+    default.map(|pricing| pricing.standard)
 }
 
 pub(crate) fn pricing_catalog()
@@ -921,16 +721,6 @@ fn reasoning_model(model: &str) -> bool {
         || model.starts_with("o4")
 }
 
-fn pricing_tier(service_tier: Option<&str>) -> Option<PricingTier> {
-    match service_tier {
-        None | Some("auto" | "default" | "standard") => Some(PricingTier::Standard),
-        Some("flex") => Some(PricingTier::Flex),
-        Some("fast" | "priority") => Some(PricingTier::Fast),
-        Some("ultrafast") => Some(PricingTier::Ultrafast),
-        Some(_) => None,
-    }
-}
-
 fn web_search_amount_ticks(usage: OpenAiBillingUsage) -> Option<u128> {
     if usage.web_search_calls == 0 {
         return Some(0);
@@ -988,17 +778,6 @@ fn cache_write_rate(rates: TokenRates, percent: u32) -> Option<u128> {
         return Some(0);
     }
     apply_percent(rates.input_ticks, percent)
-}
-
-fn effective_multiplier_percent(total: u128, standard: u128) -> Option<u32> {
-    if standard == 0 {
-        return Some(100);
-    }
-    let rounded = total
-        .checked_mul(100)?
-        .checked_add(standard / 2)?
-        .checked_div(standard)?;
-    u32::try_from(rounded).ok()
 }
 
 fn normalize_model_name(model: &str) -> String {

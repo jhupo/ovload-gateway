@@ -57,6 +57,7 @@ const COOLDOWN_READ_CONCURRENCY: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodexAccountFailure {
+    PermissionDenied,
     /// Access token 已被上游明确判定为过期或失效
     CredentialExpired,
     /// 账号需要完成身份验证后才能继续使用
@@ -1352,6 +1353,16 @@ impl CodexCredentialSelector {
         let now = SystemTime::now();
         let message = message.filter(|value| !value.trim().is_empty());
         match failure {
+            CodexAccountFailure::PermissionDenied => {
+                self.apply_credential_state(
+                    account,
+                    CredentialState::Invalid,
+                    AccountErrorReason::CredentialInvalid,
+                    now,
+                    Some("Upstream account access was denied".to_owned()),
+                )
+                .await
+            }
             CodexAccountFailure::CredentialExpired => {
                 if account.authentication_kind() == CODEX_AUTHENTICATION_KIND_OAUTH
                     && account.has_refresh_token()

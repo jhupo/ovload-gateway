@@ -151,6 +151,13 @@
   "replacementKey": "Replacement API Key (optional)",
   "transport": "Transport",
   "allowFastMode": "Fast mode",
+  "errorReasons": {
+    "account_unverified": "Verification required",
+    "access_token_expired": "Access token expired",
+    "credential_expired": "Credential expired",
+    "credential_invalid": "Invalid credential",
+    "account_banned": "Account suspended"
+  },
   "statuses": {
     "normal": "Available",
     "quota_exhausted": "Quota Exhausted",

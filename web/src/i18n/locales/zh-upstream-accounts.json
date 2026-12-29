@@ -151,6 +151,13 @@
   "replacementKey": "替换 API Key（可选）",
   "transport": "传输方式",
   "allowFastMode": "快速模式",
+  "errorReasons": {
+    "account_unverified": "需要验证",
+    "access_token_expired": "访问令牌已过期",
+    "credential_expired": "凭据已过期",
+    "credential_invalid": "凭据无效",
+    "account_banned": "账号已停用"
+  },
   "statuses": {
     "normal": "可用",
     "quota_exhausted": "配额耗尽",

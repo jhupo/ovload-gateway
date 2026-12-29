@@ -336,7 +336,7 @@ async fn selector_uses_the_account_concurrency_override_for_the_redis_lease() {
 }
 
 #[tokio::test]
-async fn unauthorized_feedback_records_runtime_cooldown_without_persisting_account_state() {
+async fn unauthorized_feedback_expires_only_the_selected_account() {
     let fixture = SelectorFixture::new(&["feedback-a", "feedback-b"]).await;
     let session = fixture
         .selector
@@ -354,7 +354,7 @@ async fn unauthorized_feedback_records_runtime_cooldown_without_persisting_accou
             .account(&selected)
             .expect("selected")
             .credential_state(),
-        CredentialState::Ready
+        CredentialState::Expired
     );
     let other = [account_id("feedback-a"), account_id("feedback-b")]
         .into_iter()
@@ -368,12 +368,21 @@ async fn unauthorized_feedback_records_runtime_cooldown_without_persisting_accou
             .credential_state(),
         CredentialState::Ready
     );
-    assert!(
-        fixture
-            .cooldowns
-            .cooldown(&selected)
-            .is_some_and(|cooldown| cooldown.until() > SystemTime::now())
+    assert_eq!(
+        fixture.store.account(&selected).unwrap().last_error_reason(),
+        Some(ovload_core::account::AccountErrorReason::AccessTokenExpired),
     );
+    assert!(fixture.cooldowns.cooldown(&selected).is_none());
+}
+
+#[tokio::test]
+async fn account_access_denial_invalidates_credentials() {
+    let fixture = SelectorFixture::new(&["denied"]).await;
+    let session = fixture.selector.select(fixture.request(BTreeSet::new())).await.unwrap();
+    fixture.selector.record_failure(&session, GrokCredentialFailure::AccessDenied).await;
+    let account = fixture.store.account(session.account_id()).unwrap();
+    assert_eq!(account.credential_state(), CredentialState::Invalid);
+    assert_eq!(account.last_error_reason(), Some(ovload_core::account::AccountErrorReason::CredentialInvalid));
 }
 
 #[tokio::test]

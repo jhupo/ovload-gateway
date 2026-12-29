@@ -366,7 +366,7 @@ export function Profile({
               role='status'
               className='rounded-md border border-destructive/30 p-3 text-sm text-destructive'
             >
-              <span>{account.errorReason}</span>
+              <span>{t(`upstreamAccounts.errorReasons.${account.errorReason}`)}</span>
               {account.errorMessage && (
                 <p className='mt-1 break-words'>{account.errorMessage}</p>
               )}

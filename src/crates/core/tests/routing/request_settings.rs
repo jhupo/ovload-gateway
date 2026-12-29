@@ -48,7 +48,7 @@ fn policy(id: &str) -> ClientPolicy {
         Arc::new(
             FrozenAccountScope::new(Arc::default(), ClientRoutingScope::all_accounts())
                 .with_request_profiles(profiles(&[("openai", id)]))
-                .with_fast_mode(FastMode::Disabled),
+                .with_fast_mode(FastMode::Default),
         ),
         true,
         RateLimits {
@@ -142,7 +142,7 @@ fn scope_changes_recompute_defaults_and_inherit_only_explicit_overrides() {
         child_values.runtime.request_profiles(),
         &profiles(&[("openai", "child"), ("xai", "second")])
     );
-    assert_eq!(child_values.fast_mode, FastMode::Disabled);
+    assert_eq!(child_values.fast_mode, FastMode::Default);
     assert_eq!(child_values.client_limits, child.limits());
     assert_eq!(child_values.timeout_ms, Some(60_000));
     assert_eq!(child_settings.snapshot().mapped_model("alias"), "model");

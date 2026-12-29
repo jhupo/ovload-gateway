@@ -1397,16 +1397,16 @@ fn pricing_response_cost(
 }
 
 #[test]
-fn billing_uses_standard_for_supported_request_tiers() {
+fn billing_applies_priority_surcharge_from_the_outbound_request() {
     for (requested, actual, expected) in [
-        (Some("priority"), Some("default"), Some(1_000_000_000)),
-        (Some("fast"), Some("default"), Some(1_000_000_000)),
+        (Some("priority"), Some("default"), Some(1_500_000_000)),
+        (Some("fast"), Some("default"), Some(1_500_000_000)),
         (Some("ultrafast"), Some("default"), Some(1_000_000_000)),
         (Some("ultrafast"), None, Some(1_000_000_000)),
         (Some("auto"), Some("fast"), Some(1_000_000_000)),
         (Some("default"), Some("flex"), Some(1_000_000_000)),
         (Some("flex"), Some("priority"), Some(1_000_000_000)),
-        (Some("fast"), None, Some(1_000_000_000)),
+        (Some("fast"), None, Some(1_500_000_000)),
         (Some("auto"), None, Some(1_000_000_000)),
         (Some("default"), Some("future"), Some(1_000_000_000)),
         (Some("future"), Some("default"), None),
@@ -1431,7 +1431,7 @@ fn billing_should_add_file_and_web_search_fees_without_tier_markup() {
     ]);
     for (tier, expected) in [
         ("default", 1_150_000_000),
-        ("fast", 1_150_000_000),
+        ("fast", 1_650_000_000),
         ("ultrafast", 1_150_000_000),
     ] {
         assert_eq!(

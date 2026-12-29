@@ -35,6 +35,11 @@ use crate::credential::rpc::RpcFailure;
 use crate::transport::catalog::GeminiCatalogSnapshot;
 use crate::transport::http2::GatewayHttp2Transport;
 
+#[cfg(test)]
+tokio::task_local! {
+    static TEST_REFRESH_FAILURE: RpcFailure;
+}
+
 pub struct GeminiProvider {
     kind: ProviderKind,
     config: GeminiConfig,
@@ -118,6 +123,15 @@ impl GeminiProvider {
         account_id: &ProviderAccountId,
         refresh: bool,
     ) -> Result<catalog_cache::Observation, ProviderAdminError> {
+        self.account_catalog_with_state_mutation(account_id, refresh, true).await
+    }
+
+    pub(crate) async fn account_catalog_with_state_mutation(
+        &self,
+        account_id: &ProviderAccountId,
+        refresh: bool,
+        allows_state_mutation: bool,
+    ) -> Result<catalog_cache::Observation, ProviderAdminError> {
         let account = self
             .repository()
             .get_account(account_id)
@@ -132,7 +146,7 @@ impl GeminiProvider {
             })?;
         self.account_catalogs
             .load(account_id, account.revision(), refresh, || {
-                self.refresh_catalog_document(account)
+                self.refresh_catalog_document(account, allows_state_mutation)
             })
             .await
     }
@@ -194,7 +208,7 @@ impl GeminiProvider {
         account: ProviderAccount,
         force: bool,
     ) -> Result<(ProviderAccount, GeminiCredentialEnvelope), ProviderError> {
-        self.refresh_oauth(account, force, false).await
+        self.refresh_oauth(account, force, false, true).await
     }
 
     pub(crate) async fn refresh_profile_credential(
@@ -205,7 +219,7 @@ impl GeminiProvider {
         // Legacy imports may lack a Google subject. Only adopt a rotation from the
         // selected credential in that case.
         let require_current = account.upstream_user_id().is_none();
-        self.refresh_oauth(account, force, require_current).await
+        self.refresh_oauth(account, force, require_current, true).await
     }
 
     /// In-flight requests may adopt a token this call rotated from the selected credential.
@@ -214,6 +228,7 @@ impl GeminiProvider {
         &self,
         account: ProviderAccount,
         force: bool,
+        allows_state_mutation: bool,
     ) -> Result<(ProviderAccount, GeminiCredentialEnvelope), ProviderError> {
         if account.authentication_kind() == "api_key" {
             let envelope = self
@@ -229,9 +244,9 @@ impl GeminiProvider {
             return Ok((account, envelope));
         }
         let revision = account.revision();
-        let pair = self.refresh_oauth(account, force, true).await?;
+        let pair = self.refresh_oauth(account, force, true, allows_state_mutation).await?;
         if pair.0.revision() != revision {
-            self.account_catalog(pair.0.id(), false)
+            self.account_catalog_with_state_mutation(pair.0.id(), false, allows_state_mutation)
                 .await
                 .map_err(|_| {
                     ProviderError::new(
@@ -250,11 +265,12 @@ impl GeminiProvider {
         self.refresher.lock_for_account(account_id).await.lock_owned().await
     }
 
-    async fn refresh_oauth(
+    pub(crate) async fn refresh_oauth(
         &self,
         account: ProviderAccount,
         force: bool,
         require_current: bool,
+        allows_state_mutation: bool,
     ) -> Result<(ProviderAccount, GeminiCredentialEnvelope), ProviderError> {
         let margin = self
             .ports
@@ -306,29 +322,37 @@ impl GeminiProvider {
         let refresh_secret = envelope.refresh_secret().ok_or_else(|| {
             ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent)
         })?;
-        let (client_id, client_secret) = resolve_oauth_client_credentials().ok_or_else(|| {
-            RpcFailure::new("oauth_automatic_refresh", None, "client_not_configured")
-                .warn(Some(latest.id().as_str()));
-            ProviderError::new(
-                ProviderErrorKind::ProviderInfrastructureUnavailable,
-                UpstreamSendState::NotSent,
-            )
-        })?;
-        let client = self
-            .transport
-            .build_account_reqwest_client(latest.outbound_proxy())
-            .map_err(|error| {
-                RpcFailure::transport("oauth_automatic_refresh", error)
+        let exchange = async {
+            let (client_id, client_secret) = resolve_oauth_client_credentials().ok_or_else(|| {
+                RpcFailure::new("oauth_automatic_refresh", None, "client_not_configured")
                     .warn(Some(latest.id().as_str()));
-                ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent)
+                ProviderError::new(
+                    ProviderErrorKind::ProviderInfrastructureUnavailable,
+                    UpstreamSendState::NotSent,
+                )
             })?;
-        let refreshed = match refresh_token(
-            &client, "oauth_automatic_refresh", &client_id, &client_secret, &refresh_secret,
-        ).await {
+            let client = self.transport.build_account_reqwest_client(latest.outbound_proxy())
+                .map_err(|error| {
+                    RpcFailure::transport("oauth_automatic_refresh", error)
+                        .warn(Some(latest.id().as_str()));
+                    ProviderError::new(ProviderErrorKind::Transport, UpstreamSendState::NotSent)
+                })?;
+            Ok::<_, ProviderError>(refresh_token(
+                &client, "oauth_automatic_refresh", &client_id, &client_secret, &refresh_secret,
+            ).await)
+        };
+        #[cfg(test)]
+        let grant = match TEST_REFRESH_FAILURE.try_with(|failure| *failure) {
+            Ok(failure) => Err(failure),
+            Err(_) => exchange.await?,
+        };
+        #[cfg(not(test))]
+        let grant = exchange.await?;
+        let refreshed = match grant {
             Ok(grant) => grant,
             Err(failure) if refresh_grant_rejected(failure) => {
                 failure.warn(Some(latest.id().as_str()));
-                if let Err(error) = self
+                if allows_state_mutation && let Err(error) = self
                     .ports
                     .accounts()
                     .apply_state_change(AccountStateChange {

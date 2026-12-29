@@ -500,39 +500,88 @@ impl ClaudeAccountScheduler {
     }
 }
 
+fn credential_failure(
+    failure: &ProviderError,
+    oauth: bool,
+) -> Option<(CredentialState, AccountErrorReason, &'static str)> {
+    let (state, reason, message) = match failure.kind() {
+        ProviderErrorKind::Unauthorized if oauth => (
+            CredentialState::Expired,
+            AccountErrorReason::AccessTokenExpired,
+            "Upstream rejected the access token",
+        ),
+        ProviderErrorKind::Unauthorized | ProviderErrorKind::PermissionDenied => {
+            let suspended = failure.kind() == ProviderErrorKind::PermissionDenied
+                && failure.raw_upstream_error()
+                    .and_then(|body| serde_json::from_str::<serde_json::Value>(body.as_str()).ok())
+                    .is_some_and(|body| {
+                        ["type", "message"].into_iter().any(|field| {
+                            body["error"][field].as_str().is_some_and(|value| {
+                                let value = value.to_ascii_lowercase();
+                                value.contains("suspended") || value.contains("banned")
+                            })
+                        })
+                    });
+            if suspended {
+                (CredentialState::Banned, AccountErrorReason::AccountBanned, "Upstream suspended the account")
+            } else {
+                (CredentialState::Invalid, AccountErrorReason::CredentialInvalid, "Upstream account access was denied")
+            }
+        }
+        _ => return None,
+    };
+    Some((state, reason, message))
+}
+
+#[cfg(test)]
+#[test]
+fn unauthorized_and_forbidden_responses_map_to_account_errors() {
+    for (status, oauth, body, expected) in [
+        (401, true, "", (CredentialState::Expired, AccountErrorReason::AccessTokenExpired)),
+        (401, false, "", (CredentialState::Invalid, AccountErrorReason::CredentialInvalid)),
+        (403, true, "", (CredentialState::Invalid, AccountErrorReason::CredentialInvalid)),
+        (403, true, r#"{"error":{"message":"Account suspended"}}"#,
+            (CredentialState::Banned, AccountErrorReason::AccountBanned)),
+    ] {
+        let failure = ProviderError::from_relay_status(status)
+            .with_raw_upstream_error(ovload_core::error::RawUpstreamError::new(body.to_owned()));
+        assert_eq!(credential_failure(&failure, oauth).map(|(state, reason, _)| (state, reason)), Some(expected));
+    }
+}
+
 impl ClaudeProvider {
     pub(crate) async fn record_failure(&self, account: &ProviderAccount, failure: &ProviderError) {
-        if failure.send_state() == UpstreamSendState::NotSent {
+        if failure.send_state() == UpstreamSendState::NotSent
+            && !matches!(failure.upstream_status(), Some(401 | 403))
+        {
             return;
         }
         let update = async {
-            match failure.kind() {
-                ProviderErrorKind::Unauthorized if account.authentication_kind() != "oauth" => self
-                    .write_state(account, CredentialState::Invalid, false)
-                    .await
-                    .map(|_| ()),
-                _ => {
-                    let delay = match failure.kind() {
-                        ProviderErrorKind::RateLimited | ProviderErrorKind::UpstreamCapacityUnavailable => failure.retry_after(),
-                        ProviderErrorKind::QuotaExhausted => Some(failure.retry_after().unwrap_or(Duration::from_secs(3600))),
-                        _ => None,
-                    };
-                    let Some(delay) = delay else {
-                        return Ok(());
-                    };
-                    let until = SystemTime::now().checked_add(delay).ok_or(())?;
-                    self.ports
-                        .cooldowns()
-                        .put_if_later(ProviderCooldown::new(
-                            account.id().clone(),
-                            account.revision(),
-                            until,
-                        ))
-                        .await
-                        .map_err(|_| ())?;
-                    Ok(())
-                }
+            if let Some((state, reason, message)) =
+                credential_failure(failure, account.authentication_kind() == "oauth")
+            {
+                return self.write_state(account, state, false, Some((reason, message)))
+                    .await.map(|_| ());
             }
+            let delay = match failure.kind() {
+                ProviderErrorKind::RateLimited | ProviderErrorKind::UpstreamCapacityUnavailable => failure.retry_after(),
+                ProviderErrorKind::QuotaExhausted => Some(failure.retry_after().unwrap_or(Duration::from_secs(3600))),
+                _ => None,
+            };
+            let Some(delay) = delay else {
+                return Ok(());
+            };
+            let until = SystemTime::now().checked_add(delay).ok_or(())?;
+            self.ports
+                .cooldowns()
+                .put_if_later(ProviderCooldown::new(
+                    account.id().clone(),
+                    account.revision(),
+                    until,
+                ))
+                .await
+                .map_err(|_| ())?;
+            Ok(())
         };
         let reason = match tokio::time::timeout(Duration::from_secs(2), update).await {
             Ok(Ok(())) => return,
@@ -552,7 +601,7 @@ impl ClaudeProvider {
     pub(crate) async fn record_success(&self, account: &ProviderAccount, diagnostic: bool) {
         let update = async {
             if !self
-                .write_state(account, CredentialState::Ready, diagnostic)
+                .write_state(account, CredentialState::Ready, diagnostic, None)
                 .await?
             {
                 return Ok(());
@@ -584,6 +633,7 @@ impl ClaudeProvider {
         account: &ProviderAccount,
         state: CredentialState,
         diagnostic: bool,
+        error: Option<(AccountErrorReason, &'static str)>,
     ) -> Result<bool, ()> {
         let current = self.account(account.id()).await.map_err(|_| ())?;
         if current.revision() != account.revision() || !current.enabled() {
@@ -598,7 +648,7 @@ impl ClaudeProvider {
         {
             return Ok(false);
         }
-        if current.credential_state() != state {
+        if current.credential_state() != state || current.last_error_reason() != error.map(|(reason, _)| reason) {
             self.ports
                 .accounts()
                 .apply_state_change(AccountStateChange {
@@ -608,9 +658,8 @@ impl ClaudeProvider {
                         .then_some(current.credential_state()),
                     credential_state: state,
                     observed_at: SystemTime::now(),
-                    error_reason: (state == CredentialState::Invalid)
-                        .then_some(AccountErrorReason::CredentialInvalid),
-                    message: None,
+                    error_reason: error.map(|(reason, _)| reason),
+                    message: error.map(|(_, message)| message.to_owned()),
                 })
                 .await
                 .map_err(|_| ())?;

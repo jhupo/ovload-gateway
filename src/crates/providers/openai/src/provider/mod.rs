@@ -117,6 +117,7 @@ pub(crate) use live::{CodexLiveGateway, CodexLiveRegistry};
 use execution::*;
 #[doc(hidden)]
 pub use failure::openai_failure_affects_account_score;
+pub(crate) use failure::{is_account_permission_denial, is_cyber_policy_code};
 use failure::*;
 use observation::*;
 use scheduler::CodexAccountScheduler;
@@ -224,6 +225,7 @@ impl PreparedGenerateRequest {
 
 struct SelectedGenerate {
     model_presentation: Option<ovload_core::routing::ModelPresentation>,
+    tier_presentation: Option<ovload_core::routing::ModelPresentation>,
     lease: CodexCredentialLease,
     account_selection_wait_ms: u64,
     frozen_requirements: CapabilityRequirements,
@@ -606,6 +608,7 @@ impl CodexProvider {
     ) -> Result<ProviderStream, ProviderError> {
         let SelectedGenerate {
             model_presentation,
+            tier_presentation,
             mut lease,
             account_selection_wait_ms,
             frozen_requirements,
@@ -662,6 +665,14 @@ impl CodexProvider {
         );
         let mut upstream = encode_generate_request(&generate, upstream_model.as_str(), None)
             .map_err(map_request_error)?;
+        if matches!(lease.authentication(), crate::credential::CodexRuntimeAuthentication::OAuth(_)) {
+            scheduler::apply_codex_fast_policy(
+                &mut upstream,
+                lease.allows_fast_mode(),
+                context.fast_mode(),
+                tier_presentation.as_ref(),
+            );
+        }
         upstream.client_account_follow_only = crate::request_identity::follows_session_with_headers(
             generate.protocol_payload().body(),
             generate.protocol_payload().context(),
@@ -799,14 +810,6 @@ impl CodexProvider {
             crate::credential::CodexRuntimeAuthentication::OAuth(_)
         );
         if codex_oauth {
-            if claude_reply.is_some() {
-                scheduler::apply_codex_fast_policy(
-                    &mut upstream_request,
-                    lease.allows_fast_mode(),
-                    context.fast_mode(),
-                    model_presentation.as_ref(),
-                );
-            }
             if upstream_request.responses_lite.is_none()
                 && model_presentation
                     .as_ref()

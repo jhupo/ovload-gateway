@@ -615,7 +615,6 @@ impl ProviderCandidate {
 pub struct RoutingPlan {
     pricing_parents: Arc<pricing::PricingParents>,
     configured_prices: Arc<crate::metering::PricingOverrides>,
-    pricing_model: Option<String>,
     request_body_limit: usize,
     pricing: Arc<crate::metering::PricingOverrides>,
     request_location: Option<crate::account::RequestLocation>,
@@ -643,6 +642,11 @@ impl RoutingPlan {
     #[must_use]
     pub fn fast_mode(&self) -> FastMode {
         self.account_scope.fast_mode()
+    }
+
+    #[must_use]
+    pub fn long_context(&self) -> bool {
+        self.account_scope.long_context()
     }
 
     /// 本次请求冻结的已编译规则，重试不读取新的全局策略

@@ -77,6 +77,7 @@ impl PluginResources {
                             policy: Default::default(),
                             allow_image_generation: true,
                             fast_mode: ovload_core::account::FastMode::Default,
+                            long_context: false,
                             name: request.name,
                             description: request.description,
                             color: AccountGroupColor::parse(&request.color).ok_or_else(invalid)?,

@@ -1,41 +1,12 @@
-//! Group overrides are frozen into each request; absent models inherit gateway prices.
-use super::{TokenPrice, TokenPriceOverride};
+//! Group multipliers applied to gateway prices.
 use chrono::{DateTime, Timelike, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GroupPricing {
     #[serde(default)]
     pub peak: Option<PeakPricing>,
-    #[serde(default)]
-    pub model_prices: BTreeMap<String, GroupTokenPrices>,
-}
-
-/// Absent fields inherit their corresponding catalog rates. Explicit zero is a price.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
-pub struct GroupTokenPrices {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub input: Option<TokenPrice>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub output: Option<TokenPrice>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_read: Option<TokenPrice>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_write: Option<TokenPrice>,
-}
-
-impl GroupTokenPrices {
-    pub fn resolve(&self, base: Option<&TokenPriceOverride>) -> Option<TokenPriceOverride> {
-        Some(TokenPriceOverride {
-            input: self.input.or_else(|| base.map(|p| p.input))?,
-            output: self.output.or_else(|| base.map(|p| p.output))?,
-            cache_read: self.cache_read.or_else(|| base.map(|p| p.cache_read))?,
-            cache_write: self.cache_write.or_else(|| base.map(|p| p.cache_write))?,
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,14 +21,7 @@ pub struct PeakPricing {
 
 impl GroupPricing {
     pub fn validate(&self, multiplier: u32) -> Result<(), &'static str> {
-        if multiplier > 1_000_000
-            || self.model_prices.len() > 256
-            || self.model_prices.keys().any(|model| {
-                model.is_empty()
-                    || model.len() > 128
-                    || model.chars().any(|c| c.is_whitespace() || c.is_control())
-            })
-        {
+        if multiplier > 1_000_000 {
             return Err("invalid group pricing");
         }
         if let Some(peak) = &self.peak
@@ -107,7 +71,6 @@ mod tests {
                 peak_multiplier_bps: 15000,
                 off_peak_multiplier_bps: 5000,
             }),
-            model_prices: Default::default(),
         };
         for (instant, expected) in [
             ("2026-11-04T13:59:59Z", 10000),
@@ -133,7 +96,6 @@ mod tests {
                 peak_multiplier_bps: 1000000,
                 off_peak_multiplier_bps: 10000,
             }),
-            model_prices: Default::default(),
         };
         assert!(pricing.validate(10000).is_ok());
         assert!(pricing.validate(10001).is_err());

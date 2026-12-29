@@ -294,6 +294,7 @@ pub struct RequestAttemptContext {
     pricing: Arc<crate::metering::PricingOverrides>,
     request_profile: Option<crate::account::OpaqueProviderData>,
     fast_mode: FastMode,
+    long_context: bool,
     request_location: Option<crate::account::RequestLocation>,
     privacy: Option<Arc<dyn crate::settings::privacy::CompiledPrivacyPolicy>>,
     request_id: ModelRequestId,
@@ -383,6 +384,12 @@ impl RequestAttemptContext {
     }
 
     #[must_use]
+    pub const fn with_long_context(mut self, long_context: bool) -> Self {
+        self.long_context = long_context;
+        self
+    }
+
+    #[must_use]
     pub fn with_privacy(
         mut self,
         privacy: Option<Arc<dyn crate::settings::privacy::CompiledPrivacyPolicy>>,
@@ -412,6 +419,7 @@ impl RequestAttemptContext {
             request_profile: None,
             pricing: Arc::default(),
             fast_mode: FastMode::Default,
+            long_context: false,
             request_location: None,
             privacy: None,
             timing_started_at: Instant::now(),
@@ -733,6 +741,11 @@ impl AttemptContext {
     #[must_use]
     pub const fn fast_mode(&self) -> FastMode {
         self.request.fast_mode
+    }
+
+    #[must_use]
+    pub const fn long_context(&self) -> bool {
+        self.request.long_context
     }
 
     #[must_use]

@@ -28,3 +28,14 @@ fn classifies_429_403_validation_and_400_thought_signature() {
         GeminiFailureDisposition::ThoughtSignatureCorrupted
     );
 }
+
+#[test]
+fn distinguishes_account_suspension_and_permission_denial() {
+    for body in [br#"{"error":{"status":"PERMISSION_DENIED"}}"#.as_slice(), b"Forbidden"] {
+        assert_eq!(classify_upstream_failure(403, body), GeminiFailureDisposition::AccountPermissionDenied);
+    }
+    assert_eq!(
+        classify_upstream_failure(403, br#"{"error":{"message":"ACCOUNT_SUSPENDED"}}"#),
+        GeminiFailureDisposition::AccountBanned,
+    );
+}

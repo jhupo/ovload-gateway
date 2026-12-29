@@ -1,19 +1,18 @@
 // Modified for Ovload on 2026-10-27: workspace integration.
 
-//! 验证中间件 Fast 三态设置与运行时故障隔离
+//! Tests binary Fast mode middleware settings and runtime failure isolation.
 
 use super::*;
 use ovload_core::{policy::ClientPolicy, routing::request_settings::RequestSettings};
 use serde_json::{Value, json};
 
 #[tokio::test]
-async fn middleware_preserves_three_state_fast_and_sources() {
+async fn middleware_preserves_binary_fast_mode_and_sources() {
     for (mode, expected) in [
         (FastMode::Default, FastMode::Default),
+        (FastMode::Default, FastMode::Enabled),
+        (FastMode::Enabled, FastMode::Default),
         (FastMode::Enabled, FastMode::Enabled),
-        (FastMode::Disabled, FastMode::Disabled),
-        (FastMode::Enabled, FastMode::Disabled),
-        (FastMode::Disabled, FastMode::Default),
     ] {
         let snapshot = ovload_core::routing::RuntimeSnapshot::new(
             ConfigRevision::new(1).unwrap(),

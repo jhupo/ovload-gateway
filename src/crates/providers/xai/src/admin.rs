@@ -451,26 +451,20 @@ impl ProviderAdmin for XaiAdminProvider {
         input: &ovload_admin::ports::provider::ProviderUsagePricingInput,
         pricing: Option<&ovload_core::metering::ModelPriceOverride>,
     ) -> Result<Option<ovload_core::metering::CalculatedCostBreakdown>, ProviderAdminError> {
-        let (Some(input_tokens), Some(output_tokens), Some(cached), Some(written)) = (
-            input.usage.input_tokens,
-            input.usage.output_tokens,
-            input.usage.cached_input_tokens,
-            input.usage.cache_write_input_tokens,
-        ) else {
-            return Ok(None);
-        };
-        if input.usage.image_input_tokens != Some(0) || input.usage.image_output_tokens != Some(0) {
+        if input.usage.cached_input_tokens.is_none()
+            || input.usage.cache_write_input_tokens.is_none()
+            || input.usage.image_input_tokens != Some(0)
+            || input.usage.image_output_tokens != Some(0)
+        {
             return Ok(None);
         }
         Ok(
             crate::transport::canonical::grok_billing_breakdown_with_override(
                 &input.upstream_model_id,
-                input_tokens,
-                output_tokens,
-                cached,
-                written,
+                &input.usage,
                 input.service_tier.as_deref(),
                 pricing,
+                Default::default(),
             ),
         )
     }
@@ -1390,15 +1384,19 @@ fn valid_pending_text(value: &str) -> bool {
 pub(crate) fn reconstruct_calculated_billing(
     input: &ProviderBillingInput,
 ) -> Result<Option<CalculatedBillingBreakdown>, ProviderAdminError> {
-    let (Some(input_tokens), Some(output_tokens)) = (input.input_tokens, input.output_tokens)
-    else {
-        return Ok(None);
-    };
-    let cached = input.cached_input_tokens.unwrap_or_default();
     let tier = input.service_tier.as_deref();
     let breakdown = crate::transport::canonical::grok_billing_breakdown_with_override(
-        &input.upstream_model_id, input_tokens, output_tokens, cached,
-        input.cache_write_input_tokens.unwrap_or_default(), tier, None,
+        &input.upstream_model_id,
+        &ovload_core::metering::Usage {
+            input_tokens: input.input_tokens,
+            output_tokens: input.output_tokens,
+            cached_input_tokens: input.cached_input_tokens,
+            cache_write_input_tokens: input.cache_write_input_tokens,
+            ..Default::default()
+        },
+        tier,
+        None,
+        Default::default(),
     );
     // Use the stored total to verify any reconstructed breakdown.
     let Some(breakdown) = breakdown.filter(|breakdown| {

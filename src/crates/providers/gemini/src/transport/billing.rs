@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use ovload_admin::model::pricing::ProviderPricingCatalog;
 use ovload_core::metering::{
-    CalculatedCostBreakdown, Decimal, ModelPriceOverride, TokenPrice, TokenPriceOverride, Usage,
+    BillingSurchargePolicy, CalculatedCostBreakdown, Decimal, ModelPriceOverride, TokenPrice, TokenPriceOverride, Usage,
     evaluate_token_price_override, merge_model_price_override,
 };
 use ovload_protocol::gemini::GeminiUsageMetadata;
@@ -294,6 +294,7 @@ pub fn billing_breakdown_with_override(
     usage: &Usage,
     service_tier: Option<&str>,
     pricing: Option<&ModelPriceOverride>,
+    policy: BillingSurchargePolicy,
 ) -> Option<CalculatedCostBreakdown> {
     let tier = match service_tier.map(str::trim) {
         None | Some("default" | "standard") => "default",
@@ -304,7 +305,7 @@ pub fn billing_breakdown_with_override(
     };
     let base = builtin_rates(model).and_then(|rates| builtin_model_override(model, rates));
     let resolved = merge_model_price_override(base, pricing)?;
-    evaluate_token_price_override(usage, tier, &resolved)
+    evaluate_token_price_override(usage, tier, &resolved, policy.rates(tier, usage.input_tokens? > 200_000), 0)
 }
 
 /// Evaluate exact USD cost breakdown using only the built-in Gemini catalog.
@@ -314,7 +315,7 @@ pub fn billing_breakdown(
     usage: &Usage,
     service_tier: Option<&str>,
 ) -> Option<CalculatedCostBreakdown> {
-    billing_breakdown_with_override(model, usage, service_tier, None)
+    billing_breakdown_with_override(model, usage, service_tier, None, Default::default())
 }
 
 #[cfg(test)]
@@ -378,8 +379,18 @@ mod tests {
         assert_eq!(std_cost.total_amount().amount().canonical(), "0.000755");
         let fast_cost =
             billing_breakdown("gemini-2.5-flash", &sample_usage(), Some("priority")).unwrap();
-        assert_eq!(fast_cost.total_amount().amount().canonical(), "0.000755");
-        assert_eq!(fast_cost.multiplier_percent(), 100);
+        assert_eq!(fast_cost.total_amount().amount().canonical(), "0.0011325");
+        assert_eq!(fast_cost.multiplier_percent(), 150);
+    }
+
+    #[test]
+    fn long_context_and_priority_combine_above_the_threshold() {
+        for (input, multiplier) in [(200_000, 150), (200_001, 300)] {
+            let usage = Usage { input_tokens: Some(input), ..sample_usage() };
+            let cost = billing_breakdown("gemini-2.5-flash", &usage, Some("priority")).unwrap();
+            assert_eq!(cost.multiplier_percent(), multiplier);
+            assert_eq!(cost.long_context_billing_applied(), input > 200_000);
+        }
     }
 
     #[test]
@@ -434,6 +445,7 @@ mod tests {
             &sample_usage(),
             Some("fast"),
             Some(&partial),
+            Default::default(),
         )
         .expect("priority tier uses the standard override");
         assert_eq!(fast.service_tier(), Some("priority"));

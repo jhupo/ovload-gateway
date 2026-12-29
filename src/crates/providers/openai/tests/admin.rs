@@ -341,12 +341,13 @@ async fn copying_builtin_prices_keeps_cache_read_and_write_fallback_costs() {
             for input in [100, 272_001] {
                 let usage = OpenAiBillingUsage::new(input, 10, 20, 15);
                 let inherited =
-                    openai_billing_breakdown_with_override(model, usage, tier, None).unwrap();
+                    openai_billing_breakdown_with_override(model, usage, tier, None, Default::default()).unwrap();
                 let copied = openai_billing_breakdown_with_override(
                     model,
                     usage,
                     tier,
                     Some(&prices[model]),
+                    Default::default(),
                 )
                 .unwrap();
                 assert_eq!(
@@ -436,15 +437,15 @@ async fn openai_admin_provider_exposes_live_wire_profile_and_validated_billing()
             cache_write_input_tokens: Some(0),
             total: CurrencyCost {
                 currency: "USD".to_owned(),
-                amount: "4.25".parse().expect("fast amount"),
+                amount: "3.75".parse().expect("fast amount"),
             },
         })
         .expect("fast billing")
         .expect("known fast pricing");
     assert_eq!(fast_billing.service_tier.as_deref(), Some("priority"));
-    assert_eq!(fast_billing.multiplier_percent, 170);
+    assert_eq!(fast_billing.multiplier_percent, 150);
     assert_eq!(fast_billing.standard_amount.amount.as_str(), "2.5");
-    assert_eq!(fast_billing.total_amount.amount.as_str(), "4.25");
+    assert_eq!(fast_billing.total_amount.amount.as_str(), "3.75");
 }
 
 #[tokio::test]

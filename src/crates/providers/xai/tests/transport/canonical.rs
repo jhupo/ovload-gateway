@@ -306,8 +306,8 @@ fn billing_should_price_grok_46_cache_and_priority_at_the_context_boundary() {
     for (input, tier, expected) in [
         (199_999, None, ["2", "0.5", "6"]),
         (200_000, None, ["4", "1", "12"]),
-        (199_999, Some("priority"), ["4", "1", "12"]),
-        (200_000, Some("priority"), ["8", "2", "24"]),
+        (199_999, Some("priority"), ["3", "0.75", "9"]),
+        (200_000, Some("priority"), ["6", "1.5", "18"]),
     ] {
         let billing = grok_billing_breakdown_with_tier("grok-4.6", input, 10, 20, tier)
             .expect("Grok 4.6 pricing");
@@ -331,8 +331,8 @@ fn billing_should_price_grok_46_cache_and_priority_at_the_context_boundary() {
     let priority = grok_billing_breakdown_with_tier("grok-4.6", 100, 10, 20, Some("priority"))
         .expect("Priority pricing");
     assert_eq!(priority.standard_amount().amount().scaled(), 2_300_000);
-    assert_eq!(priority.total_amount().amount().scaled(), 4_600_000);
-    assert_eq!(priority.multiplier_percent(), 200);
+    assert_eq!(priority.total_amount().amount().scaled(), 3_450_000);
+    assert_eq!(priority.multiplier_percent(), 150);
 }
 
 fn pricing_events(response: Value, request: Option<&GrokResponsesRequest>) -> Vec<GatewayEvent> {
@@ -424,10 +424,10 @@ fn custom_pricing_scales_calculations_but_never_changes_reported_cost() {
 #[test]
 fn billing_should_use_the_final_response_tier_and_preserve_provider_cost() {
     for (tier, ticks, calculated, provider) in [
-        ("priority", None, Some(400_000_000), None),
+        ("priority", None, Some(300_000_000), None),
         ("default", None, Some(200_000_000), None),
         ("future", None, None, None),
-        ("priority", Some(0), Some(400_000_000), None),
+        ("priority", Some(0), Some(300_000_000), None),
         ("priority", Some(123), None, Some(123)),
     ] {
         let mut response = serde_json::json!({"service_tier": tier, "output": [], "usage": {"input_tokens": 10_000, "output_tokens": 0}});
@@ -508,9 +508,9 @@ fn live_billing_applies_long_context_and_priority_together() {
         ("grok-custom-priced", Some(standard_override)),
     ] {
         for (input_tokens, tier, expected) in [
-            (199_999, "priority", 7_999_960_000),
+            (199_999, "priority", 5_999_970_000),
             (200_000, "default", 8_000_000_000),
-            (200_000, "priority", 16_000_000_000),
+            (200_000, "priority", 12_000_000_000),
         ] {
             let response = serde_json::json!({
                 "service_tier": tier, "output": [],

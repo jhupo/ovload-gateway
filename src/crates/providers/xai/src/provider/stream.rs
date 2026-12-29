@@ -294,7 +294,8 @@ pub(super) fn cold_compaction_http_sse_stream(
 
         let mut body = response.into_body();
         let mut canonical = GrokCanonicalDecoder::new(upstream_model.as_str())
-            .with_pricing(context.pricing().get("xai").and_then(|p| p.get(upstream_model.as_str())).cloned());
+            .with_pricing(context.pricing().get("xai").and_then(|p| p.get(upstream_model.as_str())).cloned())
+            .with_billing_policy(&context);
         let mut summary = GrokCompactionSummaryDecoder::new();
         let mut facts = CompactionFacts::default();
 
@@ -522,7 +523,8 @@ pub(super) fn cold_http_sse_stream(
 
         let mut body = response.into_body();
         let mut decoder = GrokCanonicalDecoder::for_request(upstream_model.as_str(), &request)
-            .with_pricing(context.pricing().get("xai").and_then(|p| p.get(upstream_model.as_str())).cloned());
+            .with_pricing(context.pricing().get("xai").and_then(|p| p.get(upstream_model.as_str())).cloned())
+            .with_billing_policy(&context);
         while let Some(chunk) = next_grok_chunk(
             &mut body, selector.as_ref(), &session, &upstream_model, &context,
         ).await? {

@@ -40,6 +40,7 @@ pub struct SnapshotAccountGroupData {
     pub model_routes: Option<BTreeMap<String, String>>,
     pub allow_image_generation: bool,
     pub fast_mode: FastMode,
+    pub long_context: bool,
     pub id: AccountGroupId,
     pub name: String,
     pub enabled: bool,
@@ -165,6 +166,7 @@ impl SnapshotStorePort for PgRuntimeSnapshotRepository {
                         .with_pricing(group.multiplier_bps, group.pricing)
                         .with_controls(group.controls)
                         .with_fast_mode(group.fast_mode)
+                        .with_long_context(group.long_context)
                         .with_image_generation(group.allow_image_generation)
                 })
                 .collect();
@@ -347,8 +349,8 @@ async fn load_client_keys(
 async fn load_account_groups(
     transaction: &mut Transaction<'_, Postgres>,
 ) -> StoreResult<Vec<SnapshotAccountGroupData>> {
-    let rows = sqlx::query_as::<_, (String, String, bool, String, bool, Option<sqlx::types::Json<BTreeMap<String, String>>>, i32, sqlx::types::Json<ovload_core::metering::GroupPricing>, sqlx::types::Json<ovload_core::metering::GroupControls>, Option<String>)>(
-        "select id, name, enabled, fast_mode, allow_image_generation, model_routes_json, retail_multiplier_bps, pricing_json, controls_json, platform from account_groups order by id",
+    let rows = sqlx::query_as::<_, (String, String, bool, String, bool, Option<sqlx::types::Json<BTreeMap<String, String>>>, i32, sqlx::types::Json<ovload_core::metering::GroupPricing>, sqlx::types::Json<ovload_core::metering::GroupControls>, Option<String>, bool)>(
+        "select id, name, enabled, fast_mode, allow_image_generation, model_routes_json, retail_multiplier_bps, pricing_json, controls_json, platform, long_context from account_groups order by id",
     )
     .fetch_all(&mut **transaction)
     .await
@@ -366,6 +368,7 @@ async fn load_account_groups(
                 pricing,
                 controls,
                 platform,
+                long_context,
             )| {
                 pricing
                     .0
@@ -382,6 +385,7 @@ async fn load_account_groups(
                     pricing: pricing.0,
                     model_routes: model_routes.map(|routes| routes.0),
                     allow_image_generation,
+                    long_context,
                     fast_mode: FastMode::parse(&fast_mode)
                         .ok_or_else(|| invalid("invalid fast_mode"))?,
                     id: AccountGroupId::new(id).map_err(|source| {

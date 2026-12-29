@@ -150,6 +150,7 @@ impl UpstreamAccountConnection for SelectedConnection {
                 .pricing()
                 .get(PROVIDER_NAME)
                 .and_then(|models| models.get(self.model.as_str())),
+            ovload_core::metering::BillingSurchargePolicy::for_attempt(&self.context),
         )
         .map(|cost| cost.calculated_cost())
     }
@@ -163,6 +164,9 @@ impl UpstreamAccountConnection for SelectedConnection {
             }
             let failure = match error.kind() {
                 ProviderErrorKind::Unauthorized => Some(CodexAccountFailure::CredentialExpired),
+                ProviderErrorKind::PermissionDenied if is_account_permission_denial(&error) => {
+                    Some(CodexAccountFailure::PermissionDenied)
+                }
                 ProviderErrorKind::RateLimited => Some(CodexAccountFailure::RateLimited {
                     retry_after: error.retry_after(),
                 }),

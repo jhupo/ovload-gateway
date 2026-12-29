@@ -154,6 +154,8 @@ struct CreateAccountGroupRequest {
     allow_image_generation: bool,
     #[serde(default)]
     fast_mode: FastMode,
+    #[serde(default)]
+    long_context: bool,
     name: String,
     description: Option<String>,
     color: String,
@@ -174,6 +176,7 @@ struct UpdateAccountGroupRequest {
     config_revision: u64,
     allow_image_generation: Option<bool>,
     fast_mode: Option<FastMode>,
+    long_context: Option<bool>,
     id: String,
     name: String,
     description: Option<String>,
@@ -193,6 +196,7 @@ struct AccountGroupView {
     policy: AccountGroupPolicy,
     allow_image_generation: bool,
     fast_mode: FastMode,
+    long_context: bool,
     id: String,
     name: String,
     description: Option<String>,
@@ -241,6 +245,7 @@ impl From<(AccountGroupRecord, crate::time::TimePresenter)> for AccountGroupView
             name: record.name,
             description: record.description,
             fast_mode: record.fast_mode,
+            long_context: record.long_context,
             allow_image_generation: record.allow_image_generation,
             color: record.color.as_str().to_owned(),
             enabled: record.enabled,
@@ -482,6 +487,7 @@ where
                     name: request.name,
                     description: request.description,
                     fast_mode: request.fast_mode,
+                    long_context: request.long_context,
                     color: group_color(&request.color)?,
                 },
             )
@@ -522,6 +528,7 @@ where
                     name: request.name,
                     description: request.description,
                     fast_mode: request.fast_mode,
+                    long_context: request.long_context,
                     color: group_color(&request.color)?,
                 },
             )

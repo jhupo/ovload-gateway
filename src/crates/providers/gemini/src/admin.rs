@@ -882,6 +882,7 @@ impl ProviderAdmin for GeminiAdminProvider {
             &input.usage,
             input.service_tier.as_deref(),
             explicit_pricing,
+            Default::default(),
         ))
     }
 

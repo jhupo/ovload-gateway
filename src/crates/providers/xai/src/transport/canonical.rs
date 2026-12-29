@@ -13,7 +13,7 @@ use ovload_core::event::{
     ReasoningDelta, ResponseMeta, TextDelta, ToolCallDelta,
 };
 use ovload_core::metering::{
-    CalculatedCost, CalculatedCostAmounts, CalculatedCostBreakdown, CalculatedCostRates,
+    CalculatedCost, CalculatedCostBreakdown,
     CurrencyCode, Decimal, ModelPriceOverride, Money, ProviderReportedCost, TokenPrice,
     TokenPriceOverride, Usage,
 };
@@ -53,63 +53,29 @@ struct TokenRates {
     output_ticks: u128,
 }
 
-#[derive(Clone, Copy)]
-struct ModelPricing {
-    short: TokenRates,
-    long: TokenRates,
-}
-
 // Built-in rates follow the xAI developer pricing table.
-const GROK_46_PRICING: ModelPricing = ModelPricing {
-    short: TokenRates {
-        input_ticks: 20_000,
-        cached_input_ticks: 5_000,
-        output_ticks: 60_000,
-    },
-    long: TokenRates {
-        input_ticks: 40_000,
-        cached_input_ticks: 10_000,
-        output_ticks: 120_000,
-    },
+const GROK_46_PRICING: TokenRates = TokenRates {
+    input_ticks: 20_000,
+    cached_input_ticks: 5_000,
+    output_ticks: 60_000,
 };
 
-const GROK_45_PRICING: ModelPricing = ModelPricing {
-    short: TokenRates {
-        input_ticks: 20_000,
-        cached_input_ticks: 3_000,
-        output_ticks: 60_000,
-    },
-    long: TokenRates {
-        input_ticks: 40_000,
-        cached_input_ticks: 6_000,
-        output_ticks: 120_000,
-    },
+const GROK_45_PRICING: TokenRates = TokenRates {
+    input_ticks: 20_000,
+    cached_input_ticks: 3_000,
+    output_ticks: 60_000,
 };
 
-const GROK_BUILD_PRICING: ModelPricing = ModelPricing {
-    short: TokenRates {
-        input_ticks: 10_000,
-        cached_input_ticks: 2_000,
-        output_ticks: 20_000,
-    },
-    long: TokenRates {
-        input_ticks: 20_000,
-        cached_input_ticks: 4_000,
-        output_ticks: 40_000,
-    },
+const GROK_BUILD_PRICING: TokenRates = TokenRates {
+    input_ticks: 10_000,
+    cached_input_ticks: 2_000,
+    output_ticks: 20_000,
 };
 
-const GROK_43_PRICING: ModelPricing = ModelPricing {
-    short: TokenRates {
-        input_ticks: 12_500,
-        cached_input_ticks: 2_000,
-        output_ticks: 25_000,
-    },
-    long: TokenRates {
-        input_ticks: 25_000,
-        cached_input_ticks: 4_000,
-        output_ticks: 50_000,
-    },
+const GROK_43_PRICING: TokenRates = TokenRates {
+    input_ticks: 12_500,
+    cached_input_ticks: 2_000,
+    output_ticks: 25_000,
 };
 
 /// Calculates xAI token costs from the confirmed service tier.
@@ -122,55 +88,41 @@ pub fn grok_billing_breakdown_with_tier(
     service_tier: Option<&str>,
 ) -> Option<CalculatedCostBreakdown> {
     grok_billing_breakdown_with_override(
-        model, input_tokens, output_tokens, cached_input_tokens, 0, service_tier, None,
+        model,
+        &Usage {
+            input_tokens: Some(input_tokens),
+            output_tokens: Some(output_tokens),
+            cached_input_tokens: Some(cached_input_tokens),
+            ..Usage::default()
+        },
+        service_tier,
+        None,
+        Default::default(),
     )
 }
 
 #[must_use]
 pub fn grok_billing_breakdown_with_override(
     model: &str,
-    input_tokens: u64,
-    output_tokens: u64,
-    cached_input_tokens: u64,
-    cache_write_input_tokens: u64,
+    usage: &Usage,
     service_tier: Option<&str>,
     custom: Option<&ModelPriceOverride>,
+    policy: ovload_core::metering::BillingSurchargePolicy,
 ) -> Option<CalculatedCostBreakdown> {
     let tier = match service_tier.map(str::trim) {
         None | Some("default" | "standard") => "default",
-        Some("priority") => "priority",
+        Some("priority" | "fast") => "priority",
         Some(_) => return None,
     };
-    if custom.is_some_and(|price| price.deleted) {
-        return None;
-    }
-    let override_rates = custom.and_then(|price| price.bands.get("standard"));
-    let long = input_tokens >= LONG_CONTEXT_THRESHOLD;
-    let rates = if let Some(rates) = override_rates {
-        // Routing also supplies the built-in short-context rates through this band.
-        let context_multiplier = if long { 2 } else { 1 };
-        [rates.input, rates.output, rates.cache_read, rates.cache_write]
-            .map(|rate| rate.ticks_per_token() * context_multiplier)
-    } else {
-        let pricing = model_pricing(model)?;
-        let rates = if long { pricing.long } else { pricing.short };
-        [rates.input_ticks, rates.output_ticks, rates.cached_input_ticks, rates.input_ticks]
-    };
-    let uncached = input_tokens.checked_sub(cached_input_tokens.checked_add(cache_write_input_tokens)?)?;
-    let tokens = [uncached, output_tokens, cached_input_tokens, cache_write_input_tokens];
-    let [input, output, read, write] = std::array::from_fn(|i| u128::from(tokens[i]) * rates[i]);
-    let base = input.checked_add(output)?.checked_add(read)?.checked_add(write)?;
-    let multiplier = if tier == "priority" { 2 } else { 1 };
-    let amount = |ticks: u128| usd_money(ticks.checked_mul(multiplier)?);
-    let rate = |ticks: u128| usd_price_per_million(ticks.checked_mul(multiplier)?);
-    CalculatedCostBreakdown::new(
-        CalculatedCostAmounts::new(amount(input)?, amount(output)?, amount(read)?, amount(write)?, usd_money(base)?, amount(base)?),
-        CalculatedCostRates::new(rate(rates[0])?, rate(rates[1])?, rate(rates[2])?, rate(rates[3])?),
-        Some(tier.to_owned()),
-        if base == 0 { 100 } else { u32::try_from(multiplier * 100).ok()? },
+    let builtin = model_pricing(model).map(standard_price);
+    let pricing = ovload_core::metering::merge_model_price_override(builtin, custom)?;
+    ovload_core::metering::evaluate_token_price_override(
+        usage,
+        tier,
+        &pricing,
+        policy.rates(tier, usage.input_tokens? >= LONG_CONTEXT_THRESHOLD),
+        0,
     )
-    .with_long_context_billing(long)
-    .with_custom_multiplier(custom.map_or(10_000, |price| price.multiplier_bps))
 }
 
 fn usd_money(ticks: u128) -> Option<Money> {
@@ -189,6 +141,7 @@ fn usd_price_per_million(per_token_ticks: u128) -> Option<Money> {
 /// Preserves the wire event and attaches canonical facts when available.
 pub struct GrokCanonicalDecoder {
     pricing: Option<ovload_core::metering::ModelPriceOverride>,
+    billing_policy: ovload_core::metering::BillingSurchargePolicy,
     decoder: SseEventDecoder,
     response_transform: GrokResponseTransform,
     upstream_model: String,
@@ -267,6 +220,7 @@ impl GrokCanonicalDecoder {
         Self {
             decoder: SseEventDecoder::default(),
             pricing: None,
+            billing_policy: Default::default(),
             response_transform: GrokResponseTransform::default(),
             upstream_model: upstream_model.into(),
             response_id: None,
@@ -287,6 +241,11 @@ impl GrokCanonicalDecoder {
         pricing: Option<ovload_core::metering::ModelPriceOverride>,
     ) -> Self {
         self.pricing = pricing;
+        self
+    }
+
+    pub(crate) fn with_billing_policy(mut self, context: &ovload_core::engine::AttemptContext) -> Self {
+        self.billing_policy = ovload_core::metering::BillingSurchargePolicy::for_attempt(context);
         self
     }
 
@@ -809,6 +768,7 @@ impl GrokCanonicalDecoder {
                     usage,
                     self.response_service_tier(),
                     self.pricing.as_ref(),
+                    self.billing_policy,
                 )
             })
         {
@@ -1041,6 +1001,7 @@ fn calculated_cost(
     usage: TokenUsage,
     service_tier: Option<&str>,
     pricing: Option<&ovload_core::metering::ModelPriceOverride>,
+    policy: ovload_core::metering::BillingSurchargePolicy,
 ) -> Option<CalculatedCost> {
     if !billable_usage_is_complete(response, usage)
         || usage.image_input_tokens > 0
@@ -1050,33 +1011,34 @@ fn calculated_cost(
     }
     let breakdown = grok_billing_breakdown_with_override(
         model,
-        usage.input_tokens,
-        usage.output_tokens,
-        usage.cached_input_tokens,
-        usage.cache_write_input_tokens,
+        &Usage {
+            input_tokens: Some(usage.input_tokens),
+            output_tokens: Some(usage.output_tokens),
+            cached_input_tokens: Some(usage.cached_input_tokens),
+            cache_write_input_tokens: Some(usage.cache_write_input_tokens),
+            ..Usage::default()
+        },
         service_tier,
         pricing,
+        policy,
     )?;
     Some(breakdown.calculated_cost())
 }
 
-const fn tiered_price(input: u128, cached: u128, output: u128) -> ModelPricing {
-    ModelPricing {
-        short: TokenRates { input_ticks: input, cached_input_ticks: cached, output_ticks: output },
-        long: TokenRates { input_ticks: 2 * input, cached_input_ticks: 2 * cached, output_ticks: 2 * output },
-    }
+const fn token_rates(input: u128, cached: u128, output: u128) -> TokenRates {
+    TokenRates { input_ticks: input, cached_input_ticks: cached, output_ticks: output }
 }
 
-const PRICING_RULES: &[(&[&str], ModelPricing)] = &[
+const PRICING_RULES: &[(&[&str], TokenRates)] = &[
     (&["grok-4.6"], GROK_46_PRICING),
-    (&["grok-4", "grok-4-0709"], tiered_price(30_000, 7_500, 150_000)),
-    (&["grok-4-fast", "grok-4-fast-reasoning", "grok-4-fast-non-reasoning"], tiered_price(2_000, 500, 5_000)),
-    (&["grok-3"], tiered_price(30_000, 7_500, 150_000)),
-    (&["grok-3-fast"], tiered_price(50_000, 12_500, 250_000)),
-    (&["grok-3-mini"], tiered_price(3_000, 750, 5_000)),
-    (&["grok-3-mini-fast"], tiered_price(6_000, 1_500, 40_000)),
+    (&["grok-4", "grok-4-0709"], token_rates(30_000, 7_500, 150_000)),
+    (&["grok-4-fast", "grok-4-fast-reasoning", "grok-4-fast-non-reasoning"], token_rates(2_000, 500, 5_000)),
+    (&["grok-3"], token_rates(30_000, 7_500, 150_000)),
+    (&["grok-3-fast"], token_rates(50_000, 12_500, 250_000)),
+    (&["grok-3-mini"], token_rates(3_000, 750, 5_000)),
+    (&["grok-3-mini-fast"], token_rates(6_000, 1_500, 40_000)),
     (&["grok-4.5", "grok-4.5-build-free"], GROK_45_PRICING),
-    (&["grok-4.7"], tiered_price(20_000, 5_000, 60_000)),
+    (&["grok-4.7"], token_rates(20_000, 5_000, 60_000)),
     (
         &[
             "grok-build-0.1",
@@ -1109,7 +1071,7 @@ const PRICING_RULES: &[(&[&str], ModelPricing)] = &[
     ),
 ];
 
-fn model_pricing(model: &str) -> Option<ModelPricing> {
+fn model_pricing(model: &str) -> Option<TokenRates> {
     PRICING_RULES
         .iter()
         .find(|(models, _)| models.contains(&model))
@@ -1148,7 +1110,7 @@ pub(crate) fn pricing_catalog() -> ovload_admin::model::pricing::ProviderPricing
         .flat_map(|(models, pricing)| {
             models
                 .iter()
-                .map(|model| ((*model).to_owned(), standard_price(pricing.short)))
+                .map(|model| ((*model).to_owned(), standard_price(*pricing)))
         })
         .collect()
 }
@@ -1178,6 +1140,9 @@ fn upstream_event_error(value: &Value) -> ProviderError {
             Some("unsupported" | "unsupported_feature") => ProviderErrorKind::Unsupported,
             Some("unauthorized" | "invalid_token") => ProviderErrorKind::Unauthorized,
             Some("permission_denied") => ProviderErrorKind::PermissionDenied,
+            Some(code) if code.trim().eq_ignore_ascii_case("cyber_policy") => {
+                ProviderErrorKind::PermissionDenied
+            }
             Some("rate_limit_exceeded") => ProviderErrorKind::RateLimited,
             _ => ProviderErrorKind::Unavailable,
         }

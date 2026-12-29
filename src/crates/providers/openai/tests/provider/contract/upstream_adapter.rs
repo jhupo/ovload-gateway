@@ -297,7 +297,7 @@ impl ovload_core::engine::upstream_adapter::UpstreamAdapter for AdapterProbe {
                 Some("chatgpt-acct_provider_contract".as_bytes().to_vec())
             );
             assert!(header("cookie").is_none());
-            assert_eq!(invocation.context.fast_mode(), FastMode::Disabled);
+            assert_eq!(invocation.context.fast_mode(), FastMode::Default);
             let Operation::Generate(generate) = &invocation.operation else {
                 panic!("adapter must receive the original operation kind");
             };
@@ -366,7 +366,7 @@ async fn upstream_adapter_reuses_selected_native_account_inside_attempt_onion_an
             ModelRequestId::new("req_adapter_native").unwrap(),
             ClientApiKeyId::new("key_openai_contract").unwrap(),
         ))
-        .with_fast_mode(FastMode::Disabled)
+        .with_fast_mode(FastMode::Default)
         .with_upstream_adapters(Some(
             ovload_core::engine::upstream_adapter::FrozenUpstreamAdapterPlan::new(
                 Arc::new(AdapterProbe {
@@ -1349,5 +1349,29 @@ async fn upstream_adapter_reloads_rotated_credentials_and_proxy_without_acceptin
         ovload_core::account::AccountStatus::Error
     );
     assert!(failed.next_refresh_at().is_some());
+    assert!(upstream.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn upstream_adapter_invalidates_account_on_forbidden_except_cyber_policy() {
+    use ovload_core::{account::AccountErrorReason, error::ProviderError, upstream::OpaqueUpstreamValue};
+
+    let store = Arc::new(MemoryAccountStore::default());
+    let account_id = "acct_provider_contract";
+    create_account(&store, account_id).await;
+    let upstream = MockServer::start().await;
+    let connection = selected_adapter_connection(
+        provider_with_base_url(&store, upstream.uri()),
+        "req_adapter_forbidden",
+    ).await;
+
+    let forbidden = || ProviderError::from_relay_status(403);
+    connection.record_failure(forbidden().with_upstream_code(OpaqueUpstreamValue::new("cyber_policy"))).await;
+    assert_eq!(store.account(account_id).unwrap().credential_state(), CredentialState::Ready);
+
+    connection.record_failure(forbidden()).await;
+    let failed = store.account(account_id).unwrap();
+    assert_eq!(failed.credential_state(), CredentialState::Invalid);
+    assert_eq!(failed.last_error_reason(), Some(AccountErrorReason::CredentialInvalid));
     assert!(upstream.received_requests().await.unwrap().is_empty());
 }

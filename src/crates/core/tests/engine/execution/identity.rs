@@ -220,7 +220,7 @@ fn identity_queries_keep_frozen_permissions_without_using_execution_resources() 
             2,
             false,
             RateLimits::unlimited(),
-            FastMode::Disabled,
+            FastMode::Default,
         ));
         assert!(
             client

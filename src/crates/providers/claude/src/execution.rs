@@ -26,7 +26,7 @@ use ovload_core::event::{
     ProviderResponseObservation, ProviderResponseTimings, ReasoningDelta, ResponseMeta, TextDelta,
     ToolCallDelta, UpstreamHttpVersion,
 };
-use ovload_core::metering::{CalculatedCost, Usage};
+use ovload_core::metering::{BillingSurchargePolicy, CalculatedCost, Usage};
 use ovload_core::operation::{Operation, RawJsonPayload};
 use ovload_core::routing::UpstreamModelId;
 use ovload_core::upstream::{OpaqueUpstreamValue, UpstreamSendState, UpstreamTransport};
@@ -423,6 +423,7 @@ pub(crate) fn stream_operation(
             }?;
             let event = native_message_event(
                 Bytes::from(bytes), model.as_str(), requested_service_tier.as_deref(), explicit_pricing,
+                BillingSurchargePolicy::for_attempt(&context),
             )?;
             if observe_claude_timings(&mut observation, event.canonical_facts(), context.timing_started_at()) {
                 yield ProviderEvent::observation(observation.clone());
@@ -631,6 +632,7 @@ pub(crate) fn stream_operation(
                         if passthrough { claude_decoder.native_usage() } else { Some(claude_decoder.usage()) },
                         requested_service_tier.as_deref(),
                         explicit_pricing,
+                        BillingSurchargePolicy::for_attempt(&context),
                     );
                 }
 
@@ -738,6 +740,7 @@ fn native_message_event(
     model: &str,
     service_tier: Option<&str>,
     pricing: Option<&ovload_core::metering::ModelPriceOverride>,
+    policy: BillingSurchargePolicy,
 ) -> Result<ProviderEvent, ProviderError> {
     let message: Value = serde_json::from_slice(&bytes).map_err(|_| protocol_sent())?;
     if message.get("type").and_then(Value::as_str) != Some("message")
@@ -783,6 +786,7 @@ fn native_message_event(
             .and_then(ClaudeTokenUsage::from_message),
         service_tier,
         pricing,
+        policy,
     );
     let wire = ProtocolWireEvent::raw_json("claude", bytes).map_err(|_| protocol_sent())?;
     Ok(ProviderEvent::canonical_with_wire(facts, wire))
@@ -795,6 +799,7 @@ fn append_message_terminal(
     usage: Option<ClaudeTokenUsage>,
     service_tier: Option<&str>,
     explicit_pricing: Option<&ovload_core::metering::ModelPriceOverride>,
+    policy: BillingSurchargePolicy,
 ) {
     if let Some(u) = usage
         && let (Some(total_in), Some(total)) = (u.total_input_tokens(), u.total_tokens())
@@ -813,6 +818,7 @@ fn append_message_terminal(
             && let Some(cost) = pricing::evaluate_with_cache_ttl(
                 model, &usage, service_tier, explicit_pricing,
                 u.cache_creation_by_ttl.map_or(0, |(_, hour)| hour),
+                policy,
             )
         {
             facts.push(GatewayEvent::CalculatedCost(cost.calculated_cost()));
@@ -1006,6 +1012,7 @@ fn malformed_native_metering_event_prevents_billing() {
             decoder.native_usage(),
             None,
             None,
+            Default::default(),
         );
         assert_eq!(
             facts
@@ -1025,7 +1032,7 @@ fn native_message_preserves_json_and_charges_cache_read_and_write_tokens() {
       "usage":{"input_tokens":100,"output_tokens":10,"cache_read_input_tokens":20,"cache_creation_input_tokens":30}
     }"#);
     let model = "claude-sonnet-4-6";
-    let event = native_message_event(raw.clone(), model, None, None).unwrap();
+    let event = native_message_event(raw.clone(), model, None, None, Default::default()).unwrap();
     assert_eq!(event.wire_event().unwrap().raw_json_body(), Some(&raw));
     let facts = event.canonical_facts();
     assert!(
@@ -1053,6 +1060,7 @@ fn native_message_preserves_json_and_charges_cache_read_and_write_tokens() {
         model,
         None,
         None,
+        Default::default(),
     )
     .unwrap_err();
     assert_eq!(error.kind(), ProviderErrorKind::Protocol);
@@ -1128,6 +1136,7 @@ impl UpstreamAccountConnection for ManagedClaudeConnection {
                 .pricing()
                 .get(self.provider.kind.as_str())
                 .and_then(|models| models.get(self.model.as_str())),
+            ovload_core::metering::BillingSurchargePolicy::for_attempt(&self.context),
         )
         .map(|b| b.calculated_cost())
     }

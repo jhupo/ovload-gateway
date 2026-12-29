@@ -109,6 +109,7 @@ pub struct SnapshotAccountGroupFacts {
     model_routes: Option<BTreeMap<String, String>>,
     allow_image_generation: bool,
     fast_mode: FastMode,
+    long_context: bool,
     id: AccountGroupId,
     name: String,
     enabled: bool,
@@ -141,6 +142,12 @@ impl SnapshotAccountGroupFacts {
     }
 
     #[must_use]
+    pub const fn with_long_context(mut self, long_context: bool) -> Self {
+        self.long_context = long_context;
+        self
+    }
+
+    #[must_use]
     pub fn new(id: AccountGroupId, name: String, enabled: bool) -> Self {
         Self {
             model_routes: None,
@@ -151,6 +158,7 @@ impl SnapshotAccountGroupFacts {
             enabled,
             allow_image_generation: true,
             fast_mode: FastMode::Default,
+            long_context: false,
         }
     }
 }
@@ -620,6 +628,7 @@ async fn compile_runtime_snapshot(
         let mut group_pricing = None;
         let mut group_controls = None;
         let mut fast_mode = FastMode::Default;
+        let mut long_context = false;
         let mut allow_image_generation = true;
         let mut model_routes: Option<BTreeMap<String, String>> = None;
         let account_scope = if policy.group_ids.is_empty() {
@@ -670,6 +679,7 @@ async fn compile_runtime_snapshot(
                 }
                 // 停用只影响选号，仍绑定的分组继续贡献请求策略
                 fast_mode = fast_mode.merge(group.fast_mode);
+                long_context |= group.long_context;
                 allow_image_generation &= group.allow_image_generation;
                 bound_groups.push(RoutingGroupSnapshot::new(
                     group.id.clone(),
@@ -698,6 +708,7 @@ async fn compile_runtime_snapshot(
                         .with_group_controls(group_controls.unwrap_or_default())
                         .with_image_generation(allow_image_generation)
                         .with_fast_mode(fast_mode)
+                        .with_long_context(long_context)
                         .with_request_profiles(policy.request_profiles),
                 ),
                 true,
@@ -773,7 +784,7 @@ impl RuntimeSnapshot {
                     .is_some_and(|price| price.deleted)
                     || [None, Some("search"), Some("realtime-calls")]
                         .into_iter()
-                        .any(|fee| tariffs.resolve(&scope, None, model, fee).is_some())
+                        .any(|fee| tariffs.resolve(&scope, model, fee).is_some())
                 {
                     continue;
                 }
@@ -1163,6 +1174,7 @@ impl RuntimeSnapshot {
                 .with_pricing(Some(group.pricing.clone()))
                 .with_group_controls(group.controls.clone())
                 .with_fast_mode(group.fast_mode)
+                .with_long_context(group.long_context)
                 .with_image_generation(group.allow_image_generation),
         )
     }
@@ -1405,7 +1417,7 @@ impl RuntimeSnapshot {
             };
             outcome = CatalogAdmission::Unpriced;
             if tariffs
-                .resolve(scope, Some(id.as_str()), &target, fee)
+                .resolve(scope, &target, fee)
                 .is_some()
             {
                 return CatalogAdmission::Published;
@@ -2024,14 +2036,9 @@ impl RuntimeSnapshot {
         Ok(RoutingPlan {
             pricing_parents: Arc::clone(&self.pricing_parents),
             configured_prices: Arc::clone(&self.settings.values.pricing),
-            pricing_model: Some(public_model.as_str().to_owned()),
             request_body_limit: self.responses_max_decompressed_body_bytes(),
             config_revision: self.revision,
-            pricing: self.group_request_pricing(
-                &account_scope,
-                &candidates,
-                Some(public_model.as_str()),
-            ),
+            pricing: self.group_request_pricing(&account_scope, &candidates),
             request_location: self.settings.request_location.clone(),
             privacy: self.settings.privacy.clone(),
             account_selection_policy: self.settings.account_selection_policy,
@@ -2050,7 +2057,6 @@ impl RuntimeSnapshot {
         &self,
         scope: &FrozenAccountScope,
         candidates: &[ProviderCandidate],
-        public: Option<&str>,
     ) -> Arc<crate::metering::PricingOverrides> {
         let Some((base, group)) = scope.group_pricing() else {
             return Arc::clone(&self.settings.values.pricing);
@@ -2061,9 +2067,6 @@ impl RuntimeSnapshot {
             let Some(model) = candidate.upstream_model.as_ref() else {
                 continue;
             };
-            let custom = public
-                .and_then(|id| group.model_prices.get(id))
-                .or_else(|| group.model_prices.get(model.as_str()));
             let price = prices
                 .entry(canonical_pricing_provider(candidate.provider.as_str()).to_owned())
                 .or_default()
@@ -2076,12 +2079,6 @@ impl RuntimeSnapshot {
                     bands: BTreeMap::new(),
                 });
             price.multiplier_bps = multiplier;
-            if let Some(custom) =
-                custom.and_then(|patch| patch.resolve(price.bands.get("standard")))
-            {
-                price.deleted = false;
-                price.bands.insert("standard".to_owned(), custom);
-            }
         }
         Arc::new(prices)
     }
@@ -2199,13 +2196,11 @@ impl RuntimeSnapshot {
         Ok(RoutingPlan {
             pricing_parents: Arc::clone(&self.pricing_parents),
             configured_prices: Arc::clone(&self.settings.values.pricing),
-            pricing_model: upstream_model.map(|model| model.as_str().to_owned()),
             request_body_limit: self.responses_max_decompressed_body_bytes(),
             config_revision: self.revision,
             pricing: self.group_request_pricing(
                 &account_scope,
                 std::slice::from_ref(&candidate),
-                upstream_model.map(|m| m.as_str()),
             ),
             request_location: self.settings.request_location.clone(),
             privacy: self.settings.privacy.clone(),

@@ -1452,10 +1452,10 @@ fn classify_forbidden(
 ) -> GrokInferenceTransportErrorKind {
     let text = inference_metadata_text(metadata);
     let body_text = String::from_utf8_lossy(body).to_ascii_lowercase();
-    if account_access_rejected(&text) || account_access_rejected(&body_text) {
-        GrokInferenceTransportErrorKind::PermissionDenied
-    } else if safety_rejected(&text) || safety_rejected(&body_text) {
+    if safety_rejected(&text) || safety_rejected(&body_text) {
         GrokInferenceTransportErrorKind::SafetyRejected
+    } else if account_access_rejected(&text) || account_access_rejected(&body_text) {
+        GrokInferenceTransportErrorKind::PermissionDenied
     } else if credential_rejected(&text) {
         GrokInferenceTransportErrorKind::Unauthorized
     } else if let Some(failure) = body_failure {

@@ -17,10 +17,6 @@ export type GroupPricing = {
     peakMultiplierBps: number
     offPeakMultiplierBps: number
   }
-  modelPrices: Record<
-    string,
-    { input?: string; output?: string; cacheRead?: string; cacheWrite?: string }
-  >
 }
 export type AccountGroup = {
   controls: GroupControls
@@ -32,7 +28,8 @@ export type AccountGroup = {
   color: string
   enabled: boolean
   allowImageGeneration: boolean
-  fastMode: 'default' | 'enabled' | 'ultrafast' | 'disabled'
+  fastMode: 'default' | 'enabled'
+  longContext: boolean
   visibility: 'private' | 'public'
   retailMultiplierBps: number
   modelRoutes: Record<string, string> | null
@@ -72,6 +69,7 @@ export type GroupFields = Pick<
   | 'description'
   | 'color'
   | 'fastMode'
+  | 'longContext'
   | 'allowImageGeneration'
   | 'visibility'
   | 'retailMultiplierBps'
@@ -161,6 +159,7 @@ export function accountGroupFields(group: AccountGroup): GroupFields {
     platform,
     visibility,
     fastMode,
+    longContext,
     allowImageGeneration,
     retailMultiplierBps,
     modelRoutes,
@@ -174,6 +173,7 @@ export function accountGroupFields(group: AccountGroup): GroupFields {
     platform,
     visibility,
     fastMode,
+    longContext,
     allowImageGeneration,
     retailMultiplierBps,
     modelRoutes,

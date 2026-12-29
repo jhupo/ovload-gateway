@@ -416,6 +416,7 @@ impl ProviderAdmin for OpenAiAdminProvider {
                 usage,
                 input.service_tier.as_deref(),
                 pricing,
+                Default::default(),
             ),
         )
     }
@@ -1668,22 +1669,12 @@ pub(crate) fn reconstruct_calculated_billing(
         input.cache_write_input_tokens.unwrap_or_default(),
     );
     let tier = input.service_tier.as_deref();
-    let standard = || {
-        crate::transport::usage::openai_billing_breakdown_with_override(
-            &input.upstream_model_id,
-            usage,
-            tier,
-            None,
-        )
-    };
-    let historical = || openai_billing_breakdown(&input.upstream_model_id, usage, tier);
     // Use the stored total to verify any reconstructed breakdown.
     let matches_total = |breakdown: &ovload_core::metering::CalculatedCostBreakdown| {
         currency_cost(breakdown.total_amount()).is_ok_and(|total| total == input.total)
     };
-    let Some(breakdown) = standard()
+    let Some(breakdown) = openai_billing_breakdown(&input.upstream_model_id, usage, tier)
         .filter(matches_total)
-        .or_else(|| historical().filter(matches_total))
     else {
         return Ok(None);
     };

@@ -281,12 +281,57 @@ pub fn merge_model_price_override(
     })
 }
 
-/// Evaluate exact USD fixed-point cost breakdown for a resolved `ModelPriceOverride`.
+/// Surcharges for the service tier and context length of one attempt.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct BillingSurchargePolicy {
+    waive_fast: bool,
+    waive_long_context: bool,
+}
+
+impl BillingSurchargePolicy {
+    #[must_use]
+    pub fn for_attempt(context: &crate::engine::AttemptContext) -> Self {
+        Self {
+            waive_fast: context.fast_mode() == crate::account::FastMode::Enabled,
+            waive_long_context: context.long_context(),
+        }
+    }
+
+    #[must_use]
+    pub fn rates(self, tier: &str, long_context: bool) -> BillingSurcharge {
+        let fast = !self.waive_fast && matches!(tier, "priority" | "fast");
+        let long_context = long_context && !self.waive_long_context;
+        BillingSurcharge {
+            percent: if fast { 150 } else { 100 } * if long_context { 2 } else { 1 },
+            long_context,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BillingSurcharge {
+    pub percent: u32,
+    pub long_context: bool,
+}
+
+impl BillingSurcharge {
+    #[must_use]
+    pub fn scale(self, ticks: u128) -> Option<u128> {
+        ticks
+            .checked_mul(u128::from(self.percent) * 100)?
+            .checked_add(5_000)
+            .map(|ticks| ticks / 10_000)
+    }
+}
+
+/// Evaluate USD token costs against the standard band, including optional hourly cache writes.
 #[must_use]
 pub fn evaluate_token_price_override(
     usage: &Usage,
     tier: &str,
     pricing: &ModelPriceOverride,
+    surcharge: BillingSurcharge,
+    hourly_cache_write_tokens: u64,
 ) -> Option<CalculatedCostBreakdown> {
     if pricing.deleted {
         return None;
@@ -298,38 +343,66 @@ pub fn evaluate_token_price_override(
     let cached = usage.cached_input_tokens.unwrap_or(0);
     let written = usage.cache_write_input_tokens.unwrap_or(0);
     let uncached = input.checked_sub(cached.checked_add(written)?)?;
-    let amounts = [
-        u128::from(uncached).checked_mul(rates.input.ticks_per_token())?,
-        u128::from(output).checked_mul(rates.output.ticks_per_token())?,
-        u128::from(cached).checked_mul(rates.cache_read.ticks_per_token())?,
-        u128::from(written).checked_mul(rates.cache_write.ticks_per_token())?,
+    let counts = [
+        uncached,
+        output,
+        cached,
+        written.checked_sub(hourly_cache_write_tokens)?,
+        hourly_cache_write_tokens,
     ];
-    let total = amounts.into_iter().try_fold(0_u128, u128::checked_add)?;
+    let rates = [
+        rates.input.ticks_per_token(),
+        rates.output.ticks_per_token(),
+        rates.cache_read.ticks_per_token(),
+        rates.cache_write.ticks_per_token(),
+        rates.input.ticks_per_token().checked_mul(2)?,
+    ];
+    let mut amounts = [0; 5];
+    let mut standard_write = 0_u128;
+    let mut standard = 0_u128;
+    let mut total = 0_u128;
+    for (i, count) in counts.into_iter().map(u128::from).enumerate() {
+        let base = count.checked_mul(rates[i])?;
+        standard = standard.checked_add(base)?;
+        if i >= 3 {
+            standard_write = standard_write.checked_add(base)?;
+        }
+        amounts[i] = surcharge.scale(base)?;
+        total = total.checked_add(amounts[i])?;
+    }
+    let write = amounts[3].checked_add(amounts[4])?;
     let usd = |ticks: u128| -> Option<Money> {
         Some(Money::new(
             Decimal::from_scaled(ticks).ok()?,
             CurrencyCode::new("USD").ok()?,
         ))
     };
-    let per_m = |p: TokenPrice| usd(p.ticks_per_token().checked_mul(1_000_000)?);
+    let per_m = |ticks: u128| usd(surcharge.scale(ticks.checked_mul(1_000_000)?)?);
+    let write_price = if hourly_cache_write_tokens == 0 {
+        per_m(rates[3])?
+    } else {
+        let base_per_million = standard_write.checked_mul(1_000_000)?.checked_div(u128::from(written))?;
+        usd(surcharge.scale(base_per_million)?)?
+    };
     CalculatedCostBreakdown::new(
         CalculatedCostAmounts::new(
             usd(amounts[0])?,
             usd(amounts[1])?,
             usd(amounts[2])?,
-            usd(amounts[3])?,
-            usd(total)?,
+            usd(write)?,
+            usd(standard)?,
             usd(total)?,
         ),
         CalculatedCostRates::new(
-            per_m(rates.input)?,
-            per_m(rates.output)?,
-            per_m(rates.cache_read)?,
-            per_m(rates.cache_write)?,
+            per_m(rates[0])?,
+            per_m(rates[1])?,
+            per_m(rates[2])?,
+            write_price,
         ),
         Some(tier.to_owned()),
-        100,
+        surcharge.percent,
     )
+    .with_long_context_billing(surcharge.long_context)
     .with_custom_multiplier(pricing.multiplier_bps)
 }
 
@@ -337,6 +410,64 @@ pub fn evaluate_token_price_override(
 mod operation_fee_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn fast_surcharge_rounds_the_charge_not_the_per_token_rate() {
+        let pricing = serde_json::from_value(json!({
+            "multiplierBps": 10000,
+            "bands": {"standard": {"input":"0.0001", "output":"0", "cacheRead":"0", "cacheWrite":"0"}}
+        })).unwrap();
+        let usage = Usage {
+            input_tokens: Some(100_000),
+            output_tokens: Some(0),
+            ..Usage::default()
+        };
+        let surcharge = BillingSurchargePolicy::default().rates("priority", false);
+        let cost = evaluate_token_price_override(&usage, "priority", &pricing, surcharge, 0).unwrap();
+        assert_eq!(cost.input_amount().amount().scaled(), 150_000);
+        assert_eq!(cost.total_amount().amount().scaled(), 150_000);
+        assert_eq!(cost.standard_amount().amount().scaled(), 100_000);
+        assert_eq!(cost.input_price_per_million().amount().canonical(), "0.00015");
+    }
+
+    #[test]
+    fn token_surcharges_combine_and_respect_both_group_waivers() {
+        let pricing: ModelPriceOverride = serde_json::from_value(json!({
+            "multiplierBps": 12000,
+            "bands": {"standard": {"input":"0.0001", "output":"2", "cacheRead":"0.5", "cacheWrite":"3"}}
+        })).unwrap();
+        let usage = Usage {
+            input_tokens: Some(5),
+            output_tokens: Some(4),
+            cached_input_tokens: Some(1),
+            cache_write_input_tokens: Some(1),
+            ..Usage::default()
+        };
+        let standard = evaluate_token_price_override(
+            &usage, "default", &pricing, BillingSurchargePolicy::default().rates("default", false), 0,
+        ).unwrap().standard_amount();
+        for waive_fast in [false, true] {
+            for waive_long_context in [false, true] {
+                let policy = BillingSurchargePolicy { waive_fast, waive_long_context };
+                for (tier, fast) in [("default", false), ("priority", true), ("fast", true)] {
+                    for long in [false, true] {
+                        let surcharge = policy.rates(tier, long);
+                        let expected = if fast && !waive_fast { 150 } else { 100 }
+                            * if long && !waive_long_context { 2 } else { 1 };
+                        let cost = evaluate_token_price_override(&usage, tier, &pricing, surcharge, 0).unwrap();
+                        assert_eq!(cost.multiplier_percent(), expected);
+                        assert_eq!(cost.long_context_billing_applied(), long && !waive_long_context);
+                        assert_eq!(cost.custom_multiplier_bps(), 12_000);
+                        assert_eq!(cost.standard_amount(), standard);
+                        assert_eq!(surcharge.scale(1), Some(u128::from(expected).div_ceil(100)));
+                        assert_eq!(cost.total_amount().amount().scaled(), [
+                            cost.input_amount(), cost.output_amount(), cost.cache_read_amount(), cost.cache_write_amount(),
+                        ].into_iter().map(|amount| amount.amount().scaled()).sum::<u128>());
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn flat_fees_distinguish_missing_and_zero_and_merge_each_field() {

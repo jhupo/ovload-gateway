@@ -37,10 +37,10 @@ function fixtureId(n: number) {
 function group(id: string, name: string, fields: Partial<AccountGroup> = {}): AccountGroup {
   return {
     id, name, description: null, color: '#2563eb', enabled: true,
-    platform: 'openai', visibility: 'public', allowImageGeneration: false, fastMode: 'default',
+    platform: 'openai', visibility: 'public', allowImageGeneration: false, fastMode: 'default', longContext: false,
     retailMultiplierBps: 10000, modelRoutes: null,
     controls: { allowLive: false, requestsPerMinute: 200, userOverrides: {} },
-    pricing: { peak: null, modelPrices: {} },
+    pricing: { peak: null },
     memberCount: 0, providerCounts: {}, clientKeyCount: 0,
     accountSummary: { available: 0, limited: 0, total: 0 },
     capacity: { usedSlots: 0, totalSlots: 0 },
@@ -56,7 +56,7 @@ const groups = [
     accountSummary: { available: 1, limited: 0, total: 1 },
     capacity: { usedSlots: 1, totalSlots: 16 },
     modelRoutes: { 'public-model': 'gpt-5.1' },
-    pricing: { peak: null, modelPrices: { 'gpt-5.1': { input: '1.25' } } },
+    pricing: { peak: null },
     controls: { allowLive: false, requestsPerMinute: 200, userOverrides: { [`${fixtureId(1001)}/1001`]: { multiplierBps: 7500, requestsPerMinute: 180 } } },
   }),
   group('group-2', 'Codex Team'),

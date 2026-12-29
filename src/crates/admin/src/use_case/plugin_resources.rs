@@ -60,6 +60,7 @@ impl PluginResourceAccess for DefaultPluginResourceAccess {
                         description: command.description,
                         color: command.color,
                         fast_mode: command.fast_mode,
+                        long_context: command.long_context,
                     },
                     context,
                 )

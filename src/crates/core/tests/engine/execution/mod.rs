@@ -4581,7 +4581,7 @@ fn reused_websocket_client_gets_group_fast_policy_from_each_new_request_snapshot
     let client = service.authenticate_fixture("sk_start_test").unwrap();
     for (revision, fast_mode) in [
         (2, FastMode::Enabled),
-        (3, FastMode::Disabled),
+        (3, FastMode::Default),
         (4, FastMode::Default),
     ] {
         snapshots.publish(start_snapshot_with_policy(
@@ -4598,7 +4598,7 @@ fn reused_websocket_client_gets_group_fast_policy_from_each_new_request_snapshot
     }
     assert_eq!(
         *provider.policies.lock().unwrap(),
-        vec![FastMode::Enabled, FastMode::Disabled, FastMode::Default]
+        vec![FastMode::Enabled, FastMode::Default, FastMode::Default]
     );
 }
 
@@ -4610,7 +4610,7 @@ fn request_settings_recompute_routing_and_admission_without_changing_sibling_or_
             max_concurrency: 3,
             requests_per_minute: 9,
         };
-        let snapshot = start_snapshot_with_policy(1, true, limits, FastMode::Disabled);
+        let snapshot = start_snapshot_with_policy(1, true, limits, FastMode::Default);
         let settings = snapshot
             .settings()
             .clone()
@@ -4721,7 +4721,7 @@ fn request_settings_recompute_routing_and_admission_without_changing_sibling_or_
         }
         assert_eq!(
             *provider.policies.lock().unwrap(),
-            vec![FastMode::Default, FastMode::Disabled]
+            vec![FastMode::Default, FastMode::Default]
         );
         assert_eq!(*admissions.limits.lock().unwrap(), vec![limits, limits]);
     });
@@ -4735,7 +4735,6 @@ fn invalid_request_settings_leave_the_prepared_execution_unchanged() {
     let baseline = prepared.request_settings().execution_values().unwrap();
     let mut invalid = serde_json::to_value(&baseline).unwrap();
     invalid["runtime"]["responses_max_decompressed_body_bytes"] = json!(0);
-    invalid["fast_mode"] = json!("disabled");
     assert!(
         prepared
             .request_settings()
@@ -4912,7 +4911,7 @@ fn entry_settings_freeze_authentication_and_rebase_only_explicit_overrides() {
                 max_concurrency: 7,
                 requests_per_minute: 17,
             },
-            FastMode::Disabled,
+            FastMode::Default,
         ));
         let prepared = service.prepare_execution(client.clone()).await.unwrap();
         assert_eq!(prepared.client().snapshot().revision().get(), 1);
@@ -4947,7 +4946,7 @@ fn entry_settings_freeze_authentication_and_rebase_only_explicit_overrides() {
                 .execution_values()
                 .unwrap()
                 .fast_mode,
-            FastMode::Disabled
+            FastMode::Default
         );
         assert_eq!(
             prepared
@@ -4985,7 +4984,7 @@ fn unchanged_and_precompiled_request_settings_reuse_the_frozen_snapshot() {
         2,
         true,
         RateLimits::unlimited(),
-        FastMode::Disabled,
+        FastMode::Default,
     ));
     let rebased = unchanged.rebase(fresh.clone()).unwrap();
     assert!(Arc::ptr_eq(&fresh, &rebased.snapshot()));
@@ -5074,7 +5073,7 @@ fn child_settings_recompute_key_scope_without_inheriting_parent_defaults() {
                     account_scope(&provider, "acct_start")
                         .as_ref()
                         .clone()
-                        .with_fast_mode(FastMode::Disabled)
+                        .with_fast_mode(FastMode::Default)
                         .with_request_profiles(profiles(name)),
                 ),
                 true,
@@ -5134,7 +5133,7 @@ fn child_settings_recompute_key_scope_without_inheriting_parent_defaults() {
                 Some(90_000),
                 "parent-default",
             ),
-            ("sk_child", 9, FastMode::Disabled, None, "child-default"),
+            ("sk_child", 9, FastMode::Default, None, "child-default"),
         ] {
             let request = ClientAuthenticationRequest::bearer(token)
                 .unwrap()

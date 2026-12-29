@@ -142,7 +142,7 @@ impl GeminiAccountScheduler {
                     .is_none()
                 {
                     self.provider
-                        .account_catalog(account.id(), false)
+                        .account_catalog_with_state_mutation(account.id(), false, account.enabled())
                         .await
                         .map_err(|_| {
                             ProviderError::new(

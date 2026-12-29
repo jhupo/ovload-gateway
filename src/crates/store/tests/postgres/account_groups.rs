@@ -71,6 +71,7 @@ async fn groups_aggregate_cross_provider_members_and_key_bindings_without_multip
                 policy: Default::default(),
                 allow_image_generation: true,
                 fast_mode: FastMode::Default,
+                long_context: false,
                 id: mixed_group.clone(),
                 name: "Mixed Production".to_owned(),
                 description: Some("cross-provider".to_owned()),
@@ -86,6 +87,7 @@ async fn groups_aggregate_cross_provider_members_and_key_bindings_without_multip
                 policy: Default::default(),
                 allow_image_generation: true,
                 fast_mode: FastMode::Default,
+                long_context: false,
                 id: empty_group.clone(),
                 name: "Empty Pool".to_owned(),
                 description: None,
@@ -348,6 +350,7 @@ async fn group_costs_should_include_statusless_websocket_but_reject_statusless_h
                 policy: Default::default(),
                 allow_image_generation: true,
                 fast_mode: FastMode::Default,
+                long_context: false,
                 id: group_id(EMPTY_GROUP),
                 name: "Statusless Costs".to_owned(),
                 description: None,
@@ -542,20 +545,18 @@ async fn fast_mode_group_updates_preserve_omitted_values_and_publish_snapshot_fa
                 name: "Fast policy".to_owned(),
                 description: None,
                 color: group_color("#2563EBFF"),
-                fast_mode: FastMode::Disabled,
+                fast_mode: FastMode::Default,
+                long_context: false,
             },
             &context("create-fast"),
         )
         .await
         .unwrap();
-    for (value, expected) in [
-        (None, FastMode::Disabled),
-        (Some(FastMode::Enabled), FastMode::Enabled),
-        (None, FastMode::Enabled),
-        (Some(FastMode::Ultrafast), FastMode::Ultrafast),
-        (None, FastMode::Ultrafast),
-        (Some(FastMode::Default), FastMode::Default),
-        (Some(FastMode::Disabled), FastMode::Disabled),
+    for (value, long_context, expected, expected_long_context) in [
+        (None, None, FastMode::Default, false),
+        (Some(FastMode::Enabled), Some(true), FastMode::Enabled, true),
+        (None, None, FastMode::Enabled, true),
+        (Some(FastMode::Default), Some(false), FastMode::Default, false),
     ] {
         let mutation = repository
             .update_account_group(
@@ -568,12 +569,15 @@ async fn fast_mode_group_updates_preserve_omitted_values_and_publish_snapshot_fa
                     description: None,
                     color: group_color("#2563EBFF"),
                     fast_mode: value,
+                    long_context,
                 },
                 &context("update-fast"),
             )
             .await
             .unwrap();
-        assert_eq!(mutation.record.unwrap().fast_mode, expected);
+        let record = mutation.record.unwrap();
+        assert_eq!(record.fast_mode, expected);
+        assert_eq!(record.long_context, expected_long_context);
         let snapshot = PgRuntimeSnapshotRepository::new(database.pool.clone())
             .load_runtime_snapshot()
             .await
@@ -618,6 +622,7 @@ async fn group_usage_preserves_request_attribution_and_totals_after_log_retentio
                     policy: Default::default(),
                     allow_image_generation: true,
                     fast_mode: FastMode::Default,
+                    long_context: false,
                     id: group_id(id),
                     name: id.to_owned(),
                     description: None,
@@ -732,7 +737,8 @@ async fn image_generation_group_updates_preserve_omitted_values_and_publish_snap
                 name: "Fast policy".to_owned(),
                 description: None,
                 color: group_color("#2563EBFF"),
-                fast_mode: FastMode::Disabled,
+                fast_mode: FastMode::Default,
+                long_context: false,
             },
             &context("create-fast"),
         )
@@ -755,6 +761,7 @@ async fn image_generation_group_updates_preserve_omitted_values_and_publish_snap
                     description: None,
                     color: group_color("#2563EBFF"),
                     fast_mode: None,
+                    long_context: None,
                 },
                 &context("update-fast"),
             )
@@ -839,6 +846,7 @@ async fn committed_group_mutations_succeed_when_the_usage_query_budget_is_exhaus
                 description: None,
                 color: AccountGroupColor::parse("#2563EBFF").unwrap(),
                 fast_mode: FastMode::Default,
+                long_context: false,
                 allow_image_generation: true,
             },
             &context("projection-create"),
@@ -856,6 +864,7 @@ async fn committed_group_mutations_succeed_when_the_usage_query_budget_is_exhaus
                 description: None,
                 color: AccountGroupColor::parse("#2563EBFF").unwrap(),
                 fast_mode: None,
+                long_context: None,
                 allow_image_generation: None,
             },
             &context("projection-update"),

@@ -119,12 +119,23 @@ pub(super) async fn record_stream_failure(
     if let Some(failure) = stream_credential_failure(&error, upstream_model) {
         return record_credential_failure(selector, session, error, failure).await;
     }
-    if error.kind() != ProviderErrorKind::Cancelled {
+    if !matches!(error.kind(), ProviderErrorKind::Cancelled | ProviderErrorKind::PermissionDenied) {
         selector
             .record_failure(session, GrokCredentialFailure::StreamInterrupted)
             .await;
     }
     error
+}
+
+pub(crate) fn is_account_permission_denial(error: &ProviderError) -> bool {
+    error.kind() == ProviderErrorKind::PermissionDenied
+        && ![
+            error.upstream_code().map(|code| code.as_str()),
+            error.client_visible_upstream_error().and_then(ClientVisibleUpstreamError::code),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|code| code.trim().eq_ignore_ascii_case("cyber_policy"))
 }
 
 pub(super) fn stream_credential_failure(
@@ -133,6 +144,9 @@ pub(super) fn stream_credential_failure(
 ) -> Option<GrokCredentialFailure> {
     match error.kind() {
         ProviderErrorKind::Unauthorized => Some(GrokCredentialFailure::Unauthorized),
+        ProviderErrorKind::PermissionDenied if is_account_permission_denial(error) => {
+            Some(GrokCredentialFailure::AccessDenied)
+        }
         ProviderErrorKind::RateLimited => Some(GrokCredentialFailure::RateLimited {
             retry_after: error.retry_after(),
         }),
@@ -159,6 +173,40 @@ pub(super) fn stream_credential_failure(
             })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn stream_permission_denial_is_account_scoped_except_for_cyber_policy() {
+    use ovload_core::upstream::OpaqueUpstreamValue;
+
+    let model = UpstreamModelId::new("grok-4.3").unwrap();
+    let forbidden = || ProviderError::from_relay_status(403);
+    assert!(matches!(stream_credential_failure(&forbidden(), &model), Some(GrokCredentialFailure::AccessDenied)));
+    for error in [
+        forbidden().with_upstream_code(OpaqueUpstreamValue::new(" CYBER_POLICY ")),
+        forbidden().with_client_visible_upstream_error(ClientVisibleUpstreamError::new(
+            "Request denied", Some(" Cyber_Policy ".to_owned()), None,
+        )),
+    ] {
+        assert!(stream_credential_failure(&error, &model).is_none());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn decoded_cyber_policy_stream_error_is_request_scoped() {
+    let model = UpstreamModelId::new("grok-4.3").unwrap();
+    for code in ["cyber_policy", " CYBER_POLICY "] {
+        let payload = serde_json::json!({"type": "error", "error": {"code": code}});
+        let frame = format!("event: error\ndata: {payload}\n\n");
+        let error = GrokCanonicalDecoder::new(model.as_str())
+            .push(frame.as_bytes())
+            .expect_err("policy error must surface");
+        assert_eq!(error.kind(), ProviderErrorKind::PermissionDenied);
+        assert_eq!(error.upstream_code().map(|code| code.as_str()), Some(code));
+        assert!(stream_credential_failure(&error, &model).is_none());
     }
 }
 

@@ -43,6 +43,7 @@ const CONTENTS_PER_OUTPUT: u32 = 1_024;
 pub struct CodexCanonicalDecoder {
     trace: ovload_core::diagnostics::TraceContext,
     pricing: Option<ovload_core::metering::ModelPriceOverride>,
+    billing_policy: ovload_core::metering::BillingSurchargePolicy,
     decoder: SseEventDecoder,
     upstream_model: String,
     response_id: Option<String>,
@@ -172,6 +173,7 @@ impl CodexCanonicalDecoder {
             upstream_timing_metrics: ResponseTimingMetrics::default(),
             web_search_pricing: None,
             pricing: None,
+            billing_policy: Default::default(),
             timing_signals: ResponseEventSignals::default(),
             raw_sse_passthrough: false,
         }
@@ -221,6 +223,11 @@ impl CodexCanonicalDecoder {
     #[must_use]
     pub fn with_request_tool_pricing(mut self, model: &str, tools: Option<&[Value]>) -> Self {
         self.web_search_pricing = web_search_pricing(model, tools);
+        self
+    }
+
+    pub(crate) fn with_billing_policy(mut self, context: &ovload_core::engine::AttemptContext) -> Self {
+        self.billing_policy = ovload_core::metering::BillingSurchargePolicy::for_attempt(context);
         self
     }
 
@@ -1033,6 +1040,7 @@ impl CodexCanonicalDecoder {
                         .with_file_search_calls(file_search_calls),
                     service_tier,
                     self.pricing.as_ref(),
+                    self.billing_policy,
                 )
             })
         {

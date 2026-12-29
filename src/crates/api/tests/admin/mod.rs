@@ -774,6 +774,7 @@ impl MemoryAccountGroupStore {
                     policy: Default::default(),
                     allow_image_generation: true,
                     fast_mode: FastMode::Default,
+                    long_context: false,
                     id: primary_id,
                     name: "Alpha routing".to_owned(),
                     description: Some("Primary traffic".to_owned()),
@@ -798,6 +799,7 @@ impl MemoryAccountGroupStore {
                     policy: Default::default(),
                     allow_image_generation: true,
                     fast_mode: FastMode::Default,
+                    long_context: false,
                     id: secondary_id,
                     name: "Beta routing".to_owned(),
                     description: None,
@@ -958,6 +960,7 @@ impl AccountGroupStore for MemoryAccountGroupStore {
             policy: command.policy,
             allow_image_generation: command.allow_image_generation,
             fast_mode: command.fast_mode,
+            long_context: command.long_context,
             id: command.id.clone(),
             name: command.name,
             description: command.description,
@@ -999,6 +1002,9 @@ impl AccountGroupStore for MemoryAccountGroupStore {
         record.policy = command.policy;
         if let Some(fast_mode) = command.fast_mode {
             record.fast_mode = fast_mode;
+        }
+        if let Some(long_context) = command.long_context {
+            record.long_context = long_context;
         }
         if let Some(allowed) = command.allow_image_generation {
             record.allow_image_generation = allowed;

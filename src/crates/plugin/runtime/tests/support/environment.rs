@@ -200,6 +200,7 @@ impl Environment {
                     policy: Default::default(),
                     allow_image_generation: true,
                     fast_mode: FastMode::Default,
+                    long_context: false,
                     id: id.clone(),
                     name: format!("fixture {}", id.as_str()),
                     description: None,

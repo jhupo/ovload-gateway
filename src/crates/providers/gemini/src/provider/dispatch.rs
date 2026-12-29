@@ -11,7 +11,7 @@ use bytes::Bytes;
 use flate2::{Compression, write::GzEncoder};
 use futures::{Stream, StreamExt, TryStreamExt};
 use ovload_core::{
-    account::{AccountErrorReason, AccountHistorySnapshot, AccountStateChange, CredentialState},
+    account::{AccountErrorReason, AccountHistorySnapshot, AccountStateChange, CredentialState, ProviderAccount},
     engine::{
         AttemptContext,
         execution::ClientTransport,
@@ -154,7 +154,9 @@ pub fn stream_attempt(
         let count_tokens = matches!(&operation, Operation::CountTokens(_));
         let rpc = if count_tokens { "countTokens" } else { "streamGenerateContent" };
         let (mut active_account, mut active_envelope) = provider
-            .refresh_attempt_credential(selected.account.clone(), false).await?;
+            .refresh_attempt_credential(
+                selected.account.clone(), false, allows_state_mutation(&selected.account, &context),
+            ).await?;
         let validate_account_scope = |account: &ovload_core::account::ProviderAccount, revision| {
             if account.revision() != revision
                 || (!context.is_diagnostic_required_account() && (!account.enabled() || !account.model_access().allows(model.as_str())
@@ -425,35 +427,27 @@ pub fn stream_attempt(
                     let document = serde_json::from_slice(&err_bytes).ok();
                     response_failure(rpc, st, document.as_ref())
                         .warn(Some(active_account.id().as_str()));
-                    if matches!(
-                        classify_upstream_failure(st, &err_bytes),
-                        GeminiFailureDisposition::RefreshOAuthOnce
-                    ) {
-                        let (refreshed_account, refreshed_env) = provider
-                            .refresh_attempt_credential(active_account.clone(), true)
-                            .await?;
-                        validate_refresh_scope(&refreshed_account, refreshed_account.revision())?;
-                        active_account = refreshed_account;
-                        active_envelope = refreshed_env;
-                        let bearer = format!(
-                            "Bearer {}",
-                            active_envelope.access_secret().expose_secret()
-                        );
-                        let mut auth_val = http::header::HeaderValue::from_str(&bearer).map_err(|_| {
-                            ProviderError::new(
-                                ProviderErrorKind::Unauthorized,
-                                UpstreamSendState::NotSent,
-                            )
-                        })?;
-                        auth_val.set_sensitive(true);
-                        headers.insert(http::header::AUTHORIZATION, auth_val);
-                        attempt = 1;
-                        continue;
-                    }
-                    Err(ProviderError::new(
-                        ProviderErrorKind::Unauthorized,
-                        UpstreamSendState::NotSent,
-                    ))?;
+                    let (refreshed_account, refreshed_env) = provider
+                        .refresh_attempt_credential(
+                            active_account.clone(), true, allows_state_mutation(&active_account, &context),
+                        ).await?;
+                    validate_refresh_scope(&refreshed_account, refreshed_account.revision())?;
+                    active_account = refreshed_account;
+                    active_envelope = refreshed_env;
+                    let bearer = format!(
+                        "Bearer {}",
+                        active_envelope.access_secret().expose_secret()
+                    );
+                    let mut auth_val = http::header::HeaderValue::from_str(&bearer).map_err(|_| {
+                        ProviderError::new(
+                            ProviderErrorKind::Unauthorized,
+                            UpstreamSendState::NotSent,
+                        )
+                    })?;
+                    auth_val.set_sensitive(true);
+                    headers.insert(http::header::AUTHORIZATION, auth_val);
+                    attempt = 1;
+                    continue;
                 }
 
                 break (st, ver, req_id, None, stream);
@@ -523,20 +517,16 @@ pub fn stream_attempt(
                     .with_status(status)
                     .with_replay_safe();
                 }
-                if active_account.enabled() && invalid_key {
-                    let result = provider.ports().accounts().apply_state_change(AccountStateChange {
-                        account_id: active_account.id().clone(),
-                        expected_revision: active_account.revision(),
-                        expected_state: Some(active_account.credential_state()),
-                        credential_state: CredentialState::Invalid,
-                        observed_at: SystemTime::now(),
-                        error_reason: Some(AccountErrorReason::CredentialInvalid),
-                        message: None,
-                    }).await;
-                    if let Err(error) = result {
-                        tracing::warn!(account_id = %active_account.id(), error_kind = ?error.kind(),
-                            "Gemini API key state write failed");
-                    }
+                let key_permission_error = status == 403 && document.as_ref().is_some_and(|body| {
+                    body.pointer("/error/status").and_then(Value::as_str) == Some("PERMISSION_DENIED")
+                        || body.pointer("/error/details").and_then(Value::as_array).is_some_and(|details| {
+                            details.iter().any(|detail| matches!(detail.get("reason").and_then(Value::as_str),
+                                Some("PERMISSION_DENIED" | "CONSUMER_INVALID")))
+                        })
+                });
+                if invalid_key || key_permission_error {
+                    write_credential_state(&provider, &active_account, &context,
+                        CredentialState::Invalid, Some(AccountErrorReason::CredentialInvalid)).await;
                 }
                 if let Some(delay) = failure.relay_cooldown() {
                     let result = provider.ports().cooldowns().put_if_later(ProviderCooldown::new(
@@ -585,10 +575,15 @@ pub fn stream_attempt(
                     Err(ProviderError::new(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent))?;
                 }
                 GeminiFailureDisposition::RefreshOAuthOnce => {
-                    Err(ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::NotSent))?;
+                    write_credential_state(&provider, &active_account, &context,
+                        CredentialState::Expired, Some(AccountErrorReason::AccessTokenExpired)).await;
+                    Err(ProviderError::new(ProviderErrorKind::Unauthorized, UpstreamSendState::Sent).with_status(401))?;
                 }
                 GeminiFailureDisposition::AccountActionRequired { verify_url } => {
-                    if let Some(meta_port) = provider.ports().gemini_metadata()
+                    write_credential_state(&provider, &active_account, &context,
+                        CredentialState::Invalid, Some(AccountErrorReason::AccountUnverified)).await;
+                    if allows_state_mutation(&active_account, &context)
+                        && let Some(meta_port) = provider.ports().gemini_metadata()
                         && let Err(error) = meta_port
                             .record_action_required(
                                 active_account.id(),
@@ -601,7 +596,16 @@ pub fn stream_attempt(
                             request_id = context.request_id().as_str(), operation = "write_action_required",
                             error_kind = ?error.kind(), "Gemini action requirement write failed");
                     }
-                    Err(ProviderError::new(ProviderErrorKind::PermissionDenied, UpstreamSendState::NotSent))?;
+                    Err(ProviderError::new(ProviderErrorKind::PermissionDenied, UpstreamSendState::Sent).with_status(403))?;
+                }
+                GeminiFailureDisposition::AccountBanned | GeminiFailureDisposition::AccountPermissionDenied => {
+                    let (state, reason) = if matches!(disposition, GeminiFailureDisposition::AccountBanned) {
+                        (CredentialState::Banned, AccountErrorReason::AccountBanned)
+                    } else {
+                        (CredentialState::Invalid, AccountErrorReason::CredentialInvalid)
+                    };
+                    write_credential_state(&provider, &active_account, &context, state, Some(reason)).await;
+                    Err(ProviderError::new(ProviderErrorKind::PermissionDenied, UpstreamSendState::Sent).with_status(403))?;
                 }
                 GeminiFailureDisposition::SameAccountProdFallback => {
                     Err(ProviderError::new(ProviderErrorKind::Unavailable, UpstreamSendState::NotSent))?;
@@ -622,6 +626,7 @@ pub fn stream_attempt(
                 bytes.extend_from_slice(&chunk);
             }
             let tokens = parse_total_tokens(&bytes).ok_or_else(protocol_error)?;
+            record_credential_success(&provider, &active_account, &context).await;
             let wire = ProtocolWireEvent::raw_json("gemini", Bytes::from(bytes)).map_err(|_| protocol_error())?;
             let meta = ResponseMeta::new(context.request_id().as_str(), &resolved_model);
             let facts = vec![GatewayEvent::Started(meta.clone()), GatewayEvent::Usage(ovload_core::metering::Usage {
@@ -647,6 +652,7 @@ pub fn stream_attempt(
         let mut decoder = BoundedGenerateContentStreamDecoder::default().with_native_tool_call_ids(native_claude);
         let public_model = context.requested_model().map_or(model.as_str(), |id| id.as_str());
         let mut canonical_state = GeminiCanonicalState::new(public_model, &resolved_model);
+        canonical_state.billing_policy = ovload_core::metering::BillingSurchargePolicy::for_attempt(&context);
         let mut image_output = image_request.then(super::images::ImageOutput::default);
         let mut image_stream_bytes: usize = 0;
         let invalid_stream = || {
@@ -777,6 +783,9 @@ pub fn stream_attempt(
         observation = observation.with_timings(final_timings);
         yield ProviderEvent::observation(observation);
 
+        if canonical_state.finish_reason.is_some() && image_output.is_none() {
+            record_credential_success(&provider, &active_account, &context).await;
+        }
         if let Some(output) = image_output {
             let usage = match &terminal_usage {
                 StreamTerminalUsage::Observed(metadata) => {
@@ -789,6 +798,7 @@ pub fn stream_attempt(
             let wire = output.finish(usage.as_ref())?;
             canonical_state.finish_reason = Some(FinishReason::Stop);
             let terminal_facts = canonical_state.finish_with_usage(usage, explicit_pricing, Some("image"))?;
+            record_credential_success(&provider, &active_account, &context).await;
             yield ProviderEvent::canonical_with_wire(terminal_facts, wire);
         } else if let Some(output) = openai_output.as_mut() {
             let terminal_facts = canonical_state.finish(&terminal_usage, explicit_pricing)?;
@@ -803,6 +813,52 @@ pub fn stream_attempt(
     };
 
     Ok(ProviderStream::new(metadata, events, lease).with_account_feedback(feedback))
+}
+
+fn allows_state_mutation(account: &ProviderAccount, context: &AttemptContext) -> bool {
+    !context.is_diagnostic_required_account() || account.enabled()
+}
+
+async fn write_credential_state(
+    provider: &GeminiProvider,
+    account: &ProviderAccount,
+    context: &AttemptContext,
+    state: CredentialState,
+    reason: Option<AccountErrorReason>,
+) {
+    if !allows_state_mutation(account, context) {
+        return;
+    }
+    let message = reason.map(|reason| match reason {
+        AccountErrorReason::AccountUnverified => "Upstream requires account verification",
+        AccountErrorReason::AccountBanned => "Upstream suspended the account",
+        AccountErrorReason::AccessTokenExpired | AccountErrorReason::CredentialExpired => "Upstream rejected the access token",
+        AccountErrorReason::CredentialInvalid => "Upstream account access was denied",
+    }.to_owned());
+    if let Err(error) = provider.ports().accounts().apply_state_change(AccountStateChange {
+        account_id: account.id().clone(),
+        expected_revision: account.revision(),
+        expected_state: Some(account.credential_state()),
+        credential_state: state,
+        observed_at: SystemTime::now(),
+        error_reason: reason,
+        message,
+    }).await {
+        tracing::warn!(account_id = %account.id(), error_kind = ?error.kind(), "Gemini credential state update failed");
+    }
+}
+
+async fn record_credential_success(provider: &GeminiProvider, account: &ProviderAccount, context: &AttemptContext) {
+    if account.credential_state() != CredentialState::Ready || account.last_error_reason().is_some() {
+        write_credential_state(provider, account, context, CredentialState::Ready, None).await;
+    }
+    if allows_state_mutation(account, context)
+        && account.authentication_kind() == "oauth"
+        && let Some(metadata) = provider.ports().gemini_metadata()
+        && let Err(error) = metadata.clear_action_required(account.id(), account.revision()).await
+    {
+        tracing::warn!(account_id = %account.id(), error_kind = ?error.kind(), "Gemini action requirement clear failed");
+    }
 }
 
 fn encode_native_rest_body(body: &Map<String, Value>, model: &str) -> Result<Bytes, ProviderError> {
@@ -970,6 +1026,7 @@ async fn dispatch_single_origin(
 }
 
 struct GeminiCanonicalState {
+    billing_policy: ovload_core::metering::BillingSurchargePolicy,
     model: String,
     resolved_model: String,
     response_id: String,
@@ -982,6 +1039,7 @@ struct GeminiCanonicalState {
 impl GeminiCanonicalState {
     fn new(model: &str, resolved_model: &str) -> Self {
         Self {
+            billing_policy: Default::default(),
             model: model.to_owned(),
             resolved_model: resolved_model.to_owned(),
             response_id: format!("gem_{}", uuid::Uuid::now_v7().simple()),
@@ -1099,13 +1157,14 @@ impl GeminiCanonicalState {
         self.ensure_started(&mut facts);
         if let Some(usage) = usage {
             if let Some(cost) =
-                billing_breakdown_with_override(&self.model, &usage, service_tier, explicit_pricing)
+                billing_breakdown_with_override(&self.model, &usage, service_tier, explicit_pricing, self.billing_policy)
                     .or_else(|| {
                         billing_breakdown_with_override(
                             &self.resolved_model,
                             &usage,
                             service_tier,
                             explicit_pricing,
+                            self.billing_policy,
                         )
                     })
             {
@@ -1422,10 +1481,19 @@ mod stream_completion_tests {
 
         type PortFuture<'a, T> = BoxFuture<'a, Result<T, ProviderStoreError>>;
 
-        struct UnpolledPorts;
+        struct UnpolledPorts(Option<ProviderAccount>);
 
         // Building stream metadata must not call any backing store.
         macro_rules! reject_port_calls {
+            (async $port:ident { $($implemented:item)* } rejecting { $(fn $method:ident($($args:tt)*) -> $result:ty;)* }) => {
+                #[async_trait::async_trait]
+                impl $port for UnpolledPorts {
+                    $($implemented)*
+                    $(async fn $method($($args)*) -> $result {
+                        panic!(concat!("unexpected store call: ", stringify!($method)))
+                    })*
+                }
+            };
             (async $port:ident { $(fn $method:ident($($args:tt)*) -> $result:ty;)* }) => {
                 #[async_trait::async_trait]
                 impl $port for UnpolledPorts {
@@ -1444,11 +1512,29 @@ mod stream_completion_tests {
         }
 
         reject_port_calls!(async ProviderAccountStore {
-            fn create_account(&self, _: NewProviderAccount) -> Result<(), StoreError>;
-            fn get_account(
+            async fn get_account(
                 &self,
-                _: &ProviderAccountId,
-            ) -> Result<Option<ProviderAccount>, StoreError>;
+                id: &ProviderAccountId,
+            ) -> Result<Option<ProviderAccount>, StoreError> {
+                let account = self.0.as_ref().expect("unexpected account lookup");
+                assert_eq!(account.id(), id);
+                Ok(Some(account.clone()))
+            }
+            async fn load_credential(
+                &self,
+                id: &ProviderAccountId,
+                revision: CredentialRevision,
+            ) -> Result<LoadedCredential, StoreError> {
+                let account = self.get_account(id).await?.unwrap();
+                assert_eq!(account.revision(), revision);
+                let fields = serde_json::json!({"access_token":"fixture", "refresh_token":"fixture"});
+                Ok(LoadedCredential {
+                    account,
+                    credential: ovload_core::account::PlaintextCredential::new(fields.as_object().unwrap().clone()),
+                })
+            }
+        } rejecting {
+            fn create_account(&self, _: NewProviderAccount) -> Result<(), StoreError>;
             fn list_accounts(&self) -> Result<Vec<ProviderAccount>, StoreError>;
             fn list_for_provider(
                 &self,
@@ -1459,11 +1545,6 @@ mod stream_completion_tests {
                 &self,
                 _: ProviderRefreshQuery,
             ) -> Result<Vec<LoadedCredential>, StoreError>;
-            fn load_credential(
-                &self,
-                _: &ProviderAccountId,
-                _: CredentialRevision,
-            ) -> Result<LoadedCredential, StoreError>;
             fn load_current_credential(
                 &self,
                 _: &ProviderAccountId,
@@ -1669,12 +1750,19 @@ mod stream_completion_tests {
             ) -> PortFuture<'a, OAuthPendingConsumeOutcome>;
         });
 
-        reject_port_calls!(ProviderRuntimePolicyPort {
-            fn load_refresh_policy(&self) -> PortFuture<'_, ProviderRefreshPolicy>;
-        });
+        impl ProviderRuntimePolicyPort for UnpolledPorts {
+            fn load_refresh_policy(&self) -> PortFuture<'_, ProviderRefreshPolicy> {
+                assert!(self.0.is_some(), "unexpected refresh policy lookup");
+                Box::pin(async { ProviderRefreshPolicy::try_new(Duration::from_secs(300), std::num::NonZeroU32::MIN) })
+            }
+        }
 
         pub(super) fn new() -> ProviderStorePorts {
-            let ports = Arc::new(UnpolledPorts);
+            with_account(None)
+        }
+
+        pub(super) fn with_account(account: Option<ProviderAccount>) -> ProviderStorePorts {
+            let ports = Arc::new(UnpolledPorts(account));
             ProviderStorePorts::new(
                 ports.clone(),
                 ports.clone(),
@@ -1689,6 +1777,39 @@ mod stream_completion_tests {
                 ports,
             )
         }
+    }
+
+    #[tokio::test]
+    async fn disabled_diagnostic_catalog_does_not_expire_rejected_oauth_grant() {
+        use ovload_admin::ports::provider::ProviderAdminErrorKind;
+        use ovload_core::{account::{CredentialRevision, ProviderAccountId, QuotaState}, routing::ProviderKind};
+
+        let kind = ProviderKind::new("gemini").unwrap();
+        let account = ProviderAccount::new(
+            ProviderAccountId::new("acct_disabled_diagnostic").unwrap(),
+            kind.clone(),
+            "Disabled diagnostic fixture".to_owned(),
+            None,
+            "oauth".to_owned(),
+            CredentialRevision::new(1).unwrap(),
+            Some(SystemTime::UNIX_EPOCH),
+        ).with_account_facts(false, CredentialState::Ready, QuotaState::unknown(), None, None);
+        let provider = GeminiProvider::new(
+            kind,
+            crate::GeminiConfig::default(),
+            unpolled_ports::with_account(Some(account.clone())),
+            Arc::new(crate::transport::http2::GatewayHttp2Transport::new(1).unwrap()),
+        );
+        let body = serde_json::json!({"error":"invalid_grant"});
+        let failure = response_failure("oauth_automatic_refresh", 400, Some(&body));
+        let result = crate::provider::TEST_REFRESH_FAILURE.scope(
+            failure,
+            provider.account_catalog_with_state_mutation(account.id(), false, account.enabled()),
+        ).await;
+        assert!(matches!(result, Err(error) if error.kind() == ProviderAdminErrorKind::CredentialRefreshRequired));
+        let persisted = provider.repository().get_account(account.id()).await.unwrap();
+        assert_eq!(persisted.credential_state(), CredentialState::Ready);
+        assert!(persisted.last_error_reason().is_none());
     }
 
     #[test]

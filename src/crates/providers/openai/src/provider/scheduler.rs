@@ -14,14 +14,10 @@ pub(super) fn apply_codex_fast_policy(
     mode: FastMode,
     presentation: Option<&ModelPresentation>,
 ) -> bool {
-    let effective_mode = if account_allows_fast {
-        mode
-    } else {
-        FastMode::Disabled
-    };
     let tiers = presentation.map_or(&[][..], ModelPresentation::service_tiers);
     request.apply_fast_policy(
-        effective_mode,
+        mode,
+        account_allows_fast,
         tiers.iter().any(|tier| tier.id() == "priority"),
         tiers.iter().any(|tier| tier.id() == "ultrafast"),
     )
@@ -205,23 +201,26 @@ impl AccountScheduler for CodexAccountScheduler {
             crate::credential::CodexRuntimeAuthentication::OAuth(_)
         );
         let candidate_presentation = candidate.model_presentation().cloned();
-        let model_presentation = if codex_oauth {
+        let (model_presentation, tier_presentation) = if codex_oauth {
             let catalog_error = |_| {
                 provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
             };
             if let Some(snapshot) = self.provider.catalog.cached().map_err(catalog_error)? {
-                snapshot
+                let account_presentation = snapshot
                     .account_model(lease.account(), upstream_model.as_str())
                     .map_err(catalog_error)?
-                    .map(super::observation::codex_model_presentation)
-                    .or(candidate_presentation)
+                    .map(super::observation::codex_model_presentation);
+                (
+                    account_presentation.clone().or(candidate_presentation),
+                    account_presentation,
+                )
             } else {
-                candidate_presentation
+                (candidate_presentation, None)
             }
         } else {
-            candidate_presentation
+            (candidate_presentation, None)
         };
-        // Apply group routing to OAuth only, before attempt middleware can override it.
+        // Expose the resolved tier to native middleware and adapters.
         if codex_oauth && generate.protocol_payload().protocol() == PROVIDER_NAME {
             let mut request =
                 CodexResponsesRequest::from_body(generate.protocol_payload().body().clone());
@@ -229,7 +228,7 @@ impl AccountScheduler for CodexAccountScheduler {
                 &mut request,
                 lease.allows_fast_mode(),
                 context.fast_mode(),
-                model_presentation.as_ref(),
+                tier_presentation.as_ref(),
             ) {
                 let invalid = || {
                     provider_error(ProviderErrorKind::InvalidRequest, UpstreamSendState::NotSent)
@@ -302,6 +301,7 @@ impl AccountScheduler for CodexAccountScheduler {
                                             account_selection_wait_ms,
                                             frozen_requirements,
                                             model_presentation,
+                                            tier_presentation,
                                         },
                                     )
                                     .await

@@ -741,7 +741,7 @@ async fn inference_transport_should_scope_forbidden_failures_from_safe_metadata(
         ),
         (
             json!({"error": {"code": "permission_denied", "message": "request rejected", "details": {"check": "SAFETY_CHECK_TYPE_INPUT"}}}),
-            GrokInferenceTransportErrorKind::PermissionDenied,
+            GrokInferenceTransportErrorKind::SafetyRejected,
             false,
             Some("permission_denied"),
         ),
@@ -750,6 +750,18 @@ async fn inference_transport_should_scope_forbidden_failures_from_safe_metadata(
             GrokInferenceTransportErrorKind::SafetyRejected,
             false,
             Some("invalid_token"),
+        ),
+        (
+            json!({"error": {"code": "cyber_policy", "type": "permission_denied"}}),
+            GrokInferenceTransportErrorKind::SafetyRejected,
+            false,
+            Some("cyber_policy"),
+        ),
+        (
+            json!({"error": {"code": "permission_denied", "type": "permission_denied"}}),
+            GrokInferenceTransportErrorKind::PermissionDenied,
+            false,
+            Some("permission_denied"),
         ),
         (
             json!({"error": {"code": "policy_denied", "message": "request rejected"}}),

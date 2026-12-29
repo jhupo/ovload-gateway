@@ -104,15 +104,13 @@ impl UpstreamAccountConnection for SelectedConnection {
     fn calculate_cost(&self, tier: Option<&str>, usage: &Usage) -> Option<CalculatedCost> {
         crate::transport::canonical::grok_billing_breakdown_with_override(
             self.model.as_str(),
-            usage.input_tokens?,
-            usage.output_tokens?,
-            usage.cached_input_tokens.unwrap_or(0),
-            usage.cache_write_input_tokens.unwrap_or(0),
+            usage,
             tier,
             self.context
                 .pricing()
                 .get(XAI_PROVIDER_NAME)
                 .and_then(|models| models.get(self.model.as_str())),
+            ovload_core::metering::BillingSurchargePolicy::for_attempt(&self.context),
         )
         .map(|cost| cost.calculated_cost())
     }

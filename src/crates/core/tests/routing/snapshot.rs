@@ -1705,17 +1705,8 @@ fn fast_mode_merges_only_bound_groups_without_changing_account_scope() {
     for (mode, other_mode, expected) in [
         (FastMode::Default, FastMode::Default, FastMode::Default),
         (FastMode::Default, FastMode::Enabled, FastMode::Enabled),
-        (FastMode::Default, FastMode::Disabled, FastMode::Disabled),
         (FastMode::Enabled, FastMode::Default, FastMode::Enabled),
         (FastMode::Enabled, FastMode::Enabled, FastMode::Enabled),
-        (FastMode::Enabled, FastMode::Ultrafast, FastMode::Ultrafast),
-        (FastMode::Ultrafast, FastMode::Enabled, FastMode::Ultrafast),
-        (FastMode::Ultrafast, FastMode::Default, FastMode::Ultrafast),
-        (FastMode::Ultrafast, FastMode::Disabled, FastMode::Disabled),
-        (FastMode::Enabled, FastMode::Disabled, FastMode::Disabled),
-        (FastMode::Disabled, FastMode::Default, FastMode::Disabled),
-        (FastMode::Disabled, FastMode::Enabled, FastMode::Disabled),
-        (FastMode::Disabled, FastMode::Disabled, FastMode::Disabled),
     ] {
         for group_enabled in [false, true] {
             for bound in [false, true] {
@@ -1749,7 +1740,8 @@ fn fast_mode_merges_only_bound_groups_without_changing_account_scope() {
                             "Open".to_owned(),
                             true,
                         )
-                        .with_fast_mode(other_mode),
+                        .with_fast_mode(other_mode)
+                        .with_long_context(other_mode == FastMode::Enabled),
                     ],
                     vec![SnapshotProviderAccountFacts::new(
                         account_id.clone(),
@@ -1788,6 +1780,7 @@ fn fast_mode_merges_only_bound_groups_without_changing_account_scope() {
                     if bound { expected } else { FastMode::Default },
                     "mode={mode:?}, other={other_mode:?}, enabled={group_enabled}, bound={bound}"
                 );
+                assert_eq!(plan.long_context(), bound && other_mode == FastMode::Enabled);
             }
         }
     }
@@ -1990,7 +1983,7 @@ fn deleted_price_blocks_direct_and_mapped_model_routes_but_not_frozen_requests()
 }
 
 #[test]
-fn group_prices_inherit_gateway_rates_and_freeze_multiplier_and_overrides() {
+fn group_prices_inherit_gateway_rates_and_freeze_multiplier() {
     let original = super::snapshot();
     let prices: ovload_core::metering::PricingOverrides = serde_json::from_value(serde_json::json!({"openai":{"gpt-5.5":{"multiplierBps":10000,"bands":{"standard":{"input":"2","output":"8","cacheRead":"0.5","cacheWrite":"2"}}}}})).unwrap();
     let snapshot = original
@@ -2012,8 +2005,7 @@ fn group_prices_inherit_gateway_rates_and_freeze_multiplier_and_overrides() {
     let price = &inherited_prices["openai"]["gpt-5.5"];
     assert_eq!(price.multiplier_bps, 15000);
     assert_eq!(String::from(price.bands["standard"].input), "2");
-    let group=serde_json::from_value(serde_json::json!({"peak":null,"modelPrices":{"gpt-5.5":{"input":"3","output":"9","cacheRead":"1","cacheWrite":"3"}}})).unwrap();
-    let custom_scope = scope.with_pricing(Some((20000, group)));
+    let custom_scope = scope.with_pricing(Some((20000, Default::default())));
     let overridden = snapshot
         .plan(
             &model,
@@ -2024,7 +2016,7 @@ fn group_prices_inherit_gateway_rates_and_freeze_multiplier_and_overrides() {
         .unwrap();
     assert_eq!(
         String::from(overridden.pricing()["openai"]["gpt-5.5"].bands["standard"].input),
-        "3"
+        "2"
     );
     assert_eq!(
         overridden.pricing()["openai"]["gpt-5.5"].multiplier_bps,
@@ -2041,14 +2033,10 @@ fn group_prices_inherit_gateway_rates_and_freeze_multiplier_and_overrides() {
 }
 
 #[test]
-fn model_pricing_gate_resolves_aliases_partial_fields_and_explicit_zero() {
+fn model_pricing_gate_resolves_aliases_and_preserves_group_multiplier() {
     use ovload_core::{metering::PricingOverrides, validation::RoutingError};
     let snapshot = super::snapshot();
-    let scope = (*snapshot.all_account_scope()).clone().with_pricing(Some((
-        15000,
-        serde_json::from_value(serde_json::json!({"modelPrices":{"gpt-5.4":{"output":"0"}}}))
-            .unwrap(),
-    )));
+    let scope = (*snapshot.all_account_scope()).clone().with_pricing(Some((15000, Default::default())));
     let operation = super::operation();
     let plan = snapshot
         .plan(
@@ -2073,7 +2061,7 @@ fn model_pricing_gate_resolves_aliases_partial_fields_and_explicit_zero() {
     let price = &frozen["openai"]["gpt-5.5"];
     assert_eq!(price.multiplier_bps, 15000);
     assert_eq!(price.bands["standard"].input.decimal().canonical(), "2");
-    assert_eq!(price.bands["standard"].output.decimal().canonical(), "0");
+    assert_eq!(price.bands["standard"].output.decimal().canonical(), "8");
     assert_eq!(
         price.bands["standard"].cache_read.decimal().canonical(),
         "0.5"
@@ -2288,13 +2276,7 @@ fn explicit_pricing_parent_is_scoped_to_provider_and_freezes_exact_variant_price
             ));
         }
     }
-    let group = scope.as_ref().clone().with_pricing(Some((
-        12_000,
-        serde_json::from_value(serde_json::json!({
-            "modelPrices":{"basic":{"cacheRead":"0"},"selectable-id":{"output":"5"}}
-        }))
-        .unwrap(),
-    )));
+    let group = scope.as_ref().clone().with_pricing(Some((12_000, Default::default())));
     let frozen = snapshot
         .plan(&id, &operation, Arc::new(group), &Default::default())
         .unwrap()
@@ -2303,29 +2285,18 @@ fn explicit_pricing_parent_is_scoped_to_provider_and_freezes_exact_variant_price
         .pricing();
     let variant = &frozen["gemini"][id.as_str()];
     assert_eq!(variant.multiplier_bps, 12_000);
-    assert_eq!(variant.bands["standard"].output.decimal().canonical(), "5");
-    assert_eq!(
-        variant.bands["standard"].cache_read.decimal().canonical(),
-        "0"
-    );
+    assert_eq!(variant.bands["standard"], defaults["gemini"]["basic"].bands["standard"]);
 }
 
 #[test]
-fn public_catalog_checks_group_alias_operation_and_partial_prices_on_one_provider() {
+fn public_catalog_checks_group_alias_operation_and_gateway_prices_on_one_provider() {
     let snapshot = super::snapshot();
     let public = PublicModelId::new("chat").unwrap();
     let scope = snapshot
         .all_account_scope()
         .as_ref()
         .clone()
-        .with_model_routes(Some(BTreeMap::from([("chat".into(), "gpt-5.5".into())])))
-        .with_pricing(Some((
-            10_000,
-            serde_json::from_value(serde_json::json!({
-                "modelPrices": {"chat": {"output":"0"}}
-            }))
-            .unwrap(),
-        )));
+        .with_model_routes(Some(BTreeMap::from([("chat".into(), "gpt-5.5".into())])));
     let openai = ovload_core::routing::PublicModelProtocol::OpenAi;
     assert!(
         snapshot
@@ -2999,9 +2970,6 @@ fn group_catalog_diagnostics_use_same_alias_account_and_price_gates_as_discovery
         )],
         vec![
             SnapshotAccountGroupFacts::new(group_a.clone(), "A".into(), true)
-                .with_pricing(10_000, serde_json::from_value(serde_json::json!({
-                    "modelPrices": {"alias": {"input":"0", "output":"0", "cacheRead":"0", "cacheWrite":"0"}}
-                })).unwrap())
                 .with_model_routes(Some([("alias".into(), "a-free".into())].into())),
             SnapshotAccountGroupFacts::new(group_b.clone(), "B".into(), true),
         ],
@@ -3026,7 +2994,7 @@ fn group_catalog_diagnostics_use_same_alias_account_and_price_gates_as_discovery
         "input":"0","output":"0","cacheRead":"0","cacheWrite":"0"
     }}});
     let prices =
-        serde_json::from_value(serde_json::json!({"gemini":{"shared":zero, "b-only":zero}}))
+        serde_json::from_value(serde_json::json!({"gemini":{"shared":zero, "b-only":zero, "a-free":zero}}))
             .unwrap();
     let result = snapshot
         .group_catalog_diagnostics(&group_a, &account_a, &prices)

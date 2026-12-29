@@ -116,6 +116,11 @@ export function AccountStatus({ account }: { account: UpstreamAccount }) {
         <span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
         {t(`upstreamAccounts.statuses.${status}`)}
       </Badge>
+      {status === 'error' && account.errorReason && (
+        <span className='text-xs text-muted-foreground' title={account.errorMessage ?? undefined}>
+          {t(`upstreamAccounts.errorReasons.${account.errorReason}`)}
+        </span>
+      )}
       {!terminal && recovery && <span className='text-xs text-muted-foreground'>{t('upstreamAccounts.recoveryAt', { date: recovery })}</span>}
       {!terminal && quota.recoveryProbeRequired && <span className='text-xs text-muted-foreground'>{t('upstreamAccounts.probeRequired')}</span>}
     </div>

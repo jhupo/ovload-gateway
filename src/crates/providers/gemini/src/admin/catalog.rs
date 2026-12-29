@@ -140,6 +140,7 @@ impl GeminiProvider {
     async fn fetch_quota_sync_with_refresh(
         &self,
         account: ProviderAccount,
+        allows_state_mutation: bool,
         attempted_revision: &mut CredentialRevision,
         channel: &mut Option<GeminiChannelKind>,
         attempt: &mut CatalogAttempt,
@@ -152,7 +153,7 @@ impl GeminiProvider {
         Box<CatalogFetchError>,
     > {
         let (mut active_account, mut active_env) =
-            match self.refresh_oauth_if_needed(account.clone(), false).await {
+            match self.refresh_oauth(account.clone(), false, false, allows_state_mutation).await {
                 Ok(pair) => pair,
                 Err(err) if err.kind() == ovload_core::error::ProviderErrorKind::Unauthorized => {
                     return Err(admin_err(ProviderAdminErrorKind::CredentialRefreshRequired).into());
@@ -191,7 +192,7 @@ impl GeminiProvider {
                     failure.warn(Some(active_account.id().as_str()));
                 }
                 let (refreshed_account, refreshed_env) = self
-                    .refresh_oauth_if_needed(active_account, true)
+                    .refresh_oauth(active_account, true, false, allows_state_mutation)
                     .await
                     .map_err(|e| {
                         if e.kind() == ovload_core::error::ProviderErrorKind::Unauthorized {
@@ -304,6 +305,7 @@ impl GeminiProvider {
     pub(crate) async fn refresh_catalog_document(
         &self,
         account: ProviderAccount,
+        allows_state_mutation: bool,
     ) -> Result<(CredentialRevision, GeminiCatalogSnapshot), ProviderAdminError> {
         if account.authentication_kind() == "api_key" {
             let revision = account.revision();
@@ -343,6 +345,7 @@ impl GeminiProvider {
             deadline,
             self.fetch_quota_sync_with_refresh(
                 account.clone(),
+                allows_state_mutation,
                 &mut revision,
                 &mut channel,
                 &mut attempt,
@@ -381,6 +384,9 @@ impl GeminiProvider {
                     reason = error.reason,
                     "Gemini catalog refresh failed"
                 );
+                if !allows_state_mutation {
+                    return Err(error.error);
+                }
                 let current = self
                     .repository()
                     .get_account(account.id())
@@ -429,6 +435,9 @@ impl GeminiProvider {
                 return Err(error.error);
             }
         };
+        if !allows_state_mutation {
+            return Ok((account.revision(), sync.catalog));
+        }
         let prior = self.catalog_document(&account).await?;
         let mut plan_facts = prior.get("plan_observation").cloned();
         let mut plan = None;

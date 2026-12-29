@@ -98,7 +98,6 @@ impl RoutingPlan {
             );
             let Some(mut price) = tariffs.resolve(
                 &self.account_scope,
-                self.pricing_model.as_deref(),
                 model,
                 operation_fee,
             ) else {
@@ -164,7 +163,6 @@ impl<'a> ProviderTariffs<'a> {
     pub(super) fn resolve(
         &self,
         scope: &FrozenAccountScope,
-        public_model: Option<&str>,
         upstream_model: &str,
         operation_fee: Option<&str>,
     ) -> Option<ModelPriceOverride> {
@@ -200,35 +198,6 @@ impl<'a> ProviderTariffs<'a> {
             price.realtime_session_usd.get_or_insert(OperationFee::ZERO);
         }
         if let Some((multiplier, group)) = scope.group_pricing() {
-            let patches = [
-                parent.map(String::as_str),
-                Some(upstream_model),
-                public_model,
-            ]
-            .into_iter()
-            .flatten()
-            .filter_map(|id| group.model_prices.get(id));
-            let patch = patches.fold(None, |lower, higher| {
-                let lower: crate::metering::GroupTokenPrices = lower.unwrap_or_default();
-                Some(crate::metering::GroupTokenPrices {
-                    input: higher.input.or(lower.input),
-                    output: higher.output.or(lower.output),
-                    cache_read: higher.cache_read.or(lower.cache_read),
-                    cache_write: higher.cache_write.or(lower.cache_write),
-                })
-            });
-            if let Some(patch) = patch.filter(|_| operation_fee.is_none()) {
-                let rates =
-                    patch.resolve(resolved.as_ref().and_then(|p| p.bands.get("standard")))?;
-                let entry = resolved.get_or_insert_with(|| ModelPriceOverride {
-                    search_call_usd: None,
-                    realtime_session_usd: None,
-                    deleted: false,
-                    multiplier_bps: 10_000,
-                    bands: Default::default(),
-                });
-                entry.bands.insert("standard".into(), rates);
-            }
             if let Some(price) = &mut resolved {
                 price.multiplier_bps = group.multiplier_at(*multiplier, chrono::Utc::now());
             }

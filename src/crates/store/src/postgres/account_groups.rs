@@ -336,6 +336,7 @@ impl AccountGroupStore for PgAccountGroupRepository {
                 "name".to_owned(),
                 "description".to_owned(),
                 "fast_mode".to_owned(),
+                "long_context".to_owned(),
                 "allow_image_generation".to_owned(),
             ],
         );
@@ -373,6 +374,7 @@ impl AccountGroupStore for PgAccountGroupRepository {
                 "name".to_owned(),
                 "description".to_owned(),
                 "fast_mode".to_owned(),
+                "long_context".to_owned(),
                 "allow_image_generation".to_owned(),
                 "visibility".to_owned(),
                 "retail_multiplier_bps".to_owned(),
@@ -391,7 +393,7 @@ impl AccountGroupStore for PgAccountGroupRepository {
                     validate_override_users(transaction, &command.policy.controls).await?;
                     let result = sqlx::query(
                         "update account_groups
-                 set name = $2, description = $3, color = $4, fast_mode = coalesce($5, fast_mode), allow_image_generation = coalesce($6, allow_image_generation), visibility=$7, retail_multiplier_bps=$8, model_routes_json=$9, pricing_json=$10, platform=$11, controls_json=$12, updated_at = now()
+                 set name = $2, description = $3, color = $4, fast_mode = coalesce($5, fast_mode), allow_image_generation = coalesce($6, allow_image_generation), visibility=$7, retail_multiplier_bps=$8, model_routes_json=$9, pricing_json=$10, platform=$11, controls_json=$12, long_context=coalesce($13, long_context), updated_at = now()
                  where id = $1",
                     )
                     .bind(command.id.as_str())
@@ -406,6 +408,7 @@ impl AccountGroupStore for PgAccountGroupRepository {
                     .bind(sqlx::types::Json(command.policy.pricing))
                     .bind(command.policy.platform)
                     .bind(sqlx::types::Json(command.policy.controls))
+                    .bind(command.long_context)
                     .execute(&mut **transaction)
                     .await
                     .map_err(|error| map_group_write_error(error, command.id.as_str()))?;
@@ -518,7 +521,7 @@ impl AccountGroupStore for PgAccountGroupRepository {
 
 fn group_select() -> QueryBuilder<Postgres> {
     QueryBuilder::new(
-        "select g.id, g.name, g.description, g.color, g.enabled, g.fast_mode, g.allow_image_generation, g.visibility, g.retail_multiplier_bps, g.model_routes_json, g.pricing_json, g.controls_json, g.platform, g.created_at, g.updated_at,
+        "select g.id, g.name, g.description, g.color, g.enabled, g.fast_mode, g.long_context, g.allow_image_generation, g.visibility, g.retail_multiplier_bps, g.model_routes_json, g.pricing_json, g.controls_json, g.platform, g.created_at, g.updated_at,
                 coalesce(members.member_count, 0)::bigint as member_count,
                 coalesce(keys.client_key_count, 0)::bigint as client_key_count,
                 coalesce(members.provider_counts, '{}'::jsonb) as provider_counts
@@ -655,6 +658,9 @@ fn group_record(row: &sqlx::postgres::PgRow) -> StoreResult<AccountGroupRecord> 
                 .map_err(|source| invalid("invalid fast_mode").with_source(source))?,
         )
         .ok_or_else(|| invalid("invalid fast_mode"))?,
+        long_context: row
+            .try_get("long_context")
+            .map_err(|source| invalid("invalid long_context").with_source(source))?,
         id: AccountGroupId::new(
             row.try_get::<String, _>("id")
                 .map_err(|source| invalid("invalid id").with_source(source))?,
@@ -846,8 +852,8 @@ pub(crate) async fn insert_account_group_in_transaction(
     validate_override_users(transaction, &command.policy.controls).await?;
     sqlx::query(
         "insert into account_groups
-         (id, name, description, color, fast_mode, allow_image_generation, visibility, retail_multiplier_bps, model_routes_json, pricing_json, platform, controls_json, enabled, created_at, updated_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, now(), now())",
+         (id, name, description, color, fast_mode, allow_image_generation, visibility, retail_multiplier_bps, model_routes_json, pricing_json, platform, controls_json, long_context, enabled, created_at, updated_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, now(), now())",
     )
     .bind(command.id.as_str())
     .bind(&command.name)
@@ -861,6 +867,7 @@ pub(crate) async fn insert_account_group_in_transaction(
     .bind(sqlx::types::Json(&command.policy.pricing))
     .bind(&command.policy.platform)
     .bind(sqlx::types::Json(&command.policy.controls))
+    .bind(command.long_context)
     .execute(&mut **transaction)
     .await
     .map_err(|error| map_group_write_error(error, command.id.as_str()))?;

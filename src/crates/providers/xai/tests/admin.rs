@@ -350,15 +350,15 @@ async fn xai_admin_provider_validates_known_billing_breakdown() {
             cache_write_input_tokens: Some(0),
             total: CurrencyCost {
                 currency: "USD".to_owned(),
-                amount: "0.00046".parse().expect("amount"),
+                amount: "0.000345".parse().expect("amount"),
             },
         })
         .expect("billing breakdown")
         .expect("known Priority pricing");
     assert_eq!(priority.service_tier.as_deref(), Some("priority"));
     assert_eq!(priority.standard_amount.amount.as_str(), "0.00023");
-    assert_eq!(priority.input_price_per_million.amount.as_str(), "4");
-    assert_eq!(priority.multiplier_percent, 200);
+    assert_eq!(priority.input_price_per_million.amount.as_str(), "3");
+    assert_eq!(priority.multiplier_percent, 150);
 }
 
 #[tokio::test]
@@ -1415,7 +1415,7 @@ async fn usage_quote_reuses_native_priority_prices() {
         },
     };
     let price = admin.evaluate_usage_pricing(&input, None).unwrap().unwrap();
-    assert_eq!(price.total_amount().amount().canonical(), "0.000435");
+    assert_eq!(price.total_amount().amount().canonical(), "0.00032625");
 }
 
 #[tokio::test]

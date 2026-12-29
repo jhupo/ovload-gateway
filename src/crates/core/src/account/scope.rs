@@ -252,6 +252,7 @@ pub struct FrozenAccountScope {
     model_routes: Option<Arc<BTreeMap<String, String>>>,
     allow_image_generation: bool,
     fast_mode: FastMode,
+    long_context: bool,
     request_profiles: BTreeMap<ProviderKind, super::OpaqueProviderData>,
     directory: Arc<RuntimeAccountDirectory>,
     client_scope: ClientRoutingScope,
@@ -355,6 +356,17 @@ impl FrozenAccountScope {
     }
 
     #[must_use]
+    pub const fn with_long_context(mut self, long_context: bool) -> Self {
+        self.long_context = long_context;
+        self
+    }
+
+    #[must_use]
+    pub const fn long_context(&self) -> bool {
+        self.long_context
+    }
+
+    #[must_use]
     pub fn new(directory: Arc<RuntimeAccountDirectory>, client_scope: ClientRoutingScope) -> Self {
         let provider_kinds = match &client_scope {
             ClientRoutingScope::AllAccounts => Arc::new(directory.providers_with_accounts.clone()),
@@ -366,6 +378,7 @@ impl FrozenAccountScope {
             group_controls: Default::default(),
             allow_image_generation: true,
             fast_mode: FastMode::Default,
+            long_context: false,
             request_profiles: BTreeMap::new(),
             directory,
             client_scope,

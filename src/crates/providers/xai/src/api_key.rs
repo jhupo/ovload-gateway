@@ -559,24 +559,19 @@ fn evaluate_pricing(
     usage: &Usage,
     service_tier: Option<&str>,
     pricing: Option<&ModelPriceOverride>,
+    policy: ovload_core::metering::BillingSurchargePolicy,
 ) -> Option<CalculatedCostBreakdown> {
     if usage.image_input_tokens.is_some_and(|v| v > 0)
         || usage.image_output_tokens.is_some_and(|v| v > 0)
     {
         return None;
     }
-    let input = usage.input_tokens?;
-    let output = usage.output_tokens?;
-    let cached = usage.cached_input_tokens.unwrap_or(0);
-    let written = usage.cache_write_input_tokens.unwrap_or(0);
     grok_billing_breakdown_with_override(
         model,
-        input,
-        output,
-        cached,
-        written,
+        usage,
         service_tier,
         pricing,
+        policy,
     )
 }
 
@@ -682,15 +677,16 @@ impl XaiApiProvider {
         failure: &ProviderError,
         diagnostic: bool,
     ) {
-        if diagnostic || !account.enabled() || failure.send_state() == UpstreamSendState::NotSent {
+        if !account.enabled() || failure.send_state() == UpstreamSendState::NotSent {
             return;
         }
         let update = async {
             match failure.kind() {
-                ProviderErrorKind::Unauthorized => self
+                _ if is_api_key_rejection(failure) => self
                     .write_state(account, CredentialState::Invalid)
                     .await
                     .map(|_| ()),
+                _ if diagnostic => Ok(()),
                 _ => {
                     let Some(delay) = failure.relay_cooldown() else {
                         return Ok(());
@@ -793,6 +789,11 @@ impl XaiApiProvider {
         }
         Ok(true)
     }
+}
+
+fn is_api_key_rejection(failure: &ProviderError) -> bool {
+    failure.kind() == ProviderErrorKind::Unauthorized
+        || crate::provider::is_account_permission_denial(failure)
 }
 
 struct SelectedAccount {
@@ -1338,7 +1339,8 @@ fn run_native_stream(
             NativeApiRequest::Generate(body, _) => {
                 let model = model.as_ref().ok_or_else(denied_req)?.as_str();
                 let decoder = GrokCanonicalDecoder::for_responses_body(model, &body)
-                    .with_pricing(context.model_pricing(&provider.kind, model).cloned());
+                    .with_pricing(context.model_pricing(&provider.kind, model).cloned())
+                    .with_billing_policy(&context);
                 let tier = body.get("service_tier").and_then(Value::as_str).map(str::to_owned);
                 let body = if native_stream.is_some() {
                     Value::Object(body)
@@ -1659,6 +1661,7 @@ impl UpstreamAccountConnection for ManagedConnection {
             service_tier.or(self.requested_service_tier.as_deref()),
             self.context
                 .model_pricing(&self.provider.kind, self.model.as_str()),
+            ovload_core::metering::BillingSurchargePolicy::for_attempt(&self.context),
         )
         .map(|b| b.calculated_cost())
     }
@@ -2036,6 +2039,7 @@ impl ProviderAdmin for XaiApiProvider {
             &input.usage,
             input.service_tier.as_deref(),
             explicit_pricing,
+            Default::default(),
         ))
     }
     async fn preview_import_models(
@@ -2599,6 +2603,7 @@ mod tests {
         for (index, (status, body, retry_after, kind, delay, cooldown)) in [
             (401, "", "", ProviderErrorKind::Unauthorized, None, None),
             (403, "", "", ProviderErrorKind::PermissionDenied, None, None),
+            (403, r#"{"error":{"code":"cyber_policy"}}"#, "", ProviderErrorKind::PermissionDenied, None, None),
             (
                 429,
                 r#"{"error":{"code":"insufficient_quota"}}"#,
@@ -2642,6 +2647,7 @@ mod tests {
             assert_eq!(error.send_state(), UpstreamSendState::Sent);
             assert_eq!(error.replay_is_safe(), matches!(status, 401 | 403 | 429));
             assert_eq!(error.kind(), kind);
+            assert_eq!(is_api_key_rejection(&error), status == 401 || (status == 403 && body.is_empty()));
             assert_eq!(error.retry_after(), delay.map(Duration::from_secs));
             assert_eq!(error.relay_cooldown(), cooldown.map(Duration::from_secs));
         }

@@ -280,6 +280,7 @@ impl ProviderAdmin for ClaudeProvider {
             &usage,
             input.service_tier.as_deref(),
             None,
+            Default::default(),
         ) else {
             return Ok(None);
         };
@@ -318,6 +319,7 @@ impl ProviderAdmin for ClaudeProvider {
             &input.usage,
             input.service_tier.as_deref(),
             explicit_pricing,
+            Default::default(),
         ))
     }
 

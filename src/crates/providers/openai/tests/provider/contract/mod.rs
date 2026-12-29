@@ -412,7 +412,7 @@ async fn native_openai_claims_translated_session_affinity_before_send() {
 }
 
 #[tokio::test]
-async fn attempt_middleware_overrides_resolved_settings_and_headers() {
+async fn attempt_middleware_overrides_headers_without_bypassing_the_tier_gate() {
     let store = Arc::new(MemoryAccountStore::default());
     create_account(&store, "acct_provider_contract").await;
     let server = MockServer::start().await;
@@ -462,7 +462,7 @@ async fn attempt_middleware_overrides_resolved_settings_and_headers() {
                         ),
                     ],
                 }),
-                FastMode::Disabled,
+                FastMode::Default,
             ),
         )
         .await
@@ -479,7 +479,7 @@ async fn attempt_middleware_overrides_resolved_settings_and_headers() {
     }
     let requests = server.received_requests().await.unwrap();
     let sent = captured_request_body(&requests[0]);
-    assert_eq!(sent["service_tier"], "priority");
+    assert!(sent.get("service_tier").is_none());
     assert_eq!(
         captured_header_values(&requests[0], "authorization"),
         vec![b"Bearer plugin-override".to_vec()]
@@ -516,7 +516,7 @@ async fn attempt_middleware_overrides_resolved_settings_and_headers() {
     assert_eq!(requests.len(), 2);
     assert_eq!(
         captured_header_values(&requests[1], "x-codex-routing-hint"),
-        vec![b"model=gpt-5.4;tier=priority".to_vec()]
+        vec![b"model=gpt-5.4".to_vec()]
     );
 }
 
@@ -8406,7 +8406,7 @@ async fn completed_response_persists_session_affinity_before_stream_consumer_sto
     drop(stream);
 
     assert_eq!(affinity.binding_count(), 1);
-    assert_eq!(observed_service_tier.as_deref(), Some("priority"));
+    assert_eq!(observed_service_tier, None);
     assert_eq!(upstream_service_tier.as_deref(), Some("default"));
 }
 
@@ -8419,7 +8419,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 false,
                 Some(json!("priority")),
                 Some("default"),
-                Some("priority"),
+                None,
                 Some(3_437_500),
             ),
             (
@@ -8427,8 +8427,16 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 false,
                 Some(json!("priority")),
                 None,
-                Some("priority"),
+                None,
                 Some(3_437_500),
+            ),
+            (
+                FastMode::Default,
+                true,
+                Some(json!("fast")),
+                None,
+                Some("priority"),
+                Some(5_156_250),
             ),
             (
                 FastMode::Default,
@@ -8447,7 +8455,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(3_437_500),
             ),
             (
-                FastMode::Disabled,
+                FastMode::Default,
                 false,
                 Some(json!("priority")),
                 Some("priority"),
@@ -8455,7 +8463,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(3_437_500),
             ),
             (
-                FastMode::Disabled,
+                FastMode::Default,
                 false,
                 Some(json!("fast")),
                 None,
@@ -8463,24 +8471,24 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 Some(3_437_500),
             ),
             (
-                FastMode::Disabled,
+                FastMode::Default,
                 false,
                 Some(json!("default")),
                 None,
                 None,
                 Some(3_437_500),
             ),
-            (FastMode::Disabled, false, None, None, None, Some(3_437_500)),
+            (FastMode::Default, false, None, None, None, Some(3_437_500)),
             (
-                FastMode::Disabled,
+                FastMode::Default,
                 false,
                 Some(json!("flex")),
                 None,
-                None,
+                Some("flex"),
                 Some(3_437_500),
             ),
             (
-                FastMode::Disabled,
+                FastMode::Default,
                 false,
                 Some(json!("ultrafast")),
                 None,
@@ -8643,11 +8651,15 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                     "id":"priority", "name":"Fast", "description":"Priority processing."
                 }]);
             }
+            let candidate_presentation = ovload_core::routing::ModelPresentation::default()
+                .with_service_tiers(vec![ovload_core::routing::ModelServiceTier::new(
+                    "priority", "Fast", "Priority processing",
+                )]);
             let mut stream = provider_with_catalog_model(&store, base_url, model)
                 .await
                 .account_scheduler()
                 .prepare_attempt(
-                    planned_request("openai", operation.clone()),
+                    planned_request_with_presentation("openai", operation.clone(), "gpt-5.4", Some(candidate_presentation)),
                     context_with_fast_policy(
                         "req_service_tier",
                         CancellationToken::new(),
@@ -8742,12 +8754,12 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
 
 #[tokio::test]
 async fn account_fast_mode_attribute_gates_group_policy_and_catalog_sets_responses_lite_header() {
-    for (allow_fast_mode, fast_mode, requested, expected_tier) in [
-        (false, FastMode::Ultrafast, None, None),
-        (false, FastMode::Enabled, None, None),
-        (false, FastMode::Default, Some("priority"), None),
-        (true, FastMode::Ultrafast, None, Some("ultrafast")),
-        (true, FastMode::Enabled, None, Some("priority")),
+    for (catalog_cached, allow_fast_mode, fast_mode, requested, expected_tier) in [
+        (true, false, FastMode::Enabled, None, None),
+        (true, false, FastMode::Default, Some("priority"), None),
+        (true, true, FastMode::Default, Some("ultrafast"), Some("ultrafast")),
+        (true, true, FastMode::Enabled, None, Some("priority")),
+        (false, true, FastMode::Enabled, Some("priority"), None),
     ] {
         let store = Arc::new(MemoryAccountStore::default());
         create_account(&store, "acct_provider_contract").await;
@@ -8792,11 +8804,20 @@ async fn account_fast_mode_attribute_gates_group_policy_and_catalog_sets_respons
                 {"id": "ultrafast", "name": "Ultrafast", "description": "6x"}
             ]
         });
-        let mut stream = provider_with_catalog_model(&store, server.uri(), model)
-            .await
+        let provider = if catalog_cached {
+            provider_with_catalog_model(&store, server.uri(), model).await
+        } else {
+            provider_with_base_url(&store, server.uri())
+        };
+        let candidate_presentation = ovload_core::routing::ModelPresentation::default()
+            .with_codex_options(None, true)
+            .with_service_tiers(vec![ovload_core::routing::ModelServiceTier::new(
+                "priority", "Fast", "Priority processing",
+            )]);
+        let mut stream = provider
             .account_scheduler()
             .prepare_attempt(
-                planned_request_for_model("openai", operation, "gpt-6-astra"),
+                planned_request_with_presentation("openai", operation, "gpt-6-astra", Some(candidate_presentation)),
                 context_with_fast_policy("req_fast_gate", CancellationToken::new(), fast_mode),
             )
             .await
@@ -12717,7 +12738,7 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
     for (index, fast_mode) in [
         FastMode::Default,
         FastMode::Enabled,
-        FastMode::Disabled,
+        FastMode::Default,
         FastMode::Default,
     ]
     .into_iter()

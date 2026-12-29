@@ -947,6 +947,7 @@ pub(super) fn cold_response_stream(response: ColdResponse) -> EventStream {
             .with_pricing(context.pricing().get("openai").and_then(|models| models.get(upstream_model.as_str())).cloned())
             .with_requested_service_tier(request.service_tier())
             .with_request_tool_pricing(upstream_model.as_str(), request.tools())
+            .with_billing_policy(&context)
             .with_raw_sse_passthrough();
         let mut client_events = ClientEventDelivery::new(context.allows_replayable_prelude());
         loop {

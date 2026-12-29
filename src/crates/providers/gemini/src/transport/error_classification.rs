@@ -92,6 +92,8 @@ pub enum GeminiFailureDisposition {
     RefreshOAuthOnce,
     /// Verification required; record the verification URL and update account status.
     AccountActionRequired { verify_url: Option<String> },
+    AccountBanned,
+    AccountPermissionDenied,
     /// Invalid thought signature; evict the cached signature.
     ThoughtSignatureCorrupted,
     /// Other non-retryable client or protocol failures.
@@ -112,11 +114,16 @@ pub fn classify_upstream_failure(status: u16, body: &[u8]) -> GeminiFailureDispo
         }
         401 => GeminiFailureDisposition::RefreshOAuthOnce,
         403 => {
+            let text = text.to_ascii_uppercase();
             if text.contains("VALIDATION_REQUIRED") {
                 let verify_url = extract_validation_url(parsed.as_ref());
                 GeminiFailureDisposition::AccountActionRequired { verify_url }
+            } else if ["SUSPENDED", "BANNED", "ACCOUNT_DISABLED", "ACCOUNT IS DISABLED", "TERMS_OF_SERVICE", "VIOLATION", "INELIGIBLE"]
+                .into_iter().any(|reason| text.contains(reason))
+            {
+                GeminiFailureDisposition::AccountBanned
             } else {
-                GeminiFailureDisposition::TerminalUpstreamError
+                GeminiFailureDisposition::AccountPermissionDenied
             }
         }
         400 => {

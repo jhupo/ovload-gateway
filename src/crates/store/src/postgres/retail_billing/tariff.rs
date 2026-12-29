@@ -25,8 +25,6 @@ struct FrozenPrice {
     rate_card_id: Uuid,
     multiplier_bps: u32,
     card: Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    group_token_prices: Option<ovload_core::metering::GroupTokenPrices>,
 }
 
 pub(super) struct SelectedTariff {
@@ -50,7 +48,7 @@ pub(super) async fn current(
     identity: &ovload_core::engine::authentication::ModelKeyIdentity,
 ) -> Result<(u64, SelectedTariff), RetailBillingError> {
     let policy = sqlx::query(
-        "select retail_multiplier_bps, model_routes_json, pricing_json, controls_json from account_groups where id=$1 and enabled for share",
+        "select retail_multiplier_bps, pricing_json, controls_json from account_groups where id=$1 and enabled for share",
     )
     .bind(target.group().as_str())
     .fetch_optional(&mut **tx)
@@ -80,15 +78,6 @@ pub(super) async fn current(
         .validate(base)
         .map_err(|_| RetailBillingError::Unavailable)?;
     let multiplier = pricing.0.multiplier_at(base, chrono::Utc::now());
-    let routes: Option<sqlx::types::Json<BTreeMap<String, String>>> =
-        policy.try_get("model_routes_json").map_err(db_error)?;
-    let model = target.public_model().as_str();
-    let custom = pricing.0.model_prices.get(model).or_else(|| {
-        routes
-            .as_ref()
-            .and_then(|r| r.0.get(model))
-            .and_then(|target| pricing.0.model_prices.get(target))
-    });
     let catalog = super::super::retail_pricing::load_catalog(tx, false)
         .await
         .map_err(|_| RetailBillingError::Unavailable)?;
@@ -97,7 +86,7 @@ pub(super) async fn current(
         .ok_or(RetailBillingError::PriceUnavailable)?;
     Ok((
         catalog.generation,
-        select(tx, revision, target, multiplier, custom).await?,
+        select(tx, revision, target, multiplier).await?,
     ))
 }
 
@@ -106,7 +95,6 @@ async fn select(
     revision_id: Uuid,
     target: &RetailBillingTarget,
     multiplier_bps: u32,
-    custom: Option<&ovload_core::metering::GroupTokenPrices>,
 ) -> Result<SelectedTariff, RetailBillingError> {
     let revision = super::super::retail_pricing::read::load_revision(tx, revision_id, false)
         .await
@@ -159,7 +147,7 @@ async fn select(
     {
         return Err(RetailBillingError::Unavailable);
     }
-    let rates = apply_group_token_prices(selected.rates(), custom)?;
+    let rates = selected.rates().clone();
     let card = json!({
         "account_group_id": selected.account_group_id().map(|group| group.as_str()),
         "public_model_id": selected.public_model_id(),
@@ -181,7 +169,6 @@ async fn select(
         rate_card_id: card_id,
         multiplier_bps,
         card,
-        group_token_prices: custom.cloned(),
     };
     Ok(SelectedTariff {
         revision_id,
@@ -211,7 +198,6 @@ pub(super) async fn frozen(
         record.price_revision_id(),
         record.target(),
         saved.multiplier_bps,
-        saved.group_token_prices.as_ref(),
     )
     .await?;
     if saved != selected.frozen
@@ -252,89 +238,4 @@ pub(super) async fn frozen(
         return Err(RetailBillingError::Unavailable);
     }
     Ok((selected, bounds))
-}
-
-fn apply_group_token_prices(
-    card: &RetailRateCard,
-    custom: Option<&ovload_core::metering::GroupTokenPrices>,
-) -> Result<RetailRateCard, RetailBillingError> {
-    let Some(custom) = custom else {
-        return Ok(card.clone());
-    };
-    let rates = card
-        .rates()
-        .map(|rate| {
-            let value = match rate.dimension() {
-                UsageDimension::UncachedInputTokens => custom.input,
-                UsageDimension::OutputTokens => custom.output,
-                UsageDimension::CacheReadInputTokens => custom.cache_read,
-                UsageDimension::CacheWriteInputTokens5m
-                | UsageDimension::CacheWriteInputTokens1h => custom.cache_write,
-                _ => None,
-            };
-            match value {
-                None => Ok(rate),
-                Some(value) => ovload_core::billing::RetailRate::new(
-                    rate.dimension(),
-                    rate.denominator(),
-                    value.decimal(),
-                )
-                .map_err(|_| RetailBillingError::Unavailable),
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    RetailRateCard::new(rates).map_err(|_| RetailBillingError::Unavailable)
-}
-
-#[cfg(test)]
-mod group_price_tests {
-    use super::*;
-    use ovload_core::billing::{RateDenominator, RetailRate};
-    #[test]
-    fn group_token_override_replaces_text_prices_and_keeps_other_dimensions() {
-        let dimensions = [
-            UsageDimension::UncachedInputTokens,
-            UsageDimension::CacheReadInputTokens,
-            UsageDimension::CacheWriteInputTokens5m,
-            UsageDimension::CacheWriteInputTokens1h,
-            UsageDimension::OutputTokens,
-        ];
-        let mut rates = dimensions
-            .map(|d| {
-                RetailRate::new(d, RateDenominator::PerMillionTokens, "10".parse().unwrap())
-                    .unwrap()
-            })
-            .to_vec();
-        rates.push(
-            RetailRate::new(
-                UsageDimension::SearchCalls,
-                RateDenominator::PerCall,
-                "0.2".parse().unwrap(),
-            )
-            .unwrap(),
-        );
-        let original = RetailRateCard::new(rates).unwrap();
-        let custom: ovload_core::metering::GroupTokenPrices = serde_json::from_value(
-            json!({"input":"1","output":"2","cacheRead":"0.25","cacheWrite":"0.5"}),
-        )
-        .unwrap();
-        let result = apply_group_token_prices(&original, Some(&custom)).unwrap();
-        let prices = result
-            .rates()
-            .map(|r| (r.dimension(), r.usd_per_unit().canonical()))
-            .collect::<BTreeMap<_, _>>();
-        assert_eq!(prices[&UsageDimension::UncachedInputTokens], "1");
-        assert_eq!(prices[&UsageDimension::CacheWriteInputTokens1h], "0.5");
-        assert_eq!(prices[&UsageDimension::SearchCalls], "0.2");
-        assert_eq!(apply_group_token_prices(&original, None).unwrap(), original);
-        assert_eq!(
-            original
-                .rates()
-                .find(|r| r.dimension() == UsageDimension::UncachedInputTokens)
-                .unwrap()
-                .usd_per_unit()
-                .canonical(),
-            "10"
-        );
-    }
 }

@@ -131,4 +131,27 @@ impl GeminiAccountMetadataPort for PgGeminiAccountMetadataRepository {
             Ok(result.rows_affected() > 0)
         })
     }
+
+    fn clear_action_required<'a>(
+        &'a self,
+        account_id: &'a ProviderAccountId,
+        expected_revision: CredentialRevision,
+    ) -> BoxFuture<'a, Result<(), ProviderStoreError>> {
+        Box::pin(async move {
+            let expected = i64::try_from(expected_revision.get()).map_err(|_| {
+                ProviderStoreError::new(ProviderStoreErrorKind::InvalidData, "gemini_metadata.clear_action_required")
+            })?;
+            sqlx::query(
+                "update gemini_account_metadata m set action_required_verify_url = null, updated_at = now()
+                 from provider_accounts a where m.account_id = a.id and a.id = $1
+                 and a.credential_revision = $2 and m.action_required_verify_url is not null",
+            )
+            .bind(account_id.as_str())
+            .bind(expected)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| ProviderStoreError::new(ProviderStoreErrorKind::Unavailable, "gemini_metadata.clear_action_required"))?;
+            Ok(())
+        })
+    }
 }
