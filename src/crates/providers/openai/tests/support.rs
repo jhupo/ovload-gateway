@@ -98,6 +98,17 @@ impl MemoryAccountStore {
         stored.credential = CodexCredentialCodec::encode_complete(data).unwrap();
     }
 
+    pub(crate) fn set_oauth_allow_fast_mode(&self, id: &str, allow_fast_mode: bool) {
+        use provider_openai::credential::CodexCredentialCodec;
+        let mut accounts = self.accounts.lock().unwrap();
+        let stored = accounts
+            .get_mut(&ProviderAccountId::new(id).unwrap())
+            .unwrap();
+        let mut data = CodexCredentialCodec::decode_complete(&stored.credential).unwrap();
+        data.oauth_mut().unwrap().allow_fast_mode = allow_fast_mode;
+        stored.credential = CodexCredentialCodec::encode_complete(data).unwrap();
+    }
+
     pub(crate) async fn seed_api_key(
         &self,
         id: &str,

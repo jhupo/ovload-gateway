@@ -101,21 +101,25 @@ impl Default for CodexWireProfile {
 }
 
 impl CodexWireProfile {
+    fn cli_base_user_agent(&self) -> String {
+        format!(
+            "{}/{} ({} {}; {}) {}",
+            self.originator,
+            self.codex_version,
+            self.os_type,
+            self.os_version,
+            self.arch,
+            self.terminal
+        )
+    }
+
     /// 原样返回已解析的完整 UA；默认预设按 bundled Core app-server 格式生成
     pub fn user_agent(&self) -> String {
         if let Some(user_agent) = &self.exact_user_agent {
             return user_agent.clone();
         }
         if self.client_kind == ClientKind::Cli {
-            return format!(
-                "{}/{} ({} {}; {}) {}",
-                self.originator,
-                self.codex_version,
-                self.os_type,
-                self.os_version,
-                self.arch,
-                self.terminal
-            );
+            return self.cli_base_user_agent();
         }
         format!(
             "{}/{} ({} {}; {}) {} ({}; {})",
@@ -128,6 +132,30 @@ impl CodexWireProfile {
             self.originator,
             self.desktop_version,
         )
+    }
+
+    /// Account-plane UA (`/wham/*`, `/ps/*`): official Codex CLI omits the trailing
+    /// `(entry; version)` suffix on account endpoints while Desktop keeps its bundled UA.
+    #[must_use]
+    pub fn account_user_agent(&self) -> String {
+        if self.client_kind == ClientKind::Cli {
+            let base = self.cli_base_user_agent();
+            return match &self.exact_user_agent {
+                None => base,
+                Some(exact)
+                    if exact
+                        .strip_prefix(&base)
+                        .is_some_and(|suffix| {
+                            suffix.starts_with(" (")
+                                && suffix.ends_with(&format!("; {})", self.codex_version))
+                        }) =>
+                {
+                    base
+                }
+                Some(exact) => exact.clone(),
+            };
+        }
+        self.user_agent()
     }
 
     /// 按 Codex Desktop 暴露的稳定桌面 surface 格式构造 User-Agent

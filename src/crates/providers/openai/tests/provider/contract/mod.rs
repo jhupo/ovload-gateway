@@ -7403,7 +7403,7 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
     assert!(req1.headers.get("x-codex-turn-state").is_none());
     assert_eq!(req2.headers["x-codex-turn-state"], "sticky-turn-state-v1");
     assert!(req_other.headers.get("x-codex-turn-state").is_none());
-    assert!(!req1.headers.contains_key("x-codex-beta-features"));
+    assert_eq!(req1.headers["x-codex-beta-features"], "remote_compaction_v2");
     let turn_meta: Value =
         serde_json::from_str(req1.headers["x-codex-turn-metadata"].to_str().unwrap()).unwrap();
     assert_eq!(turn_meta["session_id"], session1);
@@ -8332,6 +8332,7 @@ async fn local_conversation_state_without_explicit_session_does_not_create_bindi
 async fn completed_response_persists_session_affinity_before_stream_consumer_stops_polling() {
     let store = Arc::new(MemoryAccountStore::default());
     create_account(&store, "acct_completed_affinity").await;
+    store.set_oauth_allow_fast_mode("acct_completed_affinity", true);
     let affinity = Arc::new(MemorySessionAffinity::default());
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -8550,6 +8551,7 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
         ] {
             let store = Arc::new(MemoryAccountStore::default());
             create_account(&store, "acct_provider_contract").await;
+            store.set_oauth_allow_fast_mode("acct_provider_contract", true);
             let mut created =
                 json!({"type":"response.created","response":{"id":"resp_tier","model":"gpt-5.4"}});
             let mut completed = json!({
@@ -8731,6 +8733,113 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 assert_eq!(raw_response, response_frames.as_bytes());
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn account_fast_mode_attribute_gates_group_policy_and_catalog_sets_responses_lite_header() {
+    for (allow_fast_mode, fast_mode, requested, expected_tier, expected_cost) in [
+        (false, FastMode::Ultrafast, None, None, 15_000_000_u128),
+        (false, FastMode::Enabled, None, None, 15_000_000_u128),
+        (
+            false,
+            FastMode::Default,
+            Some("priority"),
+            None,
+            15_000_000_u128,
+        ),
+        (
+            true,
+            FastMode::Ultrafast,
+            None,
+            Some("ultrafast"),
+            90_000_000_u128,
+        ),
+        (
+            true,
+            FastMode::Enabled,
+            None,
+            Some("priority"),
+            30_000_000_u128,
+        ),
+    ] {
+        let store = Arc::new(MemoryAccountStore::default());
+        create_account(&store, "acct_fast_gate").await;
+        if allow_fast_mode {
+            store.set_oauth_allow_fast_mode("acct_fast_gate", true);
+        }
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/codex/responses"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(concat!(
+                        "event: response.created\n",
+                        "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_gate\",\"model\":\"gpt-6-astra\",\"service_tier\":\"default\"}}\n\n",
+                        "event: response.completed\n",
+                        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_gate\",\"model\":\"gpt-6-astra\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":100,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0},\"total_tokens\":110}}}\n\n"
+                    )),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut body = Map::from_iter([
+            ("model".to_owned(), json!("gpt-6-astra")),
+            ("input".to_owned(), json!("hello")),
+            ("stream".to_owned(), json!(true)),
+        ]);
+        if let Some(requested) = requested {
+            body.insert("service_tier".to_owned(), json!(requested));
+        }
+        let operation = Operation::Generate(GenerateRequest::from_protocol_payload(
+            ProtocolPayload::json_object("openai", body)
+                .unwrap()
+                .with_context(Map::from_iter([("use_websocket".to_owned(), json!(false))])),
+        ));
+        let model = json!({
+            "slug": "gpt-6-astra",
+            "display_name": "GPT-6 Astra",
+            "use_responses_lite": true,
+            "service_tiers": [
+                {"id": "priority", "name": "Fast", "description": "2x"},
+                {"id": "ultrafast", "name": "Ultrafast", "description": "6x"}
+            ]
+        });
+        let mut stream = provider_with_catalog_model(&store, server.uri(), model)
+            .await
+            .account_scheduler()
+            .prepare_attempt(
+                planned_request("openai", operation),
+                context_with_fast_policy("req_fast_gate", CancellationToken::new(), fast_mode),
+            )
+            .await
+            .expect("prepare stream");
+        let mut costs = Vec::new();
+        while let Some(event) = stream.next().await {
+            let event = event.expect("event");
+            for fact in event.canonical_facts() {
+                if let GatewayEvent::CalculatedCost(cost) = fact {
+                    costs.push(cost.total().amount().scaled());
+                }
+            }
+        }
+        let requests = server.received_requests().await.expect("requests");
+        let outbound = captured_request_body(&requests[0]);
+        assert_eq!(
+            outbound.get("service_tier").and_then(Value::as_str),
+            expected_tier,
+            "allow_fast_mode={allow_fast_mode}, fast_mode={fast_mode:?}"
+        );
+        assert_eq!(
+            requests[0].headers["x-openai-internal-codex-responses-lite"],
+            "true"
+        );
+        assert_eq!(
+            requests[0].headers["x-codex-beta-features"],
+            "remote_compaction_v2"
+        );
+        assert_eq!(costs, vec![expected_cost]);
     }
 }
 
@@ -12115,6 +12224,7 @@ async fn quota_continuation_opening_rejection_projects_replay_without_losing_ups
         ] {
             let store = Arc::new(MemoryAccountStore::default());
             create_account(&store, "acct_provider_contract").await;
+            store.set_oauth_allow_fast_mode("acct_provider_contract", true);
             let server = MockServer::start().await;
             let original =
                 json!({"error": {"type": code, "code": code, "message": "upstream rejection"}});
@@ -12524,6 +12634,7 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
     const ACCOUNT: &str = "acct_provider_contract";
     let store = Arc::new(MemoryAccountStore::default());
     create_account(&store, ACCOUNT).await;
+    store.set_oauth_allow_fast_mode(ACCOUNT, true);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {

@@ -42,6 +42,7 @@ fn account_profile_debug_redacts_identity_fields() {
 fn plaintext_provider_schema_round_trips_dynamic_cookie_data() {
     let data = CodexCredentialData::OAuth(CodexOAuthCredentialData {
         transport: provider_openai::credential::ResponsesTransport::PreferWebsocket,
+        allow_fast_mode: true,
         schema_version: 1,
         principal: Some(CodexCredentialPrincipal {
             oauth_subject: "subject-private".to_owned(),
@@ -67,6 +68,7 @@ fn plaintext_provider_schema_round_trips_dynamic_cookie_data() {
     let decoded: CodexCredentialData =
         serde_json::from_value(encoded).expect("deserialize provider JSON");
     assert_eq!(decoded.oauth().expect("OAuth data").schema_version, 1);
+    assert!(decoded.oauth().expect("OAuth data").allow_fast_mode);
     assert_eq!(decoded.cookies()[0].name, "oai-did");
     assert!(!format!("{decoded:?}").contains("cookie-private"));
 }
@@ -80,8 +82,13 @@ fn provider_schema_requires_installation_id_and_rejects_unknown_fields() {
         "access_token": "at",
         "cookies": []
     });
-    serde_json::from_value::<CodexCredentialData>(valid.clone())
+    let decoded = serde_json::from_value::<CodexCredentialData>(valid.clone())
         .expect("valid credential baseline");
+    assert_eq!(
+        decoded.oauth().expect("OAuth data").transport,
+        provider_openai::credential::ResponsesTransport::PreferWebsocket
+    );
+    assert!(!decoded.oauth().expect("OAuth data").allow_fast_mode);
 
     let mut unknown = valid.clone();
     unknown["unknown_field"] = serde_json::json!(9);

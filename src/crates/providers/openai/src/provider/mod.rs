@@ -802,9 +802,17 @@ impl CodexProvider {
             if claude_reply.is_some() {
                 scheduler::apply_codex_fast_policy(
                     &mut upstream_request,
+                    lease.allows_fast_mode(),
                     context.fast_mode(),
                     model_presentation.as_ref(),
                 );
+            }
+            if upstream_request.responses_lite.is_none()
+                && model_presentation
+                    .as_ref()
+                    .is_some_and(ovload_core::routing::ModelPresentation::use_responses_lite)
+            {
+                upstream_request.responses_lite = Some("true".to_owned());
             }
             upstream_request.model_presentation = model_presentation;
             upstream_request.previous_instructions = previous_session

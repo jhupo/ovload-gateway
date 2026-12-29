@@ -150,6 +150,7 @@
   "baseUrl": "Base URL",
   "replacementKey": "Replacement API Key (optional)",
   "transport": "Transport",
+  "allowFastMode": "Fast mode",
   "statuses": {
     "normal": "Available",
     "quota_exhausted": "Quota Exhausted",

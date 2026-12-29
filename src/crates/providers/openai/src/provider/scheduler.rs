@@ -10,12 +10,18 @@ use ovload_core::routing::ModelPresentation;
 
 pub(super) fn apply_codex_fast_policy(
     request: &mut CodexResponsesRequest,
+    account_allows_fast: bool,
     mode: FastMode,
     presentation: Option<&ModelPresentation>,
 ) -> bool {
+    let effective_mode = if account_allows_fast {
+        mode
+    } else {
+        FastMode::Disabled
+    };
     let tiers = presentation.map_or(&[][..], ModelPresentation::service_tiers);
     request.apply_fast_policy(
-        mode,
+        effective_mode,
         tiers.iter().any(|tier| tier.id() == "priority"),
         tiers.iter().any(|tier| tier.id() == "ultrafast"),
     )
@@ -221,6 +227,7 @@ impl AccountScheduler for CodexAccountScheduler {
                 CodexResponsesRequest::from_body(generate.protocol_payload().body().clone());
             if apply_codex_fast_policy(
                 &mut request,
+                lease.allows_fast_mode(),
                 context.fast_mode(),
                 model_presentation.as_ref(),
             ) {

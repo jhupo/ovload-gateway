@@ -152,6 +152,44 @@ fn deployment_routing_survives_artifact_updates_and_profile_selection() {
     assert!(!account.contains_key("x-openai-account-routing-override"));
 }
 
+#[test]
+fn cli_preset_account_headers_omit_entry_suffix_while_model_headers_keep_it() {
+    use provider_openai::transport::profile::selection::{
+        CliEntry, ClientKind, ClientPlatform, ClientProfileSelection, VersionMode,
+    };
+
+    let state = CodexWireProfileState::new(CodexWireProfile::default());
+    for entry in [CliEntry::Tui, CliEntry::Exec] {
+        let snapshot = ClientProfileSelection {
+            client: ClientKind::Cli,
+            platform: ClientPlatform::Linux,
+            cli_entry: Some(entry),
+            version_mode: VersionMode::Fixed,
+            codex_version: Some("0.180.0".to_owned()),
+            ..Default::default()
+        }
+        .resolve(&state)
+        .expect("resolved cli profile");
+        let originator = entry.originator();
+        let base_ua = format!("{originator}/0.180.0 (Linux 6.8.0; x86_64) unknown");
+        let model_ua = format!("{base_ua} ({originator}; 0.180.0)");
+        let model = provider_openai::transport::headers::build_codex_model_headers(
+            &snapshot,
+            "Bearer audit",
+            None,
+        )
+        .expect("model headers");
+        let account = provider_openai::transport::headers::build_codex_account_headers(
+            &snapshot,
+            "Bearer audit",
+            None,
+        )
+        .expect("account headers");
+        assert_eq!(model["user-agent"], model_ua);
+        assert_eq!(account["user-agent"], base_ua);
+    }
+}
+
 #[tokio::test]
 async fn model_transports_apply_configured_routing_and_discard_downstream_values() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};

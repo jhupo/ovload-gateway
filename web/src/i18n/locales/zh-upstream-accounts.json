@@ -150,6 +150,7 @@
   "baseUrl": "Base URL",
   "replacementKey": "替换 API Key（可选）",
   "transport": "传输方式",
+  "allowFastMode": "快速模式",
   "statuses": {
     "normal": "可用",
     "quota_exhausted": "配额耗尽",

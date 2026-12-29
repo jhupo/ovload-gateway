@@ -53,8 +53,12 @@ export function AccountEditor({
   const owner = useIdentitySession((state) => state.session?.id)
   const [editConnection, setEditConnection] = useState(false)
   const [baseUrl, setBaseUrl] = useState('')
-  const [transport, setTransport] =
-    useState<AccountConnection['transport']>('http')
+  const [transport, setTransport] = useState<AccountConnection['transport']>(
+    account.provider === 'openai' && account.authenticationKind === 'oauth'
+      ? 'prefer_websocket'
+      : 'http'
+  )
+  const [allowFastMode, setAllowFastMode] = useState(false)
   const [apiKey, setApiKey] = useState('')
   const [upstreamProtocol, setUpstreamProtocol] =
     useState<AccountUpstreamProtocol>('responses')
@@ -114,6 +118,10 @@ export function AccountEditor({
       }
       connection = {
         transport,
+        ...(account.provider === 'openai' &&
+        account.authenticationKind === 'oauth'
+          ? { allowFastMode }
+          : {}),
         ...(selectableProtocol ? { upstreamProtocol } : {}),
         ...(account.authenticationKind === 'api_key'
           ? { baseUrl, ...(apiKey ? { apiKey } : {}) }
@@ -201,7 +209,14 @@ export function AccountEditor({
                   account.provider === 'openai_api'
                     ? 'http'
                     : (configuration.data?.credentialConfiguration?.transport ??
-                        'http')
+                        (account.provider === 'openai' &&
+                        account.authenticationKind === 'oauth'
+                          ? 'prefer_websocket'
+                          : 'http'))
+                )
+                setAllowFastMode(
+                  configuration.data?.credentialConfiguration?.allow_fast_mode ??
+                    false
                 )
                 setApiKey('')
                 setUpstreamProtocol(
@@ -252,6 +267,15 @@ export function AccountEditor({
                     </SelectContent>
                   </Select>
                 </div>
+                {account.provider === 'openai' &&
+                  account.authenticationKind === 'oauth' && (
+                    <SettingsToggle
+                      label={tr('allowFastMode')}
+                      checked={allowFastMode}
+                      disabled={pending}
+                      onCheckedChange={setAllowFastMode}
+                    />
+                  )}
               </fieldset>
             )}
           </div>

@@ -299,7 +299,7 @@ pub enum ResponsesTransport {
 
 impl ResponsesTransport {
     pub(crate) const fn oauth_default() -> Self {
-        Self::Http
+        Self::PreferWebsocket
     }
 
     fn is_oauth_default(&self) -> bool {
@@ -318,6 +318,8 @@ pub struct CodexOAuthCredentialData {
         skip_serializing_if = "ResponsesTransport::is_oauth_default"
     )]
     pub transport: ResponsesTransport,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_fast_mode: bool,
     pub schema_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub principal: Option<CodexCredentialPrincipal>,
@@ -340,6 +342,8 @@ impl fmt::Debug for CodexOAuthCredentialData {
         formatter
             .debug_struct("CodexOAuthCredentialData")
             .field("schema_version", &self.schema_version)
+            .field("transport", &self.transport)
+            .field("allow_fast_mode", &self.allow_fast_mode)
             .field("principal", &self.principal)
             .field("installation_id", &"<pseudonymous>")
             .field("access_token", &"<redacted>")

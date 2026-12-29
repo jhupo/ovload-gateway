@@ -21,6 +21,7 @@ use super::protocol::responses::CodexResponsesRequest;
 pub(crate) const CODEX_EXCLUDE: &str = "tools,usage.attribution";
 pub(crate) const CODEX_EXCLUDE_STREAM_FIELDS: &str =
     "delta.sequence_number,reasoning.added.encrypted_content";
+pub(crate) const CODEX_DEFAULT_BETA_FEATURES: &str = "remote_compaction_v2";
 pub(crate) const CODEX_WEBSOCKET_BETA: &str = "responses_websockets=2026-02-06";
 pub(crate) const CODEX_HTTP_CONTENT_ENCODING: &str = "zstd";
 
@@ -95,7 +96,10 @@ pub fn build_codex_account_headers(
     account_id: Option<&str>,
 ) -> CodexClientResult<HeaderMap> {
     let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_str(&profile.user_agent())?);
+    headers.insert(
+        USER_AGENT,
+        HeaderValue::from_str(&profile.account_user_agent())?,
+    );
     headers.insert(AUTHORIZATION, HeaderValue::from_str(authorization)?);
     insert_optional_header(&mut headers, "chatgpt-account-id", account_id)?;
     Ok(headers)
@@ -203,17 +207,15 @@ impl CodexBackendClient {
         context: CodexRequestContext<'_>,
     ) -> CodexClientResult<HeaderMap> {
         let mut headers = self.model_request_headers(profile, context)?;
+        let client_request_id = context
+            .client_request_id
+            .or(context.thread_id)
+            .or(context.session_id)
+            .and_then(|value| HeaderValue::from_str(value).ok())
+            .unwrap_or(HeaderValue::from_str(context.request_id)?);
         headers.insert(
             HeaderName::from_static("x-client-request-id"),
-            HeaderValue::from_str(context.request_id)?,
-        );
-        insert_optional_protocol_header(
-            &mut headers,
-            "x-client-request-id",
-            context
-                .client_request_id
-                .or(context.thread_id)
-                .or(context.session_id),
+            client_request_id,
         );
         for (name, value) in [
             ("session-id", context.session_id),
@@ -336,6 +338,15 @@ impl CodexBackendClient {
             headers.insert("x-codex-window-id", window_id);
         }
         if let Some(installation_id) = codex_installation {
+            if headers
+                .get("x-codex-beta-features")
+                .is_none_or(HeaderValue::is_empty)
+            {
+                headers.insert(
+                    "x-codex-beta-features",
+                    HeaderValue::from_static(CODEX_DEFAULT_BETA_FEATURES),
+                );
+            }
             let session_id = header_str(headers, "session-id")
                 .or_else(|| header_str(headers, "thread-id"))
                 .or_else(|| header_str(headers, "x-client-request-id"))

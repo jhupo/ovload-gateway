@@ -102,15 +102,14 @@ fn log_refresh_deferred(
     upstream: Option<&RefreshUpstreamFailure>,
     retry_at: SystemTime,
 ) {
+    let upstream_status = upstream.map(RefreshUpstreamFailure::status);
+    let upstream_reason = upstream.and_then(|failure| failure.code().or_else(|| failure.error_type()));
     tracing::warn!(
         account_id = %account_id,
         attempt,
         reason,
-
-        upstream_status = ?upstream.map(RefreshUpstreamFailure::status),
-
-
-
+        upstream_status,
+        upstream_reason,
         retry_at = %DateTime::<Utc>::from(retry_at),
         access_token_expires_at = ?access_token_expires_at.map(DateTime::<Utc>::from),
         recovery_deadline = ?refresh_recovery_deadline(access_token_expires_at)

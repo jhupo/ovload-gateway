@@ -278,6 +278,7 @@ impl UpdateAccountRequest {
 pub struct AccountConnectionUpdateRequest {
     pub base_url: Option<String>,
     pub transport: String,
+    pub allow_fast_mode: Option<bool>,
     pub api_key: Option<String>,
     pub upstream_protocol: Option<ovload_protocol::openai::chat::UpstreamProtocol>,
     #[serde(default, deserialize_with = "deserialize_quota_project_update")]
@@ -311,6 +312,9 @@ impl AccountConnectionUpdateRequest {
     fn into_document(self) -> ProviderDocument {
         let mut material =
             Map::from_iter([("transport".to_owned(), Value::String(self.transport))]);
+        if let Some(allow_fast_mode) = self.allow_fast_mode {
+            material.insert("allow_fast_mode".to_owned(), Value::Bool(allow_fast_mode));
+        }
         if let Some(base_url) = self.base_url {
             material.insert("base_url".to_owned(), Value::String(base_url));
         }
@@ -350,6 +354,13 @@ mod connection_tests {
             )
             .is_err()
         );
+        let fast_update: AccountConnectionUpdateRequest = serde_json::from_value(
+            serde_json::json!({"transport":"prefer_websocket", "allowFastMode":true}),
+        )
+        .unwrap();
+        let data = provider_document_value(fast_update.into_document());
+        assert_eq!(data["transport"], "prefer_websocket");
+        assert_eq!(data["allow_fast_mode"], true);
     }
 
     #[test]

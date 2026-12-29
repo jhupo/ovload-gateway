@@ -2399,7 +2399,7 @@ fn model_access_queue_waits_for_allowed_account_without_using_free_forbidden_acc
 }
 
 #[test]
-fn oauth_defaults_to_http_and_reimport_preserves_websocket_opt_in() {
+fn oauth_defaults_to_websocket_and_reimport_preserves_connection_overrides() {
     use ovload_core::account::PlaintextCredential;
     use provider_openai::credential::ResponsesTransport;
     let incoming = CodexCredentialCodec::encode_new(
@@ -2410,13 +2410,15 @@ fn oauth_defaults_to_http_and_reimport_preserves_websocket_opt_in() {
     .unwrap();
     let mut legacy = incoming.expose_to_provider().clone();
     legacy.remove("transport");
+    legacy.remove("allow_fast_mode");
     let runtime = CodexCredentialCodec::decode(&PlaintextCredential::new(legacy.clone())).unwrap();
-    assert_eq!(runtime.transport, ResponsesTransport::Http);
-    legacy.insert("transport".to_owned(), json!("prefer_websocket"));
+    assert_eq!(runtime.transport, ResponsesTransport::PreferWebsocket);
+    assert!(!runtime.allow_fast_mode);
+    legacy.insert("transport".to_owned(), json!("http"));
+    legacy.insert("allow_fast_mode".to_owned(), json!(true));
     let existing = PlaintextCredential::new(legacy);
     let preserved = CodexCredentialCodec::preserve_installation_id(&incoming, &existing).unwrap();
-    assert_eq!(
-        CodexCredentialCodec::decode(&preserved).unwrap().transport,
-        ResponsesTransport::PreferWebsocket
-    );
+    let decoded = CodexCredentialCodec::decode(&preserved).unwrap();
+    assert_eq!(decoded.transport, ResponsesTransport::Http);
+    assert!(decoded.allow_fast_mode);
 }

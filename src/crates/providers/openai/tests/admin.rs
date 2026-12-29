@@ -2807,22 +2807,33 @@ async fn oauth_transport_settings_preserve_tokens_refresh_schedule_and_health() 
         .unwrap();
     assert_eq!(
         configuration.expose_to_provider().expose_to_provider(),
-        json!({"transport":"http"}).as_object().unwrap()
+        json!({"transport":"prefer_websocket","allow_fast_mode":false})
+            .as_object()
+            .unwrap()
     );
-    for transport in ["http", "prefer_websocket"] {
+    for (transport, allow_fast_mode) in [
+        ("http", true),
+        ("prefer_websocket", false),
+    ] {
         let prepared = admin
             .prepare_rotation(PrepareCredentialRotation {
                 account: account_record(&account),
                 provider_material: ProviderDocument::new(OpaqueProviderData::new(
-                    json!({"transport":transport}).as_object().unwrap().clone(),
+                    json!({"transport":transport,"allow_fast_mode":allow_fast_mode})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
                 )),
             })
             .await
             .unwrap();
         let facts = prepared.facts();
         let mut expected = current.credential.expose_to_provider().clone();
-        if transport == "prefer_websocket" {
+        if transport == "http" {
             expected.insert("transport".to_owned(), json!(transport));
+        }
+        if allow_fast_mode {
+            expected.insert("allow_fast_mode".to_owned(), json!(true));
         }
         assert_eq!(
             facts
@@ -2862,6 +2873,7 @@ async fn oauth_transport_settings_preserve_tokens_refresh_schedule_and_health() 
         "acct_oauth_transport",
         provider_openai::credential::ResponsesTransport::Http,
     );
+    store.set_oauth_allow_fast_mode("acct_oauth_transport", true);
     let configuration = admin
         .account_configuration(account.id())
         .await
@@ -2869,7 +2881,9 @@ async fn oauth_transport_settings_preserve_tokens_refresh_schedule_and_health() 
         .unwrap();
     assert_eq!(
         configuration.expose_to_provider().expose_to_provider(),
-        json!({"transport":"http"}).as_object().unwrap()
+        json!({"transport":"http","allow_fast_mode":true})
+            .as_object()
+            .unwrap()
     );
 }
 

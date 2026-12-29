@@ -1151,6 +1151,7 @@ impl CodexCredentialSelector {
                         return Ok(CodexCredentialLease {
                             installation_id: runtime.installation_id,
                             transport: runtime.transport,
+                            allow_fast_mode: runtime.allow_fast_mode,
                             account,
                             authentication: runtime.authentication,
                             cookies,
@@ -1747,6 +1748,7 @@ impl fmt::Debug for CodexCredentialSelector {
 
 pub struct CodexCredentialLease {
     transport: super::ResponsesTransport,
+    allow_fast_mode: bool,
     account: ProviderAccount,
     authentication: CodexRuntimeAuthentication,
     cookies: Vec<RuntimeCodexCookie>,
@@ -1763,6 +1765,10 @@ pub struct CodexCredentialLease {
 impl CodexCredentialLease {
     pub(crate) const fn transport(&self) -> super::ResponsesTransport {
         self.transport
+    }
+
+    pub(crate) const fn allows_fast_mode(&self) -> bool {
+        self.allow_fast_mode
     }
 
     #[must_use]

@@ -667,7 +667,10 @@ impl ProviderAdmin for OpenAiAdminProvider {
                     .map_err(|_| provider_admin_error(ProviderAdminErrorKind::Internal))?
             }
             crate::credential::CodexCredentialData::OAuth(data) => {
-                serde_json::json!({"transport": data.transport})
+                serde_json::json!({
+                    "transport": data.transport,
+                    "allow_fast_mode": data.allow_fast_mode,
+                })
             }
         };
         let object = value

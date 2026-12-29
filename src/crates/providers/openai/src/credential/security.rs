@@ -20,6 +20,7 @@ const MAX_COOKIES: usize = 128;
 /// 已解析且只在 Provider 内可见的认证材料
 pub struct CodexRuntimeCredential {
     pub transport: super::ResponsesTransport,
+    pub allow_fast_mode: bool,
     pub authentication: CodexRuntimeAuthentication,
     pub principal: Option<CodexCredentialPrincipal>,
     pub installation_id: String,
@@ -134,6 +135,7 @@ impl CodexCredentialCodec {
         Self::encode_complete(CodexCredentialData::OAuth(CodexOAuthCredentialData {
             schema_version: CODEX_CREDENTIAL_SCHEMA_VERSION,
             transport: super::ResponsesTransport::oauth_default(),
+            allow_fast_mode: false,
             principal,
             installation_id,
             access_token: secret.access_token.expose_secret().to_owned(),
@@ -184,9 +186,9 @@ impl CodexCredentialCodec {
         let data = serde_json::from_value::<CodexCredentialData>(value)
             .map_err(|_| CodexCredentialDataError::Invalid)?;
         validate(&data)?;
-        let transport = match &data {
-            CodexCredentialData::OAuth(data) => data.transport,
-            CodexCredentialData::ApiKey(data) => data.transport,
+        let (transport, allow_fast_mode) = match &data {
+            CodexCredentialData::OAuth(data) => (data.transport, data.allow_fast_mode),
+            CodexCredentialData::ApiKey(data) => (data.transport, false),
         };
         let (authentication, principal, installation_id, cookies, oauth_client_id, oauth_scope) =
             match data {
@@ -223,6 +225,7 @@ impl CodexCredentialCodec {
             };
         Ok(CodexRuntimeCredential {
             transport,
+            allow_fast_mode,
             authentication,
             principal,
             installation_id,
@@ -263,6 +266,7 @@ impl CodexCredentialCodec {
             (CodexCredentialData::OAuth(incoming), CodexCredentialData::OAuth(existing)) => {
                 incoming.installation_id = existing.installation_id;
                 incoming.transport = existing.transport;
+                incoming.allow_fast_mode = existing.allow_fast_mode;
             }
             (CodexCredentialData::ApiKey(incoming), CodexCredentialData::ApiKey(existing)) => {
                 incoming.installation_id = existing.installation_id;

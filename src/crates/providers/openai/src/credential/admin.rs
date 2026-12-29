@@ -525,14 +525,20 @@ impl CodexCredentialAdmin {
         #[serde(deny_unknown_fields)]
         struct Connection {
             transport: ResponsesTransport,
+            #[serde(default)]
+            allow_fast_mode: Option<bool>,
         }
         let connection: Connection = serde_json::from_value(material)
             .map_err(|_| CodexCredentialAdminError::InvalidInput)?;
         let mut data = CodexCredentialCodec::decode_complete(&current.credential)
             .map_err(|_| CodexCredentialAdminError::InvalidCredential)?;
-        data.oauth_mut()
-            .ok_or(CodexCredentialAdminError::InvalidCredential)?
-            .transport = connection.transport;
+        let oauth = data
+            .oauth_mut()
+            .ok_or(CodexCredentialAdminError::InvalidCredential)?;
+        oauth.transport = connection.transport;
+        if let Some(allow_fast_mode) = connection.allow_fast_mode {
+            oauth.allow_fast_mode = allow_fast_mode;
+        }
         let credential = CodexCredentialCodec::encode_complete(data)
             .map_err(|_| CodexCredentialAdminError::InvalidCredential)?;
         let profile = ProviderAccountUpdate {

@@ -279,6 +279,7 @@ export type AccountUpstreamProtocol = 'responses' | 'chat_completions'
 export type AccountConnection = {
   baseUrl?: string
   transport: 'http' | 'prefer_websocket'
+  allowFastMode?: boolean
   apiKey?: string
   upstreamProtocol?: AccountUpstreamProtocol
 }
@@ -287,6 +288,7 @@ type AccountDetail = {
   credentialConfiguration?: {
     base_url?: string
     transport: 'http' | 'prefer_websocket'
+    allow_fast_mode?: boolean
     upstream_protocol?: AccountUpstreamProtocol
   }
 }
