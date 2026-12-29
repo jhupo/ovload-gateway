@@ -198,8 +198,15 @@ fn stream_permission_denial_is_account_scoped_except_for_cyber_policy() {
 #[test]
 fn decoded_cyber_policy_stream_error_is_request_scoped() {
     let model = UpstreamModelId::new("grok-4.3").unwrap();
-    for code in ["cyber_policy", " CYBER_POLICY "] {
-        let payload = serde_json::json!({"type": "error", "error": {"code": code}});
+    for (code, message) in [
+        ("cyber_policy", None),
+        (" CYBER_POLICY ", None),
+        ("cyber_policy", Some("insufficient_quota")),
+    ] {
+        let mut payload = serde_json::json!({"type": "error", "error": {"code": code}});
+        if let Some(message) = message {
+            payload["error"]["message"] = serde_json::json!(message);
+        }
         let frame = format!("event: error\ndata: {payload}\n\n");
         let error = GrokCanonicalDecoder::new(model.as_str())
             .push(frame.as_bytes())

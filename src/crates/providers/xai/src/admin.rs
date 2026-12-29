@@ -32,7 +32,7 @@ use ovload_core::account::{
     ProviderAccountStore,
 };
 use ovload_core::error::StoreErrorKind;
-use ovload_core::metering::Money;
+use ovload_core::metering::{BillingSurchargePolicy, Money};
 use ovload_core::operation::{GenerateRequest, Operation, ProtocolPayload};
 use ovload_core::provider_ports::{
     NewOAuthPendingFlow, OAuthPendingBinding, OAuthPendingClaimOutcome, OAuthPendingConsumeOutcome,
@@ -1385,22 +1385,25 @@ pub(crate) fn reconstruct_calculated_billing(
     input: &ProviderBillingInput,
 ) -> Result<Option<CalculatedBillingBreakdown>, ProviderAdminError> {
     let tier = input.service_tier.as_deref();
-    let breakdown = crate::transport::canonical::grok_billing_breakdown_with_override(
-        &input.upstream_model_id,
-        &ovload_core::metering::Usage {
-            input_tokens: input.input_tokens,
-            output_tokens: input.output_tokens,
-            cached_input_tokens: input.cached_input_tokens,
-            cache_write_input_tokens: input.cache_write_input_tokens,
-            ..Default::default()
-        },
-        tier,
-        None,
-        Default::default(),
-    );
+    let usage = ovload_core::metering::Usage {
+        input_tokens: input.input_tokens,
+        output_tokens: input.output_tokens,
+        cached_input_tokens: input.cached_input_tokens,
+        cache_write_input_tokens: input.cache_write_input_tokens,
+        ..Default::default()
+    };
     // Use the stored total to verify any reconstructed breakdown.
-    let Some(breakdown) = breakdown.filter(|breakdown| {
-        currency_cost(breakdown.total_amount()).is_ok_and(|total| total == input.total)
+    let Some(breakdown) = BillingSurchargePolicy::ALL.into_iter().find_map(|policy| {
+        crate::transport::canonical::grok_billing_breakdown_with_override(
+            &input.upstream_model_id,
+            &usage,
+            tier,
+            None,
+            policy,
+        )
+        .filter(|breakdown| {
+            currency_cost(breakdown.total_amount()).is_ok_and(|total| total == input.total)
+        })
     }) else {
         return Ok(None);
     };

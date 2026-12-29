@@ -39,7 +39,7 @@ use ovload_core::account::{
     ProviderAccountId, ProviderAccountStore,
 };
 use ovload_core::error::StoreErrorKind;
-use ovload_core::metering::Money;
+use ovload_core::metering::{BillingSurchargePolicy, Money};
 use ovload_core::operation::{GenerateRequest, Operation, ProtocolPayload, RawJsonPayload};
 use ovload_core::provider_ports::{
     NewOAuthPendingFlow, OAuthPendingBinding, OAuthPendingClaimOutcome, OAuthPendingConsumeOutcome,
@@ -70,7 +70,7 @@ use crate::transport::profile::{
     selection::{ClientKind, ClientProfileSelection},
 };
 use crate::transport::{
-    CodexProfileAvatar, CodexProfileStatistics, OpenAiBillingUsage, openai_billing_breakdown,
+    CodexProfileAvatar, CodexProfileStatistics, OpenAiBillingUsage,
 };
 
 const PROVIDER_NAME: &str = "openai";
@@ -1673,9 +1673,16 @@ pub(crate) fn reconstruct_calculated_billing(
     let matches_total = |breakdown: &ovload_core::metering::CalculatedCostBreakdown| {
         currency_cost(breakdown.total_amount()).is_ok_and(|total| total == input.total)
     };
-    let Some(breakdown) = openai_billing_breakdown(&input.upstream_model_id, usage, tier)
+    let Some(breakdown) = BillingSurchargePolicy::ALL.into_iter().find_map(|policy| {
+        crate::transport::usage::openai_billing_breakdown_with_override(
+            &input.upstream_model_id,
+            usage,
+            tier,
+            None,
+            policy,
+        )
         .filter(matches_total)
-    else {
+    }) else {
         return Ok(None);
     };
     let total_amount = input.total.clone();

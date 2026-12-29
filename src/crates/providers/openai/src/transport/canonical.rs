@@ -226,8 +226,11 @@ impl CodexCanonicalDecoder {
         self
     }
 
-    pub(crate) fn with_billing_policy(mut self, context: &ovload_core::engine::AttemptContext) -> Self {
-        self.billing_policy = ovload_core::metering::BillingSurchargePolicy::for_attempt(context);
+    pub fn with_billing_policy(
+        mut self,
+        policy: ovload_core::metering::BillingSurchargePolicy,
+    ) -> Self {
+        self.billing_policy = policy;
         self
     }
 

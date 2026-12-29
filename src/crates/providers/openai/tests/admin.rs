@@ -2925,7 +2925,15 @@ async fn usage_quote_reuses_native_override_and_reports_incomplete_input() {
         .evaluate_usage_pricing(&input, Some(&custom))
         .unwrap()
         .unwrap();
-    assert_eq!(price.total_amount().amount().canonical(), "2.7");
+    assert_eq!(price.total_amount().amount().canonical(), "5.4");
+    input.usage.input_tokens = Some(100_000);
+    input.usage.cached_input_tokens = Some(20_000);
+    input.usage.output_tokens = Some(10_000);
+    let price = admin
+        .evaluate_usage_pricing(&input, Some(&custom))
+        .unwrap()
+        .unwrap();
+    assert_eq!(price.total_amount().amount().canonical(), "0.27");
     input.usage.cached_input_tokens = None;
     assert!(
         admin

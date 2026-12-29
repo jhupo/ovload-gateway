@@ -1132,7 +1132,9 @@ fn upstream_event_error(value: &Value) -> ProviderError {
     let code = upstream_error_field(value, "code");
     let error_type = upstream_error_field(value, "type");
     let message = upstream_error_field(value, "message");
-    let kind = if classify_grok_quota_failure(code, error_type, message).is_some() {
+    let kind = if code.is_some_and(|code| code.trim().eq_ignore_ascii_case("cyber_policy")) {
+        ProviderErrorKind::PermissionDenied
+    } else if classify_grok_quota_failure(code, error_type, message).is_some() {
         ProviderErrorKind::QuotaExhausted
     } else {
         match code {
@@ -1140,9 +1142,6 @@ fn upstream_event_error(value: &Value) -> ProviderError {
             Some("unsupported" | "unsupported_feature") => ProviderErrorKind::Unsupported,
             Some("unauthorized" | "invalid_token") => ProviderErrorKind::Unauthorized,
             Some("permission_denied") => ProviderErrorKind::PermissionDenied,
-            Some(code) if code.trim().eq_ignore_ascii_case("cyber_policy") => {
-                ProviderErrorKind::PermissionDenied
-            }
             Some("rate_limit_exceeded") => ProviderErrorKind::RateLimited,
             _ => ProviderErrorKind::Unavailable,
         }

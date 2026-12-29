@@ -840,17 +840,25 @@ impl ProviderAdmin for GeminiAdminProvider {
             image_output_tokens: Some(0),
             total_tokens: Some(input_tokens.saturating_add(output_tokens)),
         };
-        let Some(breakdown) = crate::transport::billing::billing_breakdown(
-            &input.upstream_model_id,
-            &usage,
-            input.service_tier.as_deref(),
-        ) else {
+        let tier = input.service_tier.as_deref();
+        let Some(breakdown) = ovload_core::metering::BillingSurchargePolicy::ALL
+            .into_iter()
+            .find_map(|policy| {
+                crate::transport::billing::billing_breakdown_with_override(
+                    &input.upstream_model_id,
+                    &usage,
+                    tier,
+                    None,
+                    policy,
+                )
+                .filter(|breakdown| {
+                    currency_cost(breakdown.total_amount()).is_ok_and(|total| total == input.total)
+                })
+            })
+        else {
             return Ok(None);
         };
-        let total_amount = currency_cost(breakdown.total_amount())?;
-        if total_amount != input.total {
-            return Ok(None);
-        }
+        let total_amount = input.total.clone();
         Ok(Some(CalculatedBillingBreakdown {
             long_context_billing_applied: false,
             image: None,

@@ -289,12 +289,27 @@ pub struct BillingSurchargePolicy {
 }
 
 impl BillingSurchargePolicy {
+    pub const ALL: [Self; 4] = [
+        Self::new(false, false),
+        Self::new(true, false),
+        Self::new(false, true),
+        Self::new(true, true),
+    ];
+
+    #[must_use]
+    pub const fn new(waive_fast: bool, waive_long_context: bool) -> Self {
+        Self {
+            waive_fast,
+            waive_long_context,
+        }
+    }
+
     #[must_use]
     pub fn for_attempt(context: &crate::engine::AttemptContext) -> Self {
-        Self {
-            waive_fast: context.fast_mode() == crate::account::FastMode::Enabled,
-            waive_long_context: context.long_context(),
-        }
+        Self::new(
+            context.fast_mode() == crate::account::FastMode::Enabled,
+            context.long_context(),
+        )
     }
 
     #[must_use]

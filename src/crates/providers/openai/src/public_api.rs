@@ -1821,7 +1821,10 @@ fn run_native_stream(
                         &body,
                         tier.as_deref(),
                         context.model_pricing(&provider.kind, model),
-                    ).with_billing_policy(&context))
+                    )
+                    .with_billing_policy(ovload_core::metering::BillingSurchargePolicy::for_attempt(
+                        &context,
+                    )))
                 } else {
                     None
                 };

@@ -27,7 +27,9 @@ use ovload_core::account::{
     CredentialRevision, OpaqueProviderData, ProviderAccount, ProviderAccountId,
 };
 use ovload_core::error::{ProviderError, ProviderErrorKind};
-use ovload_core::metering::{CalculatedCostBreakdown, ModelPriceOverride, Money, Usage};
+use ovload_core::metering::{
+    BillingSurchargePolicy, CalculatedCostBreakdown, ModelPriceOverride, Money, Usage,
+};
 use ovload_core::operation::{GenerateRequest, Operation, ProtocolPayload};
 use ovload_core::routing::{ProviderKind, UpstreamModelId};
 use serde::Deserialize;
@@ -275,19 +277,17 @@ impl ProviderAdmin for ClaudeProvider {
             image_output_tokens: Some(0),
             total_tokens: Some(input_tokens.saturating_add(output_tokens)),
         };
-        let Some(breakdown) = pricing::evaluate(
-            &input.upstream_model_id,
-            &usage,
-            input.service_tier.as_deref(),
-            None,
-            Default::default(),
-        ) else {
+        let tier = input.service_tier.as_deref();
+        let Some(breakdown) = BillingSurchargePolicy::ALL.into_iter().find_map(|policy| {
+            pricing::evaluate(&input.upstream_model_id, &usage, tier, None, policy).filter(
+                |breakdown| {
+                    currency_cost(breakdown.total_amount()).is_ok_and(|total| total == input.total)
+                },
+            )
+        }) else {
             return Ok(None);
         };
-        let total_amount = currency_cost(breakdown.total_amount())?;
-        if total_amount != input.total {
-            return Ok(None);
-        }
+        let total_amount = input.total.clone();
         Ok(Some(CalculatedBillingBreakdown {
             long_context_billing_applied: breakdown.long_context_billing_applied(),
             image: None,

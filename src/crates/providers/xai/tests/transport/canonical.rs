@@ -413,7 +413,7 @@ fn custom_pricing_scales_calculations_but_never_changes_reported_cost() {
             None,
             Some(pricing.clone())
         )),
-        Some(9_900_000)
+        Some(7_425_000)
     );
     response["usage"]["cost_in_usd_ticks"] = serde_json::json!(123);
     let events = pricing_events_with_override("grok-4.6", response, None, Some(pricing));
@@ -534,7 +534,7 @@ fn grok_47_prices_short_long_and_priority_usage() {
     for (input, tier, expected) in [
         (100, "default", 1_685_000),
         (200_000, "default", 7_999_370_000),
-        (200_000, "priority", 15_998_740_000),
+        (200_000, "priority", 11_999_055_000),
     ] {
         let response = serde_json::json!({
             "service_tier": tier, "output": [],
