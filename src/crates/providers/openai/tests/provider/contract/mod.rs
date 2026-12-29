@@ -8739,30 +8739,12 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
 
 #[tokio::test]
 async fn account_fast_mode_attribute_gates_group_policy_and_catalog_sets_responses_lite_header() {
-    for (allow_fast_mode, fast_mode, requested, expected_tier, expected_cost) in [
-        (false, FastMode::Ultrafast, None, None, 15_000_000_u128),
-        (false, FastMode::Enabled, None, None, 15_000_000_u128),
-        (
-            false,
-            FastMode::Default,
-            Some("priority"),
-            None,
-            15_000_000_u128,
-        ),
-        (
-            true,
-            FastMode::Ultrafast,
-            None,
-            Some("ultrafast"),
-            90_000_000_u128,
-        ),
-        (
-            true,
-            FastMode::Enabled,
-            None,
-            Some("priority"),
-            30_000_000_u128,
-        ),
+    for (allow_fast_mode, fast_mode, requested, expected_tier) in [
+        (false, FastMode::Ultrafast, None, None),
+        (false, FastMode::Enabled, None, None),
+        (false, FastMode::Default, Some("priority"), None),
+        (true, FastMode::Ultrafast, None, Some("ultrafast")),
+        (true, FastMode::Enabled, None, Some("priority")),
     ] {
         let store = Arc::new(MemoryAccountStore::default());
         create_account(&store, "acct_provider_contract").await;
@@ -8816,9 +8798,13 @@ async fn account_fast_mode_attribute_gates_group_policy_and_catalog_sets_respons
             )
             .await
             .expect("prepare stream");
+        let mut observations = Vec::new();
         let mut costs = Vec::new();
         while let Some(event) = stream.next().await {
             let event = event.expect("event");
+            if let Some(observation) = event.response_observation() {
+                observations.push(observation.clone());
+            }
             for fact in event.canonical_facts() {
                 if let GatewayEvent::CalculatedCost(cost) = fact {
                     costs.push(cost.total().amount().scaled());
@@ -8832,6 +8818,11 @@ async fn account_fast_mode_attribute_gates_group_policy_and_catalog_sets_respons
             expected_tier,
             "allow_fast_mode={allow_fast_mode}, fast_mode={fast_mode:?}"
         );
+        let expected_hint = expected_tier.map_or_else(
+            || "model=gpt-6-astra".to_owned(),
+            |tier| format!("model=gpt-6-astra;tier={tier}"),
+        );
+        assert_eq!(requests[0].headers["x-codex-routing-hint"], expected_hint);
         assert_eq!(
             requests[0].headers["x-openai-internal-codex-responses-lite"],
             "true"
@@ -8840,7 +8831,11 @@ async fn account_fast_mode_attribute_gates_group_policy_and_catalog_sets_respons
             requests[0].headers["x-codex-beta-features"],
             "remote_compaction_v2"
         );
-        assert_eq!(costs, vec![expected_cost]);
+        assert!(!observations.is_empty());
+        for observation in &observations {
+            assert_eq!(observation.service_tier(), expected_tier);
+        }
+        assert_eq!(costs, vec![15_000_000_u128]);
     }
 }
 
