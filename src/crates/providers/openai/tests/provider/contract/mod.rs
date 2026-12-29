@@ -1538,6 +1538,7 @@ fn contract_account_scope() -> Arc<FrozenAccountScope> {
         "acct_affinity",
         "acct_affinity_switch_a",
         "acct_affinity_switch_b",
+        "acct_anchor_same",
         "acct_atomic_failure",
         "acct_bare_atomic_failure",
         "acct_bounded_replay_grace",
@@ -8764,9 +8765,9 @@ async fn account_fast_mode_attribute_gates_group_policy_and_catalog_sets_respons
         ),
     ] {
         let store = Arc::new(MemoryAccountStore::default());
-        create_account(&store, "acct_fast_gate").await;
+        create_account(&store, "acct_provider_contract").await;
         if allow_fast_mode {
-            store.set_oauth_allow_fast_mode("acct_fast_gate", true);
+            store.set_oauth_allow_fast_mode("acct_provider_contract", true);
         }
         let server = MockServer::start().await;
         Mock::given(method("POST"))
