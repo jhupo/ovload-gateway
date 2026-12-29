@@ -8811,7 +8811,7 @@ async fn account_fast_mode_attribute_gates_group_policy_and_catalog_sets_respons
             .await
             .account_scheduler()
             .prepare_attempt(
-                planned_request("openai", operation),
+                planned_request_for_model("openai", operation, "gpt-6-astra"),
                 context_with_fast_policy("req_fast_gate", CancellationToken::new(), fast_mode),
             )
             .await
