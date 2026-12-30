@@ -727,7 +727,7 @@ impl CodexBackendClient {
         &self,
         context: CodexRequestContext<'_>,
         client_version: Option<&str>,
-    ) -> CodexClientResult<CodexModelCatalogSnapshot> {
+    ) -> CodexClientResult<CodexAuxiliaryResponse<CodexModelCatalogSnapshot>> {
         let path = match self.protocol {
             OpenAiUpstreamProtocol::Codex => "codex/models",
             OpenAiUpstreamProtocol::ResponsesApi => "models",
@@ -750,7 +750,7 @@ impl CodexBackendClient {
         let status = response.status();
         let diagnostics = response_meta::diagnostics(Some(status.as_u16()), response.headers())
             .with_response_origin(Some(response.url().clone()));
-        let set_cookie_headers = response_meta::set_cookie_headers(response.headers());
+        let cookies = self.auxiliary_cookies(&response);
         let retry_after_seconds = retry_after_seconds(response.headers(), None);
         let etag = status
             .is_success()
@@ -767,19 +767,20 @@ impl CodexBackendClient {
                 body,
                 client_response: None,
                 diagnostics: Box::new(diagnostics),
-                set_cookie_headers,
+                set_cookie_headers: cookies.map(|(_, headers)| headers).unwrap_or_default(),
                 rate_limit_headers: Vec::new(),
                 transport: CodexBackendTransport::HttpSse,
                 transport_metrics: Box::default(),
                 send_phase: CodexUpstreamSendPhase::AfterPayload,
             });
         }
-        Ok(match self.protocol {
+        let value = match self.protocol {
             OpenAiUpstreamProtocol::Codex => parse_codex_model_catalog(&body, etag.as_deref())?,
             OpenAiUpstreamProtocol::ResponsesApi => {
                 super::catalog::parse_api_model_catalog(&body, etag.as_deref())?
             }
-        })
+        };
+        Ok(CodexAuxiliaryResponse { value, cookies })
     }
 }
 

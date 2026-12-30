@@ -89,7 +89,7 @@ use crate::transport::network::{
 };
 
 const XAI_API_PROVIDER_NAME: &str = "xai_api";
-const XAI_API_USER_AGENT: &str = "Ovload-Gateway";
+const XAI_API_USER_AGENT: &str = "xai-sdk/1.0.0";
 const MAX_CACHED_CATALOGS: usize = 2_048;
 const MAX_MODELS: usize = 2_048;
 const MAX_CACHED_CLIENTS: usize = 1_024;

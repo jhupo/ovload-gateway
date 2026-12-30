@@ -434,6 +434,47 @@ impl CodexClientError {
 /// Codex 客户端结果类型
 pub type CodexClientResult<T> = Result<T, CodexClientError>;
 
+pub struct CodexAuxiliaryResponse<T> {
+    pub value: T,
+    pub(super) cookies: Option<(url::Url, Vec<String>)>,
+}
+
+impl<T> CodexAuxiliaryResponse<T> {
+    // Keep response order across retries, including cookies on upstream rejections.
+    pub(crate) fn collect_cookies(
+        result: CodexClientResult<Self>,
+        batches: &mut Vec<(url::Url, Vec<String>)>,
+    ) -> CodexClientResult<T> {
+        match result {
+            Ok(response) => {
+                batches.extend(response.cookies);
+                Ok(response.value)
+            }
+            Err(mut error) => {
+                if let CodexClientError::Upstream {
+                    diagnostics,
+                    set_cookie_headers,
+                    ..
+                } = &mut error
+                    && !set_cookie_headers.is_empty()
+                    && let Some(origin) = &diagnostics.response_origin
+                {
+                    batches.push((origin.clone(), std::mem::take(set_cookie_headers)));
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+impl<T> fmt::Debug for CodexAuxiliaryResponse<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CodexAuxiliaryResponse")
+            .finish_non_exhaustive()
+    }
+}
+
 /// Codex SSE 字节流
 pub type CodexBackendSseStream =
     Pin<Box<dyn Stream<Item = CodexClientResult<Bytes>> + Send + 'static>>;
@@ -933,34 +974,51 @@ impl CodexBackendClient {
             && self.base_url.trim_end_matches('/') == crate::OFFICIAL_CODEX_BASE_URL
     }
 
+    pub(super) fn auxiliary_cookies(
+        &self,
+        response: &ReqwestResponse,
+    ) -> Option<(url::Url, Vec<String>)> {
+        if self.protocol != OpenAiUpstreamProtocol::Codex {
+            return None;
+        }
+        let headers = super::response_meta::set_cookie_headers(response.headers());
+        (!headers.is_empty()).then(|| (response.url().clone(), headers))
+    }
+
     pub(crate) async fn sync_companion_session_endpoints(
         &self,
         authorization: &str,
         account_id: Option<&str>,
         installation_id: &str,
         location: Option<&CodexRequestLocation>,
-    ) {
+    ) -> Vec<(url::Url, Vec<String>)> {
+        let mut cookies = Vec::new();
         if self.protocol != OpenAiUpstreamProtocol::Codex {
-            return;
+            return cookies;
         }
         let requests = match self.companion_requests(authorization, account_id, installation_id, location) {
             Ok(requests) => requests,
             Err(_) => {
                 tracing::debug!("Could not build Codex companion requests");
-                return;
+                return cookies;
             }
         };
         for (endpoint, request) in requests {
             match request.timeout(Duration::from_secs(5)).send().await {
-                Ok(response) if response.status() == StatusCode::OK => {}
-                Ok(response) => tracing::debug!(
-                    endpoint,
-                    status = %response.status(),
-                    "Codex companion endpoint rejected request"
-                ),
+                Ok(response) => {
+                    cookies.extend(self.auxiliary_cookies(&response));
+                    if response.status() != StatusCode::OK {
+                        tracing::debug!(
+                            endpoint,
+                            status = %response.status(),
+                            "Codex companion endpoint rejected request"
+                        );
+                    }
+                }
                 Err(_) => tracing::debug!(endpoint, "Codex companion request failed"),
             }
         }
+        cookies
     }
 
     fn companion_requests(
@@ -1090,6 +1148,11 @@ fn companion_bootstrap_uses_the_profile_os_and_exit_locale() {
 #[tokio::test]
 async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
     use super::profile::{CodexWireProfile, selection::ClientKind};
+    use crate::credential::{
+        CodexCookiePolicy, CodexCredentialRepository, ImportCodexOAuthCredential,
+        ResponsesTransport,
+    };
+    use crate::test_support::{MemoryAccountStore, profile as account_profile, secret};
     use wiremock::matchers::{body_json, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1116,7 +1179,7 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
             "app_version":"0.180.0", "locale":"en-US", "system_name":"linux",
             "system_version":"6.8.0", "window_type":"exec", "brand_name":"codex"
         })))
-        .respond_with(ResponseTemplate::new(503))
+        .respond_with(ResponseTemplate::new(503).insert_header("set-cookie", "__cf_bm=first"))
         .expect(1)
         .mount(&server)
         .await;
@@ -1126,7 +1189,11 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
             "cache-control",
             vec!["no-cache", "no-store"],
         ))
-        .respond_with(ResponseTemplate::new(200))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .append_header("set-cookie", "__oailb=second")
+                .append_header("set-cookie", "cf_clearance=ignored"),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -1143,7 +1210,7 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
         }
         mock.respond_with(ResponseTemplate::new(200)).expect(1).mount(&server).await;
     }
-    client
+    let cookies = client
         .sync_companion_session_endpoints(
             "Bearer test-token",
             Some("test-account"),
@@ -1151,6 +1218,35 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
             None,
         )
         .await;
+    let store = Arc::new(MemoryAccountStore::default());
+    store
+        .seed_oauth_credential(ImportCodexOAuthCredential {
+            account_id: "oauth".to_owned(),
+            name: "oauth".to_owned(),
+            secret: secret("fixture"),
+            verified_account: account_profile("test-account"),
+            next_refresh_at: None,
+            enabled: true,
+        })
+        .await;
+    store
+        .seed_api_key("api", server.uri(), ResponsesTransport::Http)
+        .await;
+    let repository = CodexCredentialRepository::new(
+        store.clone(),
+        CodexCookiePolicy::new(["__cf_bm", "__oailb"], ["127.0.0.1"]).unwrap(),
+    );
+    let oauth = store.account("oauth").unwrap();
+    let api = store.account("api").unwrap();
+    repository.capture_auxiliary_cookies(&oauth, &cookies).await;
+    repository.capture_auxiliary_cookies(&api, &cookies).await;
+    assert_eq!(store.account("api").unwrap().revision(), api.revision());
+    let current = store.account("oauth").unwrap();
+    assert_eq!(current.revision(), oauth.revision().next().unwrap());
+    let data = repository.load_complete_data(&current).await.unwrap();
+    assert_eq!(data.cookies().len(), 2);
+    assert_eq!(data.cookies()[0].path, "/backend-api/wham/statsig");
+    assert_eq!(data.cookies()[1].path, "/backend-api/wham/settings");
     server.verify().await;
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 4);

@@ -257,7 +257,7 @@ impl ClaudeCliReleaseService {
         let response = self
             .client
             .get(self.endpoint.clone())
-            .header(reqwest::header::USER_AGENT, concat!("ovload-provider-claude/", env!("CARGO_PKG_VERSION")))
+            .header(reqwest::header::USER_AGENT, "npm/10.9.0")
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await

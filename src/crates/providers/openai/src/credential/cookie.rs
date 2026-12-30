@@ -4,10 +4,14 @@ use std::collections::HashSet;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use cookie::Cookie;
-use secrecy::SecretString;
+use ovload_core::account::{CredentialRevision, ProviderAccount};
+use secrecy::{ExposeSecret, SecretString};
 use url::Url;
 
-use super::types::UpsertCodexCookie;
+use super::repository::{CodexCredentialRepository, CredentialRepositoryError};
+use super::types::{
+    CODEX_AUTHENTICATION_KIND_OAUTH, CodexCookie, CodexCookieCaptureOutcome, UpsertCodexCookie,
+};
 
 const MAX_SET_COOKIE_HEADERS: usize = 32;
 const MAX_SET_COOKIE_HEADER_BYTES: usize = 16 * 1024;
@@ -125,7 +129,7 @@ impl CodexCookiePolicy {
         }
     }
 
-    pub(crate) fn parse_response_headers(
+    fn parse_response_headers(
         &self,
         account_id: &str,
         expected_credential_revision: u64,
@@ -170,7 +174,7 @@ impl CodexCookiePolicy {
         response_origin: &Url,
         header: &str,
         observed_at: DateTime<Utc>,
-    ) -> Option<UpsertCodexCookie> {
+    ) -> Option<(UpsertCodexCookie, ValidatedCookieScope)> {
         if header.is_empty() || header.len() > MAX_SET_COOKIE_HEADER_BYTES {
             return None;
         }
@@ -182,14 +186,15 @@ impl CodexCookiePolicy {
             .path()
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| default_cookie_path(response_origin.path()));
-        self.validate_capture(response_origin, cookie.domain(), cookie.name(), &path)
+        let scope = self
+            .validate_capture(response_origin, cookie.domain(), cookie.name(), &path)
             .ok()?;
         let expires_at = cookie_expiry(&cookie, observed_at)?;
         let delete = expires_at.is_some_and(|expires_at| expires_at <= observed_at);
         if cookie.value().is_empty() && !delete {
             return None;
         }
-        Some(UpsertCodexCookie {
+        let input = UpsertCodexCookie {
             account_id: account_id.to_owned(),
             expected_credential_revision,
             response_origin: response_origin.clone(),
@@ -200,7 +205,8 @@ impl CodexCookiePolicy {
             secure: cookie.secure().unwrap_or(false),
             expires_at,
             delete,
-        })
+        };
+        Some((input, scope))
     }
 
     fn is_allowed_domain(&self, domain: &str) -> bool {
@@ -210,9 +216,120 @@ impl CodexCookiePolicy {
     }
 }
 
-pub(crate) struct ParsedCookieBatch {
-    pub(crate) inputs: Vec<UpsertCodexCookie>,
-    pub(crate) rejected: usize,
+struct ParsedCookieBatch {
+    inputs: Vec<(UpsertCodexCookie, ValidatedCookieScope)>,
+    rejected: usize,
+}
+
+impl UpsertCodexCookie {
+    fn matches_key(&self, scope: &ValidatedCookieScope, cookie: &CodexCookie) -> bool {
+        cookie.name == self.name && cookie.domain == scope.domain && cookie.path == self.path
+    }
+}
+
+impl CodexCredentialRepository {
+    // Only a direct write can advance the revision used for facts about this request.
+    pub(super) async fn capture_account_response_cookies<'a>(
+        &self,
+        account: &ProviderAccount,
+        responses: impl IntoIterator<Item = (&'a Url, &'a [String])>,
+    ) -> Result<(CodexCookieCaptureOutcome, Option<CredentialRevision>), CredentialRepositoryError> {
+        let mut outcome = CodexCookieCaptureOutcome {
+            credential_revision: None,
+            rejected: 0,
+        };
+        let observed_at = Utc::now();
+        let mut updates = Vec::new();
+        for (origin, headers) in responses {
+            if account.authentication_kind() != CODEX_AUTHENTICATION_KIND_OAUTH {
+                outcome.rejected += headers.len();
+                continue;
+            }
+            let parsed = self.cookie_policy.parse_response_headers(
+                account.id().as_str(),
+                account.revision().get(),
+                origin,
+                headers,
+                observed_at,
+            );
+            outcome.rejected += parsed.rejected;
+            updates.extend(parsed.inputs);
+        }
+        if updates.is_empty() {
+            return Ok((outcome, None));
+        }
+
+        // If the first load itself conflicts, conservatively preserve all existing keys.
+        let mut original = Vec::new();
+        let mut persist = async |current: &ProviderAccount, retry: bool| {
+            let mut data = self.load_complete_data(current).await?;
+            let cookies = data
+                .cookies_mut()
+                .ok_or(CredentialRepositoryError::InvalidCredentialData(None))?;
+            if retry {
+                updates.retain(|(input, scope)| {
+                    let matches = |cookie: &&CodexCookie| input.matches_key(scope, cookie);
+                    original.iter().find(matches) == cookies.iter().find(matches)
+                });
+                if updates.is_empty() {
+                    return Ok(None);
+                }
+            } else {
+                original.clone_from(cookies);
+            }
+            for (input, scope) in &updates {
+                cookies.retain(|cookie| !input.matches_key(scope, cookie));
+                if !input.delete {
+                    cookies.push(CodexCookie {
+                        name: input.name.clone(),
+                        value: input.value.expose_secret().to_owned(),
+                        domain: scope.domain.clone(),
+                        path: input.path.clone(),
+                        host_only: scope.host_only,
+                        secure: input.secure,
+                        expires_at: input.expires_at,
+                    });
+                }
+            }
+            self.compare_and_swap_data(current, data).await.map(Some)
+        };
+        let (revision, retried) = match persist(account, false).await {
+            Err(conflict @ CredentialRepositoryError::RevisionConflict(_)) => {
+                let latest = self
+                    .store()
+                    .get_account(account.id())
+                    .await?
+                    .filter(|latest| {
+                        latest.authentication_kind() == CODEX_AUTHENTICATION_KIND_OAUTH
+                            && latest.upstream_account_id() == account.upstream_account_id()
+                            && latest.upstream_user_id() == account.upstream_user_id()
+                    })
+                    .ok_or(conflict)?;
+                (persist(&latest, true).await?, true)
+            }
+            result => (result?, false),
+        };
+        outcome.credential_revision = revision.map(CredentialRevision::get);
+        let direct_revision = if retried { None } else { revision };
+        Ok((outcome, direct_revision))
+    }
+
+    pub(crate) async fn capture_auxiliary_cookies(
+        &self,
+        account: &ProviderAccount,
+        responses: &[(Url, Vec<String>)],
+    ) -> Option<CredentialRevision> {
+        let batches = responses
+            .iter()
+            .map(|(url, headers)| (url, headers.as_slice()));
+        match self.capture_account_response_cookies(account, batches).await {
+            Ok((_, direct_revision)) => direct_revision,
+            Err(error) => {
+                tracing::debug!(%error, "Could not persist Codex auxiliary cookies");
+                None
+            }
+        }
+    }
 }
 
 fn is_infrastructure_cookie(name: &str) -> bool {

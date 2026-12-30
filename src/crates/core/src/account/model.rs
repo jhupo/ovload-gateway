@@ -965,6 +965,12 @@ impl ProviderAccount {
     }
 
     #[must_use]
+    pub const fn with_credential_revision(mut self, revision: CredentialRevision) -> Self {
+        self.revision = revision;
+        self
+    }
+
+    #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }

@@ -16,6 +16,7 @@ use ovload_core::routing::ProviderKind;
 use secrecy::ExposeSecret;
 use thiserror::Error;
 
+use super::cookie::CodexCookiePolicy;
 use super::security::{CodexCredentialCodec, CodexCredentialDataError, CodexRuntimeCredential};
 use super::types::{CodexCredentialData, CodexOAuthSecret};
 
@@ -24,12 +25,16 @@ const PROVIDER_NAME: &str = "openai";
 #[derive(Clone)]
 pub struct CodexCredentialRepository {
     store: Arc<dyn ProviderAccountStore>,
+    pub(super) cookie_policy: Arc<CodexCookiePolicy>,
 }
 
 impl CodexCredentialRepository {
     #[must_use]
-    pub const fn new(store: Arc<dyn ProviderAccountStore>) -> Self {
-        Self { store }
+    pub fn new(store: Arc<dyn ProviderAccountStore>, cookie_policy: CodexCookiePolicy) -> Self {
+        Self {
+            store,
+            cookie_policy: Arc::new(cookie_policy),
+        }
     }
 
     #[must_use]

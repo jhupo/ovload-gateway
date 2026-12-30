@@ -1965,7 +1965,7 @@ impl ProviderCatalogCachePort for TestCatalogCache {
 impl TestCatalogCache {
     fn seed(&self, scope: &str, models: impl IntoIterator<Item = &'static str>) {
         let mut document = Map::new();
-        document.insert("version".to_owned(), Value::from(1));
+        document.insert("version".to_owned(), Value::from(2));
         document.insert("scope".to_owned(), Value::String(scope.to_owned()));
         document.insert(
             "observedAt".to_owned(),
@@ -1976,7 +1976,7 @@ impl TestCatalogCache {
             Value::Array(
                 models
                     .into_iter()
-                    .map(|model| Value::String(model.to_owned()))
+                    .map(|model| serde_json::json!({"slug": model, "display_name": model}))
                     .collect(),
             ),
         );

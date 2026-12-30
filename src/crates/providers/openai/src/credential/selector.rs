@@ -26,19 +26,17 @@ use ovload_core::provider_ports::{
     ProviderSessionExclusions, ProviderStoreError,
 };
 use ovload_core::routing::ProviderKind;
-use secrecy::ExposeSecret;
 use thiserror::Error;
 use tokio::time::Instant;
 use url::Url;
 
 use super::affinity::CodexSessionAffinity;
-use super::cookie::CodexCookiePolicy;
 use super::quota::CodexCredentialQuotaService;
 use super::refresh::refresh_recovery_deadline;
 use super::repository::{CodexCredentialRepository, CredentialRepositoryError};
 use super::security::CodexRuntimeAuthentication;
 use super::types::{
-    CODEX_AUTHENTICATION_KIND_OAUTH, CodexCookie, CodexCookieCaptureOutcome, RuntimeCodexCookie,
+    CODEX_AUTHENTICATION_KIND_OAUTH, CodexCookieCaptureOutcome, RuntimeCodexCookie,
 };
 
 const AFFINITY_CAPACITY_RECHECK_INTERVAL: Duration = Duration::from_millis(100);
@@ -196,7 +194,6 @@ pub struct CodexCredentialSelector {
     session_affinity: Arc<dyn ProviderSessionAffinityPort>,
     session_exclusions: Arc<dyn ProviderSessionExclusionPort>,
     quota: Arc<CodexCredentialQuotaService>,
-    cookie_policy: CodexCookiePolicy,
     risk_recovery: Mutex<HashMap<String, RiskRecoveryState>>,
     account_feedback: Arc<AccountFeedbackStats>,
 }
@@ -324,8 +321,6 @@ struct AffinityTelemetry {
 
 impl CodexCredentialSelector {
     #[must_use]
-    // 选择器显式持有各能力边界，避免把 Provider 私有服务重新包装成通用容器
-    #[expect(clippy::too_many_arguments)]
     pub fn new(
         provider_kind: ProviderKind,
         repository: CodexCredentialRepository,
@@ -334,7 +329,6 @@ impl CodexCredentialSelector {
         session_exclusions: Arc<dyn ProviderSessionExclusionPort>,
         quota: Arc<CodexCredentialQuotaService>,
         account_feedback: Arc<AccountFeedbackStats>,
-        cookie_policy: CodexCookiePolicy,
     ) -> Self {
         Self {
             provider_kind,
@@ -343,7 +337,6 @@ impl CodexCredentialSelector {
             session_affinity,
             session_exclusions,
             quota,
-            cookie_policy,
             risk_recovery: Mutex::new(HashMap::new()),
             waiting: ConcurrencyWaitQueue::default(),
             reserved_waiting: ConcurrencyWaitQueue::default(),
@@ -1134,7 +1127,7 @@ impl CodexCredentialSelector {
                                 cookie
                                     .expires_at
                                     .is_none_or(|expires| expires > chrono::Utc::now())
-                                    && self.cookie_policy.may_replay(
+                                    && self.repository.cookie_policy.may_replay(
                                         request.request_url,
                                         &cookie.domain,
                                         &cookie.path,
@@ -1558,61 +1551,11 @@ impl CodexCredentialSelector {
         response_origin: &Url,
         headers: &[String],
     ) -> Result<CodexCookieCaptureOutcome, CredentialSelectionError> {
-        if account.authentication_kind() != CODEX_AUTHENTICATION_KIND_OAUTH {
-            return Ok(CodexCookieCaptureOutcome {
-                credential_revision: None,
-                rejected: headers.len(),
-            });
-        }
-        let parsed = self.cookie_policy.parse_response_headers(
-            account.id().as_str(),
-            account.revision().get(),
-            response_origin,
-            headers,
-            chrono::Utc::now(),
-        );
-        if parsed.inputs.is_empty() {
-            return Ok(CodexCookieCaptureOutcome {
-                credential_revision: None,
-                rejected: parsed.rejected,
-            });
-        }
-        let mut data = self.repository.load_complete_data(account).await?;
-        let Some(cookies) = data.cookies_mut() else {
-            return Ok(CodexCookieCaptureOutcome {
-                credential_revision: None,
-                rejected: headers.len(),
-            });
-        };
-        for input in parsed.inputs {
-            let scope = self.cookie_policy.validate_capture(
-                &input.response_origin,
-                input.domain_attribute.as_deref(),
-                &input.name,
-                &input.path,
-            )?;
-            cookies.retain(|cookie| {
-                !(cookie.name == input.name
-                    && cookie.domain == scope.domain
-                    && cookie.path == input.path)
-            });
-            if !input.delete {
-                cookies.push(CodexCookie {
-                    name: input.name,
-                    value: input.value.expose_secret().to_owned(),
-                    domain: scope.domain,
-                    path: input.path,
-                    host_only: scope.host_only,
-                    secure: input.secure,
-                    expires_at: input.expires_at,
-                });
-            }
-        }
-        let revision = self.repository.compare_and_swap_data(account, data).await?;
-        Ok(CodexCookieCaptureOutcome {
-            credential_revision: Some(revision.get()),
-            rejected: parsed.rejected,
-        })
+        self.repository
+            .capture_account_response_cookies(account, [(response_origin, headers)])
+            .await
+            .map(|(outcome, _)| outcome)
+            .map_err(Into::into)
     }
 
     fn cloudflare_challenge_delay(
@@ -1752,7 +1695,6 @@ impl fmt::Debug for CodexCredentialSelector {
             .field("repository", &"ProviderAccountStore")
             .field("leases", &"ProviderLeasePort")
             .field("quota", &"CodexCredentialQuotaService")
-            .field("cookie_policy", &self.cookie_policy)
             .finish()
     }
 }

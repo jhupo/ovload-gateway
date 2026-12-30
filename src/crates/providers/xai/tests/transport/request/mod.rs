@@ -836,7 +836,7 @@ fn tool_declarations_should_flatten_and_emulate_codex_tool_shapes() {
     assert_eq!(body.pointer("/tools/1/name"), Some(&json!("render")));
     assert_eq!(
         body.pointer("/tools/2/name"),
-        Some(&json!("xai_proxy_apply_patch"))
+        Some(&json!("client_apply_patch"))
     );
     assert_eq!(body.pointer("/tools/3/type"), Some(&json!("shell")));
     assert_eq!(
@@ -845,7 +845,7 @@ fn tool_declarations_should_flatten_and_emulate_codex_tool_shapes() {
     );
     assert_eq!(
         body.pointer("/tools/4/name"),
-        Some(&json!("xai_proxy_tool_search"))
+        Some(&json!("client_tool_search"))
     );
     assert_eq!(
         body.pointer("/tool_choice/name"),
@@ -980,7 +980,7 @@ fn history_should_rebuild_codex_calls_outputs_shell_and_private_fields() {
     );
     assert_eq!(
         body.pointer("/input/3/name"),
-        Some(&json!("xai_proxy_apply_patch"))
+        Some(&json!("client_apply_patch"))
     );
     assert_eq!(
         body.pointer("/input/4/output"),
@@ -1276,7 +1276,7 @@ fn tool_search_history_should_load_returned_tools_at_the_original_turn() {
 
     assert_eq!(
         body.pointer("/input/0/name"),
-        Some(&json!("xai_proxy_tool_search"))
+        Some(&json!("client_tool_search"))
     );
     assert_eq!(
         body.pointer("/input/1/type"),
@@ -1289,7 +1289,7 @@ fn tool_search_history_should_load_returned_tools_at_the_original_turn() {
     );
     assert_eq!(
         body.pointer("/tools/1/name"),
-        Some(&json!("xai_proxy_tool_search"))
+        Some(&json!("client_tool_search"))
     );
 }
 

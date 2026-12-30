@@ -1304,7 +1304,7 @@ fn provider_and_quota_with_runtime_ports(
             profile.clone(),
             http.clone(),
             base_url.clone(),
-            catalog_cache(),
+            crate::support::unavailable_catalog_cache(),
         ))
     });
     let quota = Arc::new(CodexCredentialQuotaService::new(
@@ -1325,7 +1325,6 @@ fn provider_and_quota_with_runtime_ports(
         Arc::new(MemorySessionExclusions::default()),
         Arc::clone(&quota),
         Arc::clone(&account_feedback),
-        CodexCookiePolicy::official().expect("cookie policy"),
     ));
 
     let provider = CodexProvider::new(
@@ -8759,6 +8758,70 @@ async fn responses_should_observe_and_bill_the_outbound_service_tier_on_both_tra
                 assert_eq!(raw_response, response_frames.as_bytes());
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn oauth_scheduler_resolves_tier_and_lite_from_the_plan_without_a_snapshot() {
+    let store = Arc::new(MemoryAccountStore::default());
+    create_account(&store, "acct_provider_contract").await;
+    store.set_oauth_allow_fast_mode("acct_provider_contract", true);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/codex/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": [
+            {"slug": "other", "display_name": "Other"},
+            {
+                "slug": "gpt-5.4", "display_name": "Test model", "use_responses_lite": true,
+                "service_tiers": [{"id": "priority", "name": "Fast", "description": "Fast"}]
+            }
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/codex/responses"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(CAPTURE_COMPLETED_SSE, "text/event-stream"),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    let catalog = Arc::new(CodexCredentialCatalogService::new(
+        store.repository(),
+        wire_profile(),
+        reqwest::Client::builder().no_proxy().build().unwrap(),
+        server.uri(),
+        catalog_cache(),
+    ));
+    let (provider, _, _) = provider_and_quota_with_runtime_ports(
+        &store,
+        Arc::new(MemorySessionAffinity::default()),
+        (server.uri(), Some(Arc::clone(&catalog))),
+        Arc::new(TestLeaseCoordinator::default()),
+        0,
+        Arc::new(MemoryCooldownPort::new()),
+        crate::support::runtime_policy(),
+    );
+    for request_id in ["req_plan_refresh", "req_plan_cached"] {
+        assert!(catalog.cached().unwrap().is_none());
+        let mut stream = Arc::clone(&provider)
+            .account_scheduler()
+            .prepare_attempt(
+                planned_request_for_model("openai", http_generate_operation(), "gpt-5.4"),
+                context_with_fast_policy(request_id, CancellationToken::new(), FastMode::Enabled),
+            )
+            .await
+            .unwrap();
+        while let Some(event) = stream.next().await {
+            event.unwrap();
+        }
+    }
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 3);
+    for request in &requests[1..] {
+        assert_eq!(captured_request_body(request)["service_tier"], "priority");
+        assert_eq!(request.headers["x-openai-internal-codex-responses-lite"], "true");
     }
 }
 

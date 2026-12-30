@@ -385,7 +385,8 @@ async fn fetch_should_send_official_catalog_headers_and_query() {
     let snapshot = client
         .fetch_models_with_context(context(), None)
         .await
-        .expect("fetch strict snapshot");
+        .expect("fetch strict snapshot")
+        .value;
 
     assert_eq!(snapshot.models()[0].request_model().as_str(), "gpt-5.4");
     let requests = server

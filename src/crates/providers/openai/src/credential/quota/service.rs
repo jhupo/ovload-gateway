@@ -3,6 +3,7 @@
 //! 额度权威读取、刷新、错误反馈与服务组装
 
 use super::*;
+use crate::transport::client::CodexAuxiliaryResponse;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QuotaRefreshAuthority {
@@ -739,6 +740,7 @@ impl CodexCredentialQuotaService {
             return;
         };
         let companion_sync = Arc::clone(&self.companion_sync);
+        let repository = self.repository.clone();
         let client = client.clone();
         let account = account.clone();
         let installation_id = installation_id.to_owned();
@@ -751,17 +753,19 @@ impl CodexCredentialQuotaService {
             ) {
                 return;
             }
-            match client.for_account(&account) {
-                Ok(client) => client
-                    .sync_companion_session_endpoints(
-                        authorization.expose_secret(),
-                        account.upstream_account_id(),
-                        &installation_id,
-                        location.as_ref(),
-                    )
-                    .await,
-                Err(_) => tracing::debug!("Could not prepare Codex companion egress"),
-            }
+            let Ok(client) = client.for_account(&account) else {
+                tracing::debug!("Could not prepare Codex companion egress");
+                return;
+            };
+            let cookies = client
+                .sync_companion_session_endpoints(
+                    authorization.expose_secret(),
+                    account.upstream_account_id(),
+                    &installation_id,
+                    location.as_ref(),
+                )
+                .await;
+            repository.capture_auxiliary_cookies(&account, &cookies).await;
         });
     }
 
@@ -779,27 +783,34 @@ impl CodexCredentialQuotaService {
             account: account.clone(),
             credential,
         };
-        let result = fetch_usage_with_5xx_retry(client, &prepared).await;
-        if result.is_ok() {
-            self.spawn_companion_sync_if_due(
-                client,
-                account,
-                &prepared.credential.authentication,
-                &prepared.credential.installation_id,
-                account.request_location(),
-            );
+        let mut cookies = Vec::new();
+        let result = fetch_usage_with_5xx_retry(client, &prepared, &mut cookies).await;
+        let mut account = prepared.account;
+        // A retry may merge cookies into rotated credentials. Keep stale observations fenced.
+        if let Some(revision) = self
+            .repository
+            .capture_auxiliary_cookies(&account, &cookies)
+            .await
+        {
+            account = account.with_credential_revision(revision);
         }
         match result {
-            Ok(value) => Ok(FetchedCodexQuota {
-                account: prepared.account,
-                value,
-            }),
+            Ok(value) => {
+                self.spawn_companion_sync_if_due(
+                    client,
+                    &account,
+                    &prepared.credential.authentication,
+                    &prepared.credential.installation_id,
+                    account.request_location(),
+                );
+                Ok(FetchedCodexQuota { account, value })
+            }
             Err(CodexQuotaFetchAttemptError::InvalidCredential) => {
                 Err(CodexQuotaFetchError::InvalidCredential)
             }
             Err(CodexQuotaFetchAttemptError::Upstream(error)) => {
                 Err(CodexQuotaFetchError::Upstream {
-                    account: Box::new(prepared.account),
+                    account: Box::new(account),
                     error,
                 })
             }
@@ -810,6 +821,7 @@ impl CodexCredentialQuotaService {
 async fn fetch_usage_once(
     client: &CodexBackendClient,
     prepared: &PreparedCodexRuntimeCredential,
+    cookies: &mut Vec<(url::Url, Vec<String>)>,
 ) -> Result<Value, CodexQuotaFetchAttemptError> {
     let authorization = prepared
         .credential
@@ -817,7 +829,7 @@ async fn fetch_usage_once(
         .authorization_header()
         .map_err(|_| CodexQuotaFetchAttemptError::InvalidCredential)?;
     let request_id = format!("quota_{}", Uuid::now_v7().simple());
-    client
+    let response = client
         .for_account(&prepared.account)
         .map_err(|error| CodexQuotaFetchAttemptError::Upstream(Box::new(error)))?
         .fetch_usage(CodexRequestContext::auxiliary(
@@ -826,7 +838,8 @@ async fn fetch_usage_once(
             &request_id,
             None,
         ))
-        .await
+        .await;
+    CodexAuxiliaryResponse::collect_cookies(response, cookies)
         .map_err(|error| CodexQuotaFetchAttemptError::Upstream(Box::new(error)))
 }
 
@@ -836,10 +849,11 @@ async fn fetch_usage_once(
 async fn fetch_usage_with_5xx_retry(
     client: &CodexBackendClient,
     prepared: &PreparedCodexRuntimeCredential,
+    cookies: &mut Vec<(url::Url, Vec<String>)>,
 ) -> Result<Value, CodexQuotaFetchAttemptError> {
     let mut attempt = 0_u32;
     loop {
-        let result = fetch_usage_once(client, prepared).await;
+        let result = fetch_usage_once(client, prepared, cookies).await;
         let retryable = match &result {
             Ok(_) => false,
             Err(CodexQuotaFetchAttemptError::Upstream(error)) => {

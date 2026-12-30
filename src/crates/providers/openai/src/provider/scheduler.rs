@@ -201,25 +201,32 @@ impl AccountScheduler for CodexAccountScheduler {
             crate::credential::CodexRuntimeAuthentication::OAuth(_)
         );
         let candidate_presentation = candidate.model_presentation().cloned();
-        let (model_presentation, tier_presentation) = if codex_oauth {
-            let catalog_error = |_| {
-                provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent)
-            };
-            if let Some(snapshot) = self.provider.catalog.cached().map_err(catalog_error)? {
-                let account_presentation = snapshot
-                    .account_model(lease.account(), upstream_model.as_str())
-                    .map_err(catalog_error)?
+        let mut account_presentation = None;
+        if codex_oauth {
+            let catalog = &self.provider.catalog;
+            let model = upstream_model.as_str();
+            if let Ok(Some(snapshot)) = catalog.cached() {
+                account_presentation = snapshot
+                    .account_model(lease.account(), model)
+                    .ok()
+                    .flatten()
                     .map(super::observation::codex_model_presentation);
-                (
-                    account_presentation.clone().or(candidate_presentation),
-                    account_presentation,
-                )
-            } else {
-                (candidate_presentation, None)
             }
-        } else {
-            (candidate_presentation, None)
-        };
+            if account_presentation.is_none() {
+                account_presentation = tokio::select! {
+                    biased;
+                    () = context.cancellation().cancelled() => None,
+                    _ = context.deadline().wait() => None,
+                    result = catalog.cached_or_refresh_account_catalog(lease.account()) => {
+                        result.ok().and_then(|plan| {
+                            plan.model(model).map(super::observation::codex_model_presentation)
+                        })
+                    }
+                };
+            }
+        }
+        let model_presentation = account_presentation.clone().or(candidate_presentation);
+        let tier_presentation = account_presentation;
         // Expose the resolved tier to native middleware and adapters.
         if codex_oauth && generate.protocol_payload().protocol() == PROVIDER_NAME {
             let mut request =

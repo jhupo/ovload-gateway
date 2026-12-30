@@ -30,8 +30,8 @@ use ovload_core::provider_ports::{
 };
 use ovload_core::routing::ProviderKind;
 use provider_openai::credential::{
-    CodexAccountProfile, CodexCredentialAdmin, CodexCredentialRepository, CodexOAuthSecret,
-    ImportCodexOAuthCredential,
+    CodexAccountProfile, CodexCookiePolicy, CodexCredentialAdmin, CodexCredentialRepository,
+    CodexOAuthSecret, ImportCodexOAuthCredential,
 };
 use secrecy::SecretString;
 
@@ -60,6 +60,7 @@ pub(crate) struct MemoryAccountStore {
     pending_account_reads: bool,
     credential_load_hook: Mutex<Option<Arc<CredentialLoadHook>>>,
     credential_loads: AtomicUsize,
+    before_credential_cas: Mutex<Option<BoxFuture<'static, ()>>>,
 }
 
 impl MemoryAccountStore {
@@ -71,7 +72,7 @@ impl MemoryAccountStore {
     }
 
     pub(crate) fn repository(self: &Arc<Self>) -> CodexCredentialRepository {
-        CodexCredentialRepository::new(self.clone())
+        CodexCredentialRepository::new(self.clone(), CodexCookiePolicy::official().unwrap())
     }
 
     pub(crate) async fn seed_oauth_credential(&self, input: ImportCodexOAuthCredential) {
@@ -249,6 +250,10 @@ impl MemoryAccountStore {
     pub(crate) fn credential_loads(&self) -> usize {
         self.credential_loads.load(Ordering::SeqCst)
     }
+
+    pub(crate) fn before_next_credential_cas(&self, write: BoxFuture<'static, ()>) {
+        *self.before_credential_cas.lock().unwrap() = Some(write);
+    }
 }
 
 #[async_trait]
@@ -390,6 +395,10 @@ impl ProviderAccountStore for MemoryAccountStore {
         &self,
         update: CredentialCasUpdate,
     ) -> Result<CredentialCasOutcome, StoreError> {
+        let concurrent_write = self.before_credential_cas.lock().unwrap().take();
+        if let Some(write) = concurrent_write {
+            write.await;
+        }
         let CredentialCasUpdateParts {
             account_id,
             expected_revision,
@@ -1068,6 +1077,7 @@ impl ProviderSessionExclusionPort for MemorySessionExclusions {
 #[derive(Default)]
 pub(crate) struct MemoryCatalogCache {
     values: Mutex<BTreeMap<String, OpaqueProviderData>>,
+    fail_reads: bool,
 }
 
 impl ProviderCatalogCachePort for MemoryCatalogCache {
@@ -1091,6 +1101,12 @@ impl ProviderCatalogCachePort for MemoryCatalogCache {
         key: &'a ProviderCatalogCacheKey,
     ) -> BoxFuture<'a, Result<Option<OpaqueProviderData>, ProviderStoreError>> {
         Box::pin(async move {
+            if self.fail_reads {
+                return Err(ProviderStoreError::new(
+                    ovload_core::provider_ports::ProviderStoreErrorKind::Unavailable,
+                    "catalog read",
+                ));
+            }
             Ok(self
                 .values
                 .lock()
@@ -1103,6 +1119,14 @@ impl ProviderCatalogCachePort for MemoryCatalogCache {
 
 pub(crate) fn catalog_cache() -> Arc<dyn ProviderCatalogCachePort> {
     Arc::new(MemoryCatalogCache::default())
+}
+
+// Inference-only fixtures reserve their upstream listener for the response transport.
+pub(crate) fn unavailable_catalog_cache() -> Arc<dyn ProviderCatalogCachePort> {
+    Arc::new(MemoryCatalogCache {
+        fail_reads: true,
+        ..MemoryCatalogCache::default()
+    })
 }
 
 pub(crate) fn profile(account_id: &str) -> CodexAccountProfile {

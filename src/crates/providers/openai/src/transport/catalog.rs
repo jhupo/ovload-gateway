@@ -9,7 +9,7 @@ use bytes::Bytes;
 use ovload_core::operation::RawJsonPayload;
 use ovload_core::routing::{ModelServiceTier, UpstreamModelId};
 use reqwest::header::{ETAG, HeaderMap};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::client::OpenAiUpstreamProtocol;
 
@@ -193,7 +193,7 @@ impl CodexCatalogMetadata {
 }
 
 /// Codex 官方 picker 可见性
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CodexCatalogVisibility {
     /// 正常列出
@@ -219,6 +219,12 @@ pub struct CodexCatalogModel {
 }
 
 impl CodexCatalogModel {
+    // Only the typed fields belong in the plan cache. Native client extensions stay local.
+    pub(crate) fn plan_document(&self) -> Result<serde_json::Value, serde_json::Error> {
+        let wire: CodexModelWire = serde_json::from_slice(self.document.body())?;
+        serde_json::to_value(wire)
+    }
+
     /// 完整原生对象只用于客户端目录，不写入控制面画像或日志
     #[must_use]
     pub const fn document(&self) -> &RawJsonPayload {
@@ -317,7 +323,7 @@ struct CodexModelsWire {
     models: Vec<serde_json::Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct CodexModelWire {
     base_instructions: Option<String>,
     use_responses_lite: Option<bool>,
@@ -339,19 +345,19 @@ struct CodexModelWire {
     service_tiers: Vec<CodexServiceTierWire>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct CodexServiceTierWire {
     id: String,
     name: String,
     description: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct CodexReasoningEffortWire {
     effort: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum CodexInputModalityWire {
     Text,
@@ -382,17 +388,31 @@ fn parse_native_model_catalog(
     }
     let wire: CodexModelsWire =
         serde_json::from_slice(body).map_err(|_| CodexModelCatalogError::InvalidWire)?;
-    if wire.models.is_empty() {
+    let etag = etag.map(validate_etag).transpose()?;
+    let models = parse_catalog_entries(wire.models, protocol)?;
+    Ok(CodexModelCatalogSnapshot { models, etag })
+}
+
+pub(crate) fn parse_plan_models(
+    entries: Vec<serde_json::Value>,
+) -> Result<Vec<CodexCatalogModel>, CodexModelCatalogError> {
+    parse_catalog_entries(entries, OpenAiUpstreamProtocol::Codex)
+}
+
+fn parse_catalog_entries(
+    entries: Vec<serde_json::Value>,
+    protocol: OpenAiUpstreamProtocol,
+) -> Result<Vec<CodexCatalogModel>, CodexModelCatalogError> {
+    if entries.is_empty() {
         return Err(CodexModelCatalogError::EmptySnapshot);
     }
-    if wire.models.len() > MAX_CATALOG_MODELS {
+    if entries.len() > MAX_CATALOG_MODELS {
         return Err(CodexModelCatalogError::TooManyModels);
     }
 
-    let etag = etag.map(validate_etag).transpose()?;
     let mut seen = BTreeSet::new();
-    let mut models = Vec::with_capacity(wire.models.len());
-    for model in wire.models {
+    let mut models = Vec::with_capacity(entries.len());
+    for model in entries {
         let wire =
             CodexModelWire::deserialize(&model).map_err(|_| CodexModelCatalogError::InvalidWire)?;
         let document = RawJsonPayload::new(
@@ -408,7 +428,7 @@ fn parse_native_model_catalog(
         }
         models.push(model);
     }
-    Ok(CodexModelCatalogSnapshot { models, etag })
+    Ok(models)
 }
 
 pub(super) fn catalog_etag(headers: &HeaderMap) -> Result<Option<String>, CodexModelCatalogError> {

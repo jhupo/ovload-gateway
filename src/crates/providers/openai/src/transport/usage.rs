@@ -12,7 +12,9 @@ use serde_json::Value;
 
 use super::{
     CodexBackendClient, CodexClientError, CodexClientResult, CodexRequestContext,
-    client::{read_capped_response_body, retry_after_seconds, truncate_for_error},
+    client::{
+        CodexAuxiliaryResponse, read_capped_response_body, retry_after_seconds, truncate_for_error,
+    },
     endpoints::usage_endpoint_url,
     response_meta,
 };
@@ -869,7 +871,10 @@ pub const MAX_CODEX_USAGE_BODY_BYTES: usize = 1024 * 1024;
 
 impl CodexBackendClient {
     /// 获取 Codex usage JSON
-    pub async fn fetch_usage(&self, context: CodexRequestContext<'_>) -> CodexClientResult<Value> {
+    pub async fn fetch_usage(
+        &self,
+        context: CodexRequestContext<'_>,
+    ) -> CodexClientResult<CodexAuxiliaryResponse<Value>> {
         let headers = self.account_request_headers(context)?;
         let request = |base_url| {
             self.client
@@ -880,7 +885,9 @@ impl CodexBackendClient {
             .send_account_request(request(&self.base_url), request(&self.official_base_url))
             .await?;
         let status = response.status();
-        let diagnostics = response_meta::diagnostics(Some(status.as_u16()), response.headers());
+        let cookies = self.auxiliary_cookies(&response);
+        let diagnostics = response_meta::diagnostics(Some(status.as_u16()), response.headers())
+            .with_response_origin(Some(response.url().clone()));
         let retry_after_seconds = retry_after_seconds(response.headers(), None);
         let body = read_capped_response_body(response, MAX_CODEX_USAGE_BODY_BYTES).await?;
         if body.limit_exceeded() {
@@ -894,7 +901,7 @@ impl CodexBackendClient {
                 body: "upstream usage response exceeded the body limit".to_owned(),
                 client_response: None,
                 diagnostics: Box::new(diagnostics),
-                set_cookie_headers: Vec::new(),
+                set_cookie_headers: cookies.map(|(_, headers)| headers).unwrap_or_default(),
                 rate_limit_headers: Vec::new(),
                 transport: super::client::CodexBackendTransport::HttpSse,
                 transport_metrics: Box::default(),
@@ -911,7 +918,7 @@ impl CodexBackendClient {
                 body,
                 client_response: None,
                 diagnostics: Box::new(diagnostics),
-                set_cookie_headers: Vec::new(),
+                set_cookie_headers: cookies.map(|(_, headers)| headers).unwrap_or_default(),
                 rate_limit_headers: Vec::new(),
                 transport: super::client::CodexBackendTransport::HttpSse,
                 transport_metrics: Box::default(),
@@ -920,14 +927,14 @@ impl CodexBackendClient {
         }
 
         match serde_json::from_str::<Value>(&body) {
-            Ok(parsed) if is_usage_response(&parsed) => Ok(parsed),
+            Ok(value) if is_usage_response(&value) => Ok(CodexAuxiliaryResponse { value, cookies }),
             _ => Err(CodexClientError::Upstream {
                 status: StatusCode::BAD_GATEWAY,
                 retry_after_seconds: None,
                 body: format!("invalid usage response: {}", truncate_for_error(&body)),
                 client_response: None,
                 diagnostics: Box::new(diagnostics),
-                set_cookie_headers: Vec::new(),
+                set_cookie_headers: cookies.map(|(_, headers)| headers).unwrap_or_default(),
                 rate_limit_headers: Vec::new(),
                 transport: super::client::CodexBackendTransport::HttpSse,
                 transport_metrics: Box::default(),

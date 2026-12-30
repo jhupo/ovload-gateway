@@ -11,6 +11,13 @@ mod public_api;
 mod request_identity;
 mod session_transport;
 
+#[cfg(test)]
+extern crate self as provider_openai;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support.rs"]
+mod test_support;
+
 pub use public_api::{OpenAiApiBundle, initialize_openai_api};
 
 /// 持久账号使用的 API Key 认证种类，凭据与账号传输隔离共用
@@ -111,7 +118,10 @@ pub async fn initialize_with_proxy_probe(
         .map_err(|_| OpenAiInitializeError::CliRelease)?,
     );
     cli_release.restore().await;
-    let repository = CodexCredentialRepository::new(Arc::clone(&accounts));
+    let repository = CodexCredentialRepository::new(
+        Arc::clone(&accounts),
+        CodexCookiePolicy::official().map_err(|_| OpenAiInitializeError::CookiePolicy)?,
+    );
     let websocket_pool = Arc::new(CodexWebSocketPool::with_config(
         config.websocket_pool_config(),
     ));
@@ -145,7 +155,6 @@ pub async fn initialize_with_proxy_probe(
         session_exclusions,
         Arc::clone(&quota),
         Arc::clone(&account_feedback),
-        CodexCookiePolicy::official().map_err(|_| OpenAiInitializeError::CookiePolicy)?,
     ));
     let core_provider: Arc<dyn Provider> = Arc::new(
         CodexProvider::new(

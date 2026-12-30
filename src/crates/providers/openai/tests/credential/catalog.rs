@@ -483,6 +483,60 @@ async fn disabled_account_refresh_discovers_models_with_the_pinned_account() {
 }
 
 #[tokio::test]
+async fn incompatible_oauth_plan_cache_is_rebuilt_on_demand() {
+    use std::time::Duration;
+
+    use ovload_core::account::OpaqueProviderData;
+    use ovload_core::provider_ports::{ProviderCatalogCacheKey, ProviderCatalogScope};
+
+    let store = Arc::new(MemoryAccountStore::default());
+    let account = seed_account(&store, "acct_catalog_upgrade").await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/codex/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(OFFICIAL_FIXTURE, "application/json"))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let cache = catalog_cache();
+    let service = service_with_catalog_cache(&store, server.uri(), cache.clone());
+    let key = ProviderCatalogCacheKey::new(
+        ProviderKind::new("openai").unwrap(),
+        ProviderCatalogScope::new("plan:pro").unwrap(),
+    );
+    // A list of slugs is obsolete in v1 and invalid in v2.
+    for version in [1, 2] {
+        let document = serde_json::json!({
+            "version": version,
+            "scope": "plan:pro",
+            "observedAt": Utc::now().to_rfc3339(),
+            "models": ["old-model"],
+        });
+        let data = OpaqueProviderData::new(document.as_object().unwrap().clone());
+        cache
+            .replace(&key, &data, Duration::from_secs(300))
+            .await
+            .unwrap();
+        assert!(
+            service
+                .read_account_catalog(&account)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let rebuilt = service
+            .cached_or_refresh_account_catalog(&account)
+            .await
+            .unwrap();
+        assert_eq!(rebuilt.models(), ["gpt-5.4"]);
+        let cached = service.read_account_catalog(&account).await.unwrap().unwrap();
+        assert_eq!(cached.models(), rebuilt.models());
+    }
+    server.verify().await;
+}
+
+#[tokio::test]
 async fn plan_catalog_cache_is_shared_and_manual_refresh_replaces_it() {
     let store = Arc::new(MemoryAccountStore::default());
     let first = seed_account(&store, "acct_catalog_a").await;

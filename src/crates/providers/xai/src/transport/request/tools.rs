@@ -101,8 +101,8 @@ impl ToolNormalizer {
             return alias.clone();
         }
         let base = match identity.kind {
-            ToolKind::ToolSearch => "xai_proxy_tool_search".to_owned(),
-            ToolKind::ApplyPatch => "xai_proxy_apply_patch".to_owned(),
+            ToolKind::ToolSearch => "client_tool_search".to_owned(),
+            ToolKind::ApplyPatch => "client_apply_patch".to_owned(),
             ToolKind::Function | ToolKind::Custom if !identity.namespace.is_empty() => {
                 format!("{}__{}", identity.namespace, identity.name)
             }

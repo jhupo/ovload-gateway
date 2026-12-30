@@ -4,19 +4,220 @@
 
 use super::*;
 
+#[tokio::test]
+async fn models_and_usage_persist_only_allowed_oauth_cookies_at_the_response_path() {
+    use provider_openai::credential::{CodexCredentialRepository, ResponsesTransport};
+
+    let server = MockServer::start().await;
+    let store = Arc::new(MemoryAccountStore::default());
+    create_account(&store, "oauth").await;
+    store
+        .seed_api_key("api", server.uri(), ResponsesTransport::Http)
+        .await;
+    let oauth = store.account("oauth").unwrap();
+    let api = store.account("api").unwrap();
+    let repository = CodexCredentialRepository::new(
+        store.clone(),
+        CodexCookiePolicy::new(["__cf_bm"], ["127.0.0.1"]).unwrap(),
+    );
+    for (endpoint, body) in [
+        (
+            "/codex/models",
+            json!({"models": [{"slug": "test", "display_name": "Test"}]}),
+        ),
+        ("/models", json!({"data": [{"id": "test"}]})),
+        (
+            "/api/codex/usage",
+            json!({"rate_limit": {"allowed": true, "primary_window": {"used_percent": 10}}}),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(endpoint))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .append_header("set-cookie", "__cf_bm=fixture")
+                    .append_header("set-cookie", "__oailb=ignored")
+                    .set_body_json(body),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let catalog = CodexCredentialCatalogService::new(
+        repository.clone(),
+        wire_profile(),
+        http.clone(),
+        server.uri(),
+        catalog_cache(),
+    );
+    catalog.refresh_account_catalog(oauth.id()).await.unwrap();
+    catalog.refresh_account_catalog(api.id()).await.unwrap();
+    let quota = CodexCredentialQuotaService::new(
+        repository.clone(),
+        wire_profile(),
+        http,
+        server.uri(),
+        Arc::new(MemoryCooldownPort::new()),
+        Arc::new(TestLeaseCoordinator::default()),
+        crate::support::runtime_policy(),
+    );
+    let reads = store.account_reads();
+    let snapshot = quota.refresh_account(oauth.id()).await.unwrap();
+    assert_eq!(store.account_reads(), reads + 1);
+    let current = store.account("oauth").unwrap();
+    assert_eq!(snapshot.credential_revision(), current.revision());
+    let data = repository.load_complete_data(&current).await.unwrap();
+    assert_eq!(data.cookies().len(), 2);
+    assert!(data.cookies().iter().all(|cookie| cookie.name == "__cf_bm"));
+    assert_eq!(data.cookies()[0].path, "/codex");
+    assert_eq!(data.cookies()[1].path, "/api/codex");
+    assert!(quota.refresh_account(api.id()).await.is_err());
+    assert_eq!(store.account("api").unwrap().revision(), api.revision());
+}
+
+#[tokio::test]
+async fn usage_cookie_retry_cannot_apply_stale_quota_or_failure_after_rotation() {
+    use ovload_core::account::CredentialState;
+    use provider_openai::credential::{CodexCredentialQuotaError, CodexCredentialRepository};
+
+    for (status, body, deactivated) in [
+        (
+            200,
+            json!({"rate_limit": {"allowed": true, "primary_window": {"used_percent": 10}}}),
+            false,
+        ),
+        (402, json!({}), false),
+        (
+            402,
+            json!({"detail": {"code": "deactivated_workspace"}}),
+            true,
+        ),
+    ] {
+        let store = Arc::new(MemoryAccountStore::default());
+        create_account(&store, "oauth").await;
+        let account = store.account("oauth").unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/codex/usage"))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .insert_header("set-cookie", "__cf_bm=fixture")
+                    .set_body_json(body),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let repository = CodexCredentialRepository::new(
+            store.clone(),
+            CodexCookiePolicy::new(["__cf_bm"], ["127.0.0.1"]).unwrap(),
+        );
+        let quota = CodexCredentialQuotaService::new(
+            repository.clone(),
+            wire_profile(),
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            server.uri(),
+            Arc::new(MemoryCooldownPort::new()),
+            Arc::new(TestLeaseCoordinator::default()),
+            crate::support::runtime_policy(),
+        );
+        let writer = repository.clone();
+        let original = account.clone();
+        store.before_next_credential_cas(Box::pin(async move {
+            writer
+                .rotate_refreshed_oauth_secret(
+                    &original,
+                    secret("at-rotated"),
+                    original.access_token_expires_at(),
+                    original.next_refresh_at(),
+                )
+                .await
+                .unwrap();
+        }));
+
+        let result = quota.refresh_account(account.id()).await;
+        if deactivated {
+            assert!(matches!(
+                result,
+                Err(CodexCredentialQuotaError::Upstream { status: Some(402), .. })
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(CodexCredentialQuotaError::RevisionConflict)
+            ));
+        }
+        let current = store.account("oauth").unwrap();
+        assert_eq!(current.revision().get(), account.revision().get() + 2);
+        assert_eq!(current.credential_state(), CredentialState::Ready);
+        assert_eq!(current.quota(), account.quota());
+        assert!(!store.has_quota("oauth"));
+        let data = repository.load_complete_data(&current).await.unwrap();
+        assert_eq!(data.cookies()[0].name, "__cf_bm");
+    }
+}
+
+#[tokio::test]
+async fn catalog_succeeds_when_cookie_capture_exhausts_its_single_retry() {
+    use ovload_core::error::{StoreError, StoreErrorKind};
+    use provider_openai::credential::CodexCredentialRepository;
+
+    let store = Arc::new(MemoryAccountStore::default());
+    create_account(&store, "oauth").await;
+    let account = store.account("oauth").unwrap();
+    store.on_credential_load(Arc::new(|_, _, count| {
+        Box::pin(async move {
+            if count == 1 {
+                Ok(())
+            } else {
+                Err(StoreError::new(StoreErrorKind::Conflict))
+            }
+        })
+    }));
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/codex/models"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("set-cookie", "__cf_bm=fixture")
+                .set_body_json(json!({"models": [{"slug": "test", "display_name": "Test"}]})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let catalog = CodexCredentialCatalogService::new(
+        CodexCredentialRepository::new(
+            store.clone(),
+            CodexCookiePolicy::new(["__cf_bm"], ["127.0.0.1"]).unwrap(),
+        ),
+        wire_profile(),
+        reqwest::Client::builder().no_proxy().build().unwrap(),
+        server.uri(),
+        catalog_cache(),
+    );
+    let (models, _) = catalog.account_catalog_documents(&account).await.unwrap();
+    assert_eq!(models[0].request_model().as_str(), "test");
+    assert_eq!(store.credential_loads(), 3);
+    assert_eq!(store.account("oauth").unwrap().revision(), account.revision());
+}
+
 fn cookie_provider(store: &Arc<MemoryAccountStore>, base_url: String) -> Arc<CodexProvider> {
     let profile = wire_profile();
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let leases = Arc::new(TestLeaseCoordinator::default());
+    let repository = provider_openai::credential::CodexCredentialRepository::new(
+        store.clone(),
+        CodexCookiePolicy::new(["cf_clearance"], ["127.0.0.1"]).unwrap(),
+    );
     let catalog = Arc::new(CodexCredentialCatalogService::new(
-        store.repository(),
+        repository.clone(),
         profile.clone(),
         http.clone(),
         base_url.clone(),
-        catalog_cache(),
+        crate::support::unavailable_catalog_cache(),
     ));
     let quota = Arc::new(CodexCredentialQuotaService::new(
-        store.repository(),
+        repository.clone(),
         profile.clone(),
         http.clone(),
         base_url.clone(),
@@ -27,14 +228,12 @@ fn cookie_provider(store: &Arc<MemoryAccountStore>, base_url: String) -> Arc<Cod
     let feedback = Arc::new(AccountFeedbackStats::default());
     let selector = Arc::new(CodexCredentialSelector::new(
         ProviderKind::new("openai").unwrap(),
-        store.repository(),
+        repository,
         leases,
         Arc::new(MemorySessionAffinity::default()),
         Arc::new(MemorySessionExclusions::default()),
         Arc::clone(&quota),
         Arc::clone(&feedback),
-        // 测试仅允许本机模拟上游，生产 Cookie 白名单不放宽
-        CodexCookiePolicy::new(["cf_clearance"], ["127.0.0.1"]).unwrap(),
     ));
     Arc::new(
         CodexProvider::new(

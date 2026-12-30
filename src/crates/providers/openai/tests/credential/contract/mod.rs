@@ -34,7 +34,7 @@ use ovload_core::routing::{
 };
 use provider_openai::OFFICIAL_CODEX_BASE_URL;
 use provider_openai::credential::{
-    CodexAccountFailure, CodexCookiePolicy, CodexCredentialCodec, CodexCredentialQuotaService,
+    CodexAccountFailure, CodexCredentialCodec, CodexCredentialQuotaService,
     CodexCredentialSelector, CredentialSelectionError, ImportCodexOAuthCredential,
     SelectCodexCredential,
 };
@@ -253,7 +253,6 @@ fn selector_with_runtime(
         Arc::new(MemorySessionExclusions::default()),
         quota,
         account_feedback,
-        CodexCookiePolicy::official().expect("official cookie policy"),
     )
 }
 
@@ -1899,7 +1898,7 @@ fn cloudflare_path_block_deletes_provider_owned_cookies() {
 }
 
 #[test]
-fn stale_response_cookie_capture_reports_revision_conflict_and_preserves_newer_cookie() {
+fn stale_response_cookie_capture_merges_with_the_latest_credentials() {
     let store = Arc::new(MemoryAccountStore::default());
     create_account(&store, "acct_primary", "at-primary");
     let selector = selector(&store, Arc::new(TestLeaseCoordinator::default()));
@@ -1913,24 +1912,74 @@ fn stale_response_cookie_capture_reports_revision_conflict_and_preserves_newer_c
     .unwrap();
     let current = store.account("acct_primary").unwrap();
 
-    let error = block_on(selector.capture_response_cookies(
+    let outcome = block_on(selector.capture_response_cookies(
         &stale,
         &origin,
-        &["cf_clearance=older; Path=/; Secure; Max-Age=3600".to_owned()],
+        &[
+            "cf_clearance=older; Path=/; Secure; Max-Age=3600".to_owned(),
+            "__cf_bm=second; Path=/; Secure; Max-Age=3600".to_owned(),
+        ],
     ))
-    .unwrap_err();
+    .unwrap();
 
-    assert!(matches!(
-        error,
-        CredentialSelectionError::RevisionConflict(_)
-    ));
-    assert_eq!(error.to_string(), "Codex credential revision conflict");
-    assert_eq!(
-        store.account("acct_primary").unwrap().revision(),
-        current.revision()
-    );
-    let data = block_on(store.repository().load_complete_data(&current)).unwrap();
+    let latest = store.account("acct_primary").unwrap();
+    assert_eq!(latest.revision(), current.revision().next().unwrap());
+    assert_eq!(outcome.credential_revision, Some(latest.revision().get()));
+    let data = block_on(store.repository().load_complete_data(&latest)).unwrap();
+    assert_eq!(data.cookies().len(), 2);
     assert_eq!(data.cookies()[0].value, "newer");
+    assert_eq!(data.cookies()[1].name, "__cf_bm");
+}
+
+#[test]
+fn cookie_cas_retry_only_updates_keys_unchanged_since_the_first_load() {
+    let store = Arc::new(MemoryAccountStore::default());
+    create_account(&store, "acct_primary", "at-primary");
+    let selector = Arc::new(selector(&store, Arc::new(TestLeaseCoordinator::default())));
+    let origin = Url::parse("https://chatgpt.com/backend-api/codex/responses").unwrap();
+    let initial = store.account("acct_primary").unwrap();
+    block_on(selector.capture_response_cookies(
+        &initial,
+        &origin,
+        &[
+            "cf_clearance=original; Path=/; Secure".to_owned(),
+            "cf_clearance=original; Path=/backend-api; Secure".to_owned(),
+        ],
+    ))
+    .unwrap();
+    let account = store.account("acct_primary").unwrap();
+    let writer = Arc::clone(&selector);
+    let concurrent = account.clone();
+    let url = origin.clone();
+    store.before_next_credential_cas(Box::pin(async move {
+        writer
+            .capture_response_cookies(
+                &concurrent,
+                &url,
+                &["cf_clearance=newer; Path=/; Secure".to_owned()],
+            )
+            .await
+            .unwrap();
+    }));
+    block_on(selector.capture_response_cookies(
+        &account,
+        &origin,
+        &[
+            "cf_clearance=; Path=/; Secure; Max-Age=0".to_owned(),
+            "cf_clearance=updated; Path=/backend-api; Secure".to_owned(),
+        ],
+    ))
+    .unwrap();
+
+    let current = store.account("acct_primary").unwrap();
+    let data = block_on(store.repository().load_complete_data(&current)).unwrap();
+    let cookies = data
+        .cookies()
+        .iter()
+        .map(|cookie| (cookie.path.as_str(), cookie.value.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(cookies["/"], "newer");
+    assert_eq!(cookies["/backend-api"], "updated");
 }
 
 #[test]

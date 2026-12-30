@@ -26,6 +26,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::repository::{CodexCredentialRepository, CredentialRepositoryError};
+use crate::transport::client::CodexAuxiliaryResponse;
 use crate::transport::profile::{CodexWireProfile, CodexWireProfileState};
 use crate::transport::{CodexBackendClient, CodexCatalogModel, CodexRequestContext};
 
@@ -70,6 +71,14 @@ impl CodexCatalogScope {
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
+
+    fn is_oauth_plan(&self) -> bool {
+        self.as_str().starts_with("plan:")
+    }
+
+    fn cache_version(&self) -> u64 {
+        if self.is_oauth_plan() { 2 } else { 1 }
+    }
 }
 
 /// Redis TTL cache 中一条可重建的套餐模型目录
@@ -78,6 +87,7 @@ pub struct CodexPlanCatalog {
     scope: CodexCatalogScope,
     observed_at: DateTime<Utc>,
     models: Vec<String>,
+    presentation_models: Vec<CodexCatalogModel>,
 }
 
 impl CodexPlanCatalog {
@@ -91,7 +101,27 @@ impl CodexPlanCatalog {
             scope,
             observed_at,
             models,
+            presentation_models: Vec::new(),
         }
+    }
+
+    fn from_models(
+        scope: CodexCatalogScope,
+        observed_at: DateTime<Utc>,
+        presentation_models: Vec<CodexCatalogModel>,
+    ) -> Self {
+        Self {
+            scope,
+            observed_at,
+            models: model_ids(&presentation_models),
+            presentation_models,
+        }
+    }
+
+    pub(crate) fn model(&self, model: &str) -> Option<&CodexCatalogModel> {
+        self.presentation_models
+            .iter()
+            .find(|entry| entry.request_model().as_str() == model)
     }
 
     #[must_use]
@@ -596,7 +626,7 @@ impl CodexCredentialCatalogService {
             self.profile.clone(),
         );
         let fetched = self.fetch_scope_models(&client, candidates).await?;
-        let catalog = CodexPlanCatalog::new(scope, Utc::now(), model_ids(&fetched.models));
+        let catalog = CodexPlanCatalog::from_models(scope, Utc::now(), fetched.models);
         self.replace_plan_catalog(&catalog).await?;
         Ok(catalog)
     }
@@ -673,14 +703,9 @@ impl CodexCredentialCatalogService {
                     continue;
                 }
             };
-            let entitlement = model_ids(&fetched.models);
-            self.replace_plan_catalog(&CodexPlanCatalog::new(
-                scope.clone(),
-                Utc::now(),
-                entitlement.clone(),
-            ))
-            .await?;
-            for model in &fetched.models {
+            let plan = CodexPlanCatalog::from_models(scope.clone(), Utc::now(), fetched.models);
+            self.replace_plan_catalog(&plan).await?;
+            for model in &plan.presentation_models {
                 let id = model.request_model().as_str().to_owned();
                 match union.entry(id) {
                     Entry::Vacant(entry) => {
@@ -700,8 +725,8 @@ impl CodexCredentialCatalogService {
             scope_catalogs.insert(
                 scope,
                 CatalogScopeSnapshot {
-                    models: entitlement,
-                    presentation_models: fetched.models,
+                    models: plan.models,
+                    presentation_models: plan.presentation_models,
                     accounts,
                 },
             );
@@ -745,7 +770,7 @@ impl CodexCredentialCatalogService {
         catalog: &CodexPlanCatalog,
     ) -> Result<(), CodexCredentialCatalogError> {
         let key = self.plan_catalog_key(catalog.scope())?;
-        let document = encode_plan_catalog(catalog);
+        let document = encode_plan_catalog(catalog)?;
         self.plan_catalog_cache
             .replace(&key, &document, PLAN_CATALOG_CACHE_TTL)
             .await
@@ -757,12 +782,18 @@ impl CodexCredentialCatalogService {
         scope: &CodexCatalogScope,
     ) -> Result<Option<CodexPlanCatalog>, CodexCredentialCatalogError> {
         let key = self.plan_catalog_key(scope)?;
-        self.plan_catalog_cache
+        let Some(document) = self
+            .plan_catalog_cache
             .read(&key)
             .await
             .map_err(|_| CodexCredentialCatalogError::Cache)?
-            .map(|document| decode_plan_catalog(scope, document))
-            .transpose()
+        else {
+            return Ok(None);
+        };
+        match decode_plan_catalog(scope, document) {
+            Err(CodexCredentialCatalogError::Cache) if scope.is_oauth_plan() => Ok(None),
+            result => result.map(Some),
+        }
     }
 
     fn plan_catalog_key(
@@ -780,7 +811,8 @@ impl CodexCredentialCatalogService {
         account: &ProviderAccount,
         client_version: Option<&str>,
     ) -> Result<FetchedAccountModels, CodexCredentialCatalogError> {
-        tokio::time::timeout(MODEL_CATALOG_TIMEOUT, async {
+        let mut cookies = Vec::new();
+        let result = tokio::time::timeout(MODEL_CATALOG_TIMEOUT, async {
             let credential = self
                 .repository
                 .load_runtime_credential(account)
@@ -791,7 +823,7 @@ impl CodexCredentialCatalogService {
                 .authentication
                 .authorization_header()
                 .map_err(|_| CodexCredentialCatalogError::InvalidCredentialData)?;
-            let result = client
+            let response = client
                 .for_account(account)
                 .map_err(|error| CodexCredentialCatalogError::Upstream {
                     detail: error.to_string(),
@@ -807,18 +839,24 @@ impl CodexCredentialCatalogService {
                     client_version,
                 )
                 .await;
-            let snapshot = result.map_err(|error| CodexCredentialCatalogError::Upstream {
-                detail: error.to_string(),
-            })?;
-            Ok(FetchedAccountModels {
-                models: snapshot.models().to_vec(),
-                etag: snapshot.etag().map(str::to_owned),
+            CodexAuxiliaryResponse::collect_cookies(response, &mut cookies).map_err(|error| {
+                CodexCredentialCatalogError::Upstream {
+                    detail: error.to_string(),
+                }
             })
         })
         .await
         .map_err(|_| CodexCredentialCatalogError::Upstream {
             detail: "model catalog timed out".to_owned(),
-        })?
+        })?;
+        self.repository
+            .capture_auxiliary_cookies(account, &cookies)
+            .await;
+        let snapshot = result?;
+        Ok(FetchedAccountModels {
+            models: snapshot.models().to_vec(),
+            etag: snapshot.etag().map(str::to_owned),
+        })
     }
 
     pub fn invalidate(&self) -> Result<(), CodexCredentialCatalogError> {
@@ -1040,9 +1078,14 @@ fn catalog_candidates_by_scope(
     Ok(groups)
 }
 
-fn encode_plan_catalog(catalog: &CodexPlanCatalog) -> OpaqueProviderData {
+fn encode_plan_catalog(
+    catalog: &CodexPlanCatalog,
+) -> Result<OpaqueProviderData, CodexCredentialCatalogError> {
     let mut document = serde_json::Map::new();
-    document.insert("version".to_owned(), serde_json::Value::from(1));
+    document.insert(
+        "version".to_owned(),
+        serde_json::Value::from(catalog.scope().cache_version()),
+    );
     document.insert(
         "scope".to_owned(),
         serde_json::Value::String(catalog.scope().as_str().to_owned()),
@@ -1051,18 +1094,23 @@ fn encode_plan_catalog(catalog: &CodexPlanCatalog) -> OpaqueProviderData {
         "observedAt".to_owned(),
         serde_json::Value::String(catalog.observed_at().to_rfc3339()),
     );
-    document.insert(
-        "models".to_owned(),
-        serde_json::Value::Array(
-            catalog
-                .models()
-                .iter()
-                .cloned()
-                .map(serde_json::Value::String)
-                .collect(),
-        ),
-    );
-    OpaqueProviderData::new(document)
+    let models = if catalog.scope().is_oauth_plan() {
+        catalog
+            .presentation_models
+            .iter()
+            .map(CodexCatalogModel::plan_document)
+            .collect::<Result<_, _>>()
+            .map_err(|_| CodexCredentialCatalogError::Cache)?
+    } else {
+        catalog
+            .models()
+            .iter()
+            .cloned()
+            .map(serde_json::Value::String)
+            .collect()
+    };
+    document.insert("models".to_owned(), serde_json::Value::Array(models));
+    Ok(OpaqueProviderData::new(document))
 }
 
 fn decode_plan_catalog(
@@ -1070,7 +1118,7 @@ fn decode_plan_catalog(
     document: OpaqueProviderData,
 ) -> Result<CodexPlanCatalog, CodexCredentialCatalogError> {
     let mut fields = document.into_inner();
-    if fields.remove("version").and_then(|value| value.as_u64()) != Some(1) {
+    if fields.remove("version").and_then(|value| value.as_u64()) != Some(scope.cache_version()) {
         return Err(CodexCredentialCatalogError::Cache);
     }
     if fields
@@ -1087,12 +1135,22 @@ fn decode_plan_catalog(
         .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
         .map(|value| value.with_timezone(&Utc))
         .ok_or(CodexCredentialCatalogError::Cache)?;
-    let values = fields
-        .remove("models")
-        .and_then(|value| value.as_array().cloned())
-        .filter(|models| !models.is_empty() && models.len() <= MAX_PLAN_CATALOG_MODELS)
-        .ok_or(CodexCredentialCatalogError::Cache)?;
+    let Some(serde_json::Value::Array(values)) = fields.remove("models") else {
+        return Err(CodexCredentialCatalogError::Cache);
+    };
     if !fields.is_empty() {
+        return Err(CodexCredentialCatalogError::Cache);
+    }
+    if scope.is_oauth_plan() {
+        let models = crate::transport::catalog::parse_plan_models(values)
+            .map_err(|_| CodexCredentialCatalogError::Cache)?;
+        return Ok(CodexPlanCatalog::from_models(
+            scope.clone(),
+            observed_at,
+            models,
+        ));
+    }
+    if values.is_empty() || values.len() > MAX_PLAN_CATALOG_MODELS {
         return Err(CodexCredentialCatalogError::Cache);
     }
     let mut seen = BTreeSet::new();

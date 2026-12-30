@@ -274,7 +274,7 @@ async fn exact_limit_success_body_should_be_accepted() {
         .await
         .expect("exact-limit usage body");
 
-    assert!(usage["rate_limit"].is_object());
+    assert!(usage.value["rate_limit"].is_object());
 }
 
 #[test]
@@ -433,7 +433,7 @@ async fn fetch_should_use_wham_usage_headers_only() {
         .await
         .expect("usage response");
 
-    assert_eq!(usage["rate_limit"]["limit_reached"], false);
+    assert_eq!(usage.value["rate_limit"]["limit_reached"], false);
     let requests = server
         .received_requests()
         .await
@@ -680,7 +680,7 @@ async fn fetch_usage_should_fallback_to_official_endpoint_when_custom_upstream_r
         .fetch_usage(context())
         .await
         .expect("usage after fallback");
-    assert_eq!(usage["rate_limit"]["limit"], 100);
+    assert_eq!(usage.value["rate_limit"]["limit"], 100);
 }
 
 #[tokio::test]
