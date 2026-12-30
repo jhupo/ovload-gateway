@@ -10,12 +10,12 @@ async fn models_and_usage_persist_only_allowed_oauth_cookies_at_the_response_pat
 
     let server = MockServer::start().await;
     let store = Arc::new(MemoryAccountStore::default());
-    create_account(&store, "oauth").await;
+    create_account(&store, "acct_oauth").await;
     store
-        .seed_api_key("api", server.uri(), ResponsesTransport::Http)
+        .seed_api_key("acct_api", server.uri(), ResponsesTransport::Http)
         .await;
-    let oauth = store.account("oauth").unwrap();
-    let api = store.account("api").unwrap();
+    let oauth = store.account("acct_oauth").unwrap();
+    let api = store.account("acct_api").unwrap();
     let repository = CodexCredentialRepository::new(
         store.clone(),
         CodexCookiePolicy::new(["__cf_bm"], ["127.0.0.1"]).unwrap(),
@@ -65,7 +65,7 @@ async fn models_and_usage_persist_only_allowed_oauth_cookies_at_the_response_pat
     let reads = store.account_reads();
     let snapshot = quota.refresh_account(oauth.id()).await.unwrap();
     assert_eq!(store.account_reads(), reads + 1);
-    let current = store.account("oauth").unwrap();
+    let current = store.account("acct_oauth").unwrap();
     assert_eq!(snapshot.credential_revision(), current.revision());
     let data = repository.load_complete_data(&current).await.unwrap();
     assert_eq!(data.cookies().len(), 2);
@@ -73,7 +73,7 @@ async fn models_and_usage_persist_only_allowed_oauth_cookies_at_the_response_pat
     assert_eq!(data.cookies()[0].path, "/codex");
     assert_eq!(data.cookies()[1].path, "/api/codex");
     assert!(quota.refresh_account(api.id()).await.is_err());
-    assert_eq!(store.account("api").unwrap().revision(), api.revision());
+    assert_eq!(store.account("acct_api").unwrap().revision(), api.revision());
 }
 
 #[tokio::test]
@@ -95,8 +95,8 @@ async fn usage_cookie_retry_cannot_apply_stale_quota_or_failure_after_rotation()
         ),
     ] {
         let store = Arc::new(MemoryAccountStore::default());
-        create_account(&store, "oauth").await;
-        let account = store.account("oauth").unwrap();
+        create_account(&store, "acct_oauth").await;
+        let account = store.account("acct_oauth").unwrap();
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/codex/usage"))
@@ -147,11 +147,11 @@ async fn usage_cookie_retry_cannot_apply_stale_quota_or_failure_after_rotation()
                 Err(CodexCredentialQuotaError::RevisionConflict)
             ));
         }
-        let current = store.account("oauth").unwrap();
+        let current = store.account("acct_oauth").unwrap();
         assert_eq!(current.revision().get(), account.revision().get() + 2);
         assert_eq!(current.credential_state(), CredentialState::Ready);
         assert_eq!(current.quota(), account.quota());
-        assert!(!store.has_quota("oauth"));
+        assert!(!store.has_quota("acct_oauth"));
         let data = repository.load_complete_data(&current).await.unwrap();
         assert_eq!(data.cookies()[0].name, "__cf_bm");
     }
@@ -163,8 +163,8 @@ async fn catalog_succeeds_when_cookie_capture_exhausts_its_single_retry() {
     use provider_openai::credential::CodexCredentialRepository;
 
     let store = Arc::new(MemoryAccountStore::default());
-    create_account(&store, "oauth").await;
-    let account = store.account("oauth").unwrap();
+    create_account(&store, "acct_oauth").await;
+    let account = store.account("acct_oauth").unwrap();
     store.on_credential_load(Arc::new(|_, _, count| {
         Box::pin(async move {
             if count == 1 {
@@ -198,7 +198,7 @@ async fn catalog_succeeds_when_cookie_capture_exhausts_its_single_retry() {
     let (models, _) = catalog.account_catalog_documents(&account).await.unwrap();
     assert_eq!(models[0].request_model().as_str(), "test");
     assert_eq!(store.credential_loads(), 3);
-    assert_eq!(store.account("oauth").unwrap().revision(), account.revision());
+    assert_eq!(store.account("acct_oauth").unwrap().revision(), account.revision());
 }
 
 fn cookie_provider(store: &Arc<MemoryAccountStore>, base_url: String) -> Arc<CodexProvider> {

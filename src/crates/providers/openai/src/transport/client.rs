@@ -1221,7 +1221,7 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
     let store = Arc::new(MemoryAccountStore::default());
     store
         .seed_oauth_credential(ImportCodexOAuthCredential {
-            account_id: "oauth".to_owned(),
+            account_id: "acct_oauth".to_owned(),
             name: "oauth".to_owned(),
             secret: secret("fixture"),
             verified_account: account_profile("test-account"),
@@ -1230,18 +1230,18 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
         })
         .await;
     store
-        .seed_api_key("api", server.uri(), ResponsesTransport::Http)
+        .seed_api_key("acct_api", server.uri(), ResponsesTransport::Http)
         .await;
     let repository = CodexCredentialRepository::new(
         store.clone(),
         CodexCookiePolicy::new(["__cf_bm", "__oailb"], ["127.0.0.1"]).unwrap(),
     );
-    let oauth = store.account("oauth").unwrap();
-    let api = store.account("api").unwrap();
+    let oauth = store.account("acct_oauth").unwrap();
+    let api = store.account("acct_api").unwrap();
     repository.capture_auxiliary_cookies(&oauth, &cookies).await;
     repository.capture_auxiliary_cookies(&api, &cookies).await;
-    assert_eq!(store.account("api").unwrap().revision(), api.revision());
-    let current = store.account("oauth").unwrap();
+    assert_eq!(store.account("acct_api").unwrap().revision(), api.revision());
+    let current = store.account("acct_oauth").unwrap();
     assert_eq!(current.revision(), oauth.revision().next().unwrap());
     let data = repository.load_complete_data(&current).await.unwrap();
     assert_eq!(data.cookies().len(), 2);
