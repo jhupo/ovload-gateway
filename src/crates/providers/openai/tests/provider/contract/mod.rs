@@ -4138,7 +4138,7 @@ async fn websocket_fast_path_miss_uses_http_and_keeps_background_preconnect() {
             .await
             .expect("accept background WebSocket opening");
         let websocket = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(Duration::from_secs(7)).await;
             let mut websocket = accept_codex_test_websocket(websocket_stream).await;
             assert!(
                 timeout(Duration::from_millis(100), websocket.next())

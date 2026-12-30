@@ -434,8 +434,11 @@ async fn backend_websocket_should_send_only_codex_response_headers() {
     assert_eq!(values("originator"), vec![b"codex_cli_rs".to_vec()]);
     assert_eq!(values("version"), vec![b"1.2.3".to_vec()]);
     assert!(values("x-openai-internal-codex-residency").is_empty());
+    assert_eq!(
+        values("x-codex-installation-id"),
+        vec![b"lease-installation".to_vec()]
+    );
     for dropped in [
-        "x-codex-installation-id",
         "x-openai-actor-authorization",
         "x-goog-api-key",
         "x-oai-attestation",

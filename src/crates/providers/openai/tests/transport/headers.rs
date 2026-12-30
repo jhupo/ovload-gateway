@@ -219,7 +219,8 @@ async fn backend_websocket_should_forward_context_headers_and_preserve_payload_f
         ("x-client-request-id", "cp_derived"),
         ("openai-beta", "responses_websockets=2026-02-06"),
         ("x-codex-turn-state", "turn-state"),
-        ("x-codex-turn-metadata", "{\"thread_source\":\"subagent\"}"),
+        ("x-codex-installation-id", "install-123"),
+        ("thread-id", "client-thread"),
         ("x-codex-beta-features", "feature-a"),
         ("x-responsesapi-include-timing-metrics", "true"),
         ("version", "1.2.3"),
@@ -232,7 +233,11 @@ async fn backend_websocket_should_forward_context_headers_and_preserve_payload_f
         let value = &headers.iter().find(|(header, _)| header == name).unwrap().1;
         if matches!(
             name,
-            "session-id" | "x-client-request-id" | "x-codex-window-id" | "x-codex-parent-thread-id"
+            "session-id"
+                | "thread-id"
+                | "x-client-request-id"
+                | "x-codex-window-id"
+                | "x-codex-parent-thread-id"
         ) {
             assert_ne!(value, expected);
             assert!(uuid::Uuid::parse_str(value).is_ok());
@@ -240,14 +245,36 @@ async fn backend_websocket_should_forward_context_headers_and_preserve_payload_f
             assert_eq!(value, expected);
         }
     }
+    let opening_metadata: Value = serde_json::from_str(
+        &headers
+            .iter()
+            .find(|(name, _)| name == "x-codex-turn-metadata")
+            .expect("opening turn metadata header")
+            .1,
+    )
+    .expect("opening turn metadata JSON");
+    assert_eq!(opening_metadata["thread_source"], "subagent");
+    assert_eq!(opening_metadata["request_kind"], "prewarm");
+    assert_eq!(opening_metadata["turn_id"], "");
+    assert_eq!(opening_metadata["sandbox"], "seccomp");
+    assert_eq!(opening_metadata["sandbox_mode"], "read-only");
+    assert_eq!(opening_metadata["analytics_enabled"], true);
+    assert_eq!(opening_metadata["installation_id"], "install-123");
+    for field in [
+        "root_turn_id",
+        "sampling_request_id",
+        "predecessor_response_ids",
+        "turn_started_at_unix_ms",
+        "turn_trigger",
+    ] {
+        assert!(opening_metadata.get(field).is_none(), "unexpected {field}");
+    }
     for forbidden in [
-        "x-codex-installation-id",
         "x-codex-turn-id",
         "x-openai-internal-codex-residency",
         "accept",
         "content-type",
         "session_id",
-        "thread-id",
         "x-openai-internal-codex-responses-lite",
     ] {
         assert!(headers.iter().all(|(header, _)| header != forbidden));

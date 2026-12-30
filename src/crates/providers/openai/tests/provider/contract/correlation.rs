@@ -136,9 +136,23 @@ async fn account_correlation_preserves_turns_across_transports_and_account_switc
             let flat = &body["client_metadata"];
             assert!(flat.get("ws_request_header_traceparent").is_none());
             assert!(flat.get("ws_request_header_tracestate").is_none());
-            let encoded = headers["x-codex-turn-metadata"].to_str().unwrap();
-            assert_eq!(flat["x-codex-turn-metadata"], encoded);
-            let metadata: Value = serde_json::from_str(encoded).unwrap();
+            let opening_encoded = headers["x-codex-turn-metadata"].to_str().unwrap();
+            let turn_encoded = flat["x-codex-turn-metadata"].as_str().unwrap();
+            let metadata: Value = serde_json::from_str(turn_encoded).unwrap();
+            assert_eq!(metadata["request_kind"], "turn");
+            if websocket {
+                let opening: Value = serde_json::from_str(opening_encoded).unwrap();
+                assert_eq!(opening["request_kind"], "prewarm");
+                assert_eq!(opening["turn_id"], "");
+                for field in ["root_turn_id", "sampling_request_id", "predecessor_response_ids"] {
+                    assert!(opening.get(field).is_none(), "unexpected {field}");
+                }
+                for field in ["session_id", "thread_id", "window_id", "future"] {
+                    assert_eq!(opening[field], metadata[field], "mismatched {field}");
+                }
+            } else {
+                assert_eq!(opening_encoded, turn_encoded);
+            }
             for (field, original) in [
                 ("session_id", "source-session"),
                 ("thread_id", "source-thread"),
