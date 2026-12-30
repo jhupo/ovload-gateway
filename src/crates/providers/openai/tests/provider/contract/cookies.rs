@@ -25,7 +25,7 @@ async fn models_and_usage_persist_only_allowed_oauth_cookies_at_the_response_pat
             "/codex/models",
             json!({"models": [{"slug": "test", "display_name": "Test"}]}),
         ),
-        ("/models", json!({"data": [{"id": "test"}]})),
+        ("/v1/models", json!({"data": [{"id": "test"}]})),
         (
             "/api/codex/usage",
             json!({"rate_limit": {"allowed": true, "primary_window": {"used_percent": 10}}}),
