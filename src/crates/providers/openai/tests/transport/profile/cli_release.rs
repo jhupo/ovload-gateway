@@ -94,7 +94,7 @@ async fn official_cli_cache_updates_entry_headers_together_and_preserves_frozen_
         .await
         .unwrap();
     service.restore().await;
-    for (entry, originator) in [(CliEntry::Tui, "codex-tui"), (CliEntry::Exec, "codex_exec")] {
+    for (entry, originator) in [(CliEntry::Tui, "codex_cli_rs"), (CliEntry::Exec, "codex_exec")] {
         let selection = ClientProfileSelection {
             cli_entry: Some(entry),
             ..automatic.clone()
@@ -125,7 +125,7 @@ async fn official_cli_cache_updates_entry_headers_together_and_preserves_frozen_
     };
     assert_eq!(
         lagged.resolve(&state).unwrap().user_agent(),
-        "codex-tui/0.180.0 (Alpine Linux 3.24.1; x86_64) xterm-256color (codex-tui; 0.180.0)"
+        "codex_cli_rs/0.180.0 (Alpine Linux 3.24.1; x86_64) xterm-256color (codex_cli_rs; 0.180.0)"
     );
 
     let restarted = CodexWireProfileState::new(super::wire_profile());

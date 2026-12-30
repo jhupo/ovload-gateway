@@ -1665,8 +1665,9 @@ async fn fast_path_miss_and_late_failure_should_count_as_one_breaker_failure() {
         let (mut delayed_opening, _) = listener.accept().await.unwrap();
         let opening = read_http_request(&mut delayed_opening).await;
         assert!(opening.starts_with("GET /codex/responses HTTP/1.1"));
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
         let delayed_failure = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            release_rx.await.unwrap();
             delayed_opening
                 .write_all(
                     b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
@@ -1680,6 +1681,7 @@ async fn fast_path_miss_and_late_failure_should_count_as_one_breaker_failure() {
         let request = read_http_request(&mut first_http).await;
         assert!(request.starts_with("POST /codex/responses HTTP/1.1"));
         write_completed_sse_response(&mut first_http).await;
+        release_tx.send(()).unwrap();
         delayed_failure.await.unwrap();
 
         let (second_stream, _) = listener.accept().await.unwrap();

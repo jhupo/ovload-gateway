@@ -923,7 +923,7 @@ async fn tui_and_exec_send_the_same_complete_identity_over_http_and_websocket() 
     use provider_openai::transport::profile::selection::{
         CliEntry, ClientKind, ClientPlatform, ClientProfileSelection, VersionMode,
     };
-    for (entry, name) in [(CliEntry::Tui, "codex-tui"), (CliEntry::Exec, "codex_exec")] {
+    for (entry, name) in [(CliEntry::Tui, "codex_cli_rs"), (CliEntry::Exec, "codex_exec")] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let expected =

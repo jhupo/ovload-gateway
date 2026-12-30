@@ -27,7 +27,7 @@ pub enum CliEntry {
 impl CliEntry {
     pub const fn originator(self) -> &'static str {
         match self {
-            Self::Tui => "codex-tui",
+            Self::Tui => "codex_cli_rs",
             Self::Exec => "codex_exec",
         }
     }

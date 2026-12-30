@@ -64,6 +64,7 @@ impl CodexBackendClient {
             // Remove the carrier before scoping other headers so the metadata IDs are scoped once.
             let mut metadata = take_codex_turn_metadata(&mut headers).unwrap_or_default();
             super::correlation::scope_object(&mut metadata, Some(installation_id));
+            metadata.insert("analytics_enabled".into(), serde_json::Value::Bool(false));
             Some((metadata, installation_id))
         } else {
             None

@@ -164,6 +164,12 @@ pub(super) fn finalize_codex_responses_body(
     previous_instructions: Option<&CodexInstructionsFingerprint>,
     presentation: Option<&ovload_core::routing::ModelPresentation>,
 ) -> Result<Option<String>, super::client::CodexClientError> {
+    body.shift_remove("max_output_tokens");
+    if presentation.is_some_and(|model| model.verbosity() || model.use_responses_lite())
+        && let Value::Object(text) = body.entry("text").or_insert_with(|| Value::Object(Map::new()))
+    {
+        text.entry("verbosity").or_insert_with(|| json!("low"));
+    }
     let explicit_effort = ovload_protocol::reasoning::has_explicit_reasoning_effort(body);
     if !explicit_effort
         && let Some(default_effort) = presentation
@@ -340,6 +346,48 @@ fn lite_requests_fill_missing_or_null_reasoning() {
     let standard = ovload_core::routing::ModelPresentation::default();
     finalize_codex_responses_body(&mut body, None, Some(&standard)).unwrap();
     assert_eq!(body["parallel_tool_calls"], true);
+}
+
+#[cfg(test)]
+#[test]
+fn codex_body_strips_max_output_tokens_and_defaults_supported_verbosity() {
+    use ovload_core::routing::ModelPresentation;
+
+    let standard = ModelPresentation::default();
+    let verbose = ModelPresentation::default().with_verbosity(true);
+    let lite = ModelPresentation::default().with_codex_options(None, true);
+    for (presentation, default_verbosity) in [
+        (None, false),
+        (Some(&standard), false),
+        (Some(&verbose), true),
+        (Some(&lite), true),
+    ] {
+        let mut body = Map::from_iter([("max_output_tokens".to_owned(), json!(256))]);
+        finalize_codex_responses_body(&mut body, None, presentation).unwrap();
+        assert!(!body.contains_key("max_output_tokens"));
+        let expected = default_verbosity.then(|| json!({"verbosity":"low"}));
+        assert_eq!(body.get("text"), expected.as_ref());
+
+        let format_only = json!({"format":{"type":"text"}});
+        body.insert("text".to_owned(), format_only.clone());
+        finalize_codex_responses_body(&mut body, None, presentation).unwrap();
+        let expected = if default_verbosity {
+            json!({"format":{"type":"text"},"verbosity":"low"})
+        } else {
+            format_only
+        };
+        assert_eq!(body["text"], expected);
+
+        for text in [
+            Value::Null,
+            json!("explicit text"),
+            json!({"verbosity":"high","format":{"type":"text"}}),
+        ] {
+            body.insert("text".to_owned(), text.clone());
+            finalize_codex_responses_body(&mut body, None, presentation).unwrap();
+            assert_eq!(body["text"], text);
+        }
+    }
 }
 
 #[cfg(test)]

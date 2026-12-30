@@ -6459,12 +6459,22 @@ async fn websocket_account_scoping_drops_downstream_installation_header() {
         assert_ne!(installation_id, "client-installation");
         assert!(uuid::Uuid::parse_str(installation_id).is_ok());
         assert_eq!(body["installation_id"], installation_id);
-        assert!(!header.contains_key("x-codex-installation-id"));
-        let encoded = header["x-codex-turn-metadata"]
-            .to_str()
-            .expect("header metadata");
-        assert_eq!(body["client_metadata"]["x-codex-turn-metadata"], encoded);
-        let metadata: Value = serde_json::from_str(encoded).expect("turn metadata JSON");
+        assert_eq!(header["x-codex-installation-id"], installation_id);
+        let opening: Value = serde_json::from_slice(header["x-codex-turn-metadata"].as_bytes())
+            .expect("opening metadata JSON");
+        assert_eq!(opening["request_kind"], "prewarm");
+        assert_eq!(opening["turn_id"], "");
+        assert!(opening.get("root_turn_id").is_none());
+        assert_eq!(opening["installation_id"], installation_id);
+        assert_eq!(opening["future"], true);
+
+        let encoded = body["client_metadata"]["x-codex-turn-metadata"]
+            .as_str()
+            .expect("frame metadata");
+        let metadata: Value = serde_json::from_str(encoded).expect("frame metadata JSON");
+        assert_eq!(metadata["request_kind"], "turn");
+        let turn_id = metadata["turn_id"].as_str().expect("turn ID");
+        assert_eq!(uuid::Uuid::parse_str(turn_id).expect("turn UUID").get_version_num(), 7);
         assert_eq!(metadata["installation_id"], installation_id);
         assert_eq!(metadata["future"], true);
     }
@@ -7187,7 +7197,7 @@ async fn account_change_drops_account_bound_headers_and_always_filters_unknown_h
     let metadata = captured_header_values(&cross_account, "x-codex-turn-metadata");
     assert_eq!(metadata.len(), 1);
     let metadata: Value = serde_json::from_slice(&metadata[0]).unwrap();
-    assert_eq!(metadata["analytics_enabled"], false);
+    assert_eq!(metadata["analytics_enabled"], true);
     assert!(metadata.get("safe").is_none(), "old account metadata must not carry over");
     assert!(captured_header_values(&cross_account, "x-openai-future").is_empty());
 }
@@ -7278,7 +7288,7 @@ async fn codex_oauth_normalizes_options_without_removing_referenced_message_ids(
     )
     .await;
     let sent = captured_request_body(&request);
-    assert_eq!(sent["max_output_tokens"], 256);
+    assert!(sent.get("max_output_tokens").is_none());
     assert!(sent["input"][0].get("id").is_none());
     assert!(sent["input"][0].get("prompt_cache_breakpoint").is_none());
     assert!(
@@ -7413,11 +7423,11 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
     assert_eq!(turn_meta["session_id"], session1);
     assert_eq!(turn_meta["thread_id"], session1);
     assert_eq!(turn_meta["model"], "gpt-5.4");
-    assert_eq!(turn_meta["analytics_enabled"], false);
+    assert_eq!(turn_meta["analytics_enabled"], true);
     let body1 = captured_request_body(req1);
     assert_eq!(body1["client_metadata"]["session_id"], session1);
     assert_eq!(body1["client_metadata"]["thread_id"], session1);
-    assert_eq!(body1["client_metadata"]["guardian_credits_requested"], "false");
+    assert_eq!(body1["client_metadata"]["guardian_credits_requested"], "true");
     assert_eq!(body1["client_metadata"]["x-codex-installation-id"], turn_meta["installation_id"]);
     assert_eq!(
         body1["client_metadata"]["x-codex-window-id"],

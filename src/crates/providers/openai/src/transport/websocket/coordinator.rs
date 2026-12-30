@@ -34,7 +34,7 @@ use super::{
     pump::{PumpKeepalive, PumpLogContext, PumpedWebSocket, transport_metric_reason},
 };
 
-pub(crate) const WEBSOCKET_FAST_PATH_BUDGET: Duration = Duration::from_secs(2);
+pub(crate) const WEBSOCKET_FAST_PATH_BUDGET: Duration = Duration::from_secs(6);
 
 /// WebSocket 快路径的控制流结果；预算未命中不代表连接失败
 pub(crate) enum WebSocketFastPath<T> {
