@@ -6,7 +6,7 @@ const SELECTED_ACCOUNT: &str = "acct_scope_same";
 
 pub(super) fn isolation_history() -> Value {
     json!([
-        {"role":"user", "content":"hello"},
+        {"type":"message", "role":"user", "content":[{"type":"input_text", "text":"hello"}]},
         {"type":"function_call", "id":"fc_history", "call_id":"call_history", "name":"lookup", "arguments":"{}"},
         {
             "type":"function_call_output", "call_id":"call_history", "output":"tool result",
@@ -20,7 +20,7 @@ pub(super) fn isolation_history() -> Value {
                 }]
             }
         },
-        {"role":"user", "content":"continue"}
+        {"type":"message", "role":"user", "content":[{"type":"input_text", "text":"continue"}]}
     ])
 }
 
@@ -89,8 +89,17 @@ fn assert_isolated_request(
         "true"
     );
     let encoded = headers["x-codex-turn-metadata"].to_str().unwrap();
-    assert_eq!(body["client_metadata"]["x-codex-turn-metadata"], encoded);
     let metadata: Value = serde_json::from_str(encoded).unwrap();
+    let turn = body["client_metadata"]["x-codex-turn-metadata"].as_str().unwrap();
+    if headers.contains_key("upgrade") {
+        let frame: Value = serde_json::from_str(turn).unwrap();
+        assert_eq!(metadata["request_kind"], "prewarm");
+        assert_eq!(frame["request_kind"], "turn");
+        assert_eq!(frame["parent_response_id"], metadata["parent_response_id"]);
+        assert_eq!(frame["session_id"], metadata["session_id"]);
+    } else {
+        assert_eq!(turn, encoded);
+    }
     assert_eq!(metadata["parent_response_id"], "client-correlation");
     assert_eq!(
         body["client_metadata"]["mcp_attribution"],

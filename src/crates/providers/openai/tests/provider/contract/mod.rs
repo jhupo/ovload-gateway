@@ -826,6 +826,32 @@ const OFFICIAL_FIXTURE: &[u8] =
     include_bytes!("../../transport/fixtures/official_models_snapshot.json");
 
 #[tokio::test]
+async fn shorthand_messages_are_canonical_only_for_codex_oauth() {
+    let input = json!([
+        {"role":"user", "content":"hello"},
+        {"type":"message", "role":"assistant", "content":"hi", "phase":"final_answer"},
+        {"role":"system", "content":"be brief"},
+        {"role":"developer", "content":[{"type":"input_text", "text":"context"}]},
+        {"type":"future_item", "role":"user", "content":"untouched"}
+    ]);
+    let expected = json!([
+        {"type":"message", "role":"user", "content":[{"type":"input_text", "text":"hello"}]},
+        {"type":"message", "role":"assistant", "content":[{"type":"output_text", "text":"hi"}], "phase":"final_answer"},
+        {"type":"message", "role":"developer", "content":[{"type":"input_text", "text":"be brief"}]},
+        {"type":"message", "role":"developer", "content":[{"type":"input_text", "text":"context"}]},
+        input[4]
+    ]);
+    for websocket in [false, true] {
+        let body = json!({"model":"gpt-5.4", "input":input});
+        let oauth = capture_downstream_request(body.clone(), false, websocket, false).await;
+        assert_eq!(oauth["input"], expected);
+        let api = capture_downstream_request(body, true, websocket, false).await;
+        assert_eq!(api["input"], input);
+        assert!(api.get("prompt_cache_key").is_none());
+    }
+}
+
+#[tokio::test]
 async fn replay_compatibility_should_remove_only_reasoning_status_on_both_transports() {
     let input = json!([
         {"type":"message","role":"user","status":"completed","content":[{"type":"input_text","text":"hello"}]},
@@ -999,7 +1025,7 @@ async fn capture_downstream_request(
     } else {
         Mock::given(method("POST"))
             .and(path(if api_key {
-                "/responses"
+                "/v1/responses"
             } else {
                 "/codex/responses"
             }))
@@ -1133,7 +1159,7 @@ fn selected_account_log_fields<'events>(
 fn wire_profile() -> CodexWireProfileState {
     CodexWireProfileState::new(CodexWireProfile {
         client_kind: provider_openai::transport::profile::selection::ClientKind::Desktop,
-        originator: "codex_cli_rs".to_owned(),
+        originator: "codex-tui".to_owned(),
         codex_version: "0.144.0".to_owned(),
         desktop_version: "1.0.0".to_owned(),
         desktop_build: "1".to_owned(),
@@ -2889,7 +2915,7 @@ async fn image_endpoints_bypass_only_the_text_catalog_and_preserve_the_current_c
     for (_, endpoint, body, response_body) in &cases {
         Mock::given(method("POST"))
             .and(path(*endpoint))
-            .and(header("originator", "codex_cli_rs"))
+            .and(header("originator", "codex-tui"))
             .and(header("x-codex-image-turn-id", "turn_image_contract"))
             .and(header("version", "0.144.0"))
             .and(header("accept", "*/*"))
@@ -3676,7 +3702,7 @@ async fn standalone_search_preserves_wire_and_scopes_turn_metadata_to_the_select
     let response_body = br#"{ "encrypted_output":"ciphertext", "output":"search result", "results":[{"type":"text_result","ref_id":"turn0search0","future":9007199254740993}] }"#;
     Mock::given(method("POST"))
         .and(path("/codex/alpha/search"))
-        .and(header("originator", "codex_cli_rs"))
+        .and(header("originator", "codex-tui"))
         .and(header("version", "0.144.0"))
         .and(header("accept", "*/*"))
         .respond_with(
@@ -6733,7 +6759,7 @@ async fn websocket_account_scoping_preserves_ascii_turn_metadata_and_unicode_inp
     let metadata: Value = serde_json::from_str(encoded).expect("metadata JSON");
     assert_eq!(metadata["installation_id"], installation_id);
     assert_eq!(metadata["workspaces"], expected["workspaces"]);
-    assert_eq!(body["input"], input);
+    assert_eq!(body["input"][0]["content"][0]["text"], input[0]["content"]);
 }
 
 #[tokio::test]
@@ -6991,10 +7017,11 @@ async fn missing_affinity_full_request_should_clear_unowned_turn_state() {
     assert!(captured_header_values(&requests[0], "x-codex-turn-state").is_empty());
     let sent = captured_request_body(&requests[0]);
     assert_eq!(sent["input"][0]["content"][0]["text"], "private-instructions");
-    assert_eq!(
-        &sent["input"].as_array().unwrap()[1..],
-        input.as_array().unwrap().as_slice()
-    );
+    let messages = &sent["input"].as_array().unwrap()[1..];
+    assert_eq!(messages.len(), input.as_array().unwrap().len());
+    for (index, message) in messages.iter().enumerate() {
+        assert_eq!(message["content"][0]["text"], input[index]["content"]);
+    }
     let snapshot = trace.snapshot().unwrap();
     let events = snapshot["events"].as_array().unwrap();
     let evidence =
@@ -7344,7 +7371,7 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
         "model": "gpt-5.4",
         "instructions": "Keep replies brief.",
         "input": [
-            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Remember alpha-42"}]}
+            {"role": "user", "content": "Remember alpha-42"}
         ]
     });
     let turn2_body = json!({
@@ -7420,6 +7447,10 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
     let turn_meta: Value =
         serde_json::from_str(req1.headers["x-codex-turn-metadata"].to_str().unwrap()).unwrap();
     assert_eq!(turn_meta["session_id"], session1);
+    let next_meta: Value =
+        serde_json::from_str(req2.headers["x-codex-turn-metadata"].to_str().unwrap()).unwrap();
+    assert_eq!(turn_meta["context_window_id"], next_meta["context_window_id"]);
+    assert_ne!(turn_meta["turn_id"], next_meta["turn_id"]);
     assert_eq!(turn_meta["thread_id"], session1);
     assert_eq!(turn_meta["model"], "gpt-5.4");
     assert_eq!(turn_meta["analytics_enabled"], true);
@@ -7880,7 +7911,7 @@ async fn affinity_quota_switch_should_clear_old_turn_state_without_a_provider_st
     let second_request = &requests[0];
     assert_eq!(
         captured_request_body(second_request).get("input"),
-        Some(&json!([{"role": "user", "content": "second request"}]))
+        Some(&json!([{"type":"message", "role":"user", "content":[{"type":"input_text", "text":"second request"}]}]))
     );
     assert!(captured_header_values(second_request, "x-codex-turn-state").is_empty());
     let expected_account_id = format!("chatgpt-{second_account_id}");
@@ -8172,7 +8203,7 @@ async fn queued_children_follow_root_migration_without_interrupting_the_running_
         assert!(captured_header_values(&request, "x-codex-turn-state").is_empty());
         assert_eq!(
             captured_request_body(&request).get("input"),
-            Some(&json!([{"role":"user", "content":"keep the complete transcript"}]))
+            Some(&json!([{"type":"message", "role":"user", "content":[{"type":"input_text", "text":"keep the complete transcript"}]}]))
         );
         assert_eq!(
             request
@@ -11791,7 +11822,7 @@ async fn api_key_native_endpoints_preserve_bodies_headers_and_own_base_url() {
             for name in ["cookie", "chatgpt-account-id"] {
                 assert!(!request.headers.contains_key(name));
             }
-            assert_eq!(request.headers["originator"], "codex_cli_rs");
+            assert_eq!(request.headers["originator"], "codex-tui");
             assert_eq!(request.headers["version"], "0.144.0");
             assert_eq!(
                 request.headers["user-agent"],
@@ -12007,7 +12038,7 @@ async fn api_key_default_http_uses_own_prefix_plain_json_and_only_own_authentica
         for header in ["cookie", "chatgpt-account-id"] {
             assert!(!request.headers.contains_key(header), "unexpected {header}");
         }
-        assert_eq!(request.headers["originator"], "codex_cli_rs");
+        assert_eq!(request.headers["originator"], "codex-tui");
         assert_eq!(request.headers["version"], "0.144.0");
         assert_eq!(
             request.headers["user-agent"],
@@ -12031,7 +12062,7 @@ async fn api_key_default_http_uses_own_prefix_plain_json_and_only_own_authentica
                 model_request.headers["user-agent"],
                 wire_profile().snapshot().user_agent()
             );
-            assert_eq!(model_request.headers["originator"], "codex_cli_rs");
+            assert_eq!(model_request.headers["originator"], "codex-tui");
             assert_eq!(model_request.headers["version"], "0.144.0");
             for header in ["cookie", "chatgpt-account-id"] {
                 assert!(
@@ -12222,7 +12253,7 @@ async fn api_key_websocket_uses_api_path_and_bearer_without_oauth_identity() {
                 );
                 assert!(!request.headers().contains_key("chatgpt-account-id"));
                 assert!(!request.headers().contains_key("cookie"));
-                assert_eq!(request.headers()["originator"], "codex_cli_rs");
+                assert_eq!(request.headers()["originator"], "codex-tui");
                 assert_eq!(request.headers()["version"], "0.144.0");
                 assert_eq!(
                     request.headers()["user-agent"],
@@ -12601,7 +12632,11 @@ async fn quota_continuation_full_client_replay_selects_another_account() {
         {"role":"assistant","content":"first answer"},
         {"role":"user","content":"continue"},
     ]);
-    let expected_input = full_input.clone();
+    let expected_input = json!([
+        {"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]},
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"first answer"}]},
+        {"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}]}
+    ]);
     let server = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let mut ws = accept_codex_test_websocket(socket).await;
@@ -12617,10 +12652,7 @@ async fn quota_continuation_full_client_replay_selects_another_account() {
         let delta: Value =
             serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(delta["previous_response_id"], "resp_previous");
-        assert_eq!(
-            delta["input"],
-            json!([{"role":"user","content":"continue"}])
-        );
+        assert_eq!(delta["input"], json!([expected_input[2]]));
         ws.send(Message::Text(json!({"type":"error","status":429,"error":{"type":"usage_limit_reached","code":"usage_limit_reached","message":"You have reached your usage limit."}}).to_string().into())).await.unwrap();
         let (socket, _) = listener.accept().await.unwrap();
         let mut ws = accept_codex_test_websocket(socket).await;
@@ -12745,6 +12777,7 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
                 );
             })
             .await;
+        let mut first_session = None;
         for (index, tier) in [None, Some("priority"), None, None]
             .into_iter()
             .enumerate()
@@ -12753,6 +12786,26 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
             let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
             assert_eq!(frame["type"], "response.create");
             assert_eq!(frame.get("service_tier").and_then(Value::as_str), tier);
+            let flat = &frame["client_metadata"];
+            let metadata: Value =
+                serde_json::from_str(flat["x-codex-turn-metadata"].as_str().unwrap()).unwrap();
+            let ids = ["session_id", "thread_id", "window_id", "context_window_id"]
+                .map(|key| metadata[key].as_str().unwrap().to_owned());
+            assert_eq!(first_session.get_or_insert_with(|| ids.clone()), &ids);
+            assert_eq!(flat["session_id"], ids[0]);
+            assert_eq!(flat["thread_id"], ids[1]);
+            assert_eq!(flat["x-codex-window-id"], ids[2]);
+            assert_eq!(frame["prompt_cache_key"], ids[0]);
+            assert_eq!(
+                metadata["history_initialization"],
+                if index == 0 { "new" } else { "cold_resume" }
+            );
+            if index == 3 {
+                assert_eq!(frame["session_id"], ids[0]);
+                assert_eq!(frame["thread_id"], ids[1]);
+                assert_eq!(flat["window_id"], ids[2]);
+                assert_eq!(flat["context_window_id"], ids[3]);
+            }
             assert_eq!(
                 frame.get("previous_response_id").cloned(),
                 index
@@ -12821,7 +12874,19 @@ async fn fast_policy_changes_preserve_the_websocket_continuation_and_meter_each_
             .checked_sub(1)
             .map(|index| format!("resp_fast_turn_{index}"));
         let mut body =
-            json!({"model":"gpt-5.4","input":"next turn","service_tier":"default","store":false});
+            json!({"model":"gpt-5.4","input":format!("turn {index}"),"service_tier":"default","store":false});
+        if index == 0 {
+            body["session_id"] = json!("initial-session");
+            body["thread_id"] = json!("initial-thread");
+            body["codexWindowId"] = json!("initial-window");
+        } else if index == 3 {
+            body["session_id"] = json!("conflicting-session");
+            body["thread_id"] = json!("conflicting-thread");
+            body["client_metadata"] = json!({
+                "window_id": "conflicting-window",
+                "context_window_id": "conflicting-context-window"
+            });
+        }
         if index != 2 {
             body["instructions"] = json!("Keep replies brief.");
         }
@@ -13346,10 +13411,10 @@ fn grok_marked_context() -> Map<String, Value> {
 async fn grok_marked_request_removes_only_exact_leading_instruction_identity() {
     let original = "You are Grok released by xAI.\nKeep Grok tool names and xAI examples.";
     for (content, expected) in [
-        (json!("You are Grok released by xAI."), json!("")),
+        (json!("You are Grok released by xAI."), json!([{"type":"input_text", "text":""}])),
         (
             json!(original),
-            json!("\nKeep Grok tool names and xAI examples."),
+            json!([{"type":"input_text", "text":"\nKeep Grok tool names and xAI examples."}]),
         ),
         (
             json!([
@@ -13417,6 +13482,7 @@ async fn grok_unrelated_text_and_unmarked_requests_are_preserved() {
         .expect("request object")
         .clone();
         let mut original_body = body.clone();
+        original_body["input"][0]["content"] = json!([{"type":"input_text", "text":content}]);
         original_body.insert("include".to_owned(), json!(["reasoning.encrypted_content"]));
         original_body.insert("tool_choice".to_owned(), json!("auto"));
         original_body.insert("parallel_tool_calls".to_owned(), json!(true));
@@ -13459,7 +13525,7 @@ async fn grok_downstream_identity_should_only_change_selected_codex_oauth_reques
         } else {
             assert!(sent.get("instructions").is_none());
             assert_eq!(sent["input"][0]["content"][0]["text"], original_body["instructions"]);
-            assert_eq!(sent["input"][1]["content"], expected);
+            assert_eq!(sent["input"][1]["content"][0]["text"], expected);
         }
     }
 }
@@ -13471,7 +13537,7 @@ async fn capture_grok_request(
 ) -> Map<String, Value> {
     let server = MockServer::start().await;
     let path = if api_key {
-        "/responses"
+        "/v1/responses"
     } else {
         "/codex/responses"
     };
@@ -13522,6 +13588,7 @@ async fn capture_grok_request(
     // 每次测试创建不同账号，账号绑定的安装标识由独立身份合同覆盖
     // 这里只比较下游兼容对业务正文的影响
     sent.remove("client_metadata");
+    sent.remove("prompt_cache_key");
     sent
 }
 

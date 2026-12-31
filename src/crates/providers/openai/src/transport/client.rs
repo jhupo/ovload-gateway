@@ -711,6 +711,7 @@ pub struct CodexBackendStreamingResponse {
     /// terminal completed 后是否由池中 WebSocket 保留 connection-local continuation
     pub connection_local_continuation: bool,
     pub(crate) folded_instructions_digest: Option<String>,
+    pub(crate) wire_session: Option<super::request::CodexWireSession>,
 }
 
 /// Codex 上游非流式 JSON 响应
@@ -1027,10 +1028,10 @@ impl CodexBackendClient {
         account_id: Option<&str>,
         installation_id: &str,
         location: Option<&CodexRequestLocation>,
-    ) -> CodexClientResult<[(&'static str, reqwest::RequestBuilder); 4]> {
+    ) -> CodexClientResult<[(&'static str, reqwest::RequestBuilder); 5]> {
         use super::endpoints::{
-            PS_PLUGINS_INSTALLED_PATH, PS_PLUGINS_SUGGESTED_CODEX_PATH, WHAM_SETTINGS_USER_PATH,
-            WHAM_STATSIG_BOOTSTRAP_PATH, endpoint_url,
+            PS_PLUGINS_INSTALLED_PATH, PS_PLUGINS_SUGGESTED_CODEX_PATH, WHAM_ACCOUNTS_CHECK_PATH,
+            WHAM_SETTINGS_USER_PATH, WHAM_STATSIG_BOOTSTRAP_PATH, endpoint_url,
         };
         use reqwest::header::{ACCEPT, CACHE_CONTROL, HeaderValue};
 
@@ -1073,8 +1074,12 @@ impl CodexBackendClient {
                 WHAM_SETTINGS_USER_PATH,
                 self.client
                     .get(url(WHAM_SETTINGS_USER_PATH))
-                    .headers(headers)
+                    .headers(headers.clone())
                     .header(CACHE_CONTROL, "no-cache, no-store"),
+            ),
+            (
+                WHAM_ACCOUNTS_CHECK_PATH,
+                self.client.get(url(WHAM_ACCOUNTS_CHECK_PATH)).headers(headers),
             ),
             (
                 PS_PLUGINS_INSTALLED_PATH,
@@ -1161,8 +1166,7 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
         client_kind: ClientKind::Cli,
         originator: "codex_exec".to_owned(),
         codex_version: "0.180.0".to_owned(),
-        os_type: "Linux".to_owned(),
-        os_version: "6.8.0".to_owned(),
+        terminal: "unknown".to_owned(),
         ..CodexWireProfile::default()
     };
     let client = CodexBackendClient::new(
@@ -1177,7 +1181,7 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
         .and(body_json(serde_json::json!({
             "target_app":"PUBLIC-EVERYTHING-LEAKS-codex-cli", "stable_id":"test-installation",
             "app_version":"0.180.0", "locale":"en-US", "system_name":"linux",
-            "system_version":"6.8.0", "window_type":"exec", "brand_name":"codex"
+            "system_version":"24.4.0", "window_type":"exec", "brand_name":"codex"
         })))
         .respond_with(ResponseTemplate::new(503).insert_header("set-cookie", "__cf_bm=first"))
         .expect(1)
@@ -1194,6 +1198,12 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
                 .append_header("set-cookie", "__oailb=second")
                 .append_header("set-cookie", "cf_clearance=ignored"),
         )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/backend-api/wham/accounts/check"))
+        .respond_with(ResponseTemplate::new(200).insert_header("set-cookie", "__cf_bm=third"))
         .expect(1)
         .mount(&server)
         .await;
@@ -1244,12 +1254,13 @@ async fn companion_sync_sends_profile_and_keeps_going_after_rejection() {
     let current = store.account("acct_oauth").unwrap();
     assert_eq!(current.revision(), oauth.revision().next().unwrap());
     let data = repository.load_complete_data(&current).await.unwrap();
-    assert_eq!(data.cookies().len(), 2);
+    assert_eq!(data.cookies().len(), 3);
     assert_eq!(data.cookies()[0].path, "/backend-api/wham/statsig");
     assert_eq!(data.cookies()[1].path, "/backend-api/wham/settings");
+    assert_eq!(data.cookies()[2].path, "/backend-api/wham/accounts");
     server.verify().await;
     let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 5);
     for request in requests {
         assert_eq!(request.headers["accept"], "*/*");
         assert_eq!(request.headers["user-agent"], profile.user_agent());
@@ -1267,6 +1278,7 @@ pub(super) struct PreparedWebSocketRoute {
     pub(super) request: CodexWebSocketRequest,
     pub(super) prepared: PreparedWebSocket,
     pub(super) folded_instructions_digest: Option<String>,
+    pub(super) wire_session: Option<super::request::CodexWireSession>,
 }
 
 // ---------------------------------------------------------------------------

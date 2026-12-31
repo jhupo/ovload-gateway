@@ -13,7 +13,7 @@ use reqwest::header::HeaderMap;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::transport::request::CodexInstructionsFingerprint;
+use crate::transport::request::{CodexInstructionsFingerprint, CodexWireSession};
 
 /// 官方 Codex 客户端据此触发完整历史重放的稳定错误码
 pub(crate) const PREVIOUS_RESPONSE_NOT_FOUND_CODE: &str = "previous_response_not_found";
@@ -93,6 +93,7 @@ pub struct CodexResponsesRequest {
     /// 已知 previous response 的持久化范围，仅用于本地 transport 校验
     pub previous_response_scope: Option<PreviousResponseScope>,
     pub(crate) previous_instructions: Option<CodexInstructionsFingerprint>,
+    pub(crate) previous_wire_session: Option<CodexWireSession>,
     pub(crate) model_presentation: Option<ovload_core::routing::ModelPresentation>,
 }
 
@@ -623,6 +624,7 @@ impl CodexResponsesRequest {
             parent_thread_id: None,
             previous_response_scope: None,
             previous_instructions: None,
+            previous_wire_session: None,
             model_presentation: None,
         }
     }
@@ -768,7 +770,11 @@ impl CodexResponsesRequest {
 
     /// 提示缓存键
     pub fn prompt_cache_key(&self) -> Option<&str> {
-        self.body.get("prompt_cache_key").and_then(Value::as_str)
+        self.body
+            .get("prompt_cache_key")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
     }
 
     /// client metadata（透传原值）

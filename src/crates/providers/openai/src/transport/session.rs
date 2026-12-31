@@ -124,3 +124,30 @@ fn hmac_sha256(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
     outer.update(inner_digest);
     outer.finalize().into()
 }
+
+#[cfg(test)]
+#[test]
+fn blank_prompt_cache_key_preserves_content_based_local_identity() {
+    use ovload_core::operation::{GenerateRequest, ProtocolPayload};
+    use serde_json::{Map, json};
+
+    let identity = CodexSessionIdentity { secret: [0; 32] };
+    let local_id = |prompt: &str, cache_key: Option<&str>| {
+        let mut body = Map::from_iter([("input".to_owned(), json!(prompt))]);
+        if let Some(key) = cache_key {
+            body.insert("prompt_cache_key".to_owned(), json!(key));
+        }
+        let payload = ProtocolPayload::json_object("openai", body).unwrap();
+        let generate = GenerateRequest::from_protocol_payload(payload);
+        let mut request = super::request::encode_generate_request(&generate, "gpt-test", None)
+            .unwrap();
+        assert!(!request.explicit_prompt_cache_key);
+        assert!(request.client_conversation_id.is_none());
+        identity.prepare_local_conversation(&mut request);
+        request.local_conversation_id.unwrap()
+    };
+
+    let first = local_id("first prompt", Some("  "));
+    assert_eq!(first, local_id("first prompt", None));
+    assert_ne!(first, local_id("second prompt", Some("  ")));
+}

@@ -818,6 +818,11 @@ impl CodexProvider {
                 upstream_request.responses_lite = Some("true".to_owned());
             }
             upstream_request.model_presentation = model_presentation;
+            if upstream_request.previous_response_id().is_some() {
+                upstream_request.previous_wire_session = previous_session
+                    .as_ref()
+                    .and_then(|session| session.wire_session.clone());
+            }
             upstream_request.previous_instructions = previous_session
                 .as_ref()
                 .and_then(|session| session.folded_instructions.clone());
@@ -965,6 +970,7 @@ impl CodexProvider {
                 response_store,
                 continuation_scope: None,
                 folded_instructions_digest: None,
+                wire_session: None,
             });
         let allows_account_state_mutation = lease.allows_account_state_mutation();
         let session_transport_key_hash = session_transport_key

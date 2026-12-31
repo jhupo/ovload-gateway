@@ -41,11 +41,17 @@ fn six_presets_have_explicit_availability_and_cli_has_no_desktop_suffix() {
             ..Default::default()
         };
         let profile = selection.resolve(&state).unwrap();
-        assert_eq!(profile.originator, "codex_cli_rs");
+        assert_eq!(profile.originator, "codex-tui");
         assert_eq!(profile.os_type, platform.os_type());
         assert!(profile.desktop_version.is_empty());
-        assert!(!profile.user_agent().contains("Desktop"));
-        assert!(profile.user_agent().ends_with("unknown"));
+        assert_eq!(profile.terminal, "xterm-256color");
+        assert_eq!(
+            profile.user_agent(),
+            format!(
+                "codex-tui/{0} ({1} {2}; {3}) xterm-256color (codex-tui; {0})",
+                profile.codex_version, profile.os_type, profile.os_version, profile.arch
+            )
+        );
     }
     for platform in [ClientPlatform::Linux, ClientPlatform::Windows] {
         for arch in ["arm64", "x86_64"] {

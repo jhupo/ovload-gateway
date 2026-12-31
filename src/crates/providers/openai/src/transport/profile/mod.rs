@@ -91,7 +91,7 @@ impl Default for CodexWireProfile {
             os_type: platform.os_type().to_owned(),
             os_version: platform.default_os_version().to_owned(),
             arch: platform.default_arch().to_owned(),
-            terminal: "unknown".to_owned(),
+            terminal: selection::CliEntry::Tui.terminal().to_owned(),
             exact_user_agent: None,
             residency: None,
             account_routing_override: None,

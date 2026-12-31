@@ -137,7 +137,7 @@ impl CodexBackendClient {
             );
         }
         profile.apply_context_versions(&mut upstream_body);
-        self.scope_response_request(
+        let wire_session = self.scope_response_request(
             &profile,
             upstream_request,
             &mut upstream_body,
@@ -327,6 +327,7 @@ impl CodexBackendClient {
             },
             connection_local_continuation: false,
             folded_instructions_digest,
+            wire_session,
         })
     }
 
@@ -377,9 +378,9 @@ impl CodexBackendClient {
             self.request_headers_for_websocket_response(&profile, &websocket_request, context)?;
         let mut body = serde_json::Value::Object(std::mem::take(websocket_request.body_mut()));
         profile.apply_context_versions(&mut body);
-        self.scope_response_request(
+        let wire_session = self.scope_response_request(
             &profile,
-            &websocket_request,
+            request,
             &mut body,
             &mut headers,
             context,
@@ -470,6 +471,9 @@ impl CodexBackendClient {
         }
         let mut connection_profile = websocket_connection_profile(
             &headers,
+            wire_session
+                .as_ref()
+                .map(|session| session.context_window_id.as_str()),
             &self.middleware_headers,
             original_headers.as_ref(),
         );
@@ -604,6 +608,7 @@ impl CodexBackendClient {
                 request: websocket_create,
                 prepared,
                 folded_instructions_digest,
+                wire_session,
             })),
             metrics,
         })
@@ -641,6 +646,7 @@ impl CodexBackendClient {
                     request: websocket_request,
                     prepared,
                     folded_instructions_digest,
+                    wire_session,
                 } = *route;
                 let mut exchange = execute_prepared_response_create_request_stream(
                     &websocket_request,
@@ -695,6 +701,7 @@ impl CodexBackendClient {
                     transport_metrics: metrics,
                     connection_local_continuation: exchange.connection_local_continuation,
                     folded_instructions_digest,
+                    wire_session,
                 })
             }
         }
@@ -819,6 +826,7 @@ async fn read_model_catalog_body(response: ReqwestResponse) -> CodexClientResult
 
 fn websocket_connection_profile(
     headers: &HeaderMap,
+    context_window_id: Option<&str>,
     middleware_headers: &[ovload_core::engine::middleware::MiddlewareHeader],
     original_headers: Option<&HeaderMap>,
 ) -> String {
@@ -826,6 +834,9 @@ fn websocket_connection_profile(
         "originator",
         "user-agent",
         "version",
+        "session-id",
+        "thread-id",
+        "x-codex-window-id",
         X_OPENAI_MEMGEN_REQUEST_HEADER,
         "x-codex-guardian",
         "x-openai-internal-codex-residency",
@@ -839,6 +850,10 @@ fn websocket_connection_profile(
             .unwrap_or_default()
     })
     .join("\0");
+    if let Some(id) = context_window_id {
+        profile.push_str("\0context_window_id:");
+        profile.push_str(id);
+    }
     if !middleware_headers.is_empty() {
         use sha2::{Digest, Sha256};
 
@@ -885,6 +900,18 @@ fn websocket_connection_profile(
         }
     }
     profile
+}
+
+#[cfg(test)]
+#[test]
+fn websocket_connection_profile_isolates_context_windows() {
+    let mut headers = HeaderMap::new();
+    headers.insert("session-id", HeaderValue::from_static("same-session"));
+    headers.insert("thread-id", HeaderValue::from_static("same-thread"));
+    headers.insert("x-codex-window-id", HeaderValue::from_static("same-window"));
+    let first = websocket_connection_profile(&headers, Some("context-a"), &[], None);
+    let second = websocket_connection_profile(&headers, Some("context-b"), &[], None);
+    assert_ne!(first, second);
 }
 
 fn http_sse_stream(

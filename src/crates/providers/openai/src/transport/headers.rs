@@ -17,6 +17,7 @@ use super::client::{
 use super::downstream::is_codex_responses_context_header;
 use super::profile::CodexWireProfile;
 use super::protocol::responses::CodexResponsesRequest;
+use super::request::CodexWireSession;
 
 pub(crate) const CODEX_EXCLUDE: &str = "tools,usage.attribution";
 pub(crate) const CODEX_EXCLUDE_STREAM_FIELDS: &str =
@@ -264,53 +265,15 @@ impl CodexBackendClient {
         headers: &mut HeaderMap,
         context: CodexRequestContext<'_>,
         is_http_sse: bool,
-    ) -> CodexClientResult<()> {
-        let default_http_session = self.protocol == OpenAiUpstreamProtocol::Codex
-            && context.installation_id.is_some()
-            && request.downstream_websocket_connection_id.is_none();
-        if default_http_session {
-            let derived_conversation = is_http_sse
-                .then(|| super::request::derive_stable_conversation_key(request))
-                .flatten();
-            let header_anchor = resolve_http_session_anchor(
-                headers,
-                body,
-                derived_conversation.as_deref(),
-                context.request_id,
-            );
-            if header_str(headers, "session-id").is_none() {
-                headers.insert("session-id", HeaderValue::from_str(&header_anchor)?);
-            }
-            if header_str(headers, "thread-id").is_none() {
-                headers.insert("thread-id", HeaderValue::from_str(&header_anchor)?);
-            }
-            if is_http_sse
-                && context.client_request_id.is_none()
-                && context.thread_id.is_none()
-                && context.session_id.is_none()
-            {
-                headers.insert(
-                    "x-client-request-id",
-                    HeaderValue::from_str(&header_anchor)?,
-                );
-            }
-            if is_http_sse
-                && let Some(cache_anchor) = derived_conversation
-                && let Some(object) = body.as_object_mut()
-                && object
-                    .get("prompt_cache_key")
-                    .and_then(serde_json::Value::as_str)
-                    .is_none_or(|value| value.trim().is_empty())
-            {
-                object.insert(
-                    "prompt_cache_key".to_owned(),
-                    serde_json::Value::String(cache_anchor),
-                );
-            }
-        }
+    ) -> CodexClientResult<Option<CodexWireSession>> {
         let codex_installation = context
             .installation_id
             .filter(|_| self.protocol == OpenAiUpstreamProtocol::Codex);
+        let mut wire_session = None;
+        let needs_cache_key = body
+            .get("prompt_cache_key")
+            .and_then(Value::as_str)
+            .is_none_or(|key| key.trim().is_empty());
         let mut turn_metadata = serde_json::Map::new();
         if let Some(installation_id) = codex_installation {
             if !is_http_sse {
@@ -331,17 +294,6 @@ impl CodexBackendClient {
             super::correlation::scope_object(&mut turn_metadata, Some(installation_id));
         }
         super::correlation::scope_request(body, headers, context.installation_id);
-        if default_http_session
-            && headers
-                .get("x-codex-window-id")
-                .is_none_or(HeaderValue::is_empty)
-            && let Some(session) = headers
-                .get("session-id")
-                .and_then(|value| value.to_str().ok())
-        {
-            let window_id = HeaderValue::from_str(&format!("{session}:0"))?;
-            headers.insert("x-codex-window-id", window_id);
-        }
         if let Some(installation_id) = codex_installation {
             if headers
                 .get("x-codex-beta-features")
@@ -352,29 +304,65 @@ impl CodexBackendClient {
                     HeaderValue::from_static(CODEX_DEFAULT_BETA_FEATURES),
                 );
             }
-            let session_id = header_str(headers, "session-id")
-                .or_else(|| header_str(headers, "thread-id"))
-                .or_else(|| header_str(headers, "x-client-request-id"))
-                .unwrap_or(context.request_id)
-                .to_owned();
-            let thread_id =
-                header_str(headers, "thread-id").map_or_else(|| session_id.clone(), str::to_owned);
-            if header_str(headers, "thread-id").is_none() {
-                headers.insert("thread-id", HeaderValue::from_str(&thread_id)?);
+            // Continuation IDs have already been scoped to this account.
+            let session = request.previous_wire_session.clone().unwrap_or_else(|| {
+                resolve_wire_session(
+                    headers,
+                    request,
+                    &turn_metadata,
+                    installation_id,
+                    context.request_id,
+                )
+            });
+            let CodexWireSession {
+                session_id,
+                thread_id,
+                window_id,
+                context_window_id,
+            } = &session;
+            for (key, id) in [
+                ("session-id", session_id),
+                ("thread-id", thread_id),
+                ("x-codex-window-id", window_id),
+            ] {
+                headers.insert(key, HeaderValue::from_str(id)?);
             }
-            let window_id = header_str(headers, "x-codex-window-id")
-                .map_or_else(|| format!("{session_id}:0"), str::to_owned);
+            if request.previous_wire_session.is_some() {
+                for (path, id) in [
+                    ("/session_id", session_id),
+                    ("/thread_id", thread_id),
+                    ("/codexWindowId", window_id),
+                    ("/window_id", window_id),
+                    ("/context_window_id", context_window_id),
+                    ("/client_metadata/window_id", window_id),
+                    ("/client_metadata/context_window_id", context_window_id),
+                ] {
+                    if let Some(value) = body.pointer_mut(path) {
+                        *value = Value::String(id.clone());
+                    }
+                }
+            }
+            if context.client_request_id.is_none() {
+                headers.insert("x-client-request-id", HeaderValue::from_str(thread_id)?);
+            }
+            if needs_cache_key {
+                body["prompt_cache_key"] = Value::String(session_id.clone());
+            }
             let turn_id = header_str(headers, "x-client-turn-id")
                 .and_then(valid_turn_id)
                 .or_else(|| context.turn_id.and_then(valid_turn_id))
                 .or_else(|| {
-                    turn_metadata.get("turn_id").and_then(Value::as_str).and_then(valid_turn_id)
+                    turn_metadata
+                        .get("turn_id")
+                        .and_then(Value::as_str)
+                        .and_then(valid_turn_id)
                 })
                 .map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
-            if headers
-                .get_all("x-client-turn-id")
-                .iter()
-                .any(|value| value.to_str().ok().and_then(valid_turn_id).is_none())
+            if is_http_sse
+                && headers
+                    .get_all("x-client-turn-id")
+                    .iter()
+                    .any(|value| value.to_str().ok().and_then(valid_turn_id).is_none())
             {
                 headers.insert("x-client-turn-id", HeaderValue::from_str(&turn_id)?);
             }
@@ -391,11 +379,16 @@ impl CodexBackendClient {
                 .to_owned();
             let mut metadata = turn_metadata;
             let previous_response_id = body.get("previous_response_id").and_then(Value::as_str);
-            let history_initialization = if previous_response_id.is_some() {
-                "resumed"
+            if previous_response_id.is_some() {
+                metadata.insert(
+                    "history_initialization".into(),
+                    serde_json::json!("cold_resume"),
+                );
             } else {
-                "new"
-            };
+                metadata
+                    .entry("history_initialization")
+                    .or_insert_with(|| serde_json::json!("new"));
+            }
             let os = profile.os_type.to_ascii_lowercase();
             let sandbox = if os.contains("mac") || os.contains("darwin") {
                 "seatbelt"
@@ -411,11 +404,13 @@ impl CodexBackendClient {
                 ("session_id", serde_json::json!(session_id)),
                 ("thread_id", serde_json::json!(thread_id)),
                 ("window_id", serde_json::json!(window_id)),
+                ("context_window_id", serde_json::json!(context_window_id)),
+            ] {
+                metadata.insert(key.into(), value);
+            }
+            for (key, value) in [
+                ("agent_name", serde_json::json!("/root")),
                 ("window_number", serde_json::json!(0)),
-                (
-                    "history_initialization",
-                    serde_json::json!(history_initialization),
-                ),
                 ("thread_source", serde_json::json!("user")),
                 ("turn_trigger", serde_json::json!("user")),
                 ("sandbox", serde_json::json!(sandbox)),
@@ -428,17 +423,22 @@ impl CodexBackendClient {
                 metadata.entry(key).or_insert(value);
             }
             metadata
-                .entry("context_window_id")
-                .or_insert_with(|| serde_json::json!(uuid::Uuid::now_v7().to_string()));
-            metadata
                 .entry("turn_started_at_unix_ms")
                 .or_insert_with(|| serde_json::json!(chrono::Utc::now().timestamp_millis()));
-            for (key, pointer) in [("model", "/model"), ("reasoning_effort", "/reasoning/effort")] {
-                if let Some(value) = body.pointer(pointer).and_then(serde_json::Value::as_str) {
-                    metadata
-                        .entry(key)
-                        .or_insert_with(|| serde_json::json!(value));
-                }
+            if let Some(model) = body.get("model").and_then(Value::as_str) {
+                metadata.entry("model").or_insert_with(|| serde_json::json!(model));
+            }
+            if let Some(effort) = body
+                .pointer("/reasoning/effort")
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    super::request::default_reasoning_effort(
+                        body.as_object()?,
+                        request.model_presentation.as_ref(),
+                    )
+                })
+            {
+                metadata.insert("reasoning_effort".into(), serde_json::json!(effort));
             }
             metadata.entry("sampling_request_id").or_insert_with(|| {
                 serde_json::json!(uuid::Uuid::new_v4().to_string())
@@ -477,11 +477,11 @@ impl CodexBackendClient {
             }) {
                 for (key, value) in [
                     ("x-codex-installation-id", installation_id),
-                    ("session_id", &session_id),
-                    ("thread_id", &thread_id),
+                    ("session_id", session_id),
+                    ("thread_id", thread_id),
                     ("turn_id", &turn_id),
                     ("root_turn_id", &root_turn_id),
-                    ("x-codex-window-id", &window_id),
+                    ("x-codex-window-id", window_id),
                 ] {
                     meta_map.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
                 }
@@ -495,6 +495,7 @@ impl CodexBackendClient {
                     );
                 }
             }
+            wire_session = Some(session);
         }
         if self.protocol == OpenAiUpstreamProtocol::Codex
             && let Some(metadata) = body
@@ -506,7 +507,10 @@ impl CodexBackendClient {
                 serde_json::Value::String(profile.originator.clone()),
             );
         }
-        Ok(())
+        if !is_http_sse {
+            headers.remove("x-client-turn-id");
+        }
+        Ok(wire_session)
     }
 
     pub(super) fn append_middleware_headers(
@@ -606,16 +610,18 @@ fn header_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
 
 pub(crate) fn websocket_header_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
     let mut pairs = header_pairs(headers);
-    // WebSocket opening 的 HeaderMap 先由业务头构造，再被 tungstenite 插入协议头；
-    // 这里复现官方 HeaderMap 交给 tungstenite 时的迭代顺序，最终序列化后的
-    // 线级顺序由 fingerprint 测试锁定
-    // 未知扩展头仍保持相对顺序
+    // Stable sorting preserves the relative order of extension headers.
     pairs.sort_by_key(|(name, _)| websocket_header_order(name));
     pairs
 }
 
 fn websocket_header_order(name: &str) -> usize {
     const OFFICIAL_INSERTION_ORDER: &[&str] = &[
+        "cookie",
+        "chatgpt-account-id",
+        "authorization",
+        "user-agent",
+        "originator",
         "version",
         "x-codex-exclude-stream-fields",
         "x-codex-exclude",
@@ -627,12 +633,7 @@ fn websocket_header_order(name: &str) -> usize {
         "x-codex-turn-metadata",
         "x-codex-routing-hint",
         "openai-beta",
-        "x-responsesapi-include-timing-metrics",
-        "originator",
-        "user-agent",
-        "authorization",
-        "chatgpt-account-id",
-        "cookie",
+        "x-codex-installation-id",
     ];
     OFFICIAL_INSERTION_ORDER
         .iter()
@@ -684,27 +685,58 @@ fn valid_turn_id(value: &str) -> Option<&str> {
     (!value.is_empty() && !value.starts_with("req_")).then_some(value)
 }
 
-fn resolve_http_session_anchor(
+fn resolve_wire_session(
     headers: &HeaderMap,
-    body: &serde_json::Value,
-    derived_conversation: Option<&str>,
+    request: &CodexResponsesRequest,
+    metadata: &Map<String, Value>,
+    installation_id: &str,
     fallback_request_id: &str,
-) -> String {
-    if let Some(existing) = header_str(headers, "session-id")
-        .or_else(|| header_str(headers, "thread-id"))
-        .or_else(|| {
-            body.get("prompt_cache_key")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty() && HeaderValue::from_str(value).is_ok())
-        })
-    {
-        return existing.to_owned();
-    }
+) -> CodexWireSession {
+    use super::correlation::scoped_id;
 
-    derived_conversation
-        .unwrap_or(fallback_request_id)
-        .to_owned()
+    let session_id = header_str(headers, "session-id")
+        .map(str::to_owned)
+        .or_else(|| {
+            request
+                .client_account_session_id
+                .as_deref()
+                .map(|id| scoped_id(installation_id, id))
+        })
+        .or_else(|| header_str(headers, "thread-id").map(str::to_owned))
+        .unwrap_or_else(|| {
+            let anchor = [
+                request.client_conversation_id.as_deref(),
+                request.prompt_cache_key(),
+                request.local_conversation_id.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|key| !key.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| super::request::derive_stable_conversation_key(request));
+            scoped_id(
+                installation_id,
+                anchor.as_deref().unwrap_or(fallback_request_id),
+            )
+        });
+    let thread_id = header_str(headers, "thread-id").unwrap_or(&session_id).to_owned();
+    let window_id = header_str(headers, "x-codex-window-id")
+        .or_else(|| metadata.get("window_id")?.as_str().filter(|id| !id.is_empty()))
+        .map_or_else(|| format!("{session_id}:0"), str::to_owned);
+    let context_window_id = metadata
+        .get("context_window_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            scoped_id(installation_id, &format!("context-window\0{session_id}\0{window_id}"))
+        });
+    CodexWireSession {
+        session_id,
+        thread_id,
+        window_id,
+        context_window_id,
+    }
 }
 
 #[cfg(test)]
@@ -772,7 +804,11 @@ fn turn_metadata_synthesis_matches_codex_on_http_and_websocket() {
         let mut metadata: Value = serde_json::from_str(encoded).unwrap();
         let turn_id = metadata["turn_id"].as_str().unwrap().to_owned();
         assert_eq!(uuid::Uuid::parse_str(&turn_id).unwrap().get_version_num(), 7);
-        assert_eq!(headers["x-client-turn-id"], turn_id.as_str());
+        if is_http_sse {
+            assert_eq!(headers["x-client-turn-id"], turn_id.as_str());
+        } else {
+            assert!(!headers.contains_key("x-client-turn-id"));
+        }
         let sampling = metadata.as_object_mut().unwrap().remove("sampling_request_id").unwrap();
         assert_eq!(uuid::Uuid::parse_str(sampling.as_str().unwrap()).unwrap().get_version_num(), 4);
         let context_window = metadata.as_object_mut().unwrap().remove("context_window_id").unwrap();
@@ -784,7 +820,8 @@ fn turn_metadata_synthesis_matches_codex_on_http_and_websocket() {
         assert_eq!(metadata, json!({
             "installation_id":"test-installation", "session_id":session_id, "thread_id":session_id,
             "turn_id":turn_id, "window_id":window_id, "window_number":0,
-            "request_kind":"turn", "history_initialization":if is_http_sse { "new" } else { "resumed" },
+            "agent_name":"/root", "request_kind":"turn",
+            "history_initialization":if is_http_sse { "new" } else { "cold_resume" },
             "predecessor_response_ids":if is_http_sse { json!([]) } else { json!(["resp_previous"]) },
             "root_turn_id":turn_id, "thread_source":"user", "turn_trigger":"user",
             "sandbox":"seccomp", "sandbox_mode":"read-only", "auto_review_enabled":false,
@@ -833,6 +870,61 @@ fn turn_metadata_synthesis_matches_codex_on_http_and_websocket() {
         assert_eq!(body["client_metadata"]["turn_id"], turn_id);
         assert_eq!(body["client_metadata"]["root_turn_id"], turn_id);
         assert_eq!(body["client_metadata"]["guardian_credits_requested"], "true");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn implicit_sessions_and_default_effort_match_across_transports() {
+    use serde_json::json;
+
+    let profile = CodexWireProfile::default();
+    let client = CodexBackendClient::new(
+        reqwest::Client::new(),
+        "https://example.invalid",
+        super::profile::CodexWireProfileState::new(profile.clone()),
+    );
+    let mut first = None;
+    for (http, id) in [(true, "req_http"), (false, "req_ws")] {
+        let mut body = json!({
+            "model":"gpt-test", "input":[{"role":"user", "content":"hello"}],
+            "prompt_cache_key":"  "
+        });
+        let mut request = CodexResponsesRequest::from_body(body.as_object().unwrap().clone());
+        request.model_presentation = Some(
+            ovload_core::routing::ModelPresentation::default()
+                .with_reasoning(Some("medium".into()), Vec::new())
+                .with_codex_options(None, true),
+        );
+        let mut context = CodexRequestContext::auxiliary("", None, id, None);
+        context.installation_id = Some("test-installation");
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-codex-turn-metadata",
+            HeaderValue::from_static(r#"{"agent_name":"/project","reasoning_effort":"low"}"#),
+        );
+        client
+            .scope_response_request(&profile, &request, &mut body, &mut headers, context, http)
+            .unwrap();
+        super::request::finalize_codex_responses_body(
+            body.as_object_mut().unwrap(),
+            None,
+            request.model_presentation.as_ref(),
+        )
+        .unwrap();
+        let opening: Value =
+            serde_json::from_slice(headers["x-codex-turn-metadata"].as_bytes()).unwrap();
+        let encoded = body["client_metadata"]["x-codex-turn-metadata"].as_str().unwrap();
+        let turn: Value = serde_json::from_str(encoded).unwrap();
+        assert_eq!(turn["agent_name"], "/project");
+        assert_eq!(body["reasoning"]["effort"], "medium");
+        assert_eq!(opening["reasoning_effort"], body["reasoning"]["effort"]);
+        assert_eq!(turn["reasoning_effort"], body["reasoning"]["effort"]);
+        assert_eq!(headers["x-client-request-id"], headers["session-id"]);
+        assert_eq!(body["prompt_cache_key"], turn["session_id"]);
+        let ids = ["session_id", "thread_id", "window_id", "context_window_id"]
+            .map(|key| turn[key].as_str().unwrap().to_owned());
+        assert_eq!(first.get_or_insert_with(|| ids.clone()), &ids);
     }
 }
 

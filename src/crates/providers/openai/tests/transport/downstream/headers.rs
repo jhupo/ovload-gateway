@@ -286,7 +286,7 @@ async fn backend_http_should_send_only_codex_response_headers() {
     );
     assert_eq!(
         raw_header_values(&raw, "originator"),
-        vec![b"codex_cli_rs".to_vec()]
+        vec![b"codex-tui".to_vec()]
     );
     assert_eq!(
         raw_header_values(&raw, "version"),
@@ -431,7 +431,7 @@ async fn backend_websocket_should_send_only_codex_response_headers() {
         values("user-agent"),
         vec![test_wire_profile().snapshot().user_agent().into_bytes()]
     );
-    assert_eq!(values("originator"), vec![b"codex_cli_rs".to_vec()]);
+    assert_eq!(values("originator"), vec![b"codex-tui".to_vec()]);
     assert_eq!(values("version"), vec![b"1.2.3".to_vec()]);
     assert!(values("x-openai-internal-codex-residency").is_empty());
     assert_eq!(

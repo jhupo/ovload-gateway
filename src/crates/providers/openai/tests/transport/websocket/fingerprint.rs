@@ -166,7 +166,7 @@ async fn official_websocket_wire_fingerprint_should_remain_aligned() {
         (
             Some("account-fingerprint"),
             Some("Bearer access-token"),
-            Some("codex_cli_rs"),
+            Some("codex-tui"),
             Some("1.2.3"),
             Some("responses_websockets=2026-02-06"),
             Some("request-fingerprint"),
@@ -223,8 +223,7 @@ async fn official_websocket_wire_fingerprint_should_remain_aligned() {
 }
 
 #[tokio::test]
-async fn official_websocket_wire_fingerprint_with_cookie_and_exclude_headers_should_match_codex_0174()
- {
+async fn official_websocket_wire_fingerprint_matches_codex_0180() {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind fingerprint server");
@@ -319,6 +318,7 @@ async fn official_websocket_wire_fingerprint_with_cookie_and_exclude_headers_sho
             CodexRequestContext {
                 trace: None,
                 cookie_header: Some("__oailb=test-jwt; __cf_bm=test-bm; __cflb=test-lb"),
+                installation_id: Some("installation-fingerprint"),
                 turn_metadata: request.turn_metadata.as_deref(),
                 beta_features: request.beta_features.as_deref(),
                 codex_window_id: request.codex_window_id.as_deref(),
@@ -356,6 +356,7 @@ async fn official_websocket_wire_fingerprint_with_cookie_and_exclude_headers_sho
             "x-codex-turn-metadata",
             "x-codex-routing-hint",
             "openai-beta",
+            "x-codex-installation-id",
             "sec-websocket-extensions",
         ]
     );

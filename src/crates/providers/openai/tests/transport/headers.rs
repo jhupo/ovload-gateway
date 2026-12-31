@@ -358,7 +358,7 @@ async fn backend_http_should_send_codex_context_without_browser_headers() {
         (
             Some("Bearer access-token"),
             Some("chatgpt-account"),
-            Some("codex_cli_rs"),
+            Some("codex-tui"),
             Some(expected_user_agent.as_str()),
             Some("text/event-stream"),
             None,
@@ -562,8 +562,8 @@ async fn backend_http_should_zstd_compress_codex_responses_request_body() {
     assert!(decompressed.starts_with(
         br#"{"model":"gpt-test","stream":true,"service_tier":"flex","input":"#
     ));
-    assert_eq!(json["client_metadata"]["originator"], "codex_cli_rs");
-    assert_eq!(read_header_value(head, "originator"), Some("codex_cli_rs"));
+    assert_eq!(json["client_metadata"]["originator"], "codex-tui");
+    assert_eq!(read_header_value(head, "originator"), Some("codex-tui"));
     assert_eq!(json["client_metadata"]["extra"], "keep");
 }
 
@@ -950,11 +950,14 @@ async fn tui_and_exec_send_the_same_complete_identity_over_http_and_websocket() 
     use provider_openai::transport::profile::selection::{
         CliEntry, ClientKind, ClientPlatform, ClientProfileSelection, VersionMode,
     };
-    for (entry, name) in [(CliEntry::Tui, "codex_cli_rs"), (CliEntry::Exec, "codex_exec")] {
+    for (entry, name, terminal) in [
+        (CliEntry::Tui, "codex-tui", "xterm-256color"),
+        (CliEntry::Exec, "codex_exec", "unknown"),
+    ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let expected =
-            format!("{name}/0.157.0 (Alpine Linux 3.24.1; x86_64) unknown ({name}; 0.157.0)");
+            format!("{name}/0.180.0 (Ubuntu 24.4.0; x86_64) {terminal} ({name}; 0.180.0)");
         let server = tokio::spawn(async move {
             let (mut http, _) = listener.accept().await.unwrap();
             let headers = read_http_request(&mut http).await;
@@ -963,13 +966,13 @@ async fn tui_and_exec_send_the_same_complete_identity_over_http_and_websocket() 
                 Some(expected.as_str())
             );
             assert_eq!(read_header_value(&headers, "originator"), Some(name));
-            assert_eq!(read_header_value(&headers, "version"), Some("0.157.0"));
+            assert_eq!(read_header_value(&headers, "version"), Some("0.180.0"));
             write_completed_sse_response(&mut http).await;
             let (stream, _) = listener.accept().await.unwrap();
             let mut ws = accept_codex_test_websocket_with(stream, |request, _| {
                 assert_eq!(request.headers()["user-agent"], expected);
                 assert_eq!(request.headers()["originator"], name);
-                assert_eq!(request.headers()["version"], "0.157.0");
+                assert_eq!(request.headers()["version"], "0.180.0");
             })
             .await;
             ws.next().await.unwrap().unwrap();
@@ -985,10 +988,8 @@ async fn tui_and_exec_send_the_same_complete_identity_over_http_and_websocket() 
             client: ClientKind::Cli,
             platform: ClientPlatform::Linux,
             cli_entry: Some(entry),
-            os_type: Some("Alpine Linux".into()),
-            os_version: Some("3.24.1".into()),
             version_mode: VersionMode::Fixed,
-            codex_version: Some("0.157.0".into()),
+            codex_version: Some("0.180.0".into()),
             ..Default::default()
         }
         .resolve(&state)

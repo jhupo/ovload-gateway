@@ -27,8 +27,15 @@ pub enum CliEntry {
 impl CliEntry {
     pub const fn originator(self) -> &'static str {
         match self {
-            Self::Tui => "codex_cli_rs",
+            Self::Tui => "codex-tui",
             Self::Exec => "codex_exec",
+        }
+    }
+
+    pub(super) const fn terminal(self) -> &'static str {
+        match self {
+            Self::Tui => "xterm-256color",
+            Self::Exec => "unknown",
         }
     }
 }
@@ -45,7 +52,7 @@ impl ClientPlatform {
     pub const fn os_type(self) -> &'static str {
         match self {
             Self::Macos => "Mac OS",
-            Self::Linux => "Linux",
+            Self::Linux => "Ubuntu",
             Self::Windows => "Windows",
         }
     }
@@ -53,7 +60,7 @@ impl ClientPlatform {
     pub(super) fn default_os_version(self) -> &'static str {
         match self {
             Self::Macos => "15.7.1",
-            Self::Linux => "6.8.0",
+            Self::Linux => "24.4.0",
             Self::Windows => "10.0.26100",
         }
     }
@@ -137,11 +144,8 @@ impl ClientProfileSelection {
         self.arch.as_deref().unwrap_or(self.platform.default_arch())
     }
 
-    fn default_originator(&self) -> &'static str {
-        match self.client {
-            ClientKind::Desktop => "Codex Desktop",
-            ClientKind::Cli => self.cli_entry.map_or("codex_cli_rs", CliEntry::originator),
-        }
+    fn effective_cli_entry(&self) -> Option<CliEntry> {
+        (self.client == ClientKind::Cli).then(|| self.cli_entry.unwrap_or(CliEntry::Tui))
     }
 
     pub(super) fn validate(&self) -> Result<(), ClientProfileError> {
@@ -255,12 +259,13 @@ impl ClientProfileSelection {
             },
         };
         let deployment = state.deployment_profile();
+        let entry = self.effective_cli_entry();
         let mut profile = CodexWireProfile {
             client_kind: self.client,
             originator: self
                 .originator
                 .clone()
-                .unwrap_or_else(|| self.default_originator().to_owned()),
+                .unwrap_or_else(|| entry.map_or("Codex Desktop", CliEntry::originator).to_owned()),
             codex_version: release.codex_version,
             desktop_version: release.desktop_version.unwrap_or_default(),
             desktop_build: release.desktop_build.unwrap_or_default(),
@@ -276,13 +281,13 @@ impl ClientProfileSelection {
             terminal: self
                 .terminal
                 .clone()
-                .unwrap_or_else(|| "unknown".to_owned()),
+                .unwrap_or_else(|| entry.map_or("unknown", CliEntry::terminal).to_owned()),
             exact_user_agent: None,
             residency: deployment.residency,
             account_routing_override: deployment.account_routing_override,
             verified_at: release.verified_at.unwrap_or(DateTime::UNIX_EPOCH),
         };
-        if let Some(entry) = self.cli_entry {
+        if let Some(entry) = entry {
             // 入口后缀使用同一次解析得到的 Core 版本，避免每日更新后头部与后缀混用
             // originator 可单独覆盖；入口名与官方 clientInfo.name 的语义保持一致
             profile.exact_user_agent = Some(format!(
@@ -392,11 +397,16 @@ impl CodexWireProfileState {
                     ..ClientProfileSelection::default()
                 };
                 let available = configuration.resolve(self).is_ok();
+                let entry = configuration.effective_cli_entry();
                 presets.push(json!({
                     "configuration": configuration,
                     "automaticAvailable": available,
                     "reason": (!available).then_some("暂不支持自动更新"),
-                    "defaults": { "originator": configuration.default_originator(), "osType": platform.os_type(), "osVersion": platform.default_os_version(), "arch": platform.default_arch(), "terminal": "unknown" },
+                    "defaults": {
+                        "originator": entry.map_or("Codex Desktop", CliEntry::originator),
+                        "osType": platform.os_type(), "osVersion": platform.default_os_version(),
+                        "arch": platform.default_arch(), "terminal": entry.map_or("unknown", CliEntry::terminal),
+                    },
                 }));
             }
         }

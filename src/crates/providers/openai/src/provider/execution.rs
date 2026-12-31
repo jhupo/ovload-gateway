@@ -6,7 +6,7 @@ use ovload_core::metering::{CalculatedCost, Usage};
 
 use super::*;
 use crate::credential::CodexSelectionModel;
-use crate::transport::request::CodexInstructionsFingerprint;
+use crate::transport::request::{CodexInstructionsFingerprint, CodexWireSession};
 use ovload_core::operation::RawJsonPayload;
 
 pub(super) const CODEX_COMPACT_PATH: &str = "/codex/responses/compact";
@@ -368,6 +368,8 @@ pub(super) struct OpenAiSessionState {
     pub(super) continuation_scope: OpenAiContinuationScope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) folded_instructions: Option<CodexInstructionsFingerprint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) wire_session: Option<CodexWireSession>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -387,6 +389,7 @@ pub(super) struct OpenAiSessionCapture {
     pub(super) response_store: bool,
     pub(super) continuation_scope: Option<OpenAiContinuationScope>,
     pub(super) folded_instructions_digest: Option<String>,
+    pub(super) wire_session: Option<CodexWireSession>,
 }
 
 pub(super) fn same_client_turn(previous: Option<&str>, current: Option<&str>) -> bool {
@@ -430,6 +433,7 @@ fn encode_openai_session_capture(
         account_id: capture.account_id,
         credential_revision: capture.credential_revision,
         conversation_id: capture.conversation_id,
+        wire_session: capture.wire_session,
         turn_state: capture.turn_state,
         client_turn_id: capture.client_turn_id,
         continuation_scope,
@@ -871,6 +875,7 @@ pub(super) fn cold_response_stream(response: ColdResponse) -> EventStream {
         }
         if let Some(capture) = session_capture.as_mut() {
             capture.folded_instructions_digest = response.folded_instructions_digest.take();
+            capture.wire_session = response.wire_session.take();
             capture.continuation_scope = Some(if capture.response_store {
                 OpenAiContinuationScope::Persisted
             } else if response.transport == CodexBackendTransport::WebSocket

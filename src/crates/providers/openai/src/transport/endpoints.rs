@@ -16,6 +16,7 @@ pub const CODEX_USAGE_API_PATH: &str = "/api/codex/usage";
 pub const WHAM_USAGE_PATH: &str = "/wham/usage";
 pub(super) const WHAM_STATSIG_BOOTSTRAP_PATH: &str = "/wham/statsig/bootstrap";
 pub(super) const WHAM_SETTINGS_USER_PATH: &str = "/wham/settings/user";
+pub(super) const WHAM_ACCOUNTS_CHECK_PATH: &str = "wham/accounts/check";
 pub(super) const PS_PLUGINS_INSTALLED_PATH: &str = "/ps/plugins/installed";
 pub(super) const PS_PLUGINS_SUGGESTED_CODEX_PATH: &str = "/ps/plugins/suggested/codex";
 /// Codex Desktop 当前账号个人资料与累计统计

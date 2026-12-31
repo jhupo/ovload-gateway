@@ -53,7 +53,7 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
             Some(global_request_location()),
         );
         let endpoint = if api_key {
-            "/responses"
+            "/v1/responses"
         } else {
             "/codex/responses"
         };
@@ -184,9 +184,15 @@ async fn unmatched_adapter_preserves_native_oauth_and_api_key_http_wire() {
                 headers.remove("content-length");
                 let mut turn: Value = serde_json::from_slice(turn.as_bytes()).unwrap();
                 let turn = turn.as_object_mut().unwrap();
-                turn.remove("context_window_id");
+                assert!(turn["context_window_id"].is_string());
+                turn.remove("sampling_request_id");
                 turn.remove("turn_started_at_unix_ms");
                 let mut body = captured_request_body(request);
+                for key in ["turn_id", "root_turn_id"] {
+                    assert_eq!(turn[key], body["client_metadata"][key]);
+                    turn.remove(key);
+                    body["client_metadata"].as_object_mut().unwrap().remove(key);
+                }
                 body["client_metadata"]["x-codex-turn-metadata"] = json!(turn);
                 (headers, body)
             };

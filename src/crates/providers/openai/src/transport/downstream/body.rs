@@ -75,6 +75,7 @@ pub(super) fn normalize_codex_request_body(body: &mut Map<String, Value>) {
         for item in input {
             normalize_search_alias(item);
             if let Some(obj) = item.as_object_mut() {
+                normalize_message(obj);
                 obj.shift_remove("prompt_cache_breakpoint");
                 if let Some(parts) = obj.get_mut("content").and_then(Value::as_array_mut) {
                     for part in parts {
@@ -94,6 +95,29 @@ pub(super) fn normalize_codex_request_body(body: &mut Map<String, Value>) {
                 message.shift_remove("id");
             }
         }
+    }
+}
+
+fn normalize_message(item: &mut Map<String, Value>) {
+    if item.get("type").is_some_and(|kind| kind != "message") {
+        return;
+    }
+    let text_type = match item.get("role").and_then(Value::as_str) {
+        Some("assistant") => "output_text",
+        Some("user" | "developer" | "system") => "input_text",
+        _ => return,
+    };
+    match item.get_mut("content") {
+        Some(content @ Value::String(_)) => {
+            let text = std::mem::take(content);
+            *content = json!([{"type": text_type, "text": text}]);
+        }
+        Some(Value::Array(_)) => {}
+        _ => return,
+    }
+    item.entry("type").or_insert_with(|| json!("message"));
+    if item["role"] == "system" {
+        item.insert("role".to_owned(), json!("developer"));
     }
 }
 

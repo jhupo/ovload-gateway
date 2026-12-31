@@ -384,11 +384,28 @@ fn websocket_handshake_request(
     let mut builder = WsRequest::builder()
         .method("GET")
         .uri(connection.endpoint());
-    for (name, value) in connection.headers() {
-        if name.eq_ignore_ascii_case("sec-websocket-extensions") {
-            continue;
+    // Tungstenite removes upgrade headers with swap_remove before serializing the rest.
+    // Insert them last so those removals preserve business header order.
+    for upgrade in [false, true] {
+        for (name, value) in connection.headers() {
+            if name.eq_ignore_ascii_case("sec-websocket-extensions")
+                || name.eq_ignore_ascii_case("x-client-turn-id")
+            {
+                continue;
+            }
+            let protocol = [
+                "host",
+                "connection",
+                "upgrade",
+                "sec-websocket-version",
+                "sec-websocket-key",
+            ]
+            .iter()
+            .any(|key| name.eq_ignore_ascii_case(key));
+            if protocol == upgrade {
+                builder = builder.header(name.as_str(), value.as_str());
+            }
         }
-        builder = builder.header(name.as_str(), value.as_str());
     }
     builder.body(())
 }

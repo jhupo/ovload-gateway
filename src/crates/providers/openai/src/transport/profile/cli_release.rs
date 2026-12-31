@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(profile.client_kind, ClientKind::Cli);
         assert_eq!(
             profile.user_agent(),
-            "codex_cli_rs/0.180.0 (Linux 6.8.0; x86_64) unknown",
+            "codex-tui/0.180.0 (Ubuntu 24.4.0; x86_64) xterm-256color",
         );
         assert_eq!(profile.verified_at, pinned_cli_verified_at());
         let state = CodexWireProfileState::new(profile.clone());
@@ -311,11 +311,11 @@ mod tests {
         let profile = state.snapshot();
         assert_eq!(profile.client_kind, ClientKind::Cli);
         assert_eq!(profile.codex_version, original_version);
-        assert_eq!(profile.originator, "codex_cli_rs");
+        assert_eq!(profile.originator, "codex-tui");
         assert_eq!(
             profile.user_agent(),
             format!(
-                "codex_cli_rs/{original_version} (Linux 6.8.0; x86_64) unknown (codex_cli_rs; {original_version})"
+                "codex-tui/{original_version} (Ubuntu 24.4.0; x86_64) xterm-256color (codex-tui; {original_version})"
             )
         );
         assert_eq!(

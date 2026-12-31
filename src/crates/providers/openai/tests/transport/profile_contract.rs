@@ -83,7 +83,7 @@ async fn each_core_endpoint_uses_the_current_bundled_release() {
                 );
             }
             if request.url.path().contains("/codex/") {
-                assert_eq!(headers["originator"], "codex_cli_rs");
+                assert_eq!(headers["originator"], "codex-tui");
                 assert_eq!(headers["version"], core);
                 assert_ne!(headers["version"], desktop);
             } else {
@@ -171,7 +171,11 @@ fn cli_preset_account_headers_omit_entry_suffix_while_model_headers_keep_it() {
         .resolve(&state)
         .expect("resolved cli profile");
         let originator = entry.originator();
-        let base_ua = format!("{originator}/0.180.0 (Linux 6.8.0; x86_64) unknown");
+        let terminal = match entry {
+            CliEntry::Tui => "xterm-256color",
+            CliEntry::Exec => "unknown",
+        };
+        let base_ua = format!("{originator}/0.180.0 (Ubuntu 24.4.0; x86_64) {terminal}");
         let model_ua = format!("{base_ua} ({originator}; 0.180.0)");
         let model = provider_openai::transport::headers::build_codex_model_headers(
             &snapshot,

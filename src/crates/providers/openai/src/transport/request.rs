@@ -152,6 +152,14 @@ pub(crate) fn align_structured_location_fields(
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct CodexWireSession {
+    pub session_id: String,
+    pub thread_id: String,
+    pub window_id: String,
+    pub context_window_id: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct CodexInstructionsFingerprint {
     pub(crate) response_id: String,
     pub(crate) digest: String,
@@ -170,13 +178,7 @@ pub(super) fn finalize_codex_responses_body(
     {
         text.entry("verbosity").or_insert_with(|| json!("low"));
     }
-    let explicit_effort = ovload_protocol::reasoning::has_explicit_reasoning_effort(body);
-    if !explicit_effort
-        && let Some(default_effort) = presentation
-            .and_then(|model| model.default_reasoning_effort())
-            .map(str::trim)
-            .filter(|effort| !effort.is_empty())
-    {
+    if let Some(default_effort) = default_reasoning_effort(body, presentation) {
         match body.entry("reasoning".to_owned()).or_insert(Value::Null) {
             Value::Object(reasoning) => {
                 reasoning.insert("effort".to_owned(), Value::String(default_effort.to_owned()));
@@ -235,6 +237,23 @@ pub(super) fn finalize_codex_responses_body(
     }
     body.extend(remaining);
     Ok(digest)
+}
+
+pub(super) fn default_reasoning_effort<'a>(
+    body: &Map<String, Value>,
+    presentation: Option<&'a ovload_core::routing::ModelPresentation>,
+) -> Option<&'a str> {
+    if ovload_protocol::reasoning::has_explicit_reasoning_effort(body)
+        || body
+            .get("reasoning")
+            .is_some_and(|value| !value.is_null() && !value.is_object())
+    {
+        return None;
+    }
+    presentation?
+        .default_reasoning_effort()
+        .map(str::trim)
+        .filter(|effort| !effort.is_empty())
 }
 
 fn prepend_developer_message(body: &mut Map<String, Value>, text: String) {
@@ -717,30 +736,22 @@ fn string_value(value: Option<&Value>) -> Option<String> {
 pub(crate) fn derive_conversation_anchor(
     request: &CodexResponsesRequest,
 ) -> Option<(&'static str, String)> {
-    thread_spawn_conversation_anchor(request).or_else(|| {
-        request
-            .client_session_id
-            .as_deref()
-            .map(|value| ("session", value.to_owned()))
-            .or_else(|| {
-                request
-                    .client_conversation_id
-                    .as_deref()
-                    .map(|value| ("conversation", value.to_owned()))
-            })
-            .or_else(|| {
-                request
-                    .client_thread_id
-                    .as_deref()
-                    .map(|value| ("thread", value.to_owned()))
-            })
-            .or_else(|| {
-                request
-                    .prompt_cache_key()
-                    .map(|value| ("prompt-cache", value.to_owned()))
-            })
-            .or_else(|| derive_stable_conversation_key(request).map(|value| ("request", value)))
-    })
+    if let Some(anchor) = thread_spawn_conversation_anchor(request) {
+        return Some(anchor);
+    }
+    for (source, value) in [
+        ("session", request.client_session_id.as_deref()),
+        ("conversation", request.client_conversation_id.as_deref()),
+        ("thread", request.client_thread_id.as_deref()),
+    ] {
+        if let Some(id) = value.map(str::trim).filter(|id| !id.is_empty()) {
+            return Some((source, id.to_owned()));
+        }
+    }
+    request
+        .prompt_cache_key()
+        .map(|key| ("prompt-cache", key.to_owned()))
+        .or_else(|| derive_stable_conversation_key(request).map(|value| ("request", value)))
 }
 
 /// `thread_spawn` 与父任务共享根会话，但它本身是独立的子任务执行

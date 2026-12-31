@@ -294,7 +294,7 @@ async fn backend_websocket_should_stream_upstream_for_non_streaming_client_reque
         "type":"message", "role":"developer",
         "content":[{"type":"input_text", "text":"collect this response"}]
     }));
-    assert_eq!(payload["client_metadata"]["originator"], "codex_cli_rs");
+    assert_eq!(payload["client_metadata"]["originator"], "codex-tui");
     assert!(payload.get("previous_response_id").is_none());
     assert!(
         !request.stream(),
