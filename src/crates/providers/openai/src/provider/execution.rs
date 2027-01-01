@@ -1020,13 +1020,13 @@ pub(super) fn cold_response_stream(response: ColdResponse) -> EventStream {
                     } else {
                         None
                     };
-                    if failure.websocket_transport_retryable
+                    if let Some(policy) = failure.websocket_recovery_policy
                         && response_transport == CodexBackendTransport::WebSocket
                     {
                         apply_websocket_recovery_policy(
                             &mut failure,
                             WebSocketRecoveryContext {
-                                policy: WebSocketFailurePolicy::Budgeted,
+                                policy,
                                 replay_boundary: ReplayBoundary::from_semantic_output(client_events.replay_closed()),
                                 requirement: request_transport_requirement,
                                 retry_count: websocket_retry_count,

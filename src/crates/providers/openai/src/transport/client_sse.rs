@@ -172,6 +172,7 @@ impl CodexBackendClient {
                 body,
                 upstream_request.previous_instructions.as_ref(),
                 upstream_request.model_presentation.as_ref(),
+                upstream_request.responses_lite.as_deref(),
             )?
         } else {
             None
@@ -395,6 +396,7 @@ impl CodexBackendClient {
                 body,
                 request.previous_instructions.as_ref(),
                 request.model_presentation.as_ref(),
+                request.responses_lite.as_deref(),
             )?
         } else {
             None
@@ -680,11 +682,16 @@ impl CodexBackendClient {
                     body: Box::pin(
                         exchange
                             .body
-                            .map_err(|error| match error {
-                                error @ CodexWebSocketExchangeError::ConnectionLimitReached(_) => {
+                            .map_err(|error| {
+                                if matches!(
+                                    error.classified(),
+                                    CodexWebSocketExchangeError::ConnectionLimitReached(_)
+                                        | CodexWebSocketExchangeError::ReusedConnectionDiedBeforeFirstEvent { .. }
+                                ) {
                                     error
+                                } else {
+                                    post_send_ambiguous(error)
                                 }
-                                error => post_send_ambiguous(error),
                             })
                             .map_err(websocket_exchange_error_to_client_error),
                     ),

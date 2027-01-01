@@ -43,7 +43,7 @@ pub fn openai_failure_affects_account_score(error: &ProviderError) -> bool {
 
 pub(super) struct MappedProviderFailure {
     pub(super) error: ProviderError,
-    pub(super) websocket_transport_retryable: bool,
+    pub(super) websocket_recovery_policy: Option<WebSocketFailurePolicy>,
     pub(super) account_failure: Option<CodexAccountFailure>,
     /// 原始上游错误描述，仅在凭据错误状态下持久化
     pub(super) error_message: Option<String>,
@@ -60,7 +60,7 @@ impl MappedProviderFailure {
     pub(super) fn plain(error: ProviderError) -> Self {
         Self {
             error,
-            websocket_transport_retryable: false,
+            websocket_recovery_policy: None,
             account_failure: None,
             error_message: None,
             cyber_policy_failure: false,
@@ -435,6 +435,7 @@ fn unverified_continuation_instructions_require_full_replay_before_send() {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WebSocketFailurePolicy {
     Budgeted,
+    ReusedBeforeFirstEvent,
     ImmediateFallback,
 }
 
@@ -511,21 +512,25 @@ pub(super) fn apply_websocket_recovery_policy(
         );
         return;
     }
-    // close 1009 只拒绝当前请求，不代表会话的 WS 传输不可用
-    let session_budget_exhausted = failure.error.kind() != ProviderErrorKind::MessageTooBig
+    let can_retry = !matches!(context.replay_boundary, ReplayBoundary::AfterSemanticOutput)
+        && !matches!(
+            context.requirement,
+            TransportRequirement::ExactWebSocketContinuation | TransportRequirement::HttpRequired
+        );
+    // The pool already discarded this socket. Try a fresh one before charging the session.
+    let retry_fresh = context.policy == WebSocketFailurePolicy::ReusedBeforeFirstEvent
+        && context.retry_count == 0
+        && context.max_retries > 0
+        && can_retry;
+    let session_budget_exhausted = !retry_fresh
+        && failure.error.kind() != ProviderErrorKind::MessageTooBig
         && context.session_transport_key.is_some_and(|key| {
             context
                 .session_transport_recovery
                 .record_websocket_failure(key, context.max_retries)
         });
     // 已交付响应只影响后续请求的会话传输选择，不能重放当前请求
-    if matches!(context.replay_boundary, ReplayBoundary::AfterSemanticOutput) {
-        return;
-    }
-    if matches!(
-        context.requirement,
-        TransportRequirement::ExactWebSocketContinuation | TransportRequirement::HttpRequired
-    ) {
+    if !can_retry {
         return;
     }
 
@@ -541,10 +546,14 @@ pub(super) fn apply_websocket_recovery_policy(
         let Some(retry_index) = context.retry_count.checked_add(1).and_then(NonZeroU32::new) else {
             return;
         };
-        let delay = failure
-            .error
-            .retry_after()
-            .unwrap_or_else(|| websocket_retry_backoff(retry_index));
+        let delay = if retry_fresh {
+            Duration::ZERO
+        } else {
+            failure
+                .error
+                .retry_after()
+                .unwrap_or_else(|| websocket_retry_backoff(retry_index))
+        };
         failure
             .error
             .set_pre_delivery_transport_retry(retry_index, delay);
@@ -593,13 +602,80 @@ pub(super) fn apply_websocket_recovery_policy(
         websocket_retry_count = context.retry_count,
         websocket_max_retries = context.max_retries,
         websocket_fallback_reason = match context.policy {
-            WebSocketFailurePolicy::Budgeted => "retry_budget_exhausted",
+            WebSocketFailurePolicy::Budgeted | WebSocketFailurePolicy::ReusedBeforeFirstEvent => {
+                "retry_budget_exhausted"
+            }
             WebSocketFailurePolicy::ImmediateFallback => "upgrade_required",
         },
         session_affinity_present = context.session_transport_key.is_some(),
         session_transport_key_hash = context.session_transport_key_hash.unwrap_or(""),
         "OpenAI upstream WebSocket disabled for this session"
     );
+}
+
+#[cfg(test)]
+fn recover_dead_reused_socket(
+    recovery: &CodexSessionTransportRecovery,
+    key: &ProviderSessionAffinityKey,
+    max_retries: u32,
+) -> MappedProviderFailure {
+    let mut failure = map_stream_error(CodexClientError::WebSocket(
+        CodexWebSocketExchangeError::ReusedConnectionDiedBeforeFirstEvent {
+            message: "stream ended".to_owned(),
+            source: None,
+        },
+    ));
+    let policy = failure.websocket_recovery_policy.unwrap();
+    apply_websocket_recovery_policy(
+        &mut failure,
+        WebSocketRecoveryContext {
+            policy,
+            replay_boundary: ReplayBoundary::BeforeSemanticOutput,
+            requirement: TransportRequirement::NewChain,
+            retry_count: 0,
+            max_retries,
+            request_id: "req_reused_socket",
+            attempt_index: 1,
+            account_id: "acct_reused_socket",
+            session_transport_key: Some(key),
+            session_transport_key_hash: None,
+            session_transport_recovery: recovery,
+        },
+    );
+    failure
+}
+
+#[cfg(test)]
+#[test]
+fn dead_reused_socket_falls_back_to_http_without_retry_budget() {
+    let recovery = CodexSessionTransportRecovery::default();
+    let key = ProviderSessionAffinityKey::try_new("reused-socket").unwrap();
+    let failure = recover_dead_reused_socket(&recovery, &key, 0);
+    assert!(matches!(
+        failure.error.pre_delivery_retry(),
+        Some(ovload_core::error::PreDeliveryRetry::SameAccountTransportFallback)
+    ));
+    assert!(recovery.uses_http(&key));
+}
+
+#[cfg(test)]
+#[test]
+fn dead_reused_socket_retries_immediately_without_charging_the_session() {
+    use ovload_core::error::PreDeliveryRetry;
+
+    let recovery = CodexSessionTransportRecovery::default();
+    let key = ProviderSessionAffinityKey::try_new("reused-socket").unwrap();
+    let failure = recover_dead_reused_socket(&recovery, &key, 1);
+    assert_eq!(failure.error.kind(), ProviderErrorKind::Transport);
+    assert_eq!(failure.error.send_state(), UpstreamSendState::Ambiguous);
+    assert!(matches!(
+        failure.error.pre_delivery_retry(),
+        Some(PreDeliveryRetry::SameAccountTransportRetry { retry_index, delay })
+            if retry_index.get() == 1 && delay == Duration::ZERO
+    ));
+    assert!(!recovery.uses_http(&key));
+    assert!(!recovery.record_websocket_failure(&key, 1));
+    assert!(recovery.record_websocket_failure(&key, 1));
 }
 
 pub(super) fn websocket_retry_backoff(retry_index: NonZeroU32) -> Duration {
@@ -707,11 +783,24 @@ fn continuation_replay_error_detail() -> ClientVisibleUpstreamError {
 
 pub(super) fn map_stream_error(error: CodexClientError) -> MappedProviderFailure {
     let allows_pre_delivery_retry = stream_transport_allows_pre_delivery_retry(&error);
-    let websocket_failure = error.transport() == Some(CodexBackendTransport::WebSocket);
+    let websocket_policy = match &error {
+        CodexClientError::WebSocket(error)
+            if matches!(
+                error.classified(),
+                CodexWebSocketExchangeError::ReusedConnectionDiedBeforeFirstEvent { .. }
+            ) => Some(WebSocketFailurePolicy::ReusedBeforeFirstEvent),
+        _ if error.transport() == Some(CodexBackendTransport::WebSocket) => {
+            Some(WebSocketFailurePolicy::Budgeted)
+        }
+        _ => None,
+    };
     let mut failure = map_client_error(error, UpstreamSendState::Sent, false);
-    failure.websocket_transport_retryable = allows_pre_delivery_retry && websocket_failure;
-    if allows_pre_delivery_retry && !websocket_failure {
-        failure.error = failure.error.with_pre_delivery_retry();
+    if allows_pre_delivery_retry {
+        if let Some(policy) = websocket_policy {
+            failure.websocket_recovery_policy = Some(policy);
+        } else {
+            failure.error = failure.error.with_pre_delivery_retry();
+        }
     }
     failure
 }
@@ -1494,7 +1583,7 @@ pub(super) fn map_upstream_failure(
     );
     MappedProviderFailure {
         error,
-        websocket_transport_retryable: false,
+        websocket_recovery_policy: None,
         account_failure: if !cyber_policy_failure
             && category == CodexFailureCategory::PermissionDenied
             && failure.status == Some(reqwest::StatusCode::FORBIDDEN)
@@ -1695,12 +1784,12 @@ pub(super) fn websocket_error_kind(error: &CodexWebSocketExchangeError) -> Provi
         CodexWebSocketExchangeError::Transport(_)
         | CodexWebSocketExchangeError::SendNotStarted
         | CodexWebSocketExchangeError::Connect(_)
-        | CodexWebSocketExchangeError::StreamEndedBeforeTerminal { .. }
-        | CodexWebSocketExchangeError::ReusedConnectionDiedBeforeFirstEvent { .. } => {
+        | CodexWebSocketExchangeError::StreamEndedBeforeTerminal { .. } => {
             ProviderErrorKind::Transport
         }
         // live 流可能包在 PostSendAmbiguous 中；RFC 6455 close 1009 是请求过大
         CodexWebSocketExchangeError::ClosedBeforeTerminal(_)
+        | CodexWebSocketExchangeError::ReusedConnectionDiedBeforeFirstEvent { .. }
         | CodexWebSocketExchangeError::PostSendAmbiguous { .. } => {
             if error
                 .close_before_terminal()

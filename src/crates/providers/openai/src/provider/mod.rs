@@ -814,6 +814,7 @@ impl CodexProvider {
                 && model_presentation
                     .as_ref()
                     .is_some_and(ovload_core::routing::ModelPresentation::use_responses_lite)
+                && tools_support_responses_lite(upstream_request.body().get("tools"))
             {
                 upstream_request.responses_lite = Some("true".to_owned());
             }
@@ -1033,6 +1034,43 @@ impl CodexProvider {
         } else {
             stream
         })
+    }
+}
+
+fn tools_support_responses_lite(tools: Option<&Value>) -> bool {
+    match tools {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(tools)) => tools.iter().all(|tool| {
+            match tool.get("type").and_then(Value::as_str) {
+                Some("function" | "custom") => true,
+                Some("tool_search") => {
+                    tool.get("execution").and_then(Value::as_str) == Some("client")
+                }
+                _ => false,
+            }
+        }),
+        Some(_) => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn responses_lite_requires_supported_tools_only() {
+    assert!(tools_support_responses_lite(None));
+    assert!(tools_support_responses_lite(Some(&Value::Null)));
+    assert!(tools_support_responses_lite(Some(&json!([]))));
+    assert!(tools_support_responses_lite(Some(&json!([
+        {"type":"function"}, {"type":"custom"}, {"type":"tool_search", "execution":"client"}
+    ]))));
+    for tools in [
+        json!([{"type":"function"}, {"type":"web_search"}]),
+        json!([{"type":"tool_search"}]),
+        json!([{"type":"tool_search", "execution":"server"}]),
+        json!([{}]),
+        json!([null]),
+        json!({"type":"function"}),
+    ] {
+        assert!(!tools_support_responses_lite(Some(&tools)));
     }
 }
 

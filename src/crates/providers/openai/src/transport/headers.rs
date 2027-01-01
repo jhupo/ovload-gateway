@@ -910,6 +910,7 @@ fn implicit_sessions_and_default_effort_match_across_transports() {
             body.as_object_mut().unwrap(),
             None,
             request.model_presentation.as_ref(),
+            request.responses_lite.as_deref(),
         )
         .unwrap();
         let opening: Value =

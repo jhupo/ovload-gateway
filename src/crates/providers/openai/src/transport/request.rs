@@ -171,9 +171,12 @@ pub(super) fn finalize_codex_responses_body(
     body: &mut Map<String, Value>,
     previous_instructions: Option<&CodexInstructionsFingerprint>,
     presentation: Option<&ovload_core::routing::ModelPresentation>,
+    responses_lite: Option<&str>,
 ) -> Result<Option<String>, super::client::CodexClientError> {
+    let effective_responses_lite =
+        responses_lite.is_some_and(|value| value.eq_ignore_ascii_case("true"));
     body.shift_remove("max_output_tokens");
-    if presentation.is_some_and(|model| model.verbosity() || model.use_responses_lite())
+    if (presentation.is_some_and(|model| model.verbosity()) || effective_responses_lite)
         && let Value::Object(text) = body.entry("text").or_insert_with(|| Value::Object(Map::new()))
     {
         text.entry("verbosity").or_insert_with(|| json!("low"));
@@ -214,7 +217,7 @@ pub(super) fn finalize_codex_responses_body(
     {
         prepend_developer_message(body, base.to_owned());
     }
-    if presentation.is_some_and(|model| model.use_responses_lite()) {
+    if effective_responses_lite {
         body.insert("parallel_tool_calls".to_owned(), Value::Bool(false));
         match body.entry("reasoning").or_insert(Value::Null) {
             reasoning @ Value::Null => *reasoning = json!({"context": "all_turns"}),
@@ -310,7 +313,7 @@ fn catalog_instructions_precede_client_input_and_apply_to_chat_projection() {
         let body = value.as_object_mut().unwrap();
         body.insert("instructions".to_owned(), json!("Client instructions"));
         body.insert("reasoning".to_owned(), json!({"effort":"high"}));
-        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation), Some("true")).unwrap();
         assert!(!body.contains_key("instructions"));
         assert_eq!(body["input"][0], text_input_message("developer", "Catalog developer prompt".into()));
         assert_eq!(body["input"][1], text_input_message("developer", "Client instructions".into()));
@@ -335,7 +338,7 @@ fn catalog_options_preserve_existing_prompts_continuations_and_explicit_options(
         let body = value.as_object_mut().unwrap();
         body.insert("reasoning".to_owned(), json!({"context":"current_turn"}));
         body.insert("access_programs".to_owned(), json!({"custom":"keep"}));
-        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation), Some("true")).unwrap();
         assert_eq!(body["input"].as_array().unwrap().len(), 1);
         assert_eq!(body["reasoning"]["context"], "current_turn");
         assert_eq!(body["access_programs"], json!({"custom":"keep"}));
@@ -343,7 +346,8 @@ fn catalog_options_preserve_existing_prompts_continuations_and_explicit_options(
 
     let mut value = json!({"input":[],"reasoning":{"effort":"high"}});
     let body = value.as_object_mut().unwrap();
-    finalize_codex_responses_body(body, None, Some(&ovload_core::routing::ModelPresentation::default())).unwrap();
+    let standard = ovload_core::routing::ModelPresentation::default();
+    finalize_codex_responses_body(body, None, Some(&standard), None).unwrap();
     assert!(body["reasoning"].get("context").is_none());
 }
 
@@ -357,14 +361,32 @@ fn lite_requests_fill_missing_or_null_reasoning() {
         json!({"model":"gpt-test","input":"hello","reasoning":null}),
     ] {
         let body = value.as_object_mut().unwrap();
-        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation), Some("TRUE")).unwrap();
         assert_eq!(body["reasoning"], json!({"context":"all_turns"}));
         assert_eq!(body["parallel_tool_calls"], false);
     }
     let mut body = Map::from_iter([("parallel_tool_calls".to_owned(), json!(true))]);
     let standard = ovload_core::routing::ModelPresentation::default();
-    finalize_codex_responses_body(&mut body, None, Some(&standard)).unwrap();
+    finalize_codex_responses_body(&mut body, None, Some(&standard), None).unwrap();
     assert_eq!(body["parallel_tool_calls"], true);
+}
+
+#[cfg(test)]
+#[test]
+fn lite_capable_model_preserves_standard_options_when_lite_is_disabled() {
+    let presentation = ovload_core::routing::ModelPresentation::default()
+        .with_codex_options(None, true);
+    for responses_lite in [None, Some("false")] {
+        let mut value = json!({
+            "parallel_tool_calls": true,
+            "reasoning": {"effort": "high"}
+        });
+        let body = value.as_object_mut().unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation), responses_lite).unwrap();
+        assert_eq!(body["parallel_tool_calls"], true);
+        assert_eq!(body["reasoning"], json!({"effort": "high"}));
+        assert!(!body.contains_key("text"));
+    }
 }
 
 #[cfg(test)]
@@ -375,21 +397,22 @@ fn codex_body_strips_max_output_tokens_and_defaults_supported_verbosity() {
     let standard = ModelPresentation::default();
     let verbose = ModelPresentation::default().with_verbosity(true);
     let lite = ModelPresentation::default().with_codex_options(None, true);
-    for (presentation, default_verbosity) in [
-        (None, false),
-        (Some(&standard), false),
-        (Some(&verbose), true),
-        (Some(&lite), true),
+    for (presentation, responses_lite, default_verbosity) in [
+        (None, None, false),
+        (Some(&standard), None, false),
+        (Some(&verbose), None, true),
+        (Some(&lite), Some("true"), true),
+        (Some(&standard), Some("true"), true),
     ] {
         let mut body = Map::from_iter([("max_output_tokens".to_owned(), json!(256))]);
-        finalize_codex_responses_body(&mut body, None, presentation).unwrap();
+        finalize_codex_responses_body(&mut body, None, presentation, responses_lite).unwrap();
         assert!(!body.contains_key("max_output_tokens"));
         let expected = default_verbosity.then(|| json!({"verbosity":"low"}));
         assert_eq!(body.get("text"), expected.as_ref());
 
         let format_only = json!({"format":{"type":"text"}});
         body.insert("text".to_owned(), format_only.clone());
-        finalize_codex_responses_body(&mut body, None, presentation).unwrap();
+        finalize_codex_responses_body(&mut body, None, presentation, responses_lite).unwrap();
         let expected = if default_verbosity {
             json!({"format":{"type":"text"},"verbosity":"low"})
         } else {
@@ -403,7 +426,7 @@ fn codex_body_strips_max_output_tokens_and_defaults_supported_verbosity() {
             json!({"verbosity":"high","format":{"type":"text"}}),
         ] {
             body.insert("text".to_owned(), text.clone());
-            finalize_codex_responses_body(&mut body, None, presentation).unwrap();
+            finalize_codex_responses_body(&mut body, None, presentation, responses_lite).unwrap();
             assert_eq!(body["text"], text);
         }
     }
@@ -421,13 +444,13 @@ fn catalog_reasoning_effort_is_backfilled_without_overwriting_explicit_values() 
         json!({"input": "hello", "reasoning": {"effort": null}}),
     ] {
         let body = value.as_object_mut().unwrap();
-        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation), None).unwrap();
         assert_eq!(body["reasoning"]["effort"], "medium");
     }
     for explicit in [json!("high"), json!(3)] {
         let mut value = json!({"reasoning": {"effort": explicit}});
         let body = value.as_object_mut().unwrap();
-        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation), None).unwrap();
         assert_eq!(body["reasoning"]["effort"], explicit.clone());
     }
     for effort in [
@@ -439,7 +462,7 @@ fn catalog_reasoning_effort_is_backfilled_without_overwriting_explicit_values() 
     ] {
         let mut value = json!({"reasoning": {"effort": effort}});
         let body = value.as_object_mut().unwrap();
-        finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+        finalize_codex_responses_body(body, None, Some(&presentation), None).unwrap();
         assert_eq!(body["reasoning"]["effort"], effort);
     }
     let lite = ovload_core::routing::ModelPresentation::default()
@@ -447,7 +470,7 @@ fn catalog_reasoning_effort_is_backfilled_without_overwriting_explicit_values() 
         .with_codex_options(None, true);
     let mut value = json!({"reasoning": {"summary": "auto"}});
     let body = value.as_object_mut().unwrap();
-    finalize_codex_responses_body(body, None, Some(&lite)).unwrap();
+    finalize_codex_responses_body(body, None, Some(&lite), Some("true")).unwrap();
     assert_eq!(
         body["reasoning"],
         json!({"summary":"auto", "effort":"medium", "context":"all_turns"})
@@ -470,7 +493,7 @@ fn null_previous_response_id_injects_catalog_prompt_before_custom_prompt() {
         "input": [{"role":"developer", "content":custom}]
     });
     let body = value.as_object_mut().unwrap();
-    finalize_codex_responses_body(body, None, Some(&presentation)).unwrap();
+    finalize_codex_responses_body(body, None, Some(&presentation), None).unwrap();
     assert_eq!(
         body["input"][0],
         text_input_message("developer", base.to_owned()),
@@ -490,7 +513,7 @@ fn unrelated_codex_opening_does_not_suppress_the_catalog_prompt() {
     );
     let mut body = Map::from_iter([("instructions".to_owned(), json!(custom))]);
 
-    finalize_codex_responses_body(&mut body, None, Some(&presentation)).unwrap();
+    finalize_codex_responses_body(&mut body, None, Some(&presentation), None).unwrap();
 
     assert_eq!(
         body["input"],
@@ -516,7 +539,10 @@ fn codex_wire_order_preserves_other_keys_and_omits_absent_routing_fields() {
         r#"{"extra":1,"input":[],"stream":true,"model":"gpt-test","tools":[]}"#,
     )
     .unwrap();
-    assert_eq!(finalize_codex_responses_body(&mut body, None, None).unwrap(), None);
+    assert_eq!(
+        finalize_codex_responses_body(&mut body, None, None, None).unwrap(),
+        None
+    );
     assert_eq!(
         serde_json::to_string(&body).unwrap(),
         r#"{"model":"gpt-test","stream":true,"extra":1,"input":[],"tools":[],"access_programs":{"cyber":"standard"}}"#
@@ -527,7 +553,7 @@ fn codex_wire_order_preserves_other_keys_and_omits_absent_routing_fields() {
 #[test]
 fn codex_continuation_requires_matching_instructions_and_response_id() {
     let mut initial = Map::from_iter([("instructions".to_owned(), json!("Be brief."))]);
-    let digest = finalize_codex_responses_body(&mut initial, None, None)
+    let digest = finalize_codex_responses_body(&mut initial, None, None, None)
         .unwrap()
         .unwrap();
     let previous = CodexInstructionsFingerprint {
@@ -544,7 +570,7 @@ fn codex_continuation_requires_matching_instructions_and_response_id() {
             ("instructions".to_owned(), json!(instructions)),
         ]);
         assert!(matches!(
-            finalize_codex_responses_body(&mut delta, state, None),
+            finalize_codex_responses_body(&mut delta, state, None, None),
             Err(super::client::CodexClientError::ContinuationInstructionsUnverified)
         ));
     }

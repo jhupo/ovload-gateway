@@ -132,7 +132,16 @@ async fn close_observation_preserves_idle_time_since_last_inbound_activity() {
 
 #[tokio::test]
 async fn diagnostics_preserve_abrupt_disconnect_facts_without_response_content() {
-    for (reuse, send_event) in [(false, false), (false, true), (true, false), (true, true)] {
+    let metadata = Some("codex.response.metadata");
+    for (reuse, event_type, send_close) in [
+        (false, None, false),
+        (false, metadata, false),
+        (true, None, false),
+        (true, metadata, false),
+        (true, None, true),
+        (true, metadata, true),
+        (true, Some("Vendor.Metadata"), true),
+    ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -148,17 +157,19 @@ async fn diagnostics_preserve_abrupt_disconnect_facts_without_response_content()
                     .unwrap();
                 websocket.next().await.unwrap().unwrap();
             }
-            if send_event {
+            if let Some(event_type) = event_type {
                 websocket
                     .send(Message::Text(
-                        json!({"type": "codex.response.metadata", "private": "private-response-body"})
+                        json!({"type": event_type, "private": "private-response-body"})
                             .to_string()
                             .into(),
                     ))
                     .await
                     .unwrap();
             }
-            // 直接丢弃传输连接，不执行 WebSocket 关闭握手
+            if send_close {
+                websocket.close(None).await.unwrap();
+            }
         });
         let trace = TraceContext::new("req_abrupt_disconnect");
         let attempt = trace.attempt(1);
@@ -186,25 +197,52 @@ async fn diagnostics_preserve_abrupt_disconnect_facts_without_response_content()
                 .await
                 .expect("warmup response must complete");
         }
-        let result = backend
+        let mut response = backend
             .create_response_stream(
                 &request,
                 request_context("req_abrupt_disconnect", Some("chatgpt-account"))
                     .with_trace(&attempt),
             )
-            .await;
-        let mut failed = result.is_err();
-        if let Ok(response) = result {
-            let mut body = response.body;
-            while let Some(chunk) = body.next().await {
-                if chunk.is_err() {
-                    failed = true;
-                    break;
-                }
+            .await
+            .unwrap();
+        let error = loop {
+            match response.body.next().await {
+                Some(Ok(_)) => continue,
+                Some(Err(CodexClientError::WebSocket(error))) => break error,
+                _ => panic!("expected a WebSocket stream failure"),
             }
-        }
-        assert!(failed, "an abrupt disconnect must fail the exchange");
+        };
         server.await.unwrap();
+        let observation = error
+            .connection_observation()
+            .expect("connection observation");
+        assert_eq!(
+            Some(observation.connection_id()),
+            response.websocket_connection_id
+        );
+        let observed = match &error {
+            CodexWebSocketExchangeError::PostSendAmbiguous { source: Some(source), .. } => {
+                assert!(!reuse || event_type.is_some());
+                source.as_ref()
+            }
+            error => error,
+        };
+        let CodexWebSocketExchangeError::ConnectionObserved { source, .. } = observed else {
+            panic!("expected the observation to wrap the classified error");
+        };
+        assert_eq!(
+            matches!(
+                source.as_ref(),
+                CodexWebSocketExchangeError::ReusedConnectionDiedBeforeFirstEvent { .. }
+            ),
+            reuse && event_type.is_none()
+        );
+        let diagnostic_type = event_type.filter(|name| *name != "Vendor.Metadata");
+        if send_close {
+            let close = error.close_before_terminal().expect("original close frame");
+            assert_eq!(close.last_event_type(), diagnostic_type);
+            continue;
+        }
         let snapshot = trace.snapshot().unwrap();
         let events = snapshot["events"].as_array().unwrap();
         let connection = events
@@ -224,14 +262,7 @@ async fn diagnostics_preserve_abrupt_disconnect_facts_without_response_content()
             connection["data"]["connectionId"]
         );
         assert_eq!(failure["data"]["reused"], reuse);
-        assert_eq!(
-            failure["data"]["lastEventType"],
-            if send_event {
-                json!("codex.response.metadata")
-            } else {
-                Value::Null
-            }
-        );
+        assert_eq!(failure["data"]["lastEventType"], json!(diagnostic_type));
         assert!(failure["data"]["connectionAgeMs"].is_u64());
         assert!(failure["data"]["connectionIdleMs"].is_u64());
         assert!(!snapshot.to_string().contains("private-response-body"));

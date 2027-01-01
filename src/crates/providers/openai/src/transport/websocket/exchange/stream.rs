@@ -158,6 +158,7 @@ async fn forward_websocket_response_stream(state: WebSocketStreamForwardState) {
         .as_mut()
         .map(|pool_return| std::mem::take(&mut pool_return.continuation))
         .unwrap_or_default();
+    let mut received_any_event = false;
     let mut last_event_type = None;
     // 官方 run_websocket_response_stream 按响应消费 metadata 事件；它们不属于握手头
     // 复用连接时恢复握手快照，避免上一轮模型信息及普通响应头随每次请求累积
@@ -212,12 +213,12 @@ async fn forward_websocket_response_stream(state: WebSocketStreamForwardState) {
                     StreamWebSocketDiscardReason::UpstreamReceiveFailed,
                 )
                 .await;
-                let error = error.with_connection_observation(observation);
-                let error = if reused_connection {
-                    reused_stream_receive_error(error)
-                } else {
-                    error
-                };
+                let error = observed_receive_error(
+                    error,
+                    observation,
+                    reused_connection,
+                    !received_any_event,
+                );
                 let _ = tx.send(Err(error)).await;
                 return;
             }
@@ -226,7 +227,10 @@ async fn forward_websocket_response_stream(state: WebSocketStreamForwardState) {
             break;
         };
         let raw = match message {
-            tungstenite::Message::Text(text) => text.to_string(),
+            tungstenite::Message::Text(text) => {
+                received_any_event = true;
+                text.to_string()
+            }
             tungstenite::Message::Binary(bytes) => {
                 trace.capture("upstream.binary", &bytes);
                 let error = CodexWebSocketExchangeError::UnexpectedBinaryEvent;
@@ -266,12 +270,12 @@ async fn forward_websocket_response_stream(state: WebSocketStreamForwardState) {
                     StreamWebSocketDiscardReason::UpstreamClosed,
                 )
                 .await;
-                let error = error.with_connection_observation(observation);
-                let error = if reused_connection {
-                    reused_stream_receive_error(error)
-                } else {
-                    error
-                };
+                let error = observed_receive_error(
+                    error,
+                    observation,
+                    reused_connection,
+                    !received_any_event,
+                );
                 let _ = tx.send(Err(error)).await;
                 return;
             }
@@ -400,13 +404,22 @@ async fn forward_websocket_response_stream(state: WebSocketStreamForwardState) {
         StreamWebSocketDiscardReason::UpstreamClosed,
     )
     .await;
-    let error = error.with_connection_observation(observation);
-    let error = if reused_connection {
+    let error = observed_receive_error(error, observation, reused_connection, !received_any_event);
+    let _ = tx.send(Err(error)).await;
+}
+
+fn observed_receive_error(
+    error: CodexWebSocketExchangeError,
+    observation: WebSocketConnectionObservation,
+    reused_connection: bool,
+    before_first_event: bool,
+) -> CodexWebSocketExchangeError {
+    let error = if reused_connection && before_first_event {
         reused_stream_receive_error(error)
     } else {
         error
     };
-    let _ = tx.send(Err(error)).await;
+    error.with_connection_observation(observation)
 }
 
 async fn finish_stream_websocket(
