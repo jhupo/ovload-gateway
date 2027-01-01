@@ -59,6 +59,14 @@ impl CompanionRequest {
         client_identifier: String,
     ) -> Self {
         headers.push(GrokHeader::public("x-grok-client-identifier", client_identifier));
+        // Keep the identity prefix and optional email in order for both entry points.
+        headers.sort_by_key(|header| match header.name() {
+            "x-grok-client-identifier" => 1,
+            "x-grok-client-mode" => 2,
+            "accept" => 3,
+            "user-agent" => 4,
+            _ => 0,
+        });
         Self { account_id, headers }
     }
 }
@@ -160,10 +168,21 @@ mod tests {
             GrokModelCatalogTransportErrorKind, GrokModelCatalogTransportFuture,
         };
 
+        fn assert_header_order(request: &CompanionRequest) {
+            let names: Vec<_> = request.headers.iter()
+                .map(|header| header.name().to_ascii_lowercase())
+                .collect();
+            assert_eq!(names, [
+                "authorization", "x-xai-token-auth", "x-userid", "x-grok-client-version",
+                "x-email", "x-grok-client-identifier", "x-grok-client-mode", "accept", "user-agent",
+            ]);
+        }
+
         struct CheckCatalogIdentifier;
         impl GrokModelCatalogTransport for CheckCatalogIdentifier {
             fn execute(&self, request: GrokModelCatalogRequest) -> GrokModelCatalogTransportFuture<'_> {
                 let companion = request.companion_request().expect("catalog companion request");
+                assert_header_order(&companion);
                 let identifier = companion.headers.iter().find(|header| header.name() == "x-grok-client-identifier").unwrap();
                 assert_eq!(identifier.value().expose(), "custom-client");
                 Box::pin(async {
@@ -187,6 +206,7 @@ mod tests {
             ..Default::default()
         });
         let request = CompanionRequest::new(&session, &profile);
+        assert_header_order(&request);
         let headers: BTreeMap<_, _> = request.headers.iter()
             .map(|header| (header.name(), header.value().expose())).collect();
         assert_eq!(headers, BTreeMap::from([

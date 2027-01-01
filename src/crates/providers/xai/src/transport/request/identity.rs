@@ -223,18 +223,11 @@ pub(super) fn resolve_session_identity(
 
 fn digest_uuid(source: &str) -> String {
     let digest = Sha256::digest(source);
-    let value = digest[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &value[0..8],
-        &value[8..12],
-        &value[12..16],
-        &value[16..20],
-        &value[20..32]
-    )
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    uuid::Uuid::from_bytes(bytes).to_string()
 }
 
 fn truncate_anchor(value: &str, max_chars: usize) -> String {

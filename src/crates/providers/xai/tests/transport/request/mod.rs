@@ -406,6 +406,9 @@ fn explicit_session_should_be_tenant_isolated_and_stable_across_turns() {
     let first_b = GrokResponsesRequest::encode(&first, "grok-4.5", &key_b).expect("other");
 
     assert_eq!(first_a.session_id(), second_a.session_id());
+    let session_id = uuid::Uuid::parse_str(first_a.session_id().unwrap()).unwrap();
+    assert_eq!(session_id.get_version_num(), 8);
+    assert_eq!(session_id.get_variant(), uuid::Variant::RFC4122);
     assert_eq!(first_a.affinity(), second_a.affinity());
     assert_ne!(first_a.session_id(), first_b.session_id());
     assert_eq!(

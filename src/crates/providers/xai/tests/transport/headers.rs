@@ -96,6 +96,10 @@ fn headers_should_bind_identity_to_the_selected_oauth_account() {
             .is_some()
     );
 
+    assert_response_header_order(&headers);
+}
+
+fn assert_response_header_order(headers: &[provider_xai::GrokHeader]) {
     let names: Vec<&str> = headers.iter().map(|header| header.name()).collect();
     assert_eq!(
         names,
@@ -173,7 +177,7 @@ fn headers_should_send_both_stable_session_headers_and_turn_index() {
 }
 
 #[test]
-fn headers_should_not_invent_session_identity_without_a_signal() {
+fn headers_should_share_a_generated_session_uuid_without_a_signal() {
     let headers = build_grok_headers(
         &crate::support::xai_wire_profile(),
         &selected_session("acct_grok_test"),
@@ -182,12 +186,14 @@ fn headers_should_not_invent_session_identity_without_a_signal() {
         0,
     );
 
-    assert!(headers.iter().all(|header| !matches!(
-        header.name(),
-        "x-grok-conv-id" | "x-grok-session-id"
-    )));
-    assert_eq!(headers.iter().find(|header| header.name() == "x-grok-turn-idx")
-        .map(|header| header.value().expose()), Some("1"));
+    assert_response_header_order(&headers);
+    let value = |name: &str| {
+        headers.iter().find(|header| header.name() == name).unwrap().value().expose()
+    };
+    let session_id = value("x-grok-session-id");
+    assert_eq!(value("x-grok-conv-id"), session_id);
+    assert_eq!(Uuid::parse_str(session_id).unwrap().get_version_num(), 7);
+    assert_eq!(value("x-grok-turn-idx"), "1");
 }
 
 #[test]
