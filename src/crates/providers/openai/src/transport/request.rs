@@ -194,6 +194,12 @@ pub(super) fn finalize_codex_responses_body(
     }
     let previous_id = body.get("previous_response_id").and_then(Value::as_str);
     let continuing = previous_id.is_some();
+    let fold_tools = effective_responses_lite
+        && !continuing
+        && matches!(body.get("tools"), Some(Value::Array(tools))
+            if !tools.is_empty() && tools.iter().all(tool_supports_responses_lite))
+        && matches!(body.get("input"), Some(Value::Array(input))
+            if !input.iter().any(|item| item["type"] == "additional_tools"));
     let mut digest = previous_instructions
         .filter(|previous| Some(previous.response_id.as_str()) == previous_id)
         .map(|previous| previous.digest.clone());
@@ -218,6 +224,14 @@ pub(super) fn finalize_codex_responses_body(
         prepend_developer_message(body, base.to_owned());
     }
     if effective_responses_lite {
+        if fold_tools
+            && let Some(Value::Array(tools)) = body.shift_remove("tools")
+            && let Some(Value::Array(input)) = body.get_mut("input")
+        {
+            let mut item = json!({"type":"additional_tools", "role":"developer"});
+            item["tools"] = Value::Array(fold_responses_lite_tools(tools));
+            input.insert(0, item);
+        }
         body.insert("parallel_tool_calls".to_owned(), Value::Bool(false));
         match body.entry("reasoning").or_insert(Value::Null) {
             reasoning @ Value::Null => *reasoning = json!({"context": "all_turns"}),
@@ -240,6 +254,55 @@ pub(super) fn finalize_codex_responses_body(
     }
     body.extend(remaining);
     Ok(digest)
+}
+
+fn is_function_or_custom(tool: &Value) -> bool {
+    matches!(tool["type"].as_str(), Some("function" | "custom"))
+}
+
+pub(crate) fn tool_supports_responses_lite(tool: &Value) -> bool {
+    match tool["type"].as_str() {
+        Some("tool_search") => tool["execution"] == "client",
+        Some("namespace") => tool["tools"]
+            .as_array()
+            .is_some_and(|members| members.iter().all(is_function_or_custom)),
+        _ => is_function_or_custom(tool),
+    }
+}
+
+fn fold_responses_lite_tools(tools: Vec<Value>) -> Vec<Value> {
+    let mut folded = Vec::new();
+    let mut members = Vec::new();
+    let mut index = None;
+    let mut description = String::new();
+    for mut tool in tools {
+        if is_function_or_custom(&tool) {
+            index.get_or_insert(folded.len());
+            members.push(tool);
+        } else if tool["type"] == "namespace" && tool["name"] == "functions" {
+            index.get_or_insert(folded.len());
+            if let Some(text) = tool["description"].as_str()
+                && !text.trim().is_empty()
+            {
+                text.clone_into(&mut description);
+            }
+            if let Value::Array(nested) = &mut tool["tools"] {
+                members.append(nested);
+            }
+        } else {
+            folded.push(tool);
+        }
+    }
+    if let Some(index) = index
+        && !members.is_empty()
+    {
+        let mut namespace = json!({
+            "type":"namespace", "name":"functions", "description":description
+        });
+        namespace["tools"] = Value::Array(members);
+        folded.insert(index, namespace);
+    }
+    folded
 }
 
 pub(super) fn default_reasoning_effort<'a>(
@@ -349,6 +412,87 @@ fn catalog_options_preserve_existing_prompts_continuations_and_explicit_options(
     let standard = ovload_core::routing::ModelPresentation::default();
     finalize_codex_responses_body(body, None, Some(&standard), None).unwrap();
     assert!(body["reasoning"].get("context").is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn lite_tools_precede_base_and_client_instructions() {
+    let presentation = ovload_core::routing::ModelPresentation::default()
+        .with_codex_options(Some("Base"), true);
+    let function = json!({"type":"function", "name":"read"});
+    let custom = json!({"type":"custom", "name":"edit"});
+    let search = json!({"type":"tool_search", "execution":"client"});
+    let user = json!({"role":"user", "content":"Hello"});
+    let mut value = json!({
+        "input":[user], "instructions":"Client", "previous_response_id":null,
+        "tools":[function, search, custom]
+    });
+    let body = value.as_object_mut().unwrap();
+    finalize_codex_responses_body(body, None, Some(&presentation), Some("true")).unwrap();
+    assert!(!body.contains_key("tools"));
+    assert_eq!(
+        body["input"],
+        json!([
+            {"type":"additional_tools", "role":"developer", "tools":[
+                {"type":"namespace", "name":"functions", "description":"", "tools":[function, custom]},
+                search
+            ]},
+            text_input_message("developer", "Base".into()),
+            text_input_message("developer", "Client".into()),
+            user
+        ])
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn lite_tools_merge_functions_at_the_first_namespace_position() {
+    let search = json!({"type":"tool_search", "execution":"client"});
+    let nested = json!({"type":"custom", "name":"edit"});
+    let other = json!({"type":"namespace", "name":"files", "tools":[nested]});
+    let function = json!({"type":"function", "name":"read"});
+    let mut value = json!({"input":[], "tools":[
+        search,
+        {"type":"namespace", "name":"functions", "description":"Local", "tools":[nested]},
+        {"type":"namespace", "name":"functions", "description":"Updated", "tools":[]},
+        {"type":"namespace", "name":"functions", "description":"   ", "tools":[]},
+        other, function
+    ]});
+    let body = value.as_object_mut().unwrap();
+    finalize_codex_responses_body(body, None, None, Some("true")).unwrap();
+    assert_eq!(
+        body["input"][0]["tools"],
+        json!([
+            search,
+            {"type":"namespace", "name":"functions", "description":"Updated", "tools":[nested, function]},
+            other
+        ])
+    );
+    let empty = json!({"type":"namespace", "name":"functions", "tools":[]});
+    assert!(fold_responses_lite_tools(vec![empty]).is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn tools_stay_at_top_level_when_lite_folding_does_not_apply() {
+    let tools = json!([{"type":"function", "name":"read"}]);
+    for (lite, mut value) in [
+        ("false", json!({"input":[], "tools":tools})),
+        ("true", json!({"input":[], "tools":tools, "previous_response_id":"resp_previous"})),
+        ("true", json!({"input":[
+            {"role":"user", "content":"Hello"},
+            {"type":"additional_tools", "role":"developer", "tools":tools}
+        ], "tools":tools})),
+        ("true", json!({"input":"Hello", "tools":tools})),
+        ("true", json!({"input":[], "tools":[]})),
+        ("true", json!({"input":[], "tools":[{"type":"function"}, {"type":"web_search"}]})),
+    ] {
+        let original = value.clone();
+        let body = value.as_object_mut().unwrap();
+        finalize_codex_responses_body(body, None, None, Some(lite)).unwrap();
+        assert_eq!(body["tools"], original["tools"]);
+        assert_eq!(body["input"], original["input"]);
+    }
 }
 
 #[cfg(test)]

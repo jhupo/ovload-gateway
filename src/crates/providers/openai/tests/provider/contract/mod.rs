@@ -3801,7 +3801,7 @@ async fn standalone_search_preserves_wire_and_scopes_turn_metadata_to_the_select
     assert_eq!(metadata["turn_id"], "turn");
     assert_eq!(metadata.get("future"), Some(&json!(true)));
     assert!(metadata.get("account_id").is_none());
-    assert_eq!(metadata["analytics_enabled"], false);
+    assert_eq!(metadata["analytics_enabled"], true);
     assert!(metadata.get("workspaces").is_none());
     assert_ne!(
         metadata.get("installation_id"),

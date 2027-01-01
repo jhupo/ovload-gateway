@@ -88,7 +88,7 @@ use crate::transport::protocol::websocket::websocket_response_create_payload_len
 use crate::transport::request::{
     CodexRequestEncodeError, RequestAccountScope, align_structured_location_fields,
     clear_request_turn_state, encode_generate_request, normalize_client_metadata_profile,
-    scope_request_to_account,
+    scope_request_to_account, tool_supports_responses_lite,
 };
 use crate::transport::session::CodexSessionIdentity;
 use crate::transport::usage::normalize_service_tier;
@@ -1040,15 +1040,7 @@ impl CodexProvider {
 fn tools_support_responses_lite(tools: Option<&Value>) -> bool {
     match tools {
         None | Some(Value::Null) => true,
-        Some(Value::Array(tools)) => tools.iter().all(|tool| {
-            match tool.get("type").and_then(Value::as_str) {
-                Some("function" | "custom") => true,
-                Some("tool_search") => {
-                    tool.get("execution").and_then(Value::as_str) == Some("client")
-                }
-                _ => false,
-            }
-        }),
+        Some(Value::Array(tools)) => tools.iter().all(tool_supports_responses_lite),
         Some(_) => false,
     }
 }
@@ -1060,12 +1052,15 @@ fn responses_lite_requires_supported_tools_only() {
     assert!(tools_support_responses_lite(Some(&Value::Null)));
     assert!(tools_support_responses_lite(Some(&json!([]))));
     assert!(tools_support_responses_lite(Some(&json!([
-        {"type":"function"}, {"type":"custom"}, {"type":"tool_search", "execution":"client"}
+        {"type":"function"}, {"type":"custom"}, {"type":"tool_search", "execution":"client"},
+        {"type":"namespace", "name":"files", "tools":[{"type":"function"}, {"type":"custom"}]}
     ]))));
     for tools in [
         json!([{"type":"function"}, {"type":"web_search"}]),
         json!([{"type":"tool_search"}]),
         json!([{"type":"tool_search", "execution":"server"}]),
+        json!([{"type":"namespace"}]),
+        json!([{"type":"namespace", "tools":[{"type":"tool_search", "execution":"client"}]}]),
         json!([{}]),
         json!([null]),
         json!({"type":"function"}),
