@@ -58,7 +58,8 @@ impl VisitMut for WireTypes {
             }
             let last = path.path.segments.last().unwrap().clone();
             *ty = match last.ident.to_string().as_str() {
-                "DateTime" | "Tz" | "TokenPrice" | "AdminApiKey" => parse_quote!(String),
+                "DateTime" | "Tz" | "TokenPrice" | "AdminApiKey" | "ProviderKind"
+                | "UpstreamModelId" => parse_quote!(String),
                 "Value" => parse_quote!(serde_json::Value),
                 "OpaqueProviderData" => parse_quote!(serde_json::Map<String, serde_json::Value>),
                 _ => Type::Path(syn::TypePath {
@@ -257,6 +258,10 @@ fn sdk_settings_contract_matches_host_declarations() {
             &["MutationActor", "MutationContext"][..],
         ),
         ("../core/src/account/location.rs", &["RequestLocation"][..]),
+        (
+            "../core/src/account/quality.rs",
+            &["DegradedAccountAction", "QualityProbePolicy"][..],
+        ),
         (
             "../core/src/account/smart_scheduling.rs",
             &["SmartSchedulingValues"][..],

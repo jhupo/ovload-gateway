@@ -34,10 +34,19 @@ async fn quality_probe_accepts_optional_overrides_and_filters_the_saved_state() 
         .header(header::COOKIE, crate::admin::MANAGEMENT_COOKIE)
         .header("origin", crate::admin::MANAGEMENT_ORIGIN)
         .header("x-csrf-token", crate::admin::management_csrf());
-    let response = router.clone().oneshot(Request::post(path)
-        .header("x-request-id", "req_quality_unauthenticated")
+    let missing_csrf = Request::post(path)
+        .header("x-request-id", "req_quality_missing_csrf")
         .header("origin", crate::admin::MANAGEMENT_ORIGIN)
-        .body(Body::empty()).unwrap()).await.unwrap();
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(missing_csrf).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let missing_session = Request::get("/api/admin/accounts?qualityStates=degraded")
+        .header("x-request-id", "req_quality_unauthenticated")
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(missing_session).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     for (body, model) in [(None, "gpt-6"), (Some(r#"{"model":"o3","reasoningEffort":"high"}"#), "o3")] {
         let builder = request().method("POST").uri(path);
