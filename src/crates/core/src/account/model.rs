@@ -834,9 +834,8 @@ impl ProviderAccount {
 
     #[must_use]
     pub fn effective_api_retry_policy(&self) -> &super::AccountApiRetryPolicy {
-        self.api_retry_policy
-            .as_ref()
-            .unwrap_or(&super::AccountApiRetryPolicy::DEFAULT)
+        static DEFAULT: super::AccountApiRetryPolicy = super::AccountApiRetryPolicy::DEFAULT;
+        self.api_retry_policy.as_ref().unwrap_or(&DEFAULT)
     }
 
     pub fn needs_auto_os_lock(&self) -> bool {
