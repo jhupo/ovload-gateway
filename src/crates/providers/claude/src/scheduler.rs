@@ -132,6 +132,7 @@ impl AccountScheduler for ClaudeAccountScheduler {
             selected = self.select(&request, &context, &model) => selected?,
         };
         let account_id = selected.account.id().clone();
+        let needs_lock = selected.account.needs_auto_os_lock();
         let adapter =
             context.upstream_adapter_for_account(&self.provider.kind, &model, &account_id)?;
         let selected = Arc::new(selected);
@@ -180,7 +181,7 @@ impl AccountScheduler for ClaudeAccountScheduler {
                     )
                     .await
             }),
-        ))
+        ).with_auto_os_lock(needs_lock))
     }
 }
 
@@ -318,6 +319,9 @@ impl ClaudeAccountScheduler {
                 candidates.push(AccountCandidate { account, signals });
             }
             let mut selection_context = AccountSelectionContext {
+                client_os: None,
+                tenant_tracker: None,
+                caller_key: None,
                 policy: context.account_selection_policy(),
                 now: SystemTime::now(),
                 excluded_accounts: context.excluded_accounts().clone(),

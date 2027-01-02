@@ -54,6 +54,16 @@ impl XaiWireProfile {
     }
 }
 
+#[test]
+fn account_os_user_agents() {
+    use ovload_core::account::ClientOsFamily::*;
+    let mut profile = XaiWireProfile::default();
+    for (os, expected) in [(Windows, "windows; x86_64"), (Macos, "macos; aarch64"), (Linux, "linux; x86_64")] {
+        super::client_profile::GrokClientProfileSelection::apply_account_os(&mut profile, os);
+        assert_eq!(profile.user_agent(), format!("grok-shell/{} ({expected})", profile.client_version));
+    }
+}
+
 #[derive(Clone)]
 pub struct XaiWireProfileState {
     baseline: Arc<XaiWireProfile>,

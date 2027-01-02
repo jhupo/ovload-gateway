@@ -281,6 +281,7 @@ impl AffinitySelection {
             }
             PreferredAccountSelection::Blocked(
                 AccountSchedulingBlocker::LocalAvailability
+                | AccountSchedulingBlocker::QualityDegraded
                 | AccountSchedulingBlocker::Excluded
                 | AccountSchedulingBlocker::OutsideClientScope,
             )
@@ -799,6 +800,9 @@ impl CodexCredentialSelector {
                     .clone()
                     .or_else(|| affinity.preferred_account().cloned());
                 let mut context = AccountSelectionContext {
+                    client_os: None,
+                    tenant_tracker: None,
+                    caller_key: None,
                     policy,
                     now: SystemTime::now(),
                     excluded_accounts: excluded.clone(),
@@ -857,7 +861,12 @@ impl CodexCredentialSelector {
                 let selection = if ((follow_only && binding.is_some())
                     || (affinity_mode == AccountAffinity::Preferred
                         && affinity.preferred_account().is_some()))
-                    && selection.is_none_or(|selection| !selection.is_policy_choice())
+                    && selection.is_none_or(|selection| {
+                        !selection.is_policy_choice()
+                            && (follow_only || selection.preferred() != PreferredAccountSelection::Blocked(
+                                AccountSchedulingBlocker::QualityDegraded,
+                            ))
+                    })
                 {
                     // 优先模式先尝试会话主账号，繁忙或不可用时才采用调度结果
                     let preferred = if follow_only {

@@ -15,6 +15,12 @@ use super::{
 /// `provider_accounts` 的数据库中立端口
 #[async_trait]
 pub trait ProviderAccountStore: Send + Sync {
+    async fn try_lock_auto_os_persona(
+        &self,
+        account_id: &ProviderAccountId,
+        os: super::ClientOsFamily,
+    ) -> Result<bool, StoreError>;
+
     async fn create_account(&self, account: NewProviderAccount) -> Result<(), StoreError>;
 
     async fn get_account(

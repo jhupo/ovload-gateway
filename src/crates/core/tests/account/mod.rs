@@ -100,17 +100,105 @@ fn account_scheduling_should_default_and_resolve_concurrency_override() {
 }
 
 fn context(strategy: RotationStrategy) -> AccountSelectionContext {
-    AccountSelectionContext {
-        policy: AccountSelectionPolicy::new(strategy, NonZeroU32::new(3).expect("positive")),
-        now: SystemTime::now(),
-        excluded_accounts: BTreeSet::new(),
-        busy_accounts: Default::default(),
-        preferred_account: None,
-        preferred_account_overrides_weight: false,
-        round_robin_cursor: 0,
-        eligibility: AccountEligibilityPolicy::Enforce,
-        account_scope: None,
-        reserved_concurrency: 0,
+    AccountSelectionContext::new(
+        AccountSelectionPolicy::new(strategy, NonZeroU32::new(3).expect("positive")),
+        SystemTime::now(),
+    )
+}
+
+#[test]
+fn persona_storage_and_wire_forms_reject_invalid_states() {
+    use ovload_core::account::AccountOsPersona;
+    for value in ["auto", "auto:windows", "auto:macos", "auto:linux", "windows", "macos", "linux"] {
+        let persona = AccountOsPersona::from_db_str(value).unwrap();
+        assert_eq!(persona.to_db_str(), value);
+        assert_eq!(persona.needs_auto_lock(), value == "auto");
+        let json = serde_json::to_value(persona).unwrap();
+        assert_eq!(serde_json::from_value::<AccountOsPersona>(json).unwrap(), persona);
+    }
+    for invalid in ["", "auto:", "auto:auto", "pinned", "darwin", "auto:win"] {
+        assert!(AccountOsPersona::from_db_str(invalid).is_none());
+    }
+    assert_eq!(serde_json::to_value(AccountOsPersona::default()).unwrap(), serde_json::json!({"mode":"auto"}));
+    assert!(serde_json::from_str::<AccountOsPersona>(r#"{"mode":"pinned"}"#).is_err());
+    assert_eq!(serde_json::from_str::<AccountOsPersona>(r#"{"mode":"auto"}"#).unwrap(), AccountOsPersona::default());
+}
+
+#[test]
+fn tenant_activity_expires_refreshes_and_evicts_the_oldest_at_capacity() {
+    use ovload_core::{account::AccountTenantTracker, policy::ClientApiKeyId};
+    let tracker = AccountTenantTracker::default();
+    let account = account("acct_bounded");
+    let provider = account.provider();
+    let id = account.id();
+    let key = |i| ClientApiKeyId::new(format!("key_{i}")).unwrap();
+    let now = std::time::Instant::now();
+    for i in 0..64 {
+        tracker.record(provider, id, &key(i), now + Duration::from_secs(i));
+    }
+    let latest = now + Duration::from_secs(65);
+    tracker.record(provider, id, &key(0), latest);
+    tracker.record(provider, id, &key(64), latest);
+    let sample = tracker.sample(provider, id, &key(0), latest);
+    assert_eq!(sample.active_tenants, 64);
+    assert!(sample.contains_caller);
+    assert!(!tracker.sample(provider, id, &key(1), latest).contains_caller);
+    assert_eq!(tracker.sample(provider, id, &key(0), latest + Duration::from_secs(3600)).active_tenants, 0);
+}
+
+#[test]
+fn quality_tiers_precede_rotation_and_preference_but_allow_full_pool_fallback() {
+    use ovload_core::account::{AccountQualitySnapshot, AccountQualityState, DegradedAccountAction};
+    let degraded = AccountQualitySnapshot { state: AccountQualityState::Degraded, ..Default::default() };
+    let mut pool = [weighted_candidate("acct_a", 5, 0), candidate("acct_b", 0, None)];
+    pool[0].account = pool[0].account.clone().with_quality(Some(degraded.clone()));
+    for strategy in [RotationStrategy::Smart, RotationStrategy::RoundRobin, RotationStrategy::Sticky, RotationStrategy::QuotaResetPriority] {
+        let mut ctx = context(strategy);
+        ctx.preferred_account = Some(pool[0].account.id().clone());
+        let chosen = AccountSelector.select(&pool, &ctx).unwrap();
+        assert_eq!(chosen.candidate(), &pool[1]);
+        assert_eq!(chosen.preferred(), PreferredAccountSelection::Blocked(AccountSchedulingBlocker::QualityDegraded));
+        let mut fallback = pool.clone();
+        fallback[1].account = fallback[1].account.clone().with_quality(Some(degraded.clone()));
+        assert_eq!(AccountSelector.select(&fallback, &ctx).unwrap().preferred(), PreferredAccountSelection::Hit);
+        ctx.policy = ctx.policy.with_degraded_account_action(DegradedAccountAction::Cooldown);
+        assert!(AccountSelector.select(&fallback, &ctx).is_none());
+        ctx.eligibility = AccountEligibilityPolicy::BypassForDiagnostic;
+        assert_eq!(AccountSelector.select(&fallback, &ctx).unwrap().preferred(), PreferredAccountSelection::Hit);
+    }
+}
+
+#[test]
+fn soft_affinity_rewards_repeat_tenants_and_os_without_rejecting_overflow() {
+    use ovload_core::account::{AccountOsPersona, AccountTenantTracker, ClientOsFamily};
+    use ovload_core::policy::ClientApiKeyId;
+    let mut pool = [candidate("acct_a", 0, None), candidate("acct_b", 0, None)];
+    let mut ctx = context(RotationStrategy::Smart);
+    let tracker = Arc::new(AccountTenantTracker::default());
+    let caller = ClientApiKeyId::new("key_caller").unwrap();
+    ctx.caller_key = Some(caller.clone());
+    ctx.tenant_tracker = Some(Arc::clone(&tracker));
+    let pick = |pool: &[AccountCandidate], ctx: &AccountSelectionContext| {
+        AccountSelector.select(pool, ctx).unwrap().candidate().account.id().clone()
+    };
+    let first = &pool[0].account;
+    for name in ["key_other", "key_another"] {
+        tracker.record(first.provider(), first.id(), &ClientApiKeyId::new(name).unwrap(), std::time::Instant::now());
+    }
+    assert_eq!(&pick(&pool, &ctx), pool[1].account.id());
+    assert_eq!(&pick(&pool[..1], &ctx), first.id());
+    tracker.record(first.provider(), first.id(), &caller, std::time::Instant::now());
+    assert_eq!(&pick(&pool, &ctx), first.id());
+    ctx.policy = ctx.policy.with_soft_max_tenants_per_account(0);
+    ctx.client_os = Some(ClientOsFamily::Macos);
+    pool[1].account = pool[1].account.clone().with_os_persona(AccountOsPersona::Pinned(ClientOsFamily::Macos));
+    assert_eq!(&pick(&pool, &ctx), pool[1].account.id());
+    ctx.client_os = Some(ClientOsFamily::Linux);
+    assert_eq!(&pick(&pool, &ctx), pool[0].account.id());
+    assert_eq!(&pick(&pool[1..], &ctx), pool[1].account.id());
+    ctx.preferred_account = Some(pool[1].account.id().clone());
+    for _ in 0..1000 {
+        assert_eq!(AccountSelector.select(&pool, &ctx).unwrap().preferred(), PreferredAccountSelection::Hit);
     }
 }
 
@@ -932,6 +1020,8 @@ fn round_robin_selector_should_use_frozen_cursor() {
 fn credential_cas_should_reject_profile_for_another_account() {
     let account_id = ProviderAccountId::new("acct_primary").expect("account id");
     let profile = ProviderAccountUpdate {
+        os_persona: None,
+        quality_schedule_override: None,
         account_id: ProviderAccountId::new("acct_other").expect("profile account id"),
         name: "other".to_owned(),
         email: None,
@@ -955,6 +1045,8 @@ fn credential_cas_should_reject_profile_for_another_account() {
 fn credential_cas_should_reject_refresh_schedule_without_refresh_token() {
     let account_id = ProviderAccountId::new("acct_primary").expect("account id");
     let profile = ProviderAccountUpdate {
+        os_persona: None,
+        quality_schedule_override: None,
         account_id: account_id.clone(),
         name: "primary".to_owned(),
         email: None,

@@ -225,10 +225,14 @@ pub fn stream_attempt(
         let json_response = rest && !matches!(
             context.client_transport(), ClientTransport::HttpSse | ClientTransport::WebSocket
         );
-        let user_agent = if !rest && context.request_profile().is_none() {
-            provider.active_user_agent().await
-        } else {
+        let user_agent = if rest {
             crate::profile::resolve_user_agent(context.request_profile())
+        } else {
+            let os = context.effective_oauth_os(active_account.os_persona().effective_os());
+            match (os, context.request_profile()) {
+                (None, Some(profile)) => crate::profile::resolve_user_agent(Some(profile)),
+                _ => provider.active_user_agent(os).await,
+            }
         };
         let project_id = if rest || count_tokens {
             None
@@ -1534,6 +1538,7 @@ mod stream_completion_tests {
                 })
             }
         } rejecting {
+            fn try_lock_auto_os_persona(&self, _: &ProviderAccountId, _: ovload_core::account::ClientOsFamily) -> Result<bool, StoreError>;
             fn create_account(&self, _: NewProviderAccount) -> Result<(), StoreError>;
             fn list_accounts(&self) -> Result<Vec<ProviderAccount>, StoreError>;
             fn list_for_provider(

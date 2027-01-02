@@ -26,6 +26,7 @@ pub struct AccountProbeRequest {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccountProbeResult {
+    pub usage: Option<crate::metering::Usage>,
     pub text: Vec<String>,
     /// Request-local native output for provider-owned media projection.
     pub wire: Vec<crate::event::ProtocolWireEvent>,

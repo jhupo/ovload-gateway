@@ -99,6 +99,7 @@ async fn count_tokens(
             upstream_model: Some(model),
             operation: Operation::CountTokens(TokenCountRequest::from_raw_json(payload)),
             metadata: ExecutionRequestMetadata {
+                client_os: crate::request_context::detect_client_os(&headers),
                 protocol: TOKEN_COUNT_PROTOCOL.to_owned(),
                 endpoint: uri.path().to_owned(),
                 transport: ClientTransport::HttpJson,
@@ -184,6 +185,7 @@ async fn provider_http(
             upstream_model: None,
             operation,
             metadata: ExecutionRequestMetadata {
+                client_os: crate::request_context::detect_client_os(&headers),
                 protocol: PROVIDER_HTTP_PROTOCOL.to_owned(),
                 endpoint: uri.path().to_owned(),
                 transport: ClientTransport::HttpJson,

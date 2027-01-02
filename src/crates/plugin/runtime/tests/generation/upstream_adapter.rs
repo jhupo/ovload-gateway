@@ -1734,6 +1734,7 @@ async fn core_rotates_after_a_managed_adapter_http_rejection() {
             public_model: ovload_core::routing::PublicModelId::new("native-model").unwrap(),
             operation,
             metadata: ExecutionRequestMetadata {
+                client_os: None,
                 protocol: "openai".into(),
                 endpoint: "/v1/responses".into(),
                 transport: ClientTransport::HttpJson,

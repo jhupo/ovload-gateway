@@ -8,6 +8,8 @@ use crate::identity::ProviderKind;
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsValues {
+    pub(crate) soft_max_tenants_per_account: u32,
+    pub(crate) degraded_account_action: crate::account::DegradedAccountAction,
     pub(crate) pricing: Arc<crate::metering::PricingOverrides>,
     pub(crate) request_profiles: Arc<BTreeMap<ProviderKind, crate::account::OpaqueProviderData>>,
     pub(crate) codex_privacy_policy: super::privacy::CodexPrivacyPolicy,
@@ -34,6 +36,17 @@ pub struct SettingsValues {
 }
 
 impl SettingsValues {
+    #[must_use]
+    pub const fn with_account_isolation(
+        mut self,
+        max: u32,
+        action: crate::account::DegradedAccountAction,
+    ) -> Self {
+        self.soft_max_tenants_per_account = max;
+        self.degraded_account_action = action;
+        self
+    }
+
     #[must_use]
     pub fn with_codex_privacy_policy(mut self, policy: super::privacy::CodexPrivacyPolicy) -> Self {
         self.codex_privacy_policy = policy;
@@ -169,6 +182,8 @@ impl SettingsValues {
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
             smart_scheduling: crate::account::SmartSchedulingConfig::default(),
+            soft_max_tenants_per_account: 2,
+            degraded_account_action: crate::account::DegradedAccountAction::default(),
             rotation_strategy: rotation_strategy.into(),
             model_mappings: Arc::new(model_mappings),
             min_codex_desktop_version,
@@ -195,6 +210,7 @@ impl SettingsValues {
 
 /// 请求排队与账号选择的数值约束；返回不合法的设置字段
 pub fn validate_request_limits(
+    soft_max_tenants_per_account: u32,
     max_waiting_per_key: u32,
     max_waiting_per_account: u32,
     timeout_seconds: u32,
@@ -202,6 +218,10 @@ pub fn validate_request_limits(
     affinity_ttl_hours: u32,
 ) -> Result<(), &'static str> {
     for (valid, field) in [
+        (
+            soft_max_tenants_per_account <= crate::account::MAX_SOFT_MAX_TENANTS_PER_ACCOUNT,
+            "soft_max_tenants_per_account",
+        ),
         (max_waiting_per_key <= 1_000, "max_waiting_per_key"),
         (max_waiting_per_account <= 1_000, "max_waiting_per_account"),
         (
@@ -241,6 +261,15 @@ pub fn validate_openai_affinity_concurrency_wait(seconds: u32) -> Result<(), &'s
     (seconds <= 10)
         .then_some(())
         .ok_or("openai_affinity_concurrency_wait_seconds")
+}
+
+#[cfg(test)]
+#[test]
+fn soft_tenant_limit_cannot_exceed_tracking_capacity() {
+    let validate = |max| validate_request_limits(max, 0, 0, 30, 3, 24);
+    assert_eq!(validate(0), Ok(()));
+    assert_eq!(validate(64), Ok(()));
+    assert_eq!(validate(65), Err("soft_max_tenants_per_account"));
 }
 
 #[cfg(test)]

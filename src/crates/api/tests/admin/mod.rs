@@ -689,6 +689,8 @@ impl SettingsStore for MemorySettingsStore {
                     .values
                     .responses_max_decompressed_body_bytes,
                 smart_scheduling: command.values.smart_scheduling,
+                soft_max_tenants_per_account: command.values.soft_max_tenants_per_account,
+                quality_probe: command.values.quality_probe,
                 min_codex_desktop_version: command.values.min_codex_desktop_version,
                 min_codex_cli_version: command.values.min_codex_cli_version,
                 usage_retention_days: command.values.usage_retention_days,
@@ -1168,15 +1170,17 @@ impl AccountStore for UnusedStore {
 
     async fn list_accounts(
         &self,
-        _: AccountListQuery,
+        query: AccountListQuery,
         _: AccountRuntimeSnapshot,
     ) -> AdminStoreResult<AccountPage> {
         if let Some(account) = self.account.lock().expect("account").as_ref() {
             let status = account.projection.status;
+            let quality = account.account.quality.as_ref().map(|s| s.state).unwrap_or_default();
+            let matches = query.quality_states.is_empty() || query.quality_states.contains(&quality);
             return Ok(AccountPage {
                 config_revision: Revision::new(1).unwrap(),
-                items: vec![account.clone()],
-                total: 1,
+                items: if matches { vec![account.clone()] } else { Vec::new() },
+                total: u64::from(matches),
                 summary: ovload_admin::model::accounts::AccountSummary {
                     total: 1,
                     normal: u64::from(status == ovload_core::account::AccountStatus::Normal),
@@ -1636,12 +1640,26 @@ impl ProviderAdmin for UnusedProvider {
 
     async fn account_unavailable(&self, _: &ProviderAccountId) {}
 
+    async fn connection_test_models(
+        &self,
+        _: &ProviderAccountId,
+        _: &ovload_admin::model::accounts::AccountRecord,
+    ) -> Result<Vec<ovload_admin::model::accounts::AccountTestModel>, ProviderAdminError> {
+        Ok(["basic", "gpt-6"].into_iter().map(|id| ovload_admin::model::accounts::AccountTestModel {
+            id: id.to_owned(), label: id.to_owned(), kind: "text", compact: false,
+        }).collect())
+    }
+
     async fn connection_test_operation(
         &self,
         _: &ovload_core::routing::UpstreamModelId,
-        _: &str,
+        prompt: &str,
     ) -> Result<ovload_core::operation::Operation, ProviderAdminError> {
-        Err(unsupported_provider())
+        use ovload_core::operation::{GenerateRequest, Operation, ProtocolPayload};
+        let payload = ProtocolPayload::json_object("openai", serde_json::Map::from_iter([
+            ("input".to_owned(), serde_json::json!(prompt)),
+        ])).unwrap();
+        Ok(Operation::Generate(GenerateRequest::from_protocol_payload(payload)))
     }
 
     fn dashboard_wire_profile(
@@ -1752,7 +1770,15 @@ impl AccountProbe for NoopProbe {
         _: AccountProbeRequest,
         _: Option<Arc<ovload_core::routing::RuntimeSnapshot>>,
     ) -> BoxFuture<'_, Result<AccountProbeResult, AccountProbeError>> {
-        Box::pin(async { panic!("unused account probe") })
+        Box::pin(async {
+            Ok(AccountProbeResult {
+                text: vec!["missing answer".to_owned()],
+                wire: Vec::new(),
+                usage: Some(ovload_core::metering::Usage {
+                    reasoning_output_tokens: Some(17), ..Default::default()
+                }),
+            })
+        })
     }
 }
 
@@ -1838,6 +1864,8 @@ fn test_runtime_settings() -> RuntimeSettings {
             retryable_http_statuses: Vec::new(),
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
+            soft_max_tenants_per_account: 2,
+            quality_probe: Default::default(),
             smart_scheduling: ovload_core::account::SmartSchedulingConfig::default(),
             min_codex_desktop_version: None,
             min_codex_cli_version: None,
@@ -1912,6 +1940,32 @@ fn unsupported_provider() -> ProviderAdminError {
 
 fn unavailable_system() -> SystemOperationError {
     SystemOperationError::new(SystemOperationErrorKind::Internal, "unused test operation")
+}
+
+#[async_trait]
+impl ovload_admin::ports::quality_probe::QualityProbeStore for UnusedStore {
+    async fn due_quality_probe_accounts(
+        &self,
+        _: chrono::DateTime<chrono::Utc>,
+        _: &ovload_core::account::QualityProbePolicy,
+        _: u32,
+    ) -> AdminStoreResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    async fn save_quality_status(
+        &self,
+        id: &str,
+        snapshot: &ovload_core::account::AccountQualitySnapshot,
+        _: Option<&ovload_admin::model::MutationContext>,
+    ) -> AdminStoreResult<u64> {
+        let mut account = self.account.lock().unwrap();
+        let item = account.as_mut().unwrap();
+        assert_eq!(item.account.id, id);
+        let revision = snapshot.revision + 1;
+        item.account.quality = Some(ovload_core::account::AccountQualitySnapshot { revision, ..snapshot.clone() });
+        Ok(revision)
+    }
 }
 
 #[async_trait]

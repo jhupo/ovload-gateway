@@ -775,6 +775,8 @@ fn provider_ports_with_catalog(
 fn account_record(account: &ProviderAccount) -> AccountRecord {
     let now = Utc::now();
     AccountRecord {
+        os_persona: Default::default(),
+        quality: None,
         outbound_proxy_id: None,
         outbound_proxy_enabled: true,
         notes: None,

@@ -99,6 +99,7 @@ where
                 if protocol != "openai" {
                     return Err(MiddlewareError::Rejected);
                 }
+                let client_os = prepared.extension_scope().request().and_then(|request| request.client_os);
                 let (model, operation) = decode(body, headers).await?;
                 let operation = request.apply_capabilities(operation)?;
                 let model_scoped = model.is_some();
@@ -111,6 +112,7 @@ where
                                 public_model,
                                 operation,
                                 metadata: ExecutionRequestMetadata {
+                                    client_os,
                                     protocol: "openai".to_owned(),
                                     endpoint,
                                     transport: ClientTransport::HttpJson,

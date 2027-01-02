@@ -105,6 +105,7 @@ async fn audio(
         connect_info.map(|Extension(ConnectInfo(address))| address),
     );
     let metadata = ExecutionRequestMetadata {
+        client_os: crate::request_context::detect_client_os(&parts.headers),
         protocol: "audio".to_owned(),
         endpoint: endpoint.clone(),
         transport: ClientTransport::HttpJson,

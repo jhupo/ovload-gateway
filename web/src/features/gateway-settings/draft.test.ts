@@ -30,6 +30,8 @@ const snapshot: GatewaySettingsSnapshot = {
   refreshMarginSeconds: 300,
   refreshConcurrency: 2,
   maxConcurrentPerAccount: 5,
+  softMaxTenantsPerAccount: 4,
+  qualityProbe: { enabled: true, intervalHours: 12, degradedAction: 'cooldown', providerModels: { claude: 'test-model' } },
   maxWaitingPerKey: 8,
   maxWaitingPerAccount: 4,
   concurrencyWaitTimeoutSeconds: 15,
@@ -94,6 +96,30 @@ test('replacement retains loaded revision and unedited policy fields without GET
   })
   expect(replacement).not.toHaveProperty('providerRequestProfiles')
   expect(replacement).not.toHaveProperty('openaiClientProfile')
+})
+
+test('limits soft tenant counts to the tracked capacity', () => {
+  const draft = gatewayDraft(snapshot)
+  draft.softMaxTenantsPerAccount = '64'
+  expect(gatewayErrors(draft).softMaxTenantsPerAccount).toBeUndefined()
+  expect(gatewayReplacement(draft).softMaxTenantsPerAccount).toBe(64)
+  draft.softMaxTenantsPerAccount = '65'
+  expect(gatewayErrors(draft).softMaxTenantsPerAccount).toBe('numberError')
+})
+
+test('validates tenant limits and preserves probe policies across edits', () => {
+  const draft = gatewayDraft(snapshot)
+  draft.softMaxTenantsPerAccount = '-1'
+  expect(gatewayErrors(draft).softMaxTenantsPerAccount).toBe('numberError')
+  draft.softMaxTenantsPerAccount = '0'
+  expect(gatewayReplacement(draft).softMaxTenantsPerAccount).toBe(0)
+  for (const intervalHours of [0, 1, 168, 169]) {
+    draft.qualityProbe = { ...draft.qualityProbe, intervalHours }
+    const updated = gatewayReplacement(draft)
+    expect(updated.qualityProbe).toEqual(draft.qualityProbe)
+    expect(gatewaySettingsSchema.safeParse({ ...snapshot, ...updated }).success)
+      .toBe(intervalHours >= 1 && intervalHours <= 168)
+  }
 })
 
 test('real bounds reject unsafe integers and invalid retention periods', () => {

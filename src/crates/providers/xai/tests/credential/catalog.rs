@@ -551,6 +551,8 @@ async fn differing_plan_facts_merge_without_granting_unsupported_responses_acces
     let account = store.account(&unsupported_id).expect("created account");
     store
         .update_account(ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: unsupported_id.clone(),
             name: account.name().to_owned(),
             email: account.email().map(str::to_owned),

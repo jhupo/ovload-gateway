@@ -129,7 +129,7 @@ impl ProviderAccountRepository for PgProviderAccountRepository {
         let rows = sqlx::query(
             "select coalesce(proxy_enabled, true) as outbound_proxy_enabled, coalesce(max_websocket_connections, 0) as outbound_proxy_max_websocket_connections, coalesce(ip_family, 'auto') as outbound_proxy_ip_family, auto_location, detected_location_json, location_country, location_region, location_city, location_timezone, outbound_proxy_id, outbound_proxy_url, id, provider_kind, name, notes, email, upstream_user_id,
                     upstream_account_id, plan_type, authentication_kind, credential_revision, has_refresh_token,
-                    access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, model_access_json, credential_state,
+                    access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, model_access_json, credential_state,
                     credential_observed_at, quota_access_state, quota_evidence,
                     quota_access_observed_at, quota_reset_at,
                     quota_observed_at, last_error_reason, last_error_message, created_at, updated_at
@@ -159,7 +159,7 @@ impl ProviderAccountRepository for PgProviderAccountRepository {
         let rows = sqlx::query(
             "select coalesce(proxy_enabled, true) as outbound_proxy_enabled, coalesce(max_websocket_connections, 0) as outbound_proxy_max_websocket_connections, coalesce(ip_family, 'auto') as outbound_proxy_ip_family, auto_location, detected_location_json, location_country, location_region, location_city, location_timezone, outbound_proxy_id, outbound_proxy_url, id, provider_kind, name, notes, email, upstream_user_id,
                     upstream_account_id, plan_type, authentication_kind, credential_revision, has_refresh_token,
-                    access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, model_access_json, credential_state,
+                    access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, model_access_json, credential_state,
                     credential_observed_at, quota_access_state, quota_evidence,
                     quota_access_observed_at, quota_reset_at,
                     quota_observed_at, last_error_reason, last_error_message, created_at, updated_at
@@ -204,10 +204,10 @@ impl ProviderAccountRepository for PgProviderAccountRepository {
                upstream_account_id, plan_type, authentication_kind, provider_credentials_json, credential_revision,
                has_refresh_token, access_token_expires_at, next_refresh_at, enabled,
                concurrency_limit, weight, model_access_json, credential_state, provider_quota_json,
-               credential_observed_at, quota_access_observed_at, quota_observed_at, created_at, updated_at
+               credential_observed_at, quota_access_observed_at, quota_observed_at, created_at, updated_at, client_os_persona, quality_status_json
              ) values (
                $18, $19, $1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, $11, $12, $13,
-               $14, $15, coalesce($20, '{\"mode\":\"all\",\"models\":[]}'::jsonb), $16, null, $17, null, null, now(), greatest(now(), $17)
+               $14, $15, coalesce($20, '{\"mode\":\"all\",\"models\":[]}'::jsonb), $16, null, $17, null, null, now(), greatest(now(), $17), $21, $22
              )",
         )
         .bind(account.id)
@@ -230,6 +230,8 @@ impl ProviderAccountRepository for PgProviderAccountRepository {
         .bind(account.outbound_proxy.as_ref().map(|proxy| proxy.expose_url()))
         .bind(proxy_id)
         .bind(account.model_access.as_ref().map(sqlx::types::Json))
+        .bind(account.os_persona.to_db_str())
+        .bind(account.quality.as_ref().map(sqlx::types::Json))
         .execute(&mut *transaction)
         .await
         .map_err(|source| postgres_unavailable("insert provider account", source))?;
@@ -243,18 +245,30 @@ impl ProviderAccountRepository for PgProviderAccountRepository {
     async fn update_provider_account(&self, account: UpdateProviderAccount) -> StoreResult<bool> {
         require_nonempty(ENTITY, "id", &account.id)?;
         require_nonempty(ENTITY, "name", &account.name)?;
+        let mut transaction = self.pool.begin().await
+            .map_err(|source| postgres_unavailable("begin provider account update", source))?;
         let result = sqlx::query(
             "update provider_accounts
              set name = $2, email = $3, plan_type = $4, updated_at = greatest(now(), updated_at)
              where id = $1",
         )
-        .bind(account.id)
+        .bind(&account.id)
         .bind(account.name)
         .bind(account.email)
         .bind(account.plan_type)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await
         .map_err(|source| postgres_unavailable("update provider account", source))?;
+        if result.rows_affected() == 1 {
+            update_account_persona_in_transaction(
+                &mut transaction,
+                std::slice::from_ref(&account.id),
+                account.os_persona,
+                account.quality_schedule_override,
+            ).await?;
+        }
+        transaction.commit().await
+            .map_err(|source| postgres_unavailable("commit provider account update", source))?;
         Ok(result.rows_affected() == 1)
     }
 
@@ -549,6 +563,9 @@ impl ProviderAccountAdminRepository for PgProviderAccountRepository {
                 command.outbound_proxy.as_ref(),
             )
             .await?;
+            update_account_persona_in_transaction(
+                &mut transaction, &command.account_ids, command.os_persona, command.quality_schedule_override,
+            ).await?;
             if let Some(group_ids) = &command.group_ids {
                 replace_account_group_assignments_in_transaction(
                     &mut transaction,
@@ -771,10 +788,10 @@ pub(crate) async fn upsert_provider_account_in_transaction(
            upstream_account_id, plan_type, authentication_kind, provider_credentials_json, credential_revision,
            has_refresh_token, access_token_expires_at, next_refresh_at, enabled,
            concurrency_limit, weight, model_access_json, credential_state, provider_quota_json,
-           credential_observed_at, quota_access_observed_at, quota_observed_at, created_at, updated_at
+           credential_observed_at, quota_access_observed_at, quota_observed_at, created_at, updated_at, client_os_persona, quality_status_json
          ) values (
            $18, $19, $1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, $11, $12, $13,
-           $14, $15, coalesce($20, '{\"mode\":\"all\",\"models\":[]}'::jsonb), $16, null, $17, null, null, now(), greatest(now(), $17)
+           $14, $15, coalesce($20, '{\"mode\":\"all\",\"models\":[]}'::jsonb), $16, null, $17, null, null, now(), greatest(now(), $17), $21, $22
          )
          on conflict (
            provider_kind,
@@ -827,6 +844,8 @@ pub(crate) async fn upsert_provider_account_in_transaction(
     .bind(account.outbound_proxy.as_ref().map(|proxy| proxy.expose_url()))
     .bind(proxy_id)
     .bind(account.model_access.as_ref().map(sqlx::types::Json))
+    .bind(account.os_persona.to_db_str())
+    .bind(account.quality.as_ref().map(sqlx::types::Json))
     .fetch_optional(&mut **transaction)
     .await
     .map_err(|error| {
@@ -943,6 +962,33 @@ pub(crate) async fn rotate_provider_account_in_transaction(
         kind: ConflictKind::StaleRevision,
     })?;
     Revision::new(to_u64(next)?)
+}
+
+async fn update_account_persona_in_transaction(
+    transaction: &mut Transaction<'_, Postgres>,
+    ids: &[String],
+    persona: Option<ovload_core::account::AccountOsPersona>,
+    schedule: Option<Option<bool>>,
+) -> StoreResult<()> {
+    if persona.is_none() && schedule.is_none() {
+        return Ok(());
+    }
+    sqlx::query(
+        "update provider_accounts set client_os_persona = coalesce($2, client_os_persona),
+         quality_status_json = case when $3 then
+            jsonb_set(jsonb_set(coalesce(quality_status_json, $4), '{scheduleOverride}', $5),
+                '{revision}', to_jsonb(coalesce((quality_status_json ->> 'revision')::bigint, 0) + 1))
+            else quality_status_json end where id = any($1::text[])",
+    )
+    .bind(ids)
+    .bind(persona.map(|value| value.to_db_str()))
+    .bind(schedule.is_some())
+    .bind(sqlx::types::Json(ovload_core::account::AccountQualitySnapshot::default()))
+    .bind(sqlx::types::Json(schedule.flatten()))
+    .execute(&mut **transaction)
+    .await
+    .map_err(|source| postgres_unavailable("update account persona and quality schedule", source))?;
+    Ok(())
 }
 
 pub(crate) async fn update_provider_accounts_scheduling_in_transaction(
@@ -1216,6 +1262,9 @@ pub(super) async fn rotate_provider_account_admin_in_transaction(
     // 凭据 CAS、普通设置和审计共享事务，任何设置失败都回滚凭据更新
     if let Some(settings) = &command.settings {
         let ids = std::slice::from_ref(&settings.account_id);
+        update_account_persona_in_transaction(
+            transaction, ids, settings.os_persona, settings.quality_schedule_override,
+        ).await?;
         update_provider_accounts_scheduling_in_transaction(
             transaction,
             ids,

@@ -38,6 +38,8 @@ pub type ProviderRequestProfileUpdates =
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeSettingsFields {
+    pub soft_max_tenants_per_account: u32,
+    pub quality_probe: ovload_core::account::QualityProbePolicy,
     pub codex_privacy_policy: ovload_core::settings::privacy::CodexPrivacyPolicy,
     pub request_location_enabled: bool,
     pub request_location: ovload_core::account::RequestLocation,
@@ -748,6 +750,8 @@ impl RuntimeSettingsFields {
             openai_session_affinity_ttl_hours: self.openai_session_affinity_ttl_hours,
             responses_max_decompressed_body_bytes: self.responses_max_decompressed_body_bytes,
             smart_scheduling: self.smart_scheduling,
+            soft_max_tenants_per_account: self.soft_max_tenants_per_account,
+            quality_probe: self.quality_probe,
             min_codex_desktop_version: self.min_codex_desktop_version,
             min_codex_cli_version: self.min_codex_cli_version,
             usage_retention_days: u32::try_from(self.usage_retention_days)
@@ -797,6 +801,8 @@ impl From<ovload_admin::model::settings::RuntimeSettingsValues> for RuntimeSetti
             openai_session_affinity_ttl_hours: settings.openai_session_affinity_ttl_hours,
             responses_max_decompressed_body_bytes: settings.responses_max_decompressed_body_bytes,
             smart_scheduling: settings.smart_scheduling,
+            soft_max_tenants_per_account: settings.soft_max_tenants_per_account,
+            quality_probe: settings.quality_probe,
             min_codex_desktop_version: settings.min_codex_desktop_version,
             min_codex_cli_version: settings.min_codex_cli_version,
             usage_retention_days: u64::from(settings.usage_retention_days),
@@ -854,6 +860,8 @@ fn settings_validation_error(field: &'static str) -> WireValidationError {
         "request_location_enabled" => "requestLocationEnabled",
         "responses_max_decompressed_body_bytes" => "responsesMaxDecompressedBodyBytes",
         "smart_scheduling" => "smartScheduling",
+        "soft_max_tenants_per_account" => "softMaxTenantsPerAccount",
+        "quality_probe" => "qualityProbe",
         "usage_retention_days" => "usageRetentionDays",
         _ => "settings",
     })

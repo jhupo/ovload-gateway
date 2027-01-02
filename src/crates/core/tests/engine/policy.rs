@@ -107,6 +107,9 @@ fn policy_decision(decision: AccountScheduleDecision) -> RequestPolicyContext {
 
 fn context() -> AccountSelectionContext {
     AccountSelectionContext {
+        client_os: None,
+        tenant_tracker: None,
+        caller_key: None,
         policy: AccountSelectionPolicy::new(RotationStrategy::Sticky, NonZeroU32::new(2).unwrap()),
         now: SystemTime::now(),
         excluded_accounts: BTreeSet::new(),

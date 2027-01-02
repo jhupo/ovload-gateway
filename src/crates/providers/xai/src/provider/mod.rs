@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use async_trait::async_trait;
 use futures::{StreamExt, future::BoxFuture};
 use ovload_core::account::{
-    AccountEligibilityPolicy, AccountFeedbackStats, ProviderAccount, ProviderAccountId,
+    AccountFeedbackStats, ProviderAccount, ProviderAccountId,
     ProviderAccountStore,
 };
 use ovload_core::engine::continuation::ContinuationBinding;
@@ -249,8 +249,9 @@ impl GrokBuildProvider {
     async fn request_wire_profile(
         &self,
         context: &AttemptContext,
+        selected: &SelectedGrokSession,
     ) -> Result<XaiWireProfileState, ProviderError> {
-        let profile = match context.request_profile() {
+        let mut profile = match context.request_profile() {
             Some(profile) => serde_json::from_value(serde_json::Value::Object(
                 profile.expose_to_provider().clone(),
             ))
@@ -264,6 +265,9 @@ impl GrokBuildProvider {
                 provider_error(ProviderErrorKind::ProviderInfrastructureUnavailable, UpstreamSendState::NotSent)
             })?,
         };
+        if let Some(os) = context.effective_oauth_os(selected.client_os) {
+            crate::transport::client_profile::GrokClientProfileSelection::apply_account_os(&mut profile, os);
+        }
         Ok(XaiWireProfileState::new(profile))
     }
 
@@ -435,7 +439,7 @@ impl GrokBuildProvider {
             Arc::clone(&self.selector),
             Arc::clone(&self.transport),
             GrokStreamAttempt {
-                wire_profile: self.request_wire_profile(&context).await?,
+                wire_profile: self.request_wire_profile(&context, &selected).await?,
                 credential_recovery: Arc::clone(&self.credential_recovery),
                 responses_url: self.responses_url.clone(),
                 request: upstream_request,
@@ -511,7 +515,7 @@ impl GrokBuildProvider {
             Arc::clone(&self.selector),
             Arc::clone(&self.transport),
             GrokCompactionStreamAttempt {
-                wire_profile: self.request_wire_profile(&context).await?,
+                wire_profile: self.request_wire_profile(&context, &selected).await?,
                 credential_recovery: Arc::clone(&self.credential_recovery),
                 responses_url: self.responses_url.clone(),
                 request: upstream_request,

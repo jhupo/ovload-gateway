@@ -7,6 +7,7 @@ import {
   settingsFor,
   upstreamAccounts,
   type AccountConnection,
+  type AccountSettings,
   type AccountUpstreamProtocol,
   type UpstreamAccount,
 } from '@/api/upstream-accounts'
@@ -30,7 +31,7 @@ import {
   validApiKey,
 } from './connection'
 import { AccountConnectionFields } from './connection-fields'
-import { invalidSettings } from './settings'
+import { accountChanges, invalidSettings } from './settings'
 import { AccountSettingsFields } from './settings-fields'
 
 export function AccountEditor({
@@ -45,7 +46,11 @@ export function AccountEditor({
   const { t } = useTranslation()
   const tr = (key: string) => t(`upstreamAccounts.${key}`)
   const [name, setName] = useState(account.name)
-  const [initial] = useState(() => settingsFor(account))
+  const [initial] = useState<AccountSettings>(() => ({
+    ...settingsFor(account),
+    ...(account.authenticationKind === 'oauth' && { clientOsPersona: account.clientOsPersona }),
+    qualityScheduleOverride: account.qualityStatus?.scheduleOverride ?? null,
+  }))
   const [settings, setSettings] = useState(initial)
   const [proxyId, setProxyId] = useState(account.outboundProxyId ?? '')
   const [pending, setPending] = useState(false)
@@ -132,7 +137,7 @@ export function AccountEditor({
     try {
       await upstreamAccounts.update(
         account,
-        settings,
+        accountChanges(initial, settings),
         proxyId,
         connection,
         name.trim()

@@ -486,6 +486,8 @@ async fn quota_refresh_rejects_a_concurrent_credential_revision() {
         id.clone(),
         account.revision(),
         ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: id.clone(),
             name: account.name().to_owned(),
             email: account.email().map(str::to_owned),

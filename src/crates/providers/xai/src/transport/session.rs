@@ -13,7 +13,6 @@ use ovload_core::account::{
     AccountCapacitySnapshot, AccountEligibilityPolicy, AccountSelectionPolicy, CredentialRevision,
     ProviderAccountId,
 };
-use ovload_core::engine::policy::RequestPolicyContext;
 use ovload_core::policy::ClientApiKeyId;
 use ovload_core::routing::{FrozenAccountScope, UpstreamModelId};
 use sha2::{Digest as _, Sha256};
@@ -101,6 +100,7 @@ impl<T> GrokSessionLeaseGuard for T where T: Send + Sync + 'static {}
 
 /// 一个选中的 OAuth 会话及其持有的活跃 lease
 pub struct SelectedGrokSession {
+    pub(crate) client_os: Option<ovload_core::account::ClientOsFamily>,
     account_snapshot: Option<ovload_core::account::AccountHistorySnapshot>,
     account_id: ProviderAccountId,
     credential_revision: CredentialRevision,
@@ -138,6 +138,7 @@ impl SelectedGrokSession {
         }
         Ok(Self {
             account_snapshot: None,
+            client_os: None,
             account_id,
             credential_revision,
             access_token,
@@ -249,180 +250,75 @@ impl fmt::Debug for SelectedGrokSession {
 /// 单次 selector 调用的入参，持有冻结且不含密钥的尝试视图
 #[derive(Debug, Clone)]
 pub struct GrokSessionSelection {
-    pub(crate) upstream_context: Option<ovload_core::engine::AttemptContext>,
+    pub(crate) attempt: ovload_core::engine::AttemptContext,
     pub(crate) adapter_required: bool,
-    pub(crate) lease_metadata: Option<Arc<ovload_core::provider_ports::ProviderLeaseMetadata>>,
     upstream_model: UpstreamModelId,
-    excluded_accounts: BTreeSet<ProviderAccountId>,
     required_account: Option<ProviderAccountId>,
-    account_selection_policy: AccountSelectionPolicy,
-    eligibility: AccountEligibilityPolicy,
     affinity: Option<GrokSessionAffinityKey>,
-    deadline: ovload_core::lifecycle::Deadline,
-    cancellation: ovload_core::lifecycle::CancellationToken,
     account_scope: Arc<FrozenAccountScope>,
-    client_api_key_id: ClientApiKeyId,
-    concurrency_wait_budget: ovload_core::concurrency::ConcurrencyWaitBudget,
-    request_policy: Option<RequestPolicyContext>,
-    attempt_index: std::num::NonZeroU32,
 }
 
 impl GrokSessionSelection {
-    pub(crate) fn with_lease_metadata(
-        mut self,
-        metadata: Option<Arc<ovload_core::provider_ports::ProviderLeaseMetadata>>,
-    ) -> Self {
-        self.lease_metadata = metadata;
-        self
-    }
-
-    pub(crate) fn with_cancellation(
-        mut self,
-        cancellation: ovload_core::lifecycle::CancellationToken,
-    ) -> Self {
-        self.cancellation = cancellation;
-        self
-    }
-
-    pub(crate) fn cancellation(&self) -> &ovload_core::lifecycle::CancellationToken {
-        &self.cancellation
-    }
-
-    /// 创建不可变的选择请求
-    #[must_use]
     pub fn new(
         upstream_model: UpstreamModelId,
-        excluded_accounts: BTreeSet<ProviderAccountId>,
+        attempt: ovload_core::engine::AttemptContext,
         required_account: Option<ProviderAccountId>,
-        account_selection_policy: AccountSelectionPolicy,
-        deadline: impl Into<ovload_core::lifecycle::Deadline>,
         account_scope: Arc<FrozenAccountScope>,
-        client_api_key_id: ClientApiKeyId,
     ) -> Self {
         Self {
-            lease_metadata: None,
-            upstream_context: None,
+            attempt,
             adapter_required: false,
             upstream_model,
-            excluded_accounts,
             required_account,
-            account_selection_policy,
-            eligibility: AccountEligibilityPolicy::Enforce,
             affinity: None,
-            deadline: deadline.into(),
-            cancellation: ovload_core::lifecycle::CancellationToken::new(),
             account_scope,
-            client_api_key_id,
-            concurrency_wait_budget: ovload_core::concurrency::ConcurrencyWaitBudget::default(),
-            request_policy: None,
-            attempt_index: std::num::NonZeroU32::MIN,
         }
     }
 
-    /// 附着普通数据面请求冻结的插件策略；管理诊断保持空值
-    #[must_use]
-    pub(crate) fn with_request_policy(
-        mut self,
-        policy: Option<RequestPolicyContext>,
-        attempt_index: std::num::NonZeroU32,
-    ) -> Self {
-        self.request_policy = policy;
-        self.attempt_index = attempt_index;
-        self
-    }
-
-    /// 附着仅由显式客户端会话派生的账号亲和键
     #[must_use]
     pub fn with_affinity(mut self, affinity: Option<GrokSessionAffinityKey>) -> Self {
         self.affinity = affinity;
         self
     }
 
-    /// 延续 Core 的请求级排队预算
-    #[must_use]
-    pub(crate) fn with_concurrency_wait_budget(
-        mut self,
-        budget: ovload_core::concurrency::ConcurrencyWaitBudget,
-    ) -> Self {
-        self.concurrency_wait_budget = budget;
-        self
-    }
-
-    pub(crate) const fn concurrency_wait_budget(
-        &self,
-    ) -> &ovload_core::concurrency::ConcurrencyWaitBudget {
-        &self.concurrency_wait_budget
-    }
-
-    /// 为固定账号的管理端诊断指定本地可用性判定策略
-    #[must_use]
-    pub(crate) const fn with_eligibility_policy(
-        mut self,
-        eligibility: AccountEligibilityPolicy,
-    ) -> Self {
-        self.eligibility = eligibility;
-        self
-    }
-
-    /// 返回冻结的上游模型
-    #[must_use]
     pub const fn upstream_model(&self) -> &UpstreamModelId {
         &self.upstream_model
     }
 
-    /// 返回协调方已尝试过的账号
-    #[must_use]
     pub const fn excluded_accounts(&self) -> &BTreeSet<ProviderAccountId> {
-        &self.excluded_accounts
+        self.attempt.excluded_accounts()
     }
 
-    /// 返回 Core 约束下本次调用唯一允许的账号
-    #[must_use]
     pub const fn required_account(&self) -> Option<&ProviderAccountId> {
         self.required_account.as_ref()
     }
 
-    /// 返回冻结的全局账号调度策略
-    #[must_use]
     pub const fn account_selection_policy(&self) -> AccountSelectionPolicy {
-        self.account_selection_policy
+        self.attempt.account_selection_policy()
     }
 
-    #[must_use]
     pub const fn eligibility(&self) -> AccountEligibilityPolicy {
-        self.eligibility
+        if self.attempt.is_diagnostic_required_account() {
+            AccountEligibilityPolicy::BypassForDiagnostic
+        } else {
+            AccountEligibilityPolicy::Enforce
+        }
     }
 
-    /// 返回不含原始客户端会话值的账号亲和键
-    #[must_use]
     pub const fn affinity(&self) -> Option<&GrokSessionAffinityKey> {
         self.affinity.as_ref()
     }
 
-    /// 返回限定调度租约的绝对截止时间
-    #[must_use]
     pub const fn deadline(&self) -> ovload_core::lifecycle::Deadline {
-        self.deadline
+        self.attempt.deadline()
     }
 
-    #[must_use]
     pub const fn account_scope(&self) -> &Arc<FrozenAccountScope> {
         &self.account_scope
     }
 
-    #[must_use]
     pub const fn client_api_key_id(&self) -> &ClientApiKeyId {
-        &self.client_api_key_id
-    }
-
-    #[must_use]
-    pub(crate) const fn request_policy(&self) -> Option<&RequestPolicyContext> {
-        self.request_policy.as_ref()
-    }
-
-    #[must_use]
-    pub(crate) const fn attempt_index(&self) -> std::num::NonZeroU32 {
-        self.attempt_index
+        self.attempt.client_api_key_ref()
     }
 }
 

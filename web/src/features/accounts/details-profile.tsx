@@ -338,6 +338,14 @@ export function Profile({
             {[
               ['email', account.email ?? f.unknown],
               ['accountId', account.id],
+              ...(account.authenticationKind === 'oauth' ? [[
+                'deviceOs',
+                [account.clientOsPersona.mode === 'auto' && t('upstreamAccounts.os.auto'),
+                  account.clientOsPersona.os && t(`upstreamAccounts.os.${account.clientOsPersona.os}`)]
+                  .filter(Boolean).join(' · '),
+              ]] : []),
+              ...(account.qualityStatus?.lastProbeError && (!account.enabled || account.status === 'error' || account.qualityStatus.state === 'unknown')
+                ? [['probe.lastProbeError', account.qualityStatus.lastProbeError]] : []),
               [
                 'proxy',
                 account.outboundProxyEndpoint ?? t('upstreamAccounts.direct'),

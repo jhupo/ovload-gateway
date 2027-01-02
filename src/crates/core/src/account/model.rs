@@ -782,6 +782,8 @@ impl AccountHistorySnapshot {
 /// 账号持久事实；代理认证信息只通过显式 secret accessor 读取
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderAccount {
+    os_persona: super::AccountOsPersona,
+    quality: Option<super::AccountQualitySnapshot>,
     id: ProviderAccountId,
     provider: ProviderKind,
     name: String,
@@ -808,6 +810,33 @@ pub struct ProviderAccount {
 }
 
 impl ProviderAccount {
+    pub fn with_os_persona(mut self, persona: super::AccountOsPersona) -> Self {
+        self.os_persona = persona;
+        self
+    }
+
+    pub fn with_quality(mut self, quality: Option<super::AccountQualitySnapshot>) -> Self {
+        self.quality = quality;
+        self
+    }
+
+    pub fn needs_auto_os_lock(&self) -> bool {
+        self.authentication_kind() == "oauth" && self.os_persona().needs_auto_lock()
+    }
+
+    #[must_use]
+    pub const fn os_persona(&self) -> super::AccountOsPersona {
+        self.os_persona
+    }
+
+    pub fn quality(&self) -> Option<&super::AccountQualitySnapshot> {
+        self.quality.as_ref()
+    }
+
+    pub fn quality_state(&self) -> super::AccountQualityState {
+        self.quality().map(|quality| quality.state).unwrap_or_default()
+    }
+
     /// 创建账号快照
     #[must_use]
     pub const fn new(
@@ -828,6 +857,8 @@ impl ProviderAccount {
             upstream_user_id,
             upstream_account_id: None,
             plan_type: None,
+            os_persona: super::AccountOsPersona::Auto(None),
+            quality: None,
             authentication_kind,
             revision,
             enabled: true,
@@ -1198,6 +1229,8 @@ impl fmt::Debug for NewProviderAccount {
 /// 不改 credential revision 的管理字段更新
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderAccountUpdate {
+    pub os_persona: Option<super::AccountOsPersona>,
+    pub quality_schedule_override: Option<Option<bool>>,
     pub account_id: ProviderAccountId,
     pub name: String,
     pub email: Option<String>,

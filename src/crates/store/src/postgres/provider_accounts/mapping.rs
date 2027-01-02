@@ -10,6 +10,8 @@ pub(crate) fn admin_account_record(
     summary: ProviderAccountSummary,
 ) -> AdminStoreResult<AccountRecord> {
     Ok(AccountRecord {
+        os_persona: summary.os_persona,
+        quality: summary.quality,
         outbound_proxy_id: summary.outbound_proxy_id,
         outbound_proxy_enabled: summary.outbound_proxy_enabled,
         outbound_proxy: summary.outbound_proxy,
@@ -51,6 +53,8 @@ pub(crate) fn prepared_account(
     credential: PreparedCredentialCreate,
 ) -> StoreResult<NewProviderAccount> {
     Ok(NewProviderAccount {
+        os_persona: Default::default(),
+        quality: None,
         outbound_proxy: credential.outbound_proxy,
         id: credential.account_id.as_str().to_owned(),
         provider_kind: credential.provider_kind.as_str().to_owned(),

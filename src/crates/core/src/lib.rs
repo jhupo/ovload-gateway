@@ -57,6 +57,7 @@ use task::{WorkerContribution, WorkerDefinitionError};
 /// Store 提供给数据面 Core 的封闭能力集合
 #[derive(Clone)]
 pub struct CoreStorePorts {
+    os_locker: Option<Arc<dyn account::AccountOsLocker>>,
     model_pricing_defaults: Arc<metering::PricingOverrides>,
     execution: Arc<dyn ExecutionStore>,
     model_key_authority: Arc<dyn ModelKeyAuthority>,
@@ -113,6 +114,7 @@ impl CoreStorePorts {
             budget: None,
             session_affinity: None,
             client_retry: None,
+            os_locker: None,
             content_audit: None,
         }
     }
@@ -120,6 +122,12 @@ impl CoreStorePorts {
     #[must_use]
     pub fn with_budget(mut self, budget: Arc<dyn engine::budget::ClientBudgetPort>) -> Self {
         self.budget = Some(budget);
+        self
+    }
+
+    #[must_use]
+    pub fn with_os_locker(mut self, locker: Arc<dyn account::AccountOsLocker>) -> Self {
+        self.os_locker = Some(locker);
         self
     }
 
@@ -245,6 +253,7 @@ fn build_execution_service(
         Arc::clone(&ports.continuation),
         Arc::clone(&ports.diagnostics),
     );
+    service.os_locker.clone_from(&ports.os_locker);
     if let Some(budget) = &ports.budget {
         service = service.with_budget(Arc::clone(budget));
     }

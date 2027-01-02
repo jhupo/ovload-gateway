@@ -128,6 +128,8 @@ pub(super) fn account_view(
             total_slots: capacity.total_slots,
         },
         weight: account.weight.get(),
+        client_os_persona: account.os_persona,
+        quality_status: account.quality,
         model_access: account.model_access,
         outbound_proxy_id: account.outbound_proxy_id,
         outbound_proxy_endpoint: account

@@ -82,6 +82,7 @@ pub struct ProxyRecord {
     pub proxy: OutboundProxy,
     pub revision: Revision,
     pub account_count: u64,
+    pub oauth_account_counts: std::collections::BTreeMap<String, u64>,
     pub last_test_at: Option<DateTime<Utc>>,
     pub last_test: Option<ProxyTestResult>,
     pub created_at: DateTime<Utc>,

@@ -492,7 +492,17 @@ impl ClaudeProvider {
             .and_then(Value::as_str)
             .ok_or_else(admin_invalid)?;
         let client = oauth_client(pending.outbound_proxy())?;
-        let profile = self.active_request_profile().await.map_err(|_| admin_unavailable())?;
+        let mut profile = self.active_request_profile().await.map_err(|_| admin_unavailable())?;
+        let existing = match pending.target() {
+            AuthorizationMutationTarget::Create { .. } => None,
+            AuthorizationMutationTarget::Reauthorize { account_id } => {
+                let account = self.account(account_id).await.map_err(|_| admin_invalid())?;
+                if let Some(os) = account.os_persona().effective_os() {
+                    profile = Some(profile::apply_account_os(profile.as_ref().unwrap_or(&profile::defaults()), os));
+                }
+                Some(account)
+            }
+        };
         let token_body = json!({
             "grant_type": "authorization_code",
             "client_id": CLAUDE_CLIENT_ID,
@@ -573,11 +583,8 @@ impl ClaudeProvider {
                     credential_observed_at: Utc::now(),
                 }))
             }
-            AuthorizationMutationTarget::Reauthorize { account_id } => {
-                let account = self
-                    .account(account_id)
-                    .await
-                    .map_err(|_| admin_invalid())?;
+            AuthorizationMutationTarget::Reauthorize { .. } => {
+                let account = existing.ok_or_else(admin_invalid)?;
                 if account.upstream_user_id() != Some(token_subject.as_str()) {
                     return Err(ProviderAdminError::new(ProviderAdminErrorKind::Conflict));
                 }
@@ -699,6 +706,10 @@ impl OAuthRefresh {
         let client = oauth_client(account.outbound_proxy())?;
         let profile = super::load_request_profile(&self.ports, &self.kind).await
             .map_err(|_| admin_unavailable())?;
+        let profile = match account.os_persona().effective_os() {
+            Some(os) => Some(profile::apply_account_os(profile.as_ref().unwrap_or(&profile::defaults()), os)),
+            None => profile,
+        };
         match post_oauth_json(&client, profile.as_ref(), CLAUDE_TOKEN_URL, None, Some(&body)).await {
             Ok(resp) => Ok((
                 parse_tokens(resp, Some(current))?,
@@ -818,6 +829,8 @@ impl OAuthRefresh {
         let update = CredentialCasUpdate::new(
             account.id().clone(), account.revision(),
             ProviderAccountUpdate {
+                os_persona: None,
+                quality_schedule_override: None,
                 account_id: account.id().clone(), name: account.name().to_owned(),
                 email: account.email().map(str::to_owned), plan_type: account.plan_type().map(str::to_owned),
             },

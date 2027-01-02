@@ -56,6 +56,7 @@ impl ClientTransport {
 /// API 解码后交给 Core 的稳定请求元数据
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionRequestMetadata {
+    pub client_os: Option<crate::account::ClientOsFamily>,
     pub protocol: String,
     pub endpoint: String,
     pub transport: ClientTransport,
@@ -73,6 +74,7 @@ impl ExecutionRequestMetadata {
         };
         // 执行入口可以是内部调用，客户端来源仍属于原始入口快照
         self.client_ip = request.client_ip;
+        self.client_os = request.client_os;
         self.user_agent = request
             .headers
             .iter()

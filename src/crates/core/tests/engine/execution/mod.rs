@@ -148,6 +148,7 @@ fn request(service: &DefaultExecutionService, transport: ClientTransport) -> Sta
         public_model: PublicModelId::new("gpt-start").unwrap(),
         operation: start_operation(),
         metadata: ExecutionRequestMetadata {
+            client_os: None,
             protocol: "openai".to_owned(),
             endpoint: "/v1/responses".to_owned(),
             transport,
@@ -323,6 +324,7 @@ fn provider_http_endpoint_uses_the_same_admission_and_budget_gate() {
             upstream_model: None,
             operation,
             metadata: ExecutionRequestMetadata {
+                client_os: None,
                 protocol: "provider-http".to_owned(),
                 endpoint: "/v1/providers/openai/http/models".to_owned(),
                 transport: ClientTransport::HttpJson,
@@ -364,6 +366,7 @@ fn bound_token_count_reports_an_explicit_unsupported_capability() {
             upstream_model: Some(UpstreamModelId::new("gpt-start").expect("model")),
             operation,
             metadata: ExecutionRequestMetadata {
+                client_os: None,
                 protocol: "token-count".to_owned(),
                 endpoint: "/v1/providers/openai/models/gpt-start/count_tokens".to_owned(),
                 transport: ClientTransport::HttpJson,
@@ -598,6 +601,7 @@ fn reused_client_is_reauthenticated_by_the_current_frontend_plan_without_identit
             public_model: PublicModelId::new("gpt-start").unwrap(),
             operation: start_operation(),
             metadata: ExecutionRequestMetadata {
+                client_os: None,
                 protocol: "openai".into(),
                 endpoint: "/v1/responses".into(),
                 transport: ClientTransport::WebSocket,
@@ -1243,6 +1247,7 @@ fn request_policy_snapshot(
 fn plugin_origin_scope() -> ovload_core::engine::extensions::ExtensionCallScope {
     ovload_core::engine::extensions::ExtensionCallScope::default().with_request(Arc::new(
         ovload_core::engine::extensions::RequestContext {
+            client_os: None,
             method: "POST".into(),
             uri: "/plugin/proxy".into(),
             http_version: "HTTP/1.1".into(),
@@ -1395,6 +1400,7 @@ fn completed_parent_rejects_new_nested_execution_and_cancels_an_active_child() {
             public_model: PublicModelId::new("gpt-start").unwrap(),
             operation: start_operation(),
             metadata: ExecutionRequestMetadata {
+                client_os: None,
                 protocol: "openai".to_owned(),
                 endpoint: "host.model".to_owned(),
                 transport: ClientTransport::InternalPlugin,
@@ -3738,6 +3744,7 @@ fn assert_provider_endpoint_observation(model: Option<&str>) {
         upstream_model: None,
         operation,
         metadata: ExecutionRequestMetadata {
+            client_os: None,
             protocol: "openai".to_owned(),
             endpoint: "/v1/images/generations".to_owned(),
             transport: ClientTransport::HttpJson,
@@ -3789,6 +3796,7 @@ fn known_catalog_should_reject_a_model_that_the_provider_did_not_publish() {
         public_model: PublicModelId::from_client_wire(model).expect("client model"),
         operation: start_operation_for_model(model),
         metadata: ExecutionRequestMetadata {
+            client_os: None,
             protocol: "openai".to_owned(),
             endpoint: "/v1/responses".to_owned(),
             transport: ClientTransport::HttpJson,
@@ -3882,6 +3890,7 @@ fn invalid_continuation_record_should_not_be_forwarded_as_an_external_handle() {
 
 fn execution_metadata_with_continuation() -> ExecutionRequestMetadata {
     ExecutionRequestMetadata {
+        client_os: None,
         protocol: "openai".to_owned(),
         endpoint: "/v1/responses".to_owned(),
         transport: ClientTransport::HttpJson,
@@ -4827,6 +4836,7 @@ fn repeated_connection_failures_never_block_later_requests_for_the_provider() {
             upstream_model: None,
             operation,
             metadata: ExecutionRequestMetadata {
+                client_os: None,
                 protocol: "openai".to_owned(),
                 endpoint: "/v1/images/generations".to_owned(),
                 transport: ClientTransport::HttpJson,
@@ -5557,6 +5567,9 @@ impl ovload_core::engine::provider::AccountScheduler for PolicySelectingProvider
                 },
             }];
             let mut selection = AccountSelectionContext {
+                client_os: None,
+                tenant_tracker: None,
+                caller_key: None,
                 policy: attempt.account_selection_policy(),
                 now: SystemTime::now(),
                 excluded_accounts: attempt.excluded_accounts().clone(),

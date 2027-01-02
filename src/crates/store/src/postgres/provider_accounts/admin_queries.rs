@@ -83,6 +83,7 @@ pub(crate) async fn load_admin_account_page(
                    lower(a.name) like $4 escape '\\' or
                    lower(coalesce(a.email, '')) like $4 escape '\\')
               and ($5::text is null or status.admin_status = $5)
+              and (cardinality($13::text[]) = 0 or coalesce(a.quality_status_json ->> 'state', 'unknown') = any($13))
               and ($6::smallint = 0 or
                    ($6 = 1 and exists (
                      select 1
@@ -107,7 +108,7 @@ pub(crate) async fn load_admin_account_page(
          select coalesce(p.enabled, true) as outbound_proxy_enabled, coalesce(p.max_websocket_connections, 0) as outbound_proxy_max_websocket_connections, coalesce(p.ip_family, 'auto') as outbound_proxy_ip_family, p.auto_location, p.detected_location_json, p.location_country, p.location_region, p.location_city, p.location_timezone, a.outbound_proxy_id, a.outbound_proxy_url, a.id, a.provider_kind, a.name, a.notes, a.email, a.upstream_user_id,
                 a.upstream_account_id, a.plan_type, a.authentication_kind,
                 a.credential_revision, a.has_refresh_token, a.access_token_expires_at,
-                a.next_refresh_at, a.enabled, a.concurrency_limit, a.weight, a.model_access_json,
+                a.next_refresh_at, a.enabled, a.concurrency_limit, a.weight, a.client_os_persona, a.quality_status_json, a.model_access_json,
                 a.credential_state, a.quota_access_state, a.quota_evidence,
                 a.quota_access_observed_at, a.quota_reset_at, a.last_error_reason,
                 a.last_error_message, a.credential_observed_at, a.created_at, a.updated_at,
@@ -164,6 +165,7 @@ pub(crate) async fn load_admin_account_page(
                     .bind(usage_ids)
                     .bind(usage_tokens)
                     .bind(usage_latest)
+                    .bind(query.quality_states.iter().map(|state| state.as_str()).collect::<Vec<_>>())
                     .fetch_all(&mut *snapshot.tx)
                     .await
                     .map_err(|source| postgres_unavailable("load admin account page", source))?;

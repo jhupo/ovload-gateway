@@ -32,7 +32,12 @@ use crate::{
 
 const ENTITY: &str = "outbound proxy";
 const SELECT: &str = "select p.*,
-    (select count(*) from provider_accounts a where a.outbound_proxy_id = p.id) as account_count
+    (select count(*) from provider_accounts a where a.outbound_proxy_id = p.id) as account_count,
+    (select coalesce(jsonb_object_agg(provider_kind, n), '{}'::jsonb) from (
+        select provider_kind, count(*) as n from provider_accounts a
+        where a.outbound_proxy_id = p.id and a.authentication_kind = 'oauth'
+        group by provider_kind
+    ) counts) as oauth_account_counts
     from outbound_proxies p";
 
 #[derive(Clone)]
@@ -150,6 +155,9 @@ fn record(row: PgRow) -> StoreResult<ProxyRecord> {
             .map_err(|source| invalid().with_source(source))?,
         )
         .map_err(|source| invalid().with_source(source))?,
+        oauth_account_counts: row
+            .try_get::<sqlx::types::Json<_>, _>("oauth_account_counts")
+            .map_err(|source| invalid().with_source(source))?.0,
         account_count: u64::try_from(
             row.try_get::<i64, _>("account_count")
                 .map_err(|source| invalid().with_source(source))?,

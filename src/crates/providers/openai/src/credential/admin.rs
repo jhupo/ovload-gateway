@@ -485,6 +485,8 @@ impl CodexCredentialAdmin {
         let credential = CodexCredentialCodec::encode_complete(CodexCredentialData::ApiKey(data))
             .map_err(|_| CodexCredentialAdminError::InvalidCredential)?;
         let profile = ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: current.account.id().clone(),
             name: current.account.name().to_owned(),
             email: None,
@@ -542,6 +544,8 @@ impl CodexCredentialAdmin {
         let credential = CodexCredentialCodec::encode_complete(data)
             .map_err(|_| CodexCredentialAdminError::InvalidCredential)?;
         let profile = ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: current.account.id().clone(),
             name: current.account.name().to_owned(),
             email: current.account.email().map(str::to_owned),
@@ -793,6 +797,8 @@ impl CodexCredentialAdmin {
         let credential = CodexCredentialCodec::encode_complete(data)
             .map_err(|_| CodexCredentialAdminError::InvalidCredential)?;
         let profile = ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: current.account.id().clone(),
             name: current.account.name().to_owned(),
             email: current.account.email().map(str::to_owned),
@@ -859,6 +865,8 @@ impl CodexCredentialAdmin {
         let credential = CodexCredentialCodec::encode_complete(data)
             .map_err(|_| CodexCredentialAdminError::InvalidCredential)?;
         let profile = ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: input.current.account.id().clone(),
             name: input.current.account.name().to_owned(),
             email: input.verified_account.email,

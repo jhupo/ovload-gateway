@@ -7,6 +7,39 @@ use ovload_core::provider_ports::ProviderCooldownPort;
 
 use super::*;
 
+struct OsLocker {
+    accounts: Arc<dyn ProviderAccountStore>,
+    in_flight: Arc<std::sync::Mutex<std::collections::HashSet<ovload_core::account::ProviderAccountId>>>,
+}
+
+impl std::fmt::Debug for OsLocker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OsLocker")
+    }
+}
+
+impl ovload_core::account::AccountOsLocker for OsLocker {
+    fn try_lock_auto_os_persona(
+        &self,
+        id: &ovload_core::account::ProviderAccountId,
+        os: ovload_core::account::ClientOsFamily,
+    ) {
+        let in_flight = Arc::clone(&self.in_flight);
+        if !in_flight.lock().unwrap_or_else(|err| err.into_inner()).insert(id.clone()) {
+            return;
+        }
+        let accounts = Arc::clone(&self.accounts);
+        let id = id.clone();
+        tokio::spawn(async move {
+            let result = accounts.try_lock_auto_os_persona(&id, os).await;
+            in_flight.lock().unwrap_or_else(|err| err.into_inner()).remove(&id);
+            if result.is_err() {
+                tracing::warn!(account_id = id.as_str(), "Failed to lock account OS persona");
+            }
+        });
+    }
+}
+
 /// 已完成连接、迁移与 hydration 的 Store 能力集合
 pub struct StoreBundle {
     monitoring: Arc<dyn ovload_admin::ports::monitoring::MonitoringStore>,
@@ -337,6 +370,10 @@ async fn connect(
         postgres::PgContentAudit::new(pool.clone()).with_settings_cipher(credential_cipher.clone()),
     ))
     .with_session_affinity(Arc::clone(&provider_session_affinity))
+    .with_os_locker(Arc::new(OsLocker {
+        accounts: Arc::clone(&account_store),
+        in_flight: Default::default(),
+    }))
     .with_client_retry_store(Arc::new(redis::RedisClientRetryRepository::new(
         redis_connection.clone(),
         REDIS_NAMESPACE,

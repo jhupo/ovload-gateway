@@ -116,6 +116,9 @@ impl OpenAiService {
         protocol: &'static str,
     ) -> Result<StartedExecution, GatewayError> {
         let (operation, metadata) = request.into_parts();
+        let client_os = metadata.client_os.or_else(|| {
+            prepared.extension_scope().request().and_then(|request| request.client_os)
+        });
         let public_model = PublicModelId::from_client_wire(metadata.requested_model().to_owned())
             .map_err(|_| {
             GatewayError::new(
@@ -136,6 +139,7 @@ impl OpenAiService {
                     public_model,
                     operation,
                     metadata: ExecutionRequestMetadata {
+                        client_os,
                         protocol: protocol.to_owned(),
                         endpoint: endpoint.to_owned(),
                         transport,
@@ -161,6 +165,7 @@ impl OpenAiService {
         endpoint: String,
     ) -> Result<StartedExecution, GatewayError> {
         let metadata = ExecutionRequestMetadata {
+            client_os: prepared.extension_scope().request().and_then(|request| request.client_os),
             protocol: "openai".to_owned(),
             endpoint,
             transport: ClientTransport::HttpJson,

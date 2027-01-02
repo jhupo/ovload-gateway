@@ -1183,6 +1183,7 @@ pub trait AccountScheduler: Send + Sync {
 
 /// The selected account lease stays owned by the dispatch future until it is consumed or dropped.
 pub struct ScheduledProviderAttempt {
+    needs_auto_os_lock: bool,
     provider: ProviderKind,
     account_id: ProviderAccountId,
     dispatch: BoxFuture<'static, Result<ProviderStream, ProviderError>>,
@@ -1198,8 +1199,15 @@ impl ScheduledProviderAttempt {
         Self {
             provider,
             account_id,
+            needs_auto_os_lock: false,
             dispatch,
         }
+    }
+
+    #[must_use]
+    pub fn with_auto_os_lock(mut self, needed: bool) -> Self {
+        self.needs_auto_os_lock = needed;
+        self
     }
 
     /// A scheduler may already have prepared a cold stream without sending any request.
@@ -1312,6 +1320,16 @@ impl dyn AccountScheduler {
                 ProviderErrorKind::Timeout,
                 UpstreamSendState::NotSent,
             )));
+        }
+        if !context.is_diagnostic_required_account() {
+            if let Some(tracker) = &context.request.tenant_tracker {
+                tracker.record(scheduled.provider(), &account, context.client_api_key_ref(), std::time::Instant::now());
+            }
+            if scheduled.needs_auto_os_lock
+                && let (Some(locker), Some(os)) = (&context.request.os_locker, context.client_os())
+            {
+                locker.try_lock_auto_os_persona(&account, os);
+            }
         }
         let stream = scheduled
             .dispatch()

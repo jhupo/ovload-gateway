@@ -237,7 +237,7 @@ impl SelectorFixture {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        GrokSessionSelection::new(
+        selection_request(
             UpstreamModelId::new(upstream_model).expect("model"),
             excluded,
             required_account,
@@ -869,6 +869,8 @@ async fn catalog_without_responses_support_excludes_only_unsupported_account() {
     fixture
         .store
         .update_account(ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: supported_id.clone(),
             name: supported.name().to_owned(),
             email: supported.email().map(str::to_owned),
@@ -1100,9 +1102,31 @@ async fn bare_402_cooldown_expires_and_account_recovers_without_persisted_exhaus
     assert_eq!(recovered.account_id(), &selected);
 }
 
+fn selection_request(
+    model: UpstreamModelId,
+    excluded: BTreeSet<ProviderAccountId>,
+    required: Option<ProviderAccountId>,
+    policy: AccountSelectionPolicy,
+    deadline: impl Into<ovload_core::lifecycle::Deadline>,
+    scope: Arc<FrozenAccountScope>,
+    key: ClientApiKeyId,
+) -> GrokSessionSelection {
+    use ovload_core::engine::{AccountAttemptContext, AttemptContext, ModelRequestId, RequestAttemptContext};
+    let attempt = AttemptContext::new(
+        RequestAttemptContext::new(ModelRequestId::new("req_selector").unwrap(), key),
+        std::num::NonZeroU32::MIN,
+        deadline,
+        policy,
+        AccountAttemptContext::new(excluded, required.clone(), None),
+        None,
+        ovload_core::lifecycle::CancellationToken::new(),
+    );
+    GrokSessionSelection::new(model, attempt, required, scope)
+}
+
 fn queue_request(fixture: &SelectorFixture, timeout: Duration) -> GrokSessionSelection {
     let request = fixture.request(BTreeSet::new());
-    GrokSessionSelection::new(
+    selection_request(
         request.upstream_model().clone(),
         BTreeSet::new(),
         None,
@@ -1142,7 +1166,7 @@ async fn smart_queue_weight_changes_the_selected_wait_queue_and_respects_require
         }
         let make_request = |required| {
             let request = fixture.request(BTreeSet::new());
-            GrokSessionSelection::new(
+            selection_request(
                 request.upstream_model().clone(),
                 BTreeSet::new(),
                 required,
@@ -1328,7 +1352,7 @@ async fn model_access_excludes_a_required_xai_account_before_acquiring_a_lease()
         ClientRoutingScope::all_accounts(),
     ));
     for (required, succeeds) in [(Some(restricted), false), (None, true)] {
-        let request = GrokSessionSelection::new(
+        let request = selection_request(
             UpstreamModelId::new("grok-4.5").expect("model"),
             BTreeSet::new(),
             required,

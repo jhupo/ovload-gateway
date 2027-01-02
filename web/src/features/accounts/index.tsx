@@ -68,7 +68,7 @@ import {
 } from './presentation'
 import { invalidateAccountQueries } from './query-cache'
 
-type AccountAction = 'toggle' | 'refresh' | 'quota' | 'recover'
+type AccountAction = 'toggle' | 'refresh' | 'quota' | 'recover' | 'quality'
 type Command = { owner: string } & (
   | { action: AccountAction; account: UpstreamAccount }
   | { action: 'delete'; accounts: UpstreamAccount[] }
@@ -107,6 +107,7 @@ function AccountsContent() {
   const status = routeSearch.status ?? 'all'
   const group = routeSearch.group ?? 'all'
   const filters: ColumnFiltersState = [
+    ...(routeSearch.qualityStates?.length ? [{ id: 'qualityStates', value: routeSearch.qualityStates }] : []),
     ...(provider !== 'all' ? [{ id: 'provider', value: [provider] }] : []),
     ...(status !== 'all' ? [{ id: 'status', value: [status] }] : []),
   ]
@@ -145,7 +146,7 @@ function AccountsContent() {
   if (group !== 'all') params.set('groupId', group)
   for (const filter of filters) {
     const values = filter.value as string[]
-    if (values.length === 1) params.set(filter.id, values[0])
+    if (values.length) params.set(filter.id, values.join(','))
   }
   if (sorting[0]) {
     params.set('sortBy', sorting[0].id)
@@ -177,6 +178,14 @@ function AccountsContent() {
       if (useIdentitySession.getState().session?.id !== command.owner)
         throw new Error(tr('sessionChanged'))
       switch (command.action) {
+        case 'quality': {
+          const loading = toast.loading(tr('probing'))
+          try {
+            return await upstreamAccounts.runQualityProbe(command.account.id)
+          } finally {
+            toast.dismiss(loading)
+          }
+        }
         case 'delete': {
           const byProvider = new Map<string, string[]>()
           for (const { provider, id } of command.accounts) {
@@ -218,7 +227,9 @@ function AccountsContent() {
         setRowSelection({})
         focusAccount()
       }
-      toast.success(tr('saved'))
+      if (command.action === 'quality') {
+        toast.success(tr('probeComplete'), { id: 'upstream-account-command' })
+      } else toast.success(tr('saved'))
     },
     onError: (error, command) => {
       if (useIdentitySession.getState().session?.id !== command.owner) return
@@ -226,7 +237,7 @@ function AccountsContent() {
         setDeleting([])
         setRowSelection({})
       }
-      if (command.action === 'delete' || command.action === 'refresh') {
+      if (command.action === 'delete' || command.action === 'refresh' || command.action === 'quality') {
         void invalidateAccountQueries(client, command.owner)
       }
       toast.error(
@@ -303,7 +314,7 @@ function AccountsContent() {
       pagination,
       sorting,
       columnFilters: filters,
-      columnVisibility,
+      columnVisibility: { ...columnVisibility, qualityStates: false },
       globalFilter: search,
     },
     onPaginationChange: setPagination,
@@ -323,6 +334,7 @@ function AccountsContent() {
           ...previous,
           provider: value('provider') as typeof previous.provider,
           status: value('status') as typeof previous.status,
+          qualityStates: next.find((filter) => filter.id === 'qualityStates')?.value as typeof previous.qualityStates,
         }),
         replace: true,
       })
@@ -441,6 +453,13 @@ function AccountsContent() {
                     'disabled',
                     'error',
                   ].map((value) => ({ value, label: tr(`statuses.${value}`) })),
+                },
+                {
+                  columnId: 'qualityStates',
+                  title: tr('quality'),
+                  options: ['normal', 'suspected', 'degraded'].map((value) => ({
+                    value, label: tr(`qualityStates.${value}`),
+                  })),
                 },
               ]}
             />
@@ -658,6 +677,8 @@ function AccountsContent() {
           <AccountDetails
             key={`${detail.account.id}-${detail.panel}`}
             account={detail.account}
+            probingDisabled={mutation.isPending || directory.isRefetchError}
+            onProbe={(account) => send('quality', account)}
             panel={detail.panel}
             onClose={() => {
               setDetail(null)

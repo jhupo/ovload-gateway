@@ -1,5 +1,27 @@
 {
   "title": "Upstream Accounts",
+  "quality": "Quality",
+  "qualityProbe": "Quality Probe",
+  "probing": "Probing quality…",
+  "probeComplete": "Quality probe complete",
+  "qualityStates": {
+    "normal": "Quality normal",
+    "suspected": "Suspected",
+    "degraded": "Degraded",
+    "unknown": "Unknown"
+  },
+  "probe": {
+    "score": "Score",
+    "model": "Model",
+    "reasoningTokens": "Reasoning tokens",
+    "checkedAt": "Checked",
+    "lastProbeError": "Probe error"
+  },
+  "deviceOs": "Device OS",
+  "os": { "auto": "Auto", "windows": "Windows", "macos": "macOS", "linux": "Linux" },
+  "resetOs": "Reset to auto",
+  "scheduledQuality": "Scheduled quality probe",
+  "schedule": { "inherit": "Inherit", "enabled": "Enabled", "disabled": "Disabled" },
   "geminiObservation": "Gemini plan and model access",
   "geminiPaidTier": "Paid tier",
   "geminiCurrentTier": "Current tier",

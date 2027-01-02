@@ -287,6 +287,9 @@ impl ContinuationAttempt {
 /// Provider 每次执行可见的 request-local context
 #[derive(Debug, Clone)]
 pub struct RequestAttemptContext {
+    client_os: Option<crate::account::ClientOsFamily>,
+    tenant_tracker: Option<Arc<crate::account::AccountTenantTracker>>,
+    os_locker: Option<Arc<dyn crate::account::AccountOsLocker>>,
     model_key_authority: Option<authentication::ModelKeyExecutionGuard>,
     request_body_limit: Option<usize>,
     lease_metadata: Option<Arc<crate::provider_ports::ProviderLeaseMetadata>>,
@@ -410,6 +413,9 @@ impl RequestAttemptContext {
     #[must_use]
     pub fn new(request_id: ModelRequestId, client_api_key_ref: ClientApiKeyId) -> Self {
         Self {
+            client_os: None,
+            tenant_tracker: None,
+            os_locker: None,
             model_key_authority: None,
             response_control: None,
             request_body_limit: None,
@@ -1045,7 +1051,20 @@ impl AttemptContext {
         &self.cancellation
     }
 
-    /// 使用冻结策略选择账号；没有匹配策略时委托现有 `AccountSelector`
+    pub const fn client_os(&self) -> Option<crate::account::ClientOsFamily> {
+        self.request.client_os
+    }
+
+    /// Use the OS being locked on this attempt, without waiting for persistence.
+    #[must_use]
+    pub fn effective_oauth_os(
+        &self,
+        stored: Option<crate::account::ClientOsFamily>,
+    ) -> Option<crate::account::ClientOsFamily> {
+        stored.or_else(|| self.client_os().filter(|_| !self.is_diagnostic_required_account()))
+    }
+
+    /// Use the frozen selection policy or delegate to the default account selector.
     pub async fn select_account<'a>(
         &self,
         provider: &ProviderKind,
@@ -1053,6 +1072,9 @@ impl AttemptContext {
         candidates: &'a [AccountCandidate],
         context: &mut AccountSelectionContext,
     ) -> Result<Option<AccountSelection<'a>>, policy::AccountPolicyError> {
+        context.client_os = self.client_os();
+        context.tenant_tracker.clone_from(&self.request.tenant_tracker);
+        context.caller_key = context.tenant_tracker.as_ref().map(|_| self.client_api_key_ref().clone());
         match self.request.request_policy() {
             Some(policy) => {
                 policy
@@ -1062,6 +1084,36 @@ impl AttemptContext {
             None => Ok(crate::account::AccountSelector.select(candidates, context)),
         }
     }
+}
+
+#[test]
+fn oauth_attempt_uses_the_triggering_os_only_for_unlocked_non_diagnostic_requests() {
+    use crate::account::{AccountOsPersona, ClientOsFamily, RotationStrategy};
+
+    let mut request = RequestAttemptContext::new(
+        ModelRequestId::new("req_os").unwrap(),
+        ClientApiKeyId::new("key_os").unwrap(),
+    );
+    request.client_os = Some(ClientOsFamily::Windows);
+    let mut attempt = AttemptContext::new(
+        request,
+        NonZeroU32::MIN,
+        Deadline::default(),
+        AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::MIN),
+        AccountAttemptContext::default(),
+        None,
+        CancellationToken::new(),
+    );
+    let unlocked = AccountOsPersona::Auto(None);
+    assert_eq!(attempt.effective_oauth_os(unlocked.effective_os()), Some(ClientOsFamily::Windows));
+    for persona in [AccountOsPersona::Auto(Some(ClientOsFamily::Linux)), AccountOsPersona::Pinned(ClientOsFamily::Macos)] {
+        assert_eq!(attempt.effective_oauth_os(persona.effective_os()), persona.effective_os());
+    }
+    attempt.account = AccountAttemptContext::diagnostic(
+        Default::default(), ProviderAccountId::new("acct_os").unwrap(), None,
+    );
+    assert_eq!(attempt.effective_oauth_os(None), None);
+    assert_eq!(attempt.effective_oauth_os(Some(ClientOsFamily::Linux)), Some(ClientOsFamily::Linux));
 }
 
 /// 创建唯一 `model_requests` 行所需的入口事实
@@ -1367,6 +1419,9 @@ pub enum EngineError {
 
 /// Engine 只组合 Store 与 Provider Registry；重试算法完全位于 coordinator
 pub struct GatewayEngine<S: ?Sized> {
+    client_os: Option<crate::account::ClientOsFamily>,
+    tenant_tracker: Option<Arc<crate::account::AccountTenantTracker>>,
+    os_locker: Option<Arc<dyn crate::account::AccountOsLocker>>,
     store: Arc<S>,
     providers: provider::ProviderRegistry,
     client_retry: Option<Arc<dyn client_retry::ClientRetryStore>>,
@@ -1376,6 +1431,9 @@ impl<S: ?Sized> GatewayEngine<S> {
     #[must_use]
     pub const fn new(store: Arc<S>, providers: provider::ProviderRegistry) -> Self {
         Self {
+            client_os: None,
+            tenant_tracker: None,
+            os_locker: None,
             store,
             providers,
             client_retry: None,

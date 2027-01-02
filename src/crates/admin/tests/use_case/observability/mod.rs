@@ -1254,6 +1254,8 @@ impl SettingsStore for FixtureSettingsStore {
                 retryable_http_statuses: Vec::new(),
                 openai_session_affinity_ttl_hours: 24,
                 responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
+                soft_max_tenants_per_account: 2,
+                quality_probe: Default::default(),
                 smart_scheduling: ovload_core::account::SmartSchedulingConfig::default(),
                 min_codex_desktop_version: None,
                 min_codex_cli_version: None,

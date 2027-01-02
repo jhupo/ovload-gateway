@@ -89,7 +89,7 @@ impl GeminiProvider {
         attempt.source = None;
         attempt.account_info = None;
         let token = env.access_secret();
-        let user_agent = self.active_user_agent().await;
+        let user_agent = self.active_user_agent(account.os_persona().effective_os()).await;
         let (project, account_info) = resolve_or_onboard_project(
             client,
             self.config(),
@@ -455,7 +455,7 @@ impl GeminiProvider {
                             &client,
                             self.config(),
                             &env.access_secret(),
-                            self.active_user_agent().await,
+                            self.active_user_agent(account.os_persona().effective_os()).await,
                         ),
                     )
                     .await

@@ -12,6 +12,8 @@ use crate::concurrency::{CapacityWait, ConcurrencyQueuePolicy, QueueRejection};
 use crate::identity::ProviderKind;
 use crate::lifecycle::Deadline;
 use crate::operation::Operation;
+use crate::policy::ClientApiKeyId;
+use super::{AccountQualityState, ClientOsFamily, DegradedAccountAction};
 
 use super::{
     AccountConcurrency, AccountStatus, ProviderAccount, ProviderAccountId, SmartSchedulingConfig,
@@ -90,6 +92,8 @@ impl AccountAffinity {
 /// 从 `runtime_settings` 冻结到一次请求计划的账号调度策略
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccountSelectionPolicy {
+    soft_max_tenants_per_account: u32,
+    degraded_account_action: DegradedAccountAction,
     strategy: RotationStrategy,
     smart_scheduling: SmartSchedulingConfig,
     max_concurrent_per_account: AccountConcurrency,
@@ -109,6 +113,8 @@ impl AccountSelectionPolicy {
     ) -> Self {
         Self {
             strategy,
+            soft_max_tenants_per_account: 2,
+            degraded_account_action: DegradedAccountAction::default(),
             smart_scheduling: SmartSchedulingConfig::default(),
             max_concurrent_per_account: max_concurrent_per_account.into(),
             openai_guardian_reserved_concurrency: 0,
@@ -123,6 +129,26 @@ impl AccountSelectionPolicy {
                 timeout: Duration::ZERO,
             },
         }
+    }
+
+    #[must_use]
+    pub const fn with_soft_max_tenants_per_account(mut self, max: u32) -> Self {
+        self.soft_max_tenants_per_account = max;
+        self
+    }
+
+    pub const fn soft_max_tenants_per_account(self) -> u32 {
+        self.soft_max_tenants_per_account
+    }
+
+    #[must_use]
+    pub const fn with_degraded_account_action(mut self, action: DegradedAccountAction) -> Self {
+        self.degraded_account_action = action;
+        self
+    }
+
+    pub const fn degraded_account_action(self) -> DegradedAccountAction {
+        self.degraded_account_action
     }
 
     #[must_use]
@@ -537,9 +563,73 @@ impl AccountCapacitySnapshot {
     }
 }
 
-/// 一次账号选择使用的全局策略快照
+const MAX_TRACKED_TENANTS: usize = 64;
+pub const MAX_SOFT_MAX_TENANTS_PER_ACCOUNT: u32 = MAX_TRACKED_TENANTS as u32;
+const TENANT_ACTIVITY_WINDOW: Duration = Duration::from_secs(3600);
+type AccountActivity = HashMap<ProviderAccountId, Vec<(ClientApiKeyId, Instant)>>;
+
+#[derive(Debug, Default)]
+pub struct AccountTenantTracker {
+    activity: RwLock<HashMap<ProviderKind, AccountActivity>>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TenantActivitySample {
+    pub active_tenants: u32,
+    pub contains_caller: bool,
+}
+
+impl AccountTenantTracker {
+    pub fn sample(
+        &self,
+        provider: &ProviderKind,
+        account: &ProviderAccountId,
+        caller: &ClientApiKeyId,
+        now: Instant,
+    ) -> TenantActivitySample {
+        let activity = self.activity.read().unwrap_or_else(|err| err.into_inner());
+        let mut sample = TenantActivitySample::default();
+        if let Some(entries) = activity.get(provider).and_then(|pool| pool.get(account)) {
+            for (key, seen) in entries {
+                if now.saturating_duration_since(*seen) < TENANT_ACTIVITY_WINDOW {
+                    sample.active_tenants += 1;
+                    sample.contains_caller |= key == caller;
+                }
+            }
+        }
+        sample
+    }
+
+    pub fn record(
+        &self,
+        provider: &ProviderKind,
+        account: &ProviderAccountId,
+        caller: &ClientApiKeyId,
+        now: Instant,
+    ) {
+        let mut activity = self.activity.write().unwrap_or_else(|err| err.into_inner());
+        let pool = activity.entry(provider.clone()).or_default();
+        let entries = pool.entry(account.clone()).or_default();
+        entries.retain(|(_, seen)| now.saturating_duration_since(*seen) < TENANT_ACTIVITY_WINDOW);
+        if let Some((_, seen)) = entries.iter_mut().find(|(key, _)| key == caller) {
+            *seen = now.max(*seen);
+            return;
+        }
+        if entries.len() == MAX_TRACKED_TENANTS
+            && let Some((index, _)) = entries.iter().enumerate().min_by_key(|(_, entry)| entry.1)
+        {
+            entries.swap_remove(index);
+        }
+        entries.push((caller.clone(), now));
+    }
+}
+
+/// Account scheduling inputs for one selection and its capacity wait.
 #[derive(Debug, Clone)]
 pub struct AccountSelectionContext {
+    pub client_os: Option<ClientOsFamily>,
+    pub tenant_tracker: Option<std::sync::Arc<AccountTenantTracker>>,
+    pub caller_key: Option<ClientApiKeyId>,
     pub policy: AccountSelectionPolicy,
     pub now: SystemTime,
     pub excluded_accounts: BTreeSet<ProviderAccountId>,
@@ -556,6 +646,29 @@ pub struct AccountSelectionContext {
 }
 
 impl AccountSelectionContext {
+    pub fn new(policy: AccountSelectionPolicy, now: SystemTime) -> Self {
+        Self {
+            policy,
+            now,
+            client_os: None,
+            tenant_tracker: None,
+            caller_key: None,
+            excluded_accounts: BTreeSet::new(),
+            busy_accounts: BTreeSet::new(),
+            preferred_account: None,
+            preferred_account_overrides_weight: false,
+            round_robin_cursor: 0,
+            eligibility: AccountEligibilityPolicy::Enforce,
+            account_scope: None,
+            reserved_concurrency: 0,
+        }
+    }
+
+    fn deprioritizes_degraded(&self) -> bool {
+        !self.eligibility.bypasses_local_eligibility()
+            && self.policy.degraded_account_action() == DegradedAccountAction::Deprioritize
+    }
+
     /// 本请求在该账号上可使用的并发上限；资格判断、租约与策略投影必须共用这一口径
     #[must_use]
     pub fn concurrency_limit(&self, account: &ProviderAccount) -> AccountConcurrency {
@@ -589,6 +702,7 @@ impl AccountEligibilityPolicy {
 /// 候选账号未进入调度池的约束
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountSchedulingBlocker {
+    QualityDegraded,
     OutsideClientScope,
     LocalAvailability,
     Excluded,
@@ -665,6 +779,25 @@ impl PreferredAccountWait {
     }
 }
 
+#[test]
+fn cache_anchors_are_stable_for_all_protocols() {
+    use crate::operation::{GenerateRequest, ProtocolPayload};
+    use serde_json::json;
+    let ids = [ProviderAccountId::new("acct_a").unwrap(), ProviderAccountId::new("acct_b").unwrap()];
+    for (protocol, body) in [
+        ("openai", json!({"prompt_cache_key":"a"})),
+        ("claude", json!({"metadata":{"user_id":"a"}})),
+        ("gemini", json!({"contents":[{"parts":[{"text":"a"}]}]})),
+        ("xai", json!({"conversation_id":"a"})),
+    ] {
+        let payload = ProtocolPayload::json_object(protocol, body.as_object().unwrap().clone()).unwrap();
+        let operation = Operation::Generate(GenerateRequest::from_protocol_payload(payload));
+        let selected = cache_affinity_account(&operation, "key_a", ids.iter());
+        assert!(selected.is_some());
+        assert_eq!(selected, cache_affinity_account(&operation, "key_a", ids.iter().rev()));
+    }
+}
+
 /// Stable preference for protocols that carry a client turn or explicit cache key.
 pub(crate) fn cache_affinity_account<'a>(
     operation: &Operation,
@@ -680,6 +813,10 @@ pub(crate) fn cache_affinity_account<'a>(
         .map(|turn| ("thread", turn.thread_id()))
         .or_else(|| request.prompt_cache_key().map(|key| ("cache", key)))
         .or_else(|| match payload.protocol() {
+            "xai" => ["conversation_id", "session_id", "conversationId", "sessionId"]
+                .into_iter()
+                .find_map(|key| payload.body().get(key)?.as_str().filter(|id| !id.is_empty()))
+                .map(|id| ("xai", id)),
             "claude" => payload
                 .body()
                 .get("metadata")?
@@ -735,6 +872,7 @@ impl AccountSelector {
         };
         if selection.is_some_and(|selected| {
             selected.is_policy_choice()
+                || selected.preferred() == PreferredAccountSelection::Blocked(AccountSchedulingBlocker::QualityDegraded)
                 || (!context.preferred_account_overrides_weight
                     && preferred.account.weight() < selected.candidate().account.weight())
         }) {
@@ -776,7 +914,7 @@ impl AccountSelector {
         if self.scheduling_blocker(candidate, context).is_some() {
             return None;
         }
-        let (preferred, _) = self.preferred_decision(candidates, context);
+        let (preferred, _) = self.preferred_decision(candidates, context, false);
         let preferred = if preferred == PreferredAccountSelection::Hit
             && context.preferred_account.as_ref() != Some(account_id)
         {
@@ -805,6 +943,7 @@ impl AccountSelector {
                     self.scheduling_blocker(candidate, context),
                     Some(
                         AccountSchedulingBlocker::OutsideClientScope
+                            | AccountSchedulingBlocker::QualityDegraded
                             | AccountSchedulingBlocker::LocalAvailability
                             | AccountSchedulingBlocker::Excluded
                     )
@@ -838,11 +977,17 @@ impl AccountSelector {
         if eligible.is_empty() {
             return None;
         }
+        let suppress_degraded = context.deprioritizes_degraded()
+            && eligible.iter().any(|c| c.account.quality_state() != AccountQualityState::Degraded);
+        if suppress_degraded {
+            eligible.retain(|c| c.account.quality_state() != AccountQualityState::Degraded);
+        }
         let highest_weight = eligible
             .iter()
             .map(|candidate| candidate.account.weight())
             .max()?;
-        let (mut preferred, preferred_candidate) = self.preferred_decision(candidates, context);
+        let (mut preferred, preferred_candidate) =
+            self.preferred_decision(candidates, context, suppress_degraded);
         if let Some(candidate) = preferred_candidate {
             if !context.preferred_account_overrides_weight
                 && candidate.account.weight() < highest_weight
@@ -910,6 +1055,7 @@ impl AccountSelector {
         &self,
         candidates: &'a [AccountCandidate],
         context: &AccountSelectionContext,
+        suppress_degraded: bool,
     ) -> (PreferredAccountSelection, Option<&'a AccountCandidate>) {
         let Some(preferred) = context.preferred_account.as_ref() else {
             return (PreferredAccountSelection::NotRequested, None);
@@ -921,6 +1067,11 @@ impl AccountSelector {
             return (PreferredAccountSelection::Missing, None);
         };
         match self.scheduling_blocker(candidate, context) {
+            None | Some(AccountSchedulingBlocker::ConcurrencyLimit)
+                if suppress_degraded && candidate.account.quality_state() == AccountQualityState::Degraded =>
+            {
+                (PreferredAccountSelection::Blocked(AccountSchedulingBlocker::QualityDegraded), None)
+            }
             Some(blocker) => (PreferredAccountSelection::Blocked(blocker), None),
             None => (PreferredAccountSelection::Hit, Some(candidate)),
         }
@@ -993,6 +1144,11 @@ impl AccountSelector {
             return Some(AccountSchedulingBlocker::OutsideClientScope);
         }
         if !context.eligibility.bypasses_local_eligibility() {
+            if context.policy.degraded_account_action() == DegradedAccountAction::Cooldown
+                && candidate.account.quality_state() == AccountQualityState::Degraded
+            {
+                return Some(AccountSchedulingBlocker::QualityDegraded);
+            }
             let status = candidate
                 .account
                 .status_projection(context.now, candidate.signals.cooldown)
@@ -1020,6 +1176,8 @@ impl AccountSelector {
 
 // 首输出 10 秒时延迟得分减半；固定尺度不随其他候选账号变化
 const SMART_LATENCY_HALF_SCORE_MS: f64 = 10_000.0;
+const TENANT_ISOLATION_WEIGHT: f64 = 1.2;
+const OS_AFFINITY_WEIGHT: f64 = 0.8;
 // 距重置一小时时得分减半；未知和已过期时间不提供重置奖励
 const SMART_RESET_HALF_SCORE_SECONDS: f64 = 3_600.0;
 
@@ -1094,9 +1252,38 @@ pub(crate) fn smart_score(candidate: &AccountCandidate, context: &AccountSelecti
         reset_weight,
         _,
     ] = config.weights();
-    load_weight * load
+    let mut score = load_weight * load
         + quota_weight * quota
         + health_weight * failure
         + latency_weight * latency
-        + reset_weight * reset
+        + reset_weight * reset;
+    let account = &candidate.account;
+    if account.authentication_kind() == "oauth" {
+        let max = context.policy.soft_max_tenants_per_account();
+        if max > 0 && let (Some(tracker), Some(key)) = (&context.tenant_tracker, &context.caller_key) {
+            let sample = tracker.sample(account.provider(), account.id(), key, Instant::now());
+            let isolation = if sample.contains_caller {
+                1.0
+            } else if sample.active_tenants == 0 {
+                0.9
+            } else if sample.active_tenants < max {
+                0.7 - 0.3 * f64::from(sample.active_tenants) / f64::from(max)
+            } else {
+                0.0
+            };
+            score += TENANT_ISOLATION_WEIGHT * isolation;
+        }
+        if let Some(os) = context.client_os {
+            let affinity = match account.os_persona().effective_os() {
+                Some(current) if current == os => 1.0,
+                None => 0.75,
+                Some(_) => 0.0,
+            };
+            score += OS_AFFINITY_WEIGHT * affinity;
+        }
+    }
+    if account.quality_state() == AccountQualityState::Suspected {
+        score *= 0.85;
+    }
+    score
 }

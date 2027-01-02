@@ -766,6 +766,8 @@ async fn verify_live_call_identity() {
                     account.id().clone(),
                     account.revision(),
                     ProviderAccountUpdate {
+                        os_persona: None,
+                        quality_schedule_override: None,
                         account_id: account.id().clone(),
                         name: ACCOUNT.to_owned(),
                         email: None,

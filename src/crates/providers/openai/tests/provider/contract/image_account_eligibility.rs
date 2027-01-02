@@ -252,6 +252,8 @@ async fn image_plan_eligibility_tracks_account_updates_without_affecting_text() 
     ] {
         store
             .update_account(ProviderAccountUpdate {
+                os_persona: None,
+                quality_schedule_override: None,
                 account_id: ProviderAccountId::new(PLUS).unwrap(),
                 name: PLUS.to_owned(),
                 email: None,
@@ -298,6 +300,8 @@ async fn api_key_image_accounts_do_not_inherit_chatgpt_free_plan_restrictions() 
         .await;
     store
         .update_account(ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: ProviderAccountId::new(PLUS).unwrap(),
             name: PLUS.to_owned(),
             email: None,

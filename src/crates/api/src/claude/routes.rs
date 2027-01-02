@@ -143,6 +143,7 @@ async fn create_message(
                 public_model,
                 operation,
                 metadata: ExecutionRequestMetadata {
+                    client_os: crate::request_context::detect_client_os(&headers),
                     protocol: CLAUDE_PROTOCOL.to_owned(),
                     endpoint: "/v1/messages".to_owned(),
                     transport: if stream {
@@ -243,6 +244,7 @@ async fn count_tokens(
                 public_model,
                 operation,
                 metadata: ExecutionRequestMetadata {
+                    client_os: crate::request_context::detect_client_os(&headers),
                     protocol: CLAUDE_PROTOCOL.to_owned(),
                     endpoint: "/v1/messages/count_tokens".to_owned(),
                     transport: ClientTransport::HttpJson,

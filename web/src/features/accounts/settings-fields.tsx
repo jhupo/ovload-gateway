@@ -1,13 +1,16 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Check, ChevronsUpDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Check, ChevronsUpDown, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   upstreamAccounts,
   type AccountSettings,
+  type ClientOsFamily,
   type UpstreamAccount,
 } from '@/api/upstream-accounts'
 import { useIdentitySession } from '@/stores/identity-session'
+import { Badge } from '@/components/ui/badge'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -191,6 +194,51 @@ export function AccountSettingsFields({
                 onChange({ ...value, weight: Number(event.target.value) })
               }
             />
+          </div>
+        )}
+        {value.clientOsPersona && (
+          <div className='min-w-0 space-y-2'>
+            <Label htmlFor='account-os'>{tr('deviceOs')}</Label>
+            <div className='flex flex-wrap items-center gap-2'>
+              <Select
+                disabled={disabled}
+                value={value.clientOsPersona.mode === 'auto' ? 'auto' : value.clientOsPersona.os}
+                onValueChange={(os) => onChange({ ...value, clientOsPersona: os === 'auto'
+                  ? { mode: 'auto' } : { mode: 'pinned', os: os as ClientOsFamily } })}
+              >
+                <SelectTrigger id='account-os'><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {['auto', 'windows', 'macos', 'linux'].map((os) => (
+                    <SelectItem key={os} value={os}>{tr(`os.${os}`)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {value.clientOsPersona.mode === 'auto' && value.clientOsPersona.os && (
+                <>
+                  <Badge variant='secondary'>{tr(`os.${value.clientOsPersona.os}`)}</Badge>
+                  <Button type='button' variant='ghost' size='icon-sm' title={tr('resetOs')}
+                    aria-label={tr('resetOs')}
+                    onClick={() => onChange({ ...value, clientOsPersona: { mode: 'auto' } })}>
+                    <RotateCcw />
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        {value.qualityScheduleOverride !== undefined && (
+          <div className='min-w-0 space-y-2'>
+            <Label htmlFor='account-quality'>{tr('scheduledQuality')}</Label>
+            <Select disabled={disabled}
+              value={value.qualityScheduleOverride === null ? 'inherit' : value.qualityScheduleOverride ? 'enabled' : 'disabled'}
+              onValueChange={(mode) => onChange({ ...value, qualityScheduleOverride: mode === 'inherit' ? null : mode === 'enabled' })}>
+              <SelectTrigger id='account-quality'><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {['inherit', 'enabled', 'disabled'].map((mode) => (
+                  <SelectItem key={mode} value={mode}>{tr(`schedule.${mode}`)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         )}
       </div>

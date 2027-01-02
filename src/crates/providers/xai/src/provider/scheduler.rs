@@ -66,6 +66,7 @@ impl GrokAccountScheduler {
         let provider_kind =
             ProviderKind::new(XAI_PROVIDER_NAME).map_err(|_| protocol_not_sent())?;
         let account_id = selected.selected.account_id().clone();
+        let needs_lock = selected.selected.client_os.is_none();
         let adapter = selected.context.upstream_adapter_for_account(
             candidate.provider(),
             &selected.upstream_model,
@@ -103,7 +104,7 @@ impl GrokAccountScheduler {
                     )
                     .await
             }),
-        ))
+        ).with_auto_os_lock(needs_lock))
     }
 
     async fn select_grok_attempt(
@@ -255,27 +256,11 @@ async fn select_grok_session(
     let required_account = context.required_account().cloned().or(operation_account);
     let mut selection = GrokSessionSelection::new(
         wire_upstream_model.clone(),
-        context.excluded_accounts().clone(),
+        context.clone(),
         required_account.clone(),
-        context.account_selection_policy(),
-        context.deadline(),
         Arc::clone(candidate.account_scope()),
-        context.client_api_key_ref().clone(),
     )
-    .with_lease_metadata(context.lease_metadata())
-    .with_cancellation(context.cancellation().clone())
-    .with_concurrency_wait_budget(context.concurrency_wait_budget().clone())
-    .with_request_policy(
-        context.request_policy_context().cloned(),
-        context.attempt_index(),
-    )
-    .with_eligibility_policy(if context.is_diagnostic_required_account() {
-        AccountEligibilityPolicy::BypassForDiagnostic
-    } else {
-        AccountEligibilityPolicy::Enforce
-    })
     .with_affinity(affinity);
-    selection.upstream_context = Some(context.clone());
     selection.adapter_required = adapter_required;
     if context.deadline().is_elapsed() {
         return Err(provider_error(

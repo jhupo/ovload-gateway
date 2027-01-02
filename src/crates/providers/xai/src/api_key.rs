@@ -1119,6 +1119,9 @@ impl XaiApiScheduler {
                 candidates.push(AccountCandidate { account, signals });
             }
             let mut selection_context = AccountSelectionContext {
+                client_os: None,
+                tenant_tracker: None,
+                caller_key: None,
                 policy: context.account_selection_policy(),
                 now: SystemTime::now(),
                 excluded_accounts: context.excluded_accounts().clone(),
@@ -2342,6 +2345,9 @@ mod tests {
             }
         });
         let mut context = AccountSelectionContext {
+            client_os: None,
+            tenant_tracker: None,
+            caller_key: None,
             policy: AccountSelectionPolicy::new(RotationStrategy::Smart, std::num::NonZeroU32::MIN),
             now,
             excluded_accounts: [ProviderAccountId::new("acct_excluded").unwrap()].into(),

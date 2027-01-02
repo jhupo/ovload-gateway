@@ -47,6 +47,8 @@ pub use ovload_core::account::RotationStrategy;
 /// 运行设置的共同值；版本、Provider 画像更新和数据库秘密由外层类型拥有
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeSettingsValues {
+    pub soft_max_tenants_per_account: u32,
+    pub quality_probe: ovload_core::account::QualityProbePolicy,
     pub codex_privacy_policy: ovload_core::settings::privacy::CodexPrivacyPolicy,
     pub request_location_enabled: bool,
     pub request_location: ovload_core::account::RequestLocation,
@@ -197,6 +199,7 @@ impl From<RuntimeSettings> for ReplaceRuntimeSettings {
 impl RuntimeSettingsValues {
     /// 校验共同事实，返回字段名供边界转换错误；SQL 类型转换仍由 Store 处理
     pub fn validate(&self) -> Result<(), &'static str> {
+        self.quality_probe.validate().map_err(|_| "quality_probe")?;
         if !(1..=1440).contains(&self.reset_credit_lead_minutes) {
             return Err("reset_credit_lead_minutes");
         }
@@ -210,6 +213,7 @@ impl RuntimeSettingsValues {
             .validate()
             .map_err(|_| "request_location")?;
         ovload_core::settings::validate_request_limits(
+            self.soft_max_tenants_per_account,
             self.max_waiting_per_key,
             self.max_waiting_per_account,
             self.concurrency_wait_timeout_seconds,

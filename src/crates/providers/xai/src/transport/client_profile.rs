@@ -41,6 +41,14 @@ impl Default for GrokClientProfileSelection {
 }
 
 impl GrokClientProfileSelection {
+    pub(crate) fn apply_account_os(profile: &mut XaiWireProfile, os: ovload_core::account::ClientOsFamily) {
+        profile.target_os = os.as_str().to_owned();
+        profile.target_arch = match os {
+            ovload_core::account::ClientOsFamily::Macos => "arm64",
+            _ => "x86_64",
+        }.to_owned();
+    }
+
     pub fn parse(document: &OpaqueProviderData) -> Result<Self, ClientProfileError> {
         let selection: Self =
             serde_json::from_value(Value::Object(document.expose_to_provider().clone()))

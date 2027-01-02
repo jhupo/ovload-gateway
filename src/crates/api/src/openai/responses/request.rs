@@ -35,6 +35,7 @@ pub(super) enum RequestDecodeSource {
 
 #[derive(Clone, Default)]
 pub struct OpenAiRequestHeaders {
+    client_os: Option<ovload_core::account::ClientOsFamily>,
     turn_state: Option<String>,
     turn_metadata: Option<String>,
     beta_features: Option<String>,
@@ -61,6 +62,7 @@ impl OpenAiRequestHeaders {
     #[must_use]
     pub fn from_headers(headers: &HeaderMap) -> Self {
         Self {
+            client_os: crate::request_context::detect_client_os(headers),
             turn_state: header_string(headers, "x-codex-turn-state"),
             turn_metadata: header_string(headers, "x-codex-turn-metadata"),
             beta_features: header_string(headers, "x-codex-beta-features"),
@@ -213,6 +215,7 @@ impl fmt::Debug for ContinuationIntent {
 /// Handler、Router 和 history owner 使用的请求元数据
 #[derive(Clone, PartialEq, Eq)]
 pub struct ResponsesRequestMetadata {
+    pub(crate) client_os: Option<ovload_core::account::ClientOsFamily>,
     requested_model: String,
     stream: bool,
     store: bool,
@@ -563,6 +566,7 @@ pub(super) fn decode_request_object(
     Ok(DecodedResponsesRequest {
         operation,
         metadata: ResponsesRequestMetadata {
+            client_os: request_headers.client_os,
             requested_model: model,
             stream,
             store,

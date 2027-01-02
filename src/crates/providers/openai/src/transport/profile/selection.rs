@@ -124,6 +124,23 @@ impl Default for ClientProfileSelection {
 }
 
 impl ClientProfileSelection {
+    pub(crate) fn apply_account_os(profile: &mut CodexWireProfile, os: ovload_core::account::ClientOsFamily) {
+        use ovload_core::account::ClientOsFamily;
+        let platform = match os {
+            ClientOsFamily::Windows => ClientPlatform::Windows,
+            ClientOsFamily::Macos => ClientPlatform::Macos,
+            ClientOsFamily::Linux => ClientPlatform::Linux,
+        };
+        let cli_suffix = profile.exact_user_agent.as_deref()
+            .and_then(|ua| ua.strip_prefix(&profile.cli_base_user_agent()))
+            .filter(|suffix| suffix.starts_with(" (") && suffix.ends_with(&format!("; {})", profile.codex_version)))
+            .map(str::to_owned);
+        profile.os_type = platform.os_type().to_owned();
+        profile.os_version = platform.default_os_version().to_owned();
+        profile.arch = platform.default_arch().to_owned();
+        profile.exact_user_agent = cli_suffix.map(|suffix| format!("{}{suffix}", profile.cli_base_user_agent()));
+    }
+
     pub(crate) fn automatic_cli() -> Self {
         Self::default()
     }

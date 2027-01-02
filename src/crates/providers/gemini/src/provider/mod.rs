@@ -41,6 +41,7 @@ tokio::task_local! {
 }
 
 pub struct GeminiProvider {
+    pub(crate) waiting: ovload_core::concurrency::ConcurrencyWaitQueue<ovload_core::account::ProviderAccountId>,
     kind: ProviderKind,
     config: GeminiConfig,
     ports: ProviderStorePorts,
@@ -63,6 +64,7 @@ impl GeminiProvider {
         let repository = GeminiCredentialRepository::new(kind.clone(), ports.accounts());
         Self {
             kind,
+            waiting: Default::default(),
             config,
             ports,
             repository,
@@ -79,7 +81,13 @@ impl GeminiProvider {
         &self.kind
     }
 
-    pub(crate) async fn active_user_agent(&self) -> &'static str {
+    pub(crate) async fn active_user_agent(
+        &self,
+        os: Option<ovload_core::account::ClientOsFamily>,
+    ) -> &'static str {
+        if let Some(os) = os {
+            return crate::profile::resolve_user_agent(Some(&crate::profile::apply_account_os(os)));
+        }
         match self.ports.runtime_policy().load_request_profile(&self.kind).await {
             Ok(profile) => crate::profile::resolve_user_agent(profile.as_ref()),
             Err(error) => {
@@ -400,6 +408,8 @@ impl GeminiProvider {
             latest.id().clone(),
             latest.revision(),
             ProviderAccountUpdate {
+                os_persona: None,
+                quality_schedule_override: None,
                 account_id: latest.id().clone(),
                 name: latest.name().to_owned(),
                 email: latest.email().map(str::to_owned),
@@ -412,6 +422,11 @@ impl GeminiProvider {
         )
         .map_err(|_| ProviderError::new(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?
         .preserving_profile();
+        let update = if allows_state_mutation && latest.credential_state() == CredentialState::Unknown {
+            update.with_account_state(CredentialState::Ready, SystemTime::from(now), None, None)
+        } else {
+            update
+        };
 
         match self
             .ports

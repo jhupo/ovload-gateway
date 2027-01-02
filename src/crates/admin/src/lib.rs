@@ -23,6 +23,7 @@ pub mod freeze_recovery;
 pub mod model;
 pub mod ports;
 pub mod public_service;
+mod quality_probe_task;
 mod reset_credit_automation;
 mod use_case;
 pub use use_case::plugins::{PluginDistributionPorts, PluginManagementService, PluginsService};
@@ -730,6 +731,34 @@ async fn initialize_inner(
     .map_err(|_| AdminError::internal("导入 Worker 注册信息不合法"))?;
     worker_contributions.push(WorkerContribution::Registration(registration));
     worker_contributions.extend(freeze_recovery_worker_contribution(freeze_recovery)?);
+    let id = WorkerId::try_new(WorkerKind::QualityProbe, "admin")
+        .map_err(|_| AdminError::internal("Invalid quality probe worker ID"))?;
+    let schedule = WorkerSchedule::try_new(
+        quality_probe_task::INTERVAL,
+        Duration::from_secs(5),
+        Duration::from_secs(60),
+        quality_probe_task::WORKER_LEASE_TTL,
+        Duration::from_secs(60),
+    )
+    .map_err(|_| AdminError::internal("Invalid quality probe schedule"))?;
+    let lease = WorkerLeaseRequest::try_new(id.clone(), quality_probe_task::WORKER_LEASE_TTL)
+        .map_err(|_| AdminError::internal("Invalid quality probe lease"))?;
+    worker_contributions.push(WorkerContribution::Registration(
+        WorkerRegistration::try_new(
+            id,
+            WorkerRunnable::Scheduled {
+                schedule,
+                lease: Some(lease),
+                task: Box::new(quality_probe_task::QualityProbeTask {
+                    accounts: accounts.clone(),
+                    store: store.accounts(),
+                    runtime: store.account_runtime(),
+                    settings: store.settings(),
+                }),
+            },
+        )
+        .map_err(|_| AdminError::internal("Could not register quality probe worker"))?,
+    ));
     let id = WorkerId::try_new(WorkerKind::ResetCreditAutomation, "admin")
         .map_err(|_| AdminError::internal("重置卡 Worker ID 不合法"))?;
     let schedule = WorkerSchedule::try_new(

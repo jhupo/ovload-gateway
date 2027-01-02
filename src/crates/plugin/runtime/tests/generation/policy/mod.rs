@@ -641,6 +641,9 @@ fn candidate(id: &str, weight: u16) -> AccountCandidate {
 
 fn selection_context() -> AccountSelectionContext {
     AccountSelectionContext {
+        client_os: None,
+        tenant_tracker: None,
+        caller_key: None,
         policy: AccountSelectionPolicy::new(
             RotationStrategy::RoundRobin,
             NonZeroU32::new(4).unwrap(),

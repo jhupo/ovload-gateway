@@ -24,6 +24,7 @@ export const proxyIpFamilies = ['auto', 'ipv4_only', 'ipv6_only'] as const
 export type ProxyIpFamily = (typeof proxyIpFamilies)[number]
 
 export type ProxyRecord = {
+  oauthAccountCounts: Record<string, number>
   id: string
   name: string
   endpoint: string

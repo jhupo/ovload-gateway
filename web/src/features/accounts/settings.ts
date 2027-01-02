@@ -1,5 +1,21 @@
 import type { AccountSettings } from '@/api/upstream-accounts'
 
+export function accountChanges(
+  initial: AccountSettings,
+  settings: AccountSettings
+) {
+  const changes = { ...settings }
+  const persona = settings.clientOsPersona
+  if (
+    persona?.mode === initial.clientOsPersona?.mode &&
+    persona?.os === initial.clientOsPersona?.os
+  )
+    delete changes.clientOsPersona
+  if (settings.qualityScheduleOverride === initial.qualityScheduleOverride)
+    delete changes.qualityScheduleOverride
+  return changes
+}
+
 export const defaultSettings: AccountSettings = {
   notes: '',
   enabled: true,

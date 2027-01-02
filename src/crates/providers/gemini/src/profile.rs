@@ -108,6 +108,16 @@ fn object(value: Value) -> OpaqueProviderData {
 }
 
 #[must_use]
+pub(crate) fn apply_account_os(os: ovload_core::account::ClientOsFamily) -> OpaqueProviderData {
+    use ovload_core::account::ClientOsFamily;
+    let preset = match os {
+        ClientOsFamily::Windows => "windows-x64",
+        ClientOsFamily::Macos => "macos-arm64",
+        ClientOsFamily::Linux => "linux-x64",
+    };
+    object(json!({ "preset": preset }))
+}
+
 pub(crate) fn defaults() -> OpaqueProviderData {
     object(json!({ "preset": "linux-x64" }))
 }
@@ -181,6 +191,14 @@ pub(crate) fn preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_os_user_agents() {
+        use ovload_core::account::ClientOsFamily::*;
+        for (os, expected) in [(Windows, UA_WINDOWS_X64), (Macos, UA_MACOS_ARM64), (Linux, UA_LINUX_X64)] {
+            assert_eq!(resolve_user_agent(Some(&apply_account_os(os))), expected);
+        }
+    }
 
     #[test]
     fn parses_presets_and_builds_expected_user_agents() {

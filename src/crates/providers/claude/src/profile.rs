@@ -45,6 +45,36 @@ pub(crate) fn defaults() -> OpaqueProviderData {
     object(json!({ "preset": "linux-x64", "versionMode": "latest" }))
 }
 
+pub(crate) fn apply_account_os(
+    profile: &OpaqueProviderData,
+    os: ovload_core::account::ClientOsFamily,
+) -> OpaqueProviderData {
+    use ovload_core::account::ClientOsFamily;
+    let preset = match os {
+        ClientOsFamily::Windows => "windows-x64",
+        ClientOsFamily::Macos => "macos-arm64",
+        ClientOsFamily::Linux => "linux-x64",
+    };
+    let mut fields = profile.expose_to_provider().clone();
+    fields.insert("preset".into(), json!(preset));
+    OpaqueProviderData::new(fields)
+}
+
+#[test]
+fn account_os_headers() {
+    use ovload_core::account::ClientOsFamily::*;
+    for (os, name, arch) in [(Windows, "Windows", "x64"), (Macos, "MacOS", "arm64"), (Linux, "Linux", "x64")] {
+        let profile = apply_account_os(&defaults(), os);
+        for messages in [true, false] {
+            let mut headers = HeaderMap::new();
+            apply_cli_headers(Some(&profile), &mut headers, messages).unwrap();
+            assert_eq!(headers["x-stainless-os"], name);
+            assert_eq!(headers["x-stainless-arch"], arch);
+            assert_eq!(headers["user-agent"], format!("claude-cli/{DEFAULT_CLAUDE_CLI_VERSION} (external, cli)"));
+        }
+    }
+}
+
 pub(crate) fn object(value: Value) -> OpaqueProviderData {
     OpaqueProviderData::new(value.as_object().cloned().unwrap_or_default())
 }
@@ -149,13 +179,13 @@ pub(crate) fn apply_cli_headers(
     let user_agent = format!("claude-cli/{version} (external, cli)");
     headers.insert("user-agent", HeaderValue::from_str(&user_agent).map_err(|_| infrastructure_unavailable())?);
     headers.insert("x-app", HeaderValue::from_static("cli"));
+    headers.insert("x-stainless-os", HeaderValue::from_static(os));
+    headers.insert("x-stainless-arch", HeaderValue::from_static(arch));
     if !messages {
         headers.insert("anthropic-beta", HeaderValue::from_static("oauth-2025-04-20"));
         return Ok(());
     }
     for (name, val) in [
-        ("x-stainless-os", os),
-        ("x-stainless-arch", arch),
         ("x-stainless-lang", "js"),
         ("x-stainless-runtime", "node"),
         ("x-stainless-retry-count", "0"),

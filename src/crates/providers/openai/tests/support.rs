@@ -258,6 +258,20 @@ impl MemoryAccountStore {
 
 #[async_trait]
 impl ProviderAccountStore for MemoryAccountStore {
+    async fn try_lock_auto_os_persona(
+        &self,
+        id: &ProviderAccountId,
+        os: ovload_core::account::ClientOsFamily,
+    ) -> Result<bool, StoreError> {
+        let mut accounts = self.accounts.lock().unwrap();
+        let Some(stored) = accounts.get_mut(id) else { return Ok(false) };
+        if stored.account.authentication_kind() != "oauth" || !stored.account.os_persona().needs_auto_lock() {
+            return Ok(false);
+        }
+        stored.account = stored.account.clone().with_os_persona(ovload_core::account::AccountOsPersona::Auto(Some(os)));
+        Ok(true)
+    }
+
     async fn create_account(&self, input: NewProviderAccount) -> Result<(), StoreError> {
         let mut accounts = self.accounts.lock().expect("account store lock");
         if accounts.contains_key(input.account.id()) {
@@ -615,6 +629,15 @@ impl ProviderAccountStore for MemoryAccountStore {
                 profile: Some((update.name, update.email, update.plan_type)),
             },
         );
+        if let Some(persona) = update.os_persona {
+            stored.account = stored.account.clone().with_os_persona(persona);
+        }
+        if let Some(schedule) = update.quality_schedule_override {
+            let mut quality = stored.account.quality().cloned().unwrap_or_default();
+            quality.schedule_override = schedule;
+            quality.revision += 1;
+            stored.account = stored.account.clone().with_quality(Some(quality));
+        }
         Ok(())
     }
 
@@ -724,6 +747,8 @@ fn rebuild_account(current: &ProviderAccount, rebuild: AccountRebuild) -> Provid
         rebuild.last_error_message,
     )
     .with_scheduling(current.concurrency_limit(), current.weight())
+    .with_os_persona(current.os_persona())
+    .with_quality(current.quality().cloned())
     .with_refresh_schedule(rebuild.has_refresh_token, rebuild.next_refresh_at)
     .with_outbound_proxy(current.outbound_proxy().cloned())
     .with_request_location(current.request_location().cloned())

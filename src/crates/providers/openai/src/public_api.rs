@@ -1626,6 +1626,9 @@ impl OpenAiApiScheduler {
                 candidates.push(AccountCandidate { account, signals });
             }
             let mut selection_context = AccountSelectionContext {
+                client_os: None,
+                tenant_tracker: None,
+                caller_key: None,
                 policy: context.account_selection_policy(),
                 now: SystemTime::now(),
                 excluded_accounts: context.excluded_accounts().clone(),

@@ -378,6 +378,7 @@ pub(crate) async fn bounded_body(
 
 /// Builds isolated outbound headers (`OAuth Bearer + CLI fingerprint` vs pure `x-api-key`).
 pub(crate) fn build_claude_headers(
+    os: Option<ovload_core::account::ClientOsFamily>,
     request_profile: Option<&ovload_core::account::OpaqueProviderData>,
     credential: &ClaudeCredential,
     messages: bool,
@@ -396,7 +397,10 @@ pub(crate) fn build_claude_headers(
             .map_err(|_| invalid())?;
         auth.set_sensitive(true);
         headers.insert("authorization", auth);
-        profile::apply_cli_headers(request_profile, &mut headers, messages)?;
+        let effective = os.map(|os| {
+            profile::apply_account_os(request_profile.unwrap_or(&profile::defaults()), os)
+        });
+        profile::apply_cli_headers(effective.as_ref().or(request_profile), &mut headers, messages)?;
     } else {
         let mut key = HeaderValue::from_str(&credential.api_key).map_err(|_| invalid())?;
         key.set_sensitive(true);
@@ -598,7 +602,9 @@ pub(crate) async fn fetch_models(
             url.query_pairs_mut().append_pair("after_id", after_id);
         }
         let client = account_client(account, &url).await?;
-        let headers = build_claude_headers(request_profile, credential, false)?;
+        let headers = build_claude_headers(
+            account.os_persona().effective_os(), request_profile, credential, false,
+        )?;
         let response = client
             .get(url)
             .headers(headers)

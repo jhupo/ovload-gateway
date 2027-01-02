@@ -48,7 +48,7 @@ use ovload_admin::{
             PrepareCredentialRefresh, PrepareCredentialRotation, PreparedAuthorizationCommit,
             PreparedAuthorizationCredential, PreparedCredentialCreate, PreparedCredentialImport,
             PreparedCredentialRotation, PreparedCredentialRotationFacts, PreparedPluginAccountSave,
-            ProviderDocument, ProviderExport, ProviderExportCredentialInput, ProviderModels,
+            ProviderDocument, ProviderExport, ProviderExportCredentialInput, ProviderModel, ProviderModels,
             ProviderProfileActivityInsights, ProviderProfileStatistics,
             ProviderProfileStatisticsSummary, ProviderQuota, ProviderQuotaRequest,
             ProviderQuotaWindow, ProviderResetCreditResult, ProviderSubscription,
@@ -87,6 +87,7 @@ pub(super) struct FakeProviderAdmin {
     import_account_ids: Mutex<Vec<String>>,
     quota_requests: Mutex<Vec<ProviderQuotaRequest>>,
     model_refreshes: Mutex<Vec<bool>>,
+    models: Mutex<Vec<ProviderModel>>,
     quota_started: tokio::sync::Notify,
     quota_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     quota: Mutex<ProviderQuota>,
@@ -119,6 +120,7 @@ impl FakeProviderAdmin {
             import_account_ids: Mutex::new(vec!["acct_prepared".to_owned()]),
             quota_requests: Mutex::new(Vec::new()),
             model_refreshes: Mutex::default(),
+            models: Mutex::default(),
             quota_started: tokio::sync::Notify::new(),
             quota_gate: Mutex::new(None),
             quota: Mutex::new(empty_quota()),
@@ -380,6 +382,7 @@ impl ProviderAdmin for FakeProviderAdmin {
         model: &ovload_core::routing::UpstreamModelId,
         input: &str,
     ) -> Result<ovload_core::operation::Operation, ProviderAdminError> {
+        self.require_available()?;
         let payload = ProtocolPayload::json_object(
             "openai",
             Map::from_iter([
@@ -600,7 +603,7 @@ impl ProviderAdmin for FakeProviderAdmin {
     ) -> Result<ProviderModels, ProviderAdminError> {
         self.model_refreshes.lock().unwrap().push(refresh);
         Ok(ProviderModels {
-            models: Vec::new(),
+            models: self.models.lock().unwrap().clone(),
             observed_at: None,
         })
     }
@@ -1209,6 +1212,8 @@ impl SettingsStore for StaticSettingsStore {
                 retryable_http_statuses: Vec::new(),
                 openai_session_affinity_ttl_hours: 24,
                 responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
+                soft_max_tenants_per_account: 2,
+                quality_probe: Default::default(),
                 smart_scheduling: ovload_core::account::SmartSchedulingConfig::default(),
                 min_codex_desktop_version: None,
                 min_codex_cli_version: None,
@@ -1887,6 +1892,8 @@ async fn accounts_update_should_commit_then_release_disabled_account_and_publish
         .update(
             &context("update-request"),
             UpdateAccount {
+                os_persona: None,
+                quality_schedule_override: None,
                 name: None,
                 expected_revision: revision(1),
                 notes: None,
@@ -1928,6 +1935,8 @@ async fn accounts_update_should_not_notify_provider_when_store_commit_fails() {
         .update(
             &context("update-failure"),
             UpdateAccount {
+                os_persona: None,
+                quality_schedule_override: None,
                 name: None,
                 expected_revision: revision(1),
                 notes: None,
@@ -2024,6 +2033,7 @@ async fn accounts_list_should_return_complete_directory_semantics() {
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2112,6 +2122,7 @@ async fn accounts_should_fill_missing_plan_from_quota_without_overriding_known_s
                 page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
+                quality_states: Vec::new(),
                 search: None,
                 status: None,
                 sort: None,
@@ -2197,6 +2208,7 @@ async fn accounts_list_should_degrade_quota_failure_to_empty_window_without_drop
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2253,6 +2265,7 @@ async fn accounts_list_should_prefer_credential_error_over_quota_exhaustion() {
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2282,6 +2295,7 @@ async fn accounts_list_should_map_unknown_credential_to_error_not_normal() {
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2331,6 +2345,7 @@ async fn accounts_list_should_not_derive_rate_limited_from_provider_quota_view()
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2380,6 +2395,7 @@ async fn accounts_list_should_not_derive_exhaustion_from_provider_quota_view() {
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2414,6 +2430,7 @@ async fn api_key_list_and_detail_should_accumulate_local_usage_without_subscript
             page_size: ovload_admin::model::PageSize::new(20).unwrap(),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2460,6 +2477,7 @@ async fn oauth_list_and_detail_should_accumulate_lifetime_usage_without_quota_wi
             page_size: ovload_admin::model::PageSize::new(20).unwrap(),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2526,6 +2544,7 @@ async fn oauth_lifetime_usage_should_not_become_a_quota_window_when_reset_is_mis
             page_size: ovload_admin::model::PageSize::new(20).unwrap(),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2595,6 +2614,7 @@ async fn accounts_list_should_attach_local_usage_to_quota_windows() {
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2684,6 +2704,7 @@ async fn accounts_list_and_quota_refresh_should_keep_lifetime_usage_separate_fro
                 page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
+                quality_states: Vec::new(),
                 search: None,
                 status: None,
                 sort: None,
@@ -2794,6 +2815,7 @@ async fn accounts_list_should_not_attach_account_usage_to_model_specific_quota_w
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -3072,6 +3094,8 @@ fn quota_local_usage(account_id: &str, total_tokens: u64) -> AccountUsage {
 pub(super) fn account_record(kind: &str) -> AccountRecord {
     let now = Utc::now();
     AccountRecord {
+        os_persona: Default::default(),
+        quality: None,
         outbound_proxy_id: None,
         outbound_proxy_enabled: true,
         notes: None,
@@ -3474,6 +3498,163 @@ async fn accounts_service_with_probe(
         .await
 }
 
+#[tokio::test]
+async fn quality_setup_errors_defer_probes_but_invalid_manual_models_do_not() {
+    use ovload_core::account::{AccountQualitySnapshot, AccountQualityState};
+    use ovload_core::routing::UpstreamModelId;
+
+    let mut account = account_record("xai");
+    let evidence = AccountQualitySnapshot {
+        state: AccountQualityState::Degraded,
+        total: 2,
+        checked_at: Some(Utc::now() - TimeDelta::days(1)),
+        ..Default::default()
+    };
+    account.quality = Some(evidence.clone());
+    let store = FakeAccountStore::with_account(account, events());
+    let provider = FakeProviderAdmin::new("xai", events());
+    let services = accounts_service(provider.clone(), store.clone()).await;
+    let id = ProviderAccountId::new("acct_test").unwrap();
+    let invalid = UpstreamModelId::new("gpt-image-test").unwrap();
+    let error = services.accounts().run_quality_probe(
+        &context("manual"), id.clone(), Some(invalid), None,
+    ).await.unwrap_err();
+    assert_eq!(error.kind(), ovload_admin::model::AdminErrorKind::Invalid);
+    assert_eq!(store.accounts.lock().unwrap()[0].quality.as_ref(), Some(&evidence));
+
+    let system = MutationContext {
+        actor: ovload_admin::model::MutationActor::System,
+        request_id: "scheduled".into(),
+    };
+    for (model, delay) in [(None, 15), (Some(UpstreamModelId::new("grok-4").unwrap()), 30)] {
+        if model.is_some() {
+            provider.fail_next_with_message(ProviderAdminErrorKind::Unavailable, "private detail");
+        }
+        let before = Utc::now();
+        let error = services.accounts().run_quality_probe(&system, id.clone(), model, None)
+            .await.unwrap_err();
+        let records = store.accounts.lock().unwrap();
+        let saved = records[0].quality.as_ref().unwrap();
+        assert_eq!(saved.state, evidence.state);
+        assert_eq!(saved.checked_at, evidence.checked_at);
+        assert_eq!((saved.score, saved.total), (0, 2));
+        assert_eq!(saved.last_probe_error.as_deref(), Some(error.message()));
+        let retry = saved.deferred_until.unwrap() - TimeDelta::minutes(delay);
+        assert!((before..=Utc::now()).contains(&retry));
+    }
+}
+
+#[tokio::test]
+async fn manual_model_rejections_leave_scheduled_backoff_untouched() {
+    use ovload_admin::model::AdminErrorKind;
+    use ovload_core::{account::AccountQualitySnapshot, routing::UpstreamModelId};
+
+    struct RejectedModel(GatewayErrorKind, Option<u16>);
+
+    impl AccountProbe for RejectedModel {
+        fn probe(
+            &self,
+            request: AccountProbeRequest,
+            _: Option<Arc<ovload_core::routing::RuntimeSnapshot>>,
+        ) -> BoxFuture<'_, Result<AccountProbeResult, AccountProbeError>> {
+            assert_eq!(request.upstream_model.as_str(), "nonexistent-model");
+            Box::pin(async move {
+                Err(AccountProbeError::new(
+                    GatewayError::new(self.0, "model rejected"),
+                    AccountProbeErrorSource::Upstream,
+                    None,
+                    None,
+                )
+                .with_upstream_failure(self.1, None))
+            })
+        }
+    }
+
+    let saved = AccountQualitySnapshot {
+        consecutive_errors: 1,
+        last_probe_error: Some("timeout".into()),
+        deferred_until: Some(Utc::now() + TimeDelta::minutes(15)),
+        ..Default::default()
+    };
+    let mut account = account_record("xai");
+    account.quality = Some(saved.clone());
+    let id = ProviderAccountId::new(account.id.clone()).unwrap();
+    let model = UpstreamModelId::new("nonexistent-model").unwrap();
+    let provider = FakeProviderAdmin::new("xai", events());
+    assert_eq!(
+        provider.resolve_connection_test_kind(&id, &account, model.as_str()).await.unwrap(),
+        Some("text")
+    );
+    let store = FakeAccountStore::with_account(account, events());
+    let manual = context("manual");
+    let services = accounts_service(provider.clone(), store.clone()).await;
+    provider.models.lock().unwrap().push(ProviderModel {
+        id: UpstreamModelId::new("grok-4").unwrap(),
+        name: "Grok".into(),
+    });
+    let error = services.accounts().run_quality_probe(&manual, id.clone(), Some(model.clone()), None)
+        .await.unwrap_err();
+    assert_eq!(error.kind(), AdminErrorKind::Invalid);
+    provider.models.lock().unwrap().clear();
+    provider.fail_next_with_message(ProviderAdminErrorKind::Invalid, "invalid model");
+    let error = services.accounts().run_quality_probe(&manual, id.clone(), Some(model.clone()), None)
+        .await.unwrap_err();
+    assert_eq!(error.kind(), AdminErrorKind::Invalid);
+
+    for (kind, status) in [
+        (GatewayErrorKind::InvalidRequest, None),
+        (GatewayErrorKind::ModelNotFound, None),
+        (GatewayErrorKind::UpstreamUnavailable, Some(400)),
+        (GatewayErrorKind::UpstreamUnavailable, Some(404)),
+    ] {
+        let services = accounts_service_with_probe(
+            provider.clone(), store.clone(), Arc::new(RejectedModel(kind, status)),
+        ).await;
+        let error = services.accounts().run_quality_probe(&manual, id.clone(), Some(model.clone()), None)
+            .await.unwrap_err();
+        assert_eq!(error.kind(), AdminErrorKind::BadGateway);
+        assert!(error.message().ends_with(kind.as_str()));
+    }
+    assert!(!store.events.lock().unwrap().contains(&"store.save_quality_status"));
+    assert_eq!(store.accounts.lock().unwrap()[0].quality.as_ref(), Some(&saved));
+}
+
+#[tokio::test]
+async fn quality_failure_preserves_evidence_and_backs_off() {
+    use ovload_core::account::{AccountQualitySnapshot, AccountQualityState};
+    let mut account = account_record("xai");
+    let checked = chrono::Utc::now();
+    account.quality = Some(AccountQualitySnapshot {
+        state: AccountQualityState::Normal,
+        score: 2,
+        total: 2,
+        checked_at: Some(checked),
+        reasoning_tokens: Some(123),
+        ..Default::default()
+    });
+    let store = FakeAccountStore::with_account(account, events());
+    let services = accounts_service_with_probe(
+        FakeProviderAdmin::new("xai", events()), store.clone(), Arc::new(FailingAccountProbe),
+    ).await;
+    for (attempt, delay) in [15, 30, 60, 60].into_iter().enumerate() {
+        let before = chrono::Utc::now();
+        let result = services.accounts().run_quality_probe(
+            &context("quality"), ProviderAccountId::new("acct_test").unwrap(),
+            Some(ovload_core::routing::UpstreamModelId::new("grok-4.5").unwrap()), None,
+        ).await;
+        assert!(result.is_err());
+        let records = store.accounts.lock().unwrap();
+        let saved = records[0].quality.as_ref().unwrap();
+        assert_eq!(saved.state, AccountQualityState::Normal);
+        assert_eq!((saved.score, saved.total, saved.reasoning_tokens), (2, 2, Some(123)));
+        assert_eq!(saved.checked_at, Some(checked));
+        assert_eq!(usize::from(saved.consecutive_errors), attempt + 1);
+        assert_eq!(saved.last_probe_error.as_deref(), Some(GatewayErrorKind::RateLimited.as_str()));
+        let retry = saved.deferred_until.unwrap() - chrono::Duration::minutes(delay);
+        assert!(retry >= before && retry <= chrono::Utc::now());
+    }
+}
+
 struct SuccessfulAccountProbe;
 
 impl AccountProbe for SuccessfulAccountProbe {
@@ -3484,6 +3665,7 @@ impl AccountProbe for SuccessfulAccountProbe {
     ) -> BoxFuture<'_, Result<AccountProbeResult, AccountProbeError>> {
         Box::pin(async {
             Ok(AccountProbeResult {
+                usage: None,
                 wire: Vec::new(),
                 text: vec!["OK".to_owned()],
             })
@@ -3610,6 +3792,7 @@ async fn unregistered_provider_accounts_have_no_live_management_capabilities() {
             page_size: ovload_admin::model::PageSize::new(20).unwrap(),
             provider_kind: None,
             group_filter: None,
+            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -3749,6 +3932,7 @@ async fn account_capacity_should_batch_page_ids_and_distinguish_idle_from_unavai
                     page_size: ovload_admin::model::PageSize::new(20).unwrap(),
                     provider_kind: None,
                     group_filter: None,
+                    quality_states: Vec::new(),
                     search: None,
                     status: None,
                     sort: None,
@@ -3767,6 +3951,143 @@ async fn account_capacity_should_batch_page_ids_and_distinguish_idle_from_unavai
                 assert_eq!(page.items[0].capacity.total_slots, Some(5));
             }
         }
+    }
+}
+
+async fn run_quality_cycle(
+    store: Arc<FakeAccountStore>,
+    runtime: Arc<CapacityRuntime>,
+    probe: Arc<dyn AccountProbe>,
+) {
+    use ovload_core::{
+        lifecycle::CancellationToken,
+        task::{WorkerContribution, WorkerCycleContext, WorkerKind, WorkerRunnable},
+    };
+    let provider = FakeProviderAdmin::new("openai", events());
+    provider.models.lock().unwrap().push(ProviderModel {
+        id: ovload_core::routing::UpstreamModelId::new("test-model").unwrap(),
+        name: "Test".into(),
+    });
+    let mut bundle = super::AdminHarness::new()
+        .accounts(store)
+        .account_runtime(runtime)
+        .settings(Arc::new(StaticSettingsStore::default()))
+        .provider(provider)
+        .probe(probe)
+        .build_bundle().await;
+    let registration = bundle.take_worker_contributions().into_iter().find_map(|item| match item {
+        WorkerContribution::Registration(worker) if worker.id.kind() == WorkerKind::QualityProbe => Some(worker),
+        _ => None,
+    }).unwrap();
+    let WorkerRunnable::Scheduled { task, schedule, lease: Some(lease) } = registration.runnable else {
+        panic!("expected leased quality task");
+    };
+    assert_eq!(schedule.interval().as_secs(), 60);
+    assert_eq!(lease.ttl().as_secs(), 900);
+    task.run_cycle(WorkerCycleContext::new(registration.id, None, CancellationToken::new())).await.unwrap();
+}
+
+#[tokio::test]
+async fn quality_worker_skips_accounts_disabled_or_checked_during_an_earlier_probe() {
+    use ovload_core::account::AccountQualitySnapshot;
+
+    struct UpdateLaterAccounts(Arc<FakeAccountStore>);
+
+    impl AccountProbe for UpdateLaterAccounts {
+        fn probe(
+            &self,
+            request: AccountProbeRequest,
+            snapshot: Option<Arc<ovload_core::routing::RuntimeSnapshot>>,
+        ) -> BoxFuture<'_, Result<AccountProbeResult, AccountProbeError>> {
+            assert_eq!(request.account_id.as_str(), "acct_test");
+            let mut accounts = self.0.accounts.lock().unwrap();
+            accounts[1].quality.as_mut().unwrap().schedule_override = Some(false);
+            accounts[2].quality.as_mut().unwrap().checked_at = Some(Utc::now());
+            FailingAccountProbe.probe(request, snapshot)
+        }
+    }
+
+    let mut first = account_record("openai");
+    first.quality = Some(AccountQualitySnapshot {
+        schedule_override: Some(true),
+        ..Default::default()
+    });
+    let store = FakeAccountStore::with_account(first.clone(), events());
+    for id in ["acct_disabled", "acct_checked"] {
+        store.accounts.lock().unwrap().push(AccountRecord { id: id.into(), ..first.clone() });
+    }
+    let runtime = Arc::new(CapacityRuntime {
+        counts: Some(BTreeMap::new()),
+        fail: false,
+        reads: Mutex::default(),
+    });
+    run_quality_cycle(store.clone(), runtime, Arc::new(UpdateLaterAccounts(store.clone()))).await;
+    let accounts = store.accounts.lock().unwrap();
+    assert_eq!(accounts[0].quality.as_ref().unwrap().consecutive_errors, 1);
+    assert_eq!(accounts[1].quality.as_ref().unwrap().schedule_override, Some(false));
+    assert!(accounts[2].quality.as_ref().unwrap().checked_at.is_some());
+    for account in &accounts[1..] {
+        assert_eq!(account.quality.as_ref().unwrap().revision, 0);
+    }
+}
+
+#[tokio::test]
+async fn quality_worker_defers_busy_accounts_without_consuming_a_check() {
+    use ovload_core::account::{AccountQualitySnapshot, AccountQualityState};
+
+    let mut account = account_record("openai");
+    let snapshot = AccountQualitySnapshot {
+        state: AccountQualityState::Degraded,
+        checked_at: Some(chrono::Utc::now() - chrono::Duration::days(1)),
+        schedule_override: Some(true),
+        ..Default::default()
+    };
+    account.quality = Some(snapshot.clone());
+    let mut later = account.clone();
+    later.id = "acct_later".into();
+    let store = FakeAccountStore::with_account(account, events());
+    store.accounts.lock().unwrap().push(later);
+    let runtime = Arc::new(CapacityRuntime {
+        counts: Some(BTreeMap::from([("acct_test".to_owned(), 1), ("acct_later".to_owned(), 1)])),
+        fail: false,
+        reads: Mutex::default(),
+    });
+    let before = chrono::Utc::now();
+    run_quality_cycle(store.clone(), runtime.clone(), Arc::new(SuccessfulAccountProbe)).await;
+    assert_eq!(*runtime.reads.lock().unwrap(), [vec!["acct_test"], vec!["acct_later"]]);
+    let accounts = store.accounts.lock().unwrap();
+    assert!(accounts[1].quality.as_ref().unwrap().deferred_until.is_some());
+    let saved = accounts[0].quality.as_ref().unwrap();
+    assert_eq!(saved.state, snapshot.state);
+    assert_eq!(saved.checked_at, snapshot.checked_at);
+    let deferred = saved.deferred_until.unwrap() - chrono::Duration::minutes(5);
+    assert!(deferred >= before && deferred <= chrono::Utc::now());
+}
+
+#[async_trait]
+impl ovload_admin::ports::quality_probe::QualityProbeStore for FakeAccountStore {
+    async fn due_quality_probe_accounts(
+        &self,
+        _: chrono::DateTime<chrono::Utc>,
+        _: &ovload_core::account::QualityProbePolicy,
+        limit: u32,
+    ) -> AdminStoreResult<Vec<String>> {
+        assert_eq!(limit, 3);
+        Ok(self.accounts.lock().unwrap().iter().map(|a| a.id.clone()).collect())
+    }
+
+    async fn save_quality_status(
+        &self,
+        id: &str,
+        snapshot: &ovload_core::account::AccountQualitySnapshot,
+        _: Option<&ovload_admin::model::MutationContext>,
+    ) -> AdminStoreResult<u64> {
+        self.record("store.save_quality_status");
+        let mut accounts = self.accounts.lock().unwrap();
+        let account = accounts.iter_mut().find(|a| a.id == id).unwrap();
+        let revision = snapshot.revision + 1;
+        account.quality = Some(ovload_core::account::AccountQualitySnapshot { revision, ..snapshot.clone() });
+        Ok(revision)
     }
 }
 
@@ -3861,6 +4182,7 @@ impl AccountProbe for ImageAccountProbe {
             };
             assert_eq!(request.protocol_payload().body()["input"], "cat");
             Ok(AccountProbeResult {
+                usage: None,
                 text: Vec::new(),
                 wire: vec![
                     ovload_core::event::ProtocolWireEvent::json(

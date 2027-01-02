@@ -2,6 +2,7 @@
 
 //! 统一账号目录与原生 Provider 分派
 
+mod quality_probe;
 mod reset_credit_automation;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -13,7 +14,7 @@ use ovload_core::{
     account::ProviderAccountId,
     engine::{
         ModelRequestId,
-        probe::{AccountProbe, AccountProbeRequest},
+        probe::{AccountProbe, AccountProbeError, AccountProbeRequest, AccountProbeResult},
     },
     routing::{ProviderKind, UpstreamModelId},
     runtime::SnapshotControl,
@@ -53,6 +54,14 @@ const CONNECTION_TEST_INPUT: &str = "Reply with exactly OK.";
 /// 统一账号页消费的服务
 #[async_trait]
 pub trait AccountsService: Send + Sync {
+    async fn run_quality_probe(
+        &self,
+        context: &MutationContext,
+        account_id: ProviderAccountId,
+        model: Option<UpstreamModelId>,
+        reasoning_effort: Option<String>,
+    ) -> Result<ovload_core::account::AccountQualitySnapshot, AdminError>;
+
     async fn concurrency(
         &self,
         account_id: ProviderAccountId,
@@ -236,6 +245,36 @@ pub(crate) struct DefaultAccountsService {
 }
 
 impl DefaultAccountsService {
+    // Keep dispatch lazy so connection tests can emit their initial events before upstream I/O.
+    async fn prepare_probe(
+        &self,
+        provider: &dyn crate::ports::provider::ProviderAdmin,
+        account_id: &ProviderAccountId,
+        model: &UpstreamModelId,
+        input: &str,
+        kind: &'static str,
+        effort: Option<&str>,
+    ) -> Result<(ModelRequestId, futures::future::BoxFuture<'static, Result<AccountProbeResult, AccountProbeError>>), AdminError> {
+        let probe_id = new_probe_id()?;
+        let operation = provider.connection_test_operation_for_kind(model, input, kind, effort)
+            .await.map_err(|error| {
+                tracing::warn!(target: "gateway_probe", probe_id = %probe_id,
+                    provider_kind = provider.provider_kind().as_str(), account_id = account_id.as_str(),
+                    upstream_model = model.as_str(), diagnostic_stage = "build_operation",
+                    error_kind = ?error.kind(), "Could not build probe operation");
+                map_provider_error(error, "provider connection test")
+            })?;
+        let request = AccountProbeRequest {
+            probe_id: Some(probe_id.clone()),
+            account_id: account_id.clone(),
+            provider_kind: provider.provider_kind().clone(),
+            upstream_model: model.clone(),
+            operation,
+        };
+        let probe = Arc::clone(&self.probe);
+        Ok((probe_id, Box::pin(async move { probe.probe(request, None).await })))
+    }
+
     async fn add_gateway_profile_usage(
         &self,
         account_id: &ProviderAccountId,
@@ -555,6 +594,16 @@ impl DefaultAccountsService {
 
 #[async_trait]
 impl AccountsService for DefaultAccountsService {
+    async fn run_quality_probe(
+        &self,
+        context: &MutationContext,
+        account_id: ProviderAccountId,
+        model: Option<UpstreamModelId>,
+        reasoning_effort: Option<String>,
+    ) -> Result<ovload_core::account::AccountQualitySnapshot, AdminError> {
+        self.probe_quality(context, &account_id, model, reasoning_effort.as_deref()).await
+    }
+
     async fn concurrency(
         &self,
         account_id: ProviderAccountId,
@@ -1169,13 +1218,13 @@ impl AccountsService for DefaultAccountsService {
         if input.chars().count() > 2000 || input.contains('\0') {
             return Err(AdminError::invalid("测试提示词过长或无效"));
         }
-        let probe_id = ModelRequestId::new(format!("req_{}", uuid::Uuid::now_v7().simple()))
-            .map_err(|_| AdminError::internal("无法生成连接测试编号"))?;
-        let started = AccountConnectionTestEvent::Started {
+        let started = |probe_id: &ModelRequestId| AccountConnectionTestEvent::Started {
             model: upstream_model.as_str().to_owned(),
             probe_id: probe_id.to_string(),
         };
         if mode == "compact" {
+            let probe_id = new_probe_id()?;
+            let started = started(&probe_id);
             if kind != "text" || !provider.supports_compact_test() {
                 return Err(AdminError::invalid("当前账号或模型不支持 Compact 探测"));
             }
@@ -1219,28 +1268,13 @@ impl AccountsService for DefaultAccountsService {
             return Err(AdminError::invalid("无效测试模式"));
         }
         let model = upstream_model.as_str().to_owned();
-        let operation = provider
-            .connection_test_operation_for_kind(
-                &upstream_model,
-                &input,
-                kind,
-                reasoning_effort.as_deref(),
-            )
-            .await
-            .map_err(|error| {
-                tracing::warn!(
-                    target: "gateway_probe", probe_id = %probe_id,
-                    provider_kind = account.provider_kind.as_str(),
-                    account_id = account_id.as_str(), upstream_model = model.as_str(),
-                    diagnostic_stage = "build_operation", error_kind = ?error.kind(),
-                    "账号连接测试请求构造失败"
-                );
-                map_provider_error(error, "provider connection test")
-            })?;
+        let (probe_id, probe) = self.prepare_probe(
+            provider.as_ref(), &account_id, &upstream_model, &input, kind, reasoning_effort.as_deref(),
+        ).await?;
         let antigravity_oauth =
             account.provider_kind.as_str() == "gemini" && account.authentication_kind == "oauth";
         let initial = vec![
-            started,
+            started(&probe_id),
             AccountConnectionTestEvent::Request {
                 model,
                 input_text: input,
@@ -1248,22 +1282,9 @@ impl AccountsService for DefaultAccountsService {
                 store: false,
             },
         ];
-        let probe = Arc::clone(&self.probe);
         let provider_kind = account.provider_kind;
         let terminal = futures::stream::once(async move {
-            let result = probe
-                .probe(
-                    AccountProbeRequest {
-                        probe_id: Some(probe_id.clone()),
-                        account_id: account_id.clone(),
-                        provider_kind: provider_kind.clone(),
-                        upstream_model: upstream_model.clone(),
-                        operation,
-                    },
-                    None,
-                )
-                .await;
-            match result {
+            match probe.await {
                 Ok(result) => {
                     let images = provider.connection_test_images(&result.wire);
                     let mut events: Vec<_> = result.text.into_iter().map(|text| AccountConnectionTestEvent::Content { text }).collect();
@@ -1339,6 +1360,11 @@ impl AccountsService for DefaultAccountsService {
         .flat_map(futures::stream::iter);
         Ok(Box::pin(futures::stream::iter(initial).chain(terminal)))
     }
+}
+
+fn new_probe_id() -> Result<ModelRequestId, AdminError> {
+    ModelRequestId::new(format!("req_{}", uuid::Uuid::now_v7().simple()))
+        .map_err(|_| AdminError::internal("Could not generate probe ID"))
 }
 
 fn antigravity_probe_failure(code: &str) -> Option<(&str, &'static str)> {

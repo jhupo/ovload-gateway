@@ -950,6 +950,15 @@ impl CodexBackendClient {
     ) -> Result<Self, CodexClientError> {
         let mut client = self.clone();
         client.outbound_proxy = account.outbound_proxy().cloned();
+        let stored = account.os_persona().effective_os();
+        if account.authentication_kind() == "oauth"
+            && let Some(os) = self.model_attempt.as_ref()
+                .map_or(stored, |context| context.effective_oauth_os(stored))
+        {
+            let mut profile = self.profile.snapshot();
+            crate::transport::profile::selection::ClientProfileSelection::apply_account_os(&mut profile, os);
+            client = client.with_request_profile(profile);
+        }
         client.egress_key = egress_key(account.id().as_str(), account.outbound_proxy());
         if account.authentication_kind() == crate::CODEX_AUTHENTICATION_KIND_API_KEY {
             client

@@ -228,6 +228,7 @@ impl ProxyStore for MemoryProxies {
             ));
         }
         let mut record = ProxyRecord {
+            oauth_account_counts: Default::default(),
             enabled: true,
             auto_location: command.auto_location,
             detected_location: None,

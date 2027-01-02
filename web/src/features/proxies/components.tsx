@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { Globe, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ProxyRecord } from '@/api/proxies'
+import { Badge } from '@/components/ui/badge'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   Dialog,
   DialogContent,
@@ -11,6 +13,31 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { DataTablePaginationControls } from '@/components/data-table/pagination'
+
+export function OAuthDensity({ record }: { record: ProxyRecord }) {
+  const { t } = useTranslation()
+  const counts = record.oauthAccountCounts
+  const count = Math.max(...Object.values(counts))
+  if (count < 3) return null
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Badge asChild variant='warning'>
+          <button type='button'>{t('proxies.oauthDensity', { count })}</button>
+        </Badge>
+      </PopoverTrigger>
+      <PopoverContent align='end'>
+        <dl className='grid gap-1 text-sm'>
+          {Object.entries(counts).map(([provider, total]) => (
+            <div key={provider} className='flex justify-between gap-2'>
+              <dt className='break-all'>{provider}</dt><dd>{total}</dd>
+            </div>
+          ))}
+        </dl>
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 export function ProxySearch({
   value,

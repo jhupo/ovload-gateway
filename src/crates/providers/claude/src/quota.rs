@@ -195,8 +195,13 @@ impl ClaudeProvider {
             let credential = ClaudeCredential::decode(loaded.credential.expose_to_provider())
                 .map_err(admin_request_error)?;
             let client = account_client(&account, &url).await.map_err(admin_request_error)?;
-            let headers = build_claude_headers(profile.as_ref(), &credential, false)
-                .map_err(admin_request_error)?;
+            let headers = build_claude_headers(
+                loaded.account.os_persona().effective_os(),
+                profile.as_ref(),
+                &credential,
+                false,
+            )
+            .map_err(admin_request_error)?;
             let response = client.get(url.clone()).headers(headers).send().await.map_err(|_| {
                 fail(ProviderAdminErrorKind::BadGateway)
                     .with_public_message("Claude quota request failed; retry later")

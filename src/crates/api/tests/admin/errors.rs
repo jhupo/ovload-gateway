@@ -505,6 +505,8 @@ mod provider {
                 total_slots: None,
             },
             account: AccountRecord {
+                os_persona: Default::default(),
+                quality: None,
                 outbound_proxy_id: None,
                 outbound_proxy_enabled: true,
                 notes: None,

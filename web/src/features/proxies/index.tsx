@@ -43,6 +43,7 @@ import { ProxyAccounts } from './accounts'
 import {
   ProxyExit,
   ProxyLatency,
+  OAuthDensity,
   ProxyLocationCell,
   ProxyPagination,
   ProxyStatus,
@@ -332,15 +333,18 @@ function ProxyDirectory() {
       accessorKey: 'accountCount',
       header: t('proxyDesign.accounts'),
       cell: ({ row }) => (
-        <Button
-          variant='ghost'
-          size='sm'
-          aria-label={t('proxyDesign.accountsFor', { name: row.original.name })}
-          onClick={(e) => showAccounts(row.original, e)}
-        >
-          <Users />
-          {row.original.accountCount}
-        </Button>
+        <div className='flex flex-wrap items-center gap-1'>
+          <Button
+            variant='ghost'
+            size='sm'
+            aria-label={t('proxyDesign.accountsFor', { name: row.original.name })}
+            onClick={(e) => showAccounts(row.original, e)}
+          >
+            <Users />
+            {row.original.accountCount}
+          </Button>
+          <OAuthDensity record={row.original} />
+        </div>
       ),
     },
     {
@@ -490,7 +494,7 @@ function ProxyDirectory() {
                     </div>
                   </div>
                   <ProxyExit record={item} />
-                  <div className='flex items-center justify-between border-t pt-2'>
+                  <div className='flex flex-wrap items-center justify-between gap-1 border-t pt-2'>
                     <Button
                       variant='ghost'
                       size='sm'
@@ -499,6 +503,7 @@ function ProxyDirectory() {
                       <Users />
                       {t('proxies.accountCount', { count: item.accountCount })}
                     </Button>
+                    <OAuthDensity record={item} />
                     {actions(item)}
                   </div>
                 </article>

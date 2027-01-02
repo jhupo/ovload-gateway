@@ -211,6 +211,9 @@ fn validate_authorization_flow(
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateAccountRequest {
+    pub client_os_persona: Option<ovload_core::account::AccountOsPersona>,
+    #[serde(default, deserialize_with = "super::wire::deserialize_optional_nullable")]
+    pub quality_schedule_override: Option<Option<bool>>,
     pub name: Option<String>,
     pub config_revision: u64,
     pub connection: Option<AccountConnectionUpdateRequest>,
@@ -224,6 +227,21 @@ pub struct UpdateAccountRequest {
     pub weight: u64,
     pub model_access: Option<ovload_core::account::AccountModelAccess>,
     pub group_ids: Vec<String>,
+}
+
+#[test]
+fn account_quality_override_distinguishes_missing_null_and_boolean() {
+    let mut body = serde_json::json!({
+        "configRevision": 1, "accountId": "acct_test", "enabled": true,
+        "concurrencyLimit": null, "weight": 1, "groupIds": [],
+        "clientOsPersona": {"mode": "auto"}
+    });
+    let parse = |body| serde_json::from_value::<UpdateAccountRequest>(body).unwrap().quality_schedule_override;
+    assert_eq!(parse(body.clone()), None);
+    body["qualityScheduleOverride"] = serde_json::Value::Null;
+    assert_eq!(parse(body.clone()), Some(None));
+    body["qualityScheduleOverride"] = false.into();
+    assert_eq!(parse(body), Some(Some(false)));
 }
 
 impl UpdateAccountRequest {
@@ -254,6 +272,8 @@ impl UpdateAccountRequest {
             .connection
             .map(AccountConnectionUpdateRequest::into_document);
         let settings = UpdateAccount {
+            os_persona: self.client_os_persona,
+            quality_schedule_override: self.quality_schedule_override,
             name: self.name,
             expected_revision: super::wire::account_config_revision(self.config_revision)?,
             outbound_proxy: super::wire::proxy_selection(

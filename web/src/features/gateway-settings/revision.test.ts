@@ -16,6 +16,8 @@ const snapshot: GatewaySettingsSnapshot = {
   refreshMarginSeconds: 300,
   refreshConcurrency: 2,
   maxConcurrentPerAccount: 5,
+  softMaxTenantsPerAccount: 0,
+  qualityProbe: { enabled: false, intervalHours: 12, degradedAction: 'deprioritize', providerModels: {} },
   maxWaitingPerKey: 0,
   maxWaitingPerAccount: 0,
   concurrencyWaitTimeoutSeconds: 30,

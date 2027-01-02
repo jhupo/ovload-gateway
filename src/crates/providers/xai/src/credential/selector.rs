@@ -102,14 +102,11 @@ impl GrokAccountSessionSelector {
             &self.waiting,
             queue_policy,
             request.deadline().at(),
-            request.concurrency_wait_budget(),
+            request.attempt.concurrency_wait_budget(),
+        ).with_monitoring(
+            request.attempt.request_id().to_string(),
+            serde_json::json!({"layer":"account"}),
         );
-        if let Some(context) = &request.upstream_context {
-            waiting = waiting.with_monitoring(
-                context.request_id().to_string(),
-                serde_json::json!({"layer":"account"}),
-            );
-        }
         'refresh: loop {
             let diagnostic = request.eligibility() == AccountEligibilityPolicy::BypassForDiagnostic;
             // The store excludes disabled accounts from normal scheduling.
@@ -154,19 +151,17 @@ impl GrokAccountSessionSelector {
             let accounts = accounts
                 .into_iter()
                 .filter(|account| {
-                    request.upstream_context.as_ref().is_none_or(|context| {
-                        context
-                            .upstream_adapter_for_account(
-                                &self.provider_kind,
-                                request.upstream_model(),
-                                account.id(),
-                            )
-                            .is_ok_and(|adapter| {
-                                adapter.map_or(!request.adapter_required, |adapter| {
-                                    adapter.supports_authentication(account.authentication_kind())
-                                })
+                    request.attempt
+                        .upstream_adapter_for_account(
+                            &self.provider_kind,
+                            request.upstream_model(),
+                            account.id(),
+                        )
+                        .is_ok_and(|adapter| {
+                            adapter.map_or(!request.adapter_required, |adapter| {
+                                adapter.supports_authentication(account.authentication_kind())
                             })
-                    })
+                        })
                 })
                 .collect::<Vec<_>>();
             let catalog_eligible = if diagnostic {
@@ -275,6 +270,9 @@ impl GrokAccountSessionSelector {
                 resolve_affinity()
             };
             let mut context = AccountSelectionContext {
+                client_os: None,
+                tenant_tracker: None,
+                caller_key: None,
                 policy: request.account_selection_policy(),
                 now: SystemTime::now(),
                 excluded_accounts: request.excluded_accounts().clone(),
@@ -295,20 +293,12 @@ impl GrokAccountSessionSelector {
             let mut retry_after = None;
             loop {
                 context.excluded_accounts = request.excluded_accounts().clone();
-                let selection = match request.request_policy() {
-                    Some(policy) => {
-                        policy
-                            .select_account(
-                                request.attempt_index(),
-                                &self.provider_kind,
-                                Some(request.upstream_model().as_str()),
-                                &candidates,
-                                &mut context,
-                            )
-                            .await
-                    }
-                    None => Ok(AccountSelector.select(&candidates, &context)),
-                };
+                let selection = request.attempt.select_account(
+                    &self.provider_kind,
+                    Some(request.upstream_model().as_str()),
+                    &candidates,
+                    &mut context,
+                ).await;
                 let selection = match selection {
                     Ok(selection) => selection,
                     Err(AccountPolicyError::StaleCandidate) => continue 'refresh,
@@ -356,8 +346,8 @@ impl GrokAccountSessionSelector {
                             ),
                             request.deadline(),
                         )
-                        .with_metadata(request.lease_metadata.clone())
-                        .with_cancellation(request.cancellation().clone()),
+                        .with_metadata(request.attempt.lease_metadata())
+                        .with_cancellation(request.attempt.cancellation().clone()),
                     ))
                     .await
                     .map_err(|source| {
@@ -404,7 +394,7 @@ impl GrokAccountSessionSelector {
                     .account
                     .upstream_user_id()
                     .ok_or(GrokSessionSelectorError::InvalidSession(None))?;
-                let session = SelectedGrokSession::new(
+                let mut session = SelectedGrokSession::new(
                     selected_id,
                     selected_revision,
                     loaded.access_token,
@@ -427,6 +417,7 @@ impl GrokAccountSessionSelector {
                 .with_capacity_snapshot(
                     capacity.map(AccountCapacitySnapshot::with_acquired_request),
                 );
+                session.client_os = loaded.account.os_persona().effective_os();
                 if !waiting.elapsed().is_zero() {
                     tracing::info!(
                         queue_layer = "account",

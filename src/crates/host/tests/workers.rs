@@ -21,7 +21,10 @@ use ovload_core::task::{
 use ovload_host::workers::{WorkerStartError, WorkerSupervisor};
 use tokio::sync::Notify;
 
-const ACTIVE_KINDS: [WorkerKind; 12] = [
+const ACTIVE_KINDS: [WorkerKind; 16] = [
+    WorkerKind::IdentityNotification,
+    WorkerKind::LegalPublication,
+    WorkerKind::RetailBillingReconciliation,
     WorkerKind::OAuthRefresh,
     WorkerKind::QuotaCatalogHealth,
     WorkerKind::RuntimeSnapshotReconciliation,
@@ -33,6 +36,7 @@ const ACTIVE_KINDS: [WorkerKind; 12] = [
     WorkerKind::AccountImport,
     WorkerKind::AccountFreezeRecovery,
     WorkerKind::ResetCreditAutomation,
+    WorkerKind::QualityProbe,
     WorkerKind::PricingBackfill,
 ];
 

@@ -603,6 +603,8 @@ fn selector_uses_rotated_credentials_after_a_snapshot_conflict() {
                     id.clone(),
                     account.revision(),
                     ProviderAccountUpdate {
+                        os_persona: None,
+                        quality_schedule_override: None,
                         account_id: id.clone(),
                         name: account.name().to_owned(),
                         email: account.email().map(str::to_owned),

@@ -14,6 +14,23 @@ fn loaded_credential_from_record(
 
 #[async_trait]
 impl ProviderAccountStore for PgProviderAccountRepository {
+    async fn try_lock_auto_os_persona(
+        &self,
+        account_id: &CoreProviderAccountId,
+        os: ovload_core::account::ClientOsFamily,
+    ) -> Result<bool, CoreStoreError> {
+        let result = sqlx::query(
+            "update provider_accounts set client_os_persona = $2
+             where id = $1 and authentication_kind = 'oauth' and client_os_persona = 'auto'",
+        )
+        .bind(account_id.as_str())
+        .bind(ovload_core::account::AccountOsPersona::Auto(Some(os)).to_db_str())
+        .execute(&self.pool)
+        .await
+        .map_err(|source| core_store_error(postgres_unavailable("lock account OS", source)))?;
+        Ok(result.rows_affected() == 1)
+    }
+
     async fn create_account(&self, account: CoreNewProviderAccount) -> Result<(), CoreStoreError> {
         if account.account.revision().get() != 1 {
             return Err(CoreStoreError::new(CoreStoreErrorKind::InvalidData));
@@ -25,6 +42,8 @@ impl ProviderAccountStore for PgProviderAccountRepository {
         )
         .map_err(core_store_error)?;
         self.insert_provider_account(NewProviderAccount {
+            os_persona: account.account.os_persona(),
+            quality: account.account.quality().cloned(),
             outbound_proxy: account.account.outbound_proxy().cloned(),
             id: account.account.id().as_str().to_owned(),
             provider_kind: account.account.provider().as_str().to_owned(),
@@ -428,6 +447,8 @@ impl ProviderAccountStore for PgProviderAccountRepository {
     ) -> Result<(), CoreStoreError> {
         let updated = self
             .update_provider_account(UpdateProviderAccount {
+                os_persona: update.os_persona,
+                quality_schedule_override: update.quality_schedule_override,
                 id: update.account_id.as_str().to_owned(),
                 name: update.name,
                 email: update.email,

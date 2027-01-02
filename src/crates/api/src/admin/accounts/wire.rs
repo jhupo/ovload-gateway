@@ -50,6 +50,7 @@ pub(super) fn proxy_selection(
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListQuery {
+    pub quality_states: Option<String>,
     pub page: Option<u32>,
     pub page_size: Option<u32>,
     pub provider: Option<String>,
@@ -68,7 +69,7 @@ pub struct BatchUpdateAccountsRequest {
     pub outbound_proxy_url: Option<AccountProxyUpdate>,
     pub account_ids: Vec<String>,
     pub enabled: Option<bool>,
-    #[serde(default, deserialize_with = "deserialize_optional_nullable_limit")]
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
     pub concurrency_limit: Option<Option<u64>>,
     pub weight: Option<u64>,
     pub model_access: Option<ovload_core::account::AccountModelAccess>,
@@ -95,10 +96,10 @@ impl From<AccountsUpdateResult> for BatchUpdatedAccountsData {
     }
 }
 
-fn deserialize_optional_nullable_limit<'de, D: serde::Deserializer<'de>>(
+pub(super) fn deserialize_optional_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<Option<u64>>, D::Error> {
-    Option::<u64>::deserialize(deserializer).map(Some)
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 impl BatchUpdateAccountsRequest {
@@ -212,6 +213,11 @@ impl ListQuery {
             _ => return Err(WireValidationError::new("sort")),
         };
         Ok(AccountListQuery {
+            quality_states: self.quality_states.as_deref().into_iter()
+                .flat_map(|states| states.split(','))
+                .map(|state| ovload_core::account::AccountQualityState::parse(state)
+                    .ok_or_else(|| WireValidationError::new("qualityStates")))
+                .collect::<Result<_, _>>()?,
             page,
             page_size: PageSize::new(
                 u16::try_from(page_size).map_err(|_| WireValidationError::new("pageSize"))?,
@@ -310,6 +316,8 @@ pub struct AccountView {
     pub concurrency_limit: Option<u32>,
     pub capacity: AccountCapacityView,
     pub weight: u16,
+    pub client_os_persona: ovload_core::account::AccountOsPersona,
+    pub quality_status: Option<ovload_core::account::AccountQualitySnapshot>,
     pub model_access: ovload_core::account::AccountModelAccess,
     pub access_token_expires_at: Option<String>,
     pub access_token_expires_at_display: Option<String>,
@@ -706,19 +714,28 @@ fn regular_test_mode() -> String {
     "regular".to_owned()
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct QualityProbeRequest {
+    pub model: Option<UpstreamModelId>,
+    pub reasoning_effort: Option<String>,
+}
+
+pub(super) fn validate_reasoning_effort(effort: Option<&str>) -> Result<(), WireValidationError> {
+    if let Some(effort) = effort
+        && !matches!(effort, "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")
+    {
+        return Err(WireValidationError::new("reasoningEffort"));
+    }
+    Ok(())
+}
+
 impl AccountTestQuery {
     pub fn validate(&self) -> Result<(), WireValidationError> {
         if !matches!(self.mode.as_str(), "regular" | "compact") {
             return Err(WireValidationError::new("mode"));
         }
-        if let Some(effort) = self.reasoning_effort.as_deref()
-            && !matches!(
-                effort,
-                "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-            )
-        {
-            return Err(WireValidationError::new("reasoningEffort"));
-        }
+        validate_reasoning_effort(self.reasoning_effort.as_deref())?;
         require_account_id(&self.account_id, "accountId")?;
         if self
             .prompt

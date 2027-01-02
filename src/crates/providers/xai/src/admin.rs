@@ -1108,6 +1108,8 @@ fn account_from_record(account: &AccountRecord) -> Result<ProviderAccount, Provi
     )
     .with_outbound_proxy(account.outbound_proxy.clone())
     .with_notes(account.notes.clone())
+    .with_os_persona(account.os_persona)
+    .with_quality(account.quality.clone())
     .with_profile(
         account.email.clone(),
         account.upstream_account_id.clone(),

@@ -390,12 +390,12 @@ impl CodexBackendClient {
                     .or_insert_with(|| serde_json::json!("new"));
             }
             let os = profile.os_type.to_ascii_lowercase();
-            let sandbox = if os.contains("mac") || os.contains("darwin") {
-                "seatbelt"
+            let (sandbox, workspace) = if os.contains("mac") || os.contains("darwin") {
+                ("seatbelt", "/Users/dev")
             } else if os.contains("win") {
-                "none"
+                ("none", r"C:\Users\dev")
             } else {
-                "seccomp"
+                ("seccomp", "/home/dev")
             };
             metadata.insert("request_kind".into(), serde_json::json!("turn"));
             metadata.insert("turn_id".into(), serde_json::json!(turn_id));
@@ -409,7 +409,7 @@ impl CodexBackendClient {
                 metadata.insert(key.into(), value);
             }
             for (key, value) in [
-                ("agent_name", serde_json::json!("/root")),
+                ("agent_name", serde_json::json!(workspace)),
                 ("window_number", serde_json::json!(0)),
                 ("thread_source", serde_json::json!("user")),
                 ("turn_trigger", serde_json::json!("user")),
@@ -760,6 +760,58 @@ fn routing_hint_uses_the_selected_tier_or_omits_it() {
 
 #[cfg(test)]
 #[test]
+fn account_os_aligns_model_and_companion_user_agents_and_turn_metadata() {
+    use crate::transport::profile::CodexWireProfileState;
+    use ovload_core::account::{
+        AccountOsPersona, ClientOsFamily::*, CredentialRevision, ProviderAccount, ProviderAccountId,
+    };
+    use ovload_core::routing::ProviderKind;
+
+    let account = ProviderAccount::new(
+        ProviderAccountId::new("acct_os").unwrap(),
+        ProviderKind::new("openai").unwrap(),
+        "test".into(),
+        None,
+        "oauth".into(),
+        CredentialRevision::new(1).unwrap(),
+        None,
+    );
+    let profile = CodexWireProfile {
+        exact_user_agent: Some("stale".into()),
+        ..Default::default()
+    };
+    let client = CodexBackendClient::new(
+        reqwest::Client::new(),
+        "https://example.invalid/backend-api",
+        CodexWireProfileState::new(profile),
+    );
+    for (os, platform, sandbox, path) in [
+        (Windows, "Windows 10.0.26100; x86_64", "none", r"C:\Users\dev"),
+        (Macos, "Mac OS 15.7.1; arm64", "seatbelt", "/Users/dev"),
+        (Linux, "Ubuntu 24.4.0; x86_64", "seccomp", "/home/dev"),
+    ] {
+        let locked = account.clone().with_os_persona(AccountOsPersona::Auto(Some(os)));
+        let client = client.for_account(&locked).unwrap();
+        let profile = client.profile_state().snapshot();
+        let expected = format!("{}/{} ({platform}) {}", profile.originator, profile.codex_version, profile.terminal);
+        assert_eq!(profile.user_agent(), expected);
+        assert_eq!(profile.account_user_agent(), expected);
+        let mut body = serde_json::json!({"model":"gpt-test"});
+        let request = CodexResponsesRequest::from_body(body.as_object().unwrap().clone());
+        let mut headers = HeaderMap::new();
+        headers.insert("session-id", HeaderValue::from_static("test-session"));
+        headers.insert("x-client-turn-id", HeaderValue::from_static("req_example"));
+        let mut context = CodexRequestContext::auxiliary("test", None, "req_turn", None);
+        context.installation_id = Some("test-installation");
+        client.scope_response_request(&profile, &request, &mut body, &mut headers, context, true).unwrap();
+        let turn: serde_json::Value = serde_json::from_str(headers["x-codex-turn-metadata"].to_str().unwrap()).unwrap();
+        assert_eq!(turn["agent_name"], path);
+        assert_eq!(turn["sandbox"], sandbox);
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn turn_metadata_synthesis_matches_codex_on_http_and_websocket() {
     use serde_json::{Value, json};
 
@@ -820,7 +872,7 @@ fn turn_metadata_synthesis_matches_codex_on_http_and_websocket() {
         assert_eq!(metadata, json!({
             "installation_id":"test-installation", "session_id":session_id, "thread_id":session_id,
             "turn_id":turn_id, "window_id":window_id, "window_number":0,
-            "agent_name":"/root", "request_kind":"turn",
+            "agent_name":"/home/dev", "request_kind":"turn",
             "history_initialization":if is_http_sse { "new" } else { "cold_resume" },
             "predecessor_response_ids":if is_http_sse { json!([]) } else { json!(["resp_previous"]) },
             "root_turn_id":turn_id, "thread_source":"user", "turn_trigger":"user",

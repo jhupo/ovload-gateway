@@ -276,7 +276,14 @@ impl GeminiAdminProvider {
             .email
             .filter(|e| userinfo.verified_email && !e.trim().is_empty());
         let access_secret = secrecy::SecretString::from(token_resp.access_token.clone());
-        let user_agent = self.provider.active_user_agent().await;
+        let existing = match mutation.target() {
+            AuthorizationMutationTarget::Create { .. } => None,
+            AuthorizationMutationTarget::Reauthorize { account_id } => Some(
+                self.provider.repository().get_account(account_id).await.map_err(|_| unavailable())?,
+            ),
+        };
+        let os = existing.as_ref().and_then(|account| account.os_persona().effective_os());
+        let user_agent = self.provider.active_user_agent(os).await;
         let (project, account_info) = resolve_or_onboard_project(
             &client,
             self.provider.config(),
@@ -336,12 +343,7 @@ impl GeminiAdminProvider {
                 }))
             }
             AuthorizationMutationTarget::Reauthorize { account_id } => {
-                let account = self
-                    .provider
-                    .repository()
-                    .get_account(account_id)
-                    .await
-                    .map_err(|_| unavailable())?;
+                let account = existing.ok_or_else(unavailable)?;
                 let (account, current_env, existing) =
                     if let Some(known) = account.upstream_user_id() {
                         let known = known.to_owned();

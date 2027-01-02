@@ -14,6 +14,69 @@ use tower::ServiceExt as _;
 use super::super::{AdminTestFixture, AdminTestState};
 
 #[tokio::test]
+async fn quality_probe_accepts_optional_overrides_and_filters_the_saved_state() {
+    use ovload_core::account::{AccountStatusFacts, CredentialState, QuotaState};
+    let fixture = AdminTestFixture::new().await;
+    fixture.insert_management_session();
+    *fixture.account.lock().unwrap() = Some(account_page_item(AccountStatusFacts {
+        enabled: true,
+        credential_state: CredentialState::Ready,
+        access_token_expires_at: None,
+        quota: QuotaState::unknown(),
+        cooldown: None,
+        last_error_reason: None,
+        last_error_message: None,
+    }, chrono::Utc::now(), "oauth"));
+    let router = admin::router::<AdminTestState>().with_state(fixture.state()).with_browser_policy();
+    let path = "/api/admin/accounts/acct_cooldown/quality-probe";
+    let request = || Request::builder()
+        .header("x-request-id", "req_quality")
+        .header(header::COOKIE, crate::admin::MANAGEMENT_COOKIE)
+        .header("origin", crate::admin::MANAGEMENT_ORIGIN)
+        .header("x-csrf-token", crate::admin::management_csrf());
+    let response = router.clone().oneshot(Request::post(path)
+        .header("x-request-id", "req_quality_unauthenticated")
+        .header("origin", crate::admin::MANAGEMENT_ORIGIN)
+        .body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    for (body, model) in [(None, "gpt-6"), (Some(r#"{"model":"o3","reasoningEffort":"high"}"#), "o3")] {
+        let builder = request().method("POST").uri(path);
+        let request = match body {
+            None => builder.header(header::CONTENT_TYPE, "application/json").body(Body::empty()),
+            Some(json) => builder.header(header::CONTENT_TYPE, "application/json").body(Body::from(json)),
+        }.unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 8192).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let status = &value["data"];
+        assert_eq!(status["model"], model);
+        assert_eq!(status["state"], "degraded");
+        assert_eq!(status["total"], 2);
+        assert_eq!(status["reasoningTokens"], 34);
+    }
+    for json in [r#"{"unexpected":1}"#, r#"{"reasoningEffort":"invalid"}"#] {
+        let response = router.clone().oneshot(request().method("POST").uri(path)
+            .header(header::CONTENT_TYPE, "application/json").body(Body::from(json)).unwrap()).await.unwrap();
+        assert!(response.status().is_client_error());
+    }
+    for (states, expected) in [("normal,degraded", Some(1)), ("unknown,suspected", Some(0)),
+        ("normal,invalid", None), ("normal,", None)] {
+        let response = router.clone().oneshot(request()
+            .uri(format!("/api/admin/accounts?qualityStates={states}"))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        if let Some(count) = expected {
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = to_bytes(response.into_body(), 32768).await.unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(value["data"]["items"].as_array().unwrap().len(), count);
+        } else {
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
+    }
+}
+
+#[tokio::test]
 async fn account_proxy_binding_is_distinct_from_the_redacted_endpoint() {
     use chrono::Utc;
     use ovload_core::account::{AccountStatusFacts, CredentialState, OutboundProxy, QuotaState};
@@ -268,6 +331,8 @@ fn account_page_item(
     AccountPageItem {
         config_revision: Revision::new(1).unwrap(),
         account: AccountRecord {
+            os_persona: Default::default(),
+            quality: None,
             outbound_proxy_id: None,
             outbound_proxy_enabled: true,
             id: "acct_cooldown".to_owned(),

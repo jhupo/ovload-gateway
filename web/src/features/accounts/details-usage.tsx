@@ -9,7 +9,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { TokenCount } from '@/components/token-count'
-import { QuotaSummary, QuotaWindows, AccountCost, AccountStatus } from './presentation'
+import { QuotaSummary, QuotaWindows, AccountCost } from './presentation'
 import { useAccountFormat } from './details-format'
 
 export function Usage({ account }: { account: UpstreamAccount }) {
@@ -44,7 +44,6 @@ export function Usage({ account }: { account: UpstreamAccount }) {
           </span>
         </div>
       </div>
-      <AccountStatus account={account} />
       <dl className='grid grid-cols-2 gap-3 text-sm sm:grid-cols-3'>
         {([
           ['imageRequests', account.usage.imageRequestCount],

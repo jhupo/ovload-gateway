@@ -12,6 +12,38 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) fn detect_client_os(headers: &HeaderMap) -> Option<ovload_core::account::ClientOsFamily> {
+    use ovload_core::account::ClientOsFamily;
+    let header = |name: &str| headers.get(name)?.to_str().ok().map(|s| s.trim().to_ascii_lowercase());
+    header("x-stainless-os").and_then(|os| match os.as_str() {
+        "darwin" => Some(ClientOsFamily::Macos),
+        other => ClientOsFamily::parse(other),
+    }).or_else(|| {
+        let ua = header("user-agent")?;
+        if ua.contains("windows") {
+            Some(ClientOsFamily::Windows)
+        } else if ["mac os", "macintosh", "darwin", "macos"].iter().any(|s| ua.contains(s)) {
+            Some(ClientOsFamily::Macos)
+        } else if ua.contains("ubuntu") || ua.contains("linux") {
+            Some(ClientOsFamily::Linux)
+        } else {
+            None
+        }
+    }).or_else(|| ClientOsFamily::parse(header("sec-ch-ua-platform")?.trim_matches('"')))
+}
+
+#[test]
+fn client_os_header_priority() {
+    use ovload_core::account::ClientOsFamily;
+    let mut headers = HeaderMap::new();
+    headers.insert("sec-ch-ua-platform", "\"Windows\"".parse().unwrap());
+    assert_eq!(detect_client_os(&headers), Some(ClientOsFamily::Windows));
+    headers.insert(USER_AGENT, "Ubuntu".parse().unwrap());
+    assert_eq!(detect_client_os(&headers), Some(ClientOsFamily::Linux));
+    headers.insert("x-stainless-os", "Darwin".parse().unwrap());
+    assert_eq!(detect_client_os(&headers), Some(ClientOsFamily::Macos));
+}
+
 pub(crate) fn capture<B>(request: &Request<B>) -> Arc<RequestContext> {
     let peer_addr = request
         .extensions()
@@ -19,6 +51,7 @@ pub(crate) fn capture<B>(request: &Request<B>) -> Arc<RequestContext> {
         .map(|info| info.0);
     let (client_ip, _) = request_client_context(request.headers(), peer_addr);
     Arc::new(RequestContext {
+        client_os: detect_client_os(request.headers()),
         method: request.method().to_string(),
         uri: request.uri().to_string(),
         http_version: format!("{:?}", request.version()),

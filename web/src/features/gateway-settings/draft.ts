@@ -29,6 +29,7 @@ export type GatewayDraft = Omit<
 export function gatewayDraft(snapshot: GatewaySettingsSnapshot): GatewayDraft {
   return {
     ...snapshot,
+    softMaxTenantsPerAccount: String(snapshot.softMaxTenantsPerAccount),
     ...disabledConcurrencySettings,
     refreshMarginSeconds: String(snapshot.refreshMarginSeconds),
     refreshConcurrency: String(snapshot.refreshConcurrency),
@@ -105,6 +106,7 @@ export function gatewayReplacement(draft: GatewayDraft): GatewaySettingsUpdate {
   } = draft
   return {
     ...values,
+    softMaxTenantsPerAccount: Number(draft.softMaxTenantsPerAccount),
     refreshMarginSeconds: Number(draft.refreshMarginSeconds),
     refreshConcurrency: Number(draft.refreshConcurrency),
     ...disabledConcurrencySettings,

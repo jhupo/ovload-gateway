@@ -429,6 +429,8 @@ async fn update(
     selection: AccountProxySelection,
 ) -> UpdateAccount {
     UpdateAccount {
+        os_persona: None,
+        quality_schedule_override: None,
         name: None,
         expected_revision: current_account_revision(pool).await,
         notes: None,

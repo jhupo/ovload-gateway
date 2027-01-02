@@ -139,6 +139,8 @@ mod reasoning_effort_tests {
 }
 
 pub struct DefaultExecutionService {
+    tenant_tracker: Arc<crate::account::AccountTenantTracker>,
+    pub(crate) os_locker: Option<Arc<dyn crate::account::AccountOsLocker>>,
     model_pricing_defaults: Arc<crate::metering::PricingOverrides>,
     content_audit: Option<Arc<dyn crate::content_audit::ContentAudit>>,
     snapshots: RuntimeSnapshotHandle,
@@ -208,6 +210,8 @@ impl DefaultExecutionService {
     ) -> Self {
         Self {
             model_pricing_defaults,
+            tenant_tracker: Arc::default(),
+            os_locker: None,
             content_audit: None,
             snapshots,
             model_key_authority,
@@ -1074,6 +1078,9 @@ impl DefaultExecutionService {
             deadline_at: authorization.deadline_at,
         };
         let mut engine = GatewayEngine::new(self.observations.clone(), providers);
+        engine.tenant_tracker = Some(Arc::clone(&self.tenant_tracker));
+        engine.os_locker = self.os_locker.clone();
+        engine.client_os = metadata.client_os;
         // 插件内部调用不共享外部客户端的失败轮次，探测另走 transient engine
         if authorization.nested.is_none()
             && authorization.bound.is_none()
@@ -1730,14 +1737,17 @@ impl DefaultExecutionService {
                 .await);
         }
         let mut result = AccountProbeResult {
+            usage: None,
             text: Vec::new(),
             wire: Vec::new(),
         };
         for event in events {
             let (facts, wire) = event.into_parts();
             for fact in facts {
-                if let GatewayEvent::TextDelta(delta) = fact {
-                    result.text.push(delta.text);
+                match fact {
+                    GatewayEvent::TextDelta(delta) => result.text.push(delta.text),
+                    GatewayEvent::Usage(usage) => result.usage.get_or_insert_default().merge(&usage),
+                    _ => {}
                 }
             }
             if let Some(wire) = wire {

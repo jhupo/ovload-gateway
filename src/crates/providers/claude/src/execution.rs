@@ -284,7 +284,12 @@ async fn send_native_request(
     loop {
         let credential = refreshed.as_ref().unwrap_or(&selected.credential);
         let endpoint_url = endpoint(credential, suffix)?;
-        let mut headers = build_claude_headers(context.request_profile(), credential, true)?;
+        let mut headers = build_claude_headers(
+            context.effective_oauth_os(account.os_persona().effective_os()),
+            context.request_profile(),
+            credential,
+            true,
+        )?;
         if json_response {
             headers.insert(reqwest::header::ACCEPT, HeaderValue::from_static("application/json"));
         }
@@ -1118,6 +1123,7 @@ impl UpstreamAccountConnection for ManagedClaudeConnection {
     }
     fn authorization(&self) -> Result<Vec<MiddlewareHeader>, ProviderError> {
         let headers = build_claude_headers(
+            self.context.effective_oauth_os(self.selected.account.os_persona().effective_os()),
             self.context.request_profile(),
             &self.selected.credential,
             true,

@@ -1,12 +1,16 @@
 //! Gemini account selection with model-group cooldowns and diagnostic pinning.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use async_trait::async_trait;
 use ovload_core::{
-    account::CredentialState,
+    account::{
+        AccountCandidate, AccountEligibilityPolicy, AccountSelectionContext, AccountSelector,
+        CredentialState, ProviderAccount, ProviderAccountId,
+    },
     engine::{
         AttemptContext,
+        policy::AccountPolicyError,
         provider::{AccountScheduler, ProviderRequest, ScheduledProviderAttempt},
     },
     error::{ProviderError, ProviderErrorKind},
@@ -22,13 +26,42 @@ use ovload_core::{
 use crate::provider::GeminiProvider;
 
 pub struct SelectedGeminiAccount {
-    pub account: ovload_core::account::ProviderAccount,
+    pub account: ProviderAccount,
     pub cooldown_scope: ProviderCooldownScope,
     pub _guard: Box<dyn ProviderLeaseGuard>,
 }
 
 pub struct GeminiAccountScheduler {
     provider: Arc<GeminiProvider>,
+}
+
+fn recovery_candidate<'a>(
+    candidates: &'a [AccountCandidate],
+    selection: &AccountSelectionContext,
+    attempted: &BTreeSet<ProviderAccountId>,
+) -> Option<&'a ProviderAccount> {
+    if selection.eligibility.bypasses_local_eligibility() {
+        return None;
+    }
+    let candidate = candidates.iter().find(|candidate| {
+        let account = &candidate.account;
+        account.authentication_kind() == "oauth"
+            && account.has_refresh_token()
+            && match account.credential_state() {
+                CredentialState::Unknown => true,
+                CredentialState::Ready => account.access_token_expires_at()
+                    .is_some_and(|expiry| expiry <= selection.now),
+                _ => false,
+            }
+            && !attempted.contains(account.id())
+            && !selection.excluded_accounts.contains(account.id())
+            && account.enabled()
+            && !account.quota().is_exhausted()
+            && !candidate.signals.cooldown.is_some_and(|limit| limit.is_active(selection.now))
+    })?;
+    (selection.policy.queue_policy().max_waiting == 0
+        || AccountSelector.wait_candidates(candidates, selection).is_empty())
+    .then_some(&candidate.account)
 }
 
 fn validate_operation(operation: &Operation) -> Result<(), ProviderError> {
@@ -86,165 +119,157 @@ impl GeminiAccountScheduler {
             .account_selection_policy()
             .preferred_account_wait(context.deadline());
 
+        let policy = context.account_selection_policy();
+        let mut waiting = ovload_core::concurrency::CapacityWait::new(
+            &self.provider.waiting,
+            policy.queue_policy(),
+            context.deadline().at(),
+            context.concurrency_wait_budget(),
+        );
+        let feedback = self.provider.ports().account_feedback();
+        let error = |kind| ProviderError::new(kind, UpstreamSendState::NotSent);
+        let unavailable = || error(ProviderErrorKind::ProviderInfrastructureUnavailable);
+        let mut recovery_attempted = BTreeSet::new();
+        let mut recovery_failure = None;
         'refresh: loop {
             let mut accounts = match context.required_account() {
-                Some(required_id) => {
-                    vec![self.provider.repository().get_account(required_id).await?]
-                }
+                Some(id) => vec![self.provider.repository().get_account(id).await?],
                 None => self.provider.repository().list_accounts().await?,
             };
-            if let Some(preferred) = &preferred
-                && let Some(position) = accounts
-                    .iter()
-                    .position(|account| account.id() == preferred)
-            {
-                accounts[..=position].rotate_right(1);
-            }
+            accounts.retain(|account| {
+                is_diagnostic || (request.candidate().account_scope().allows_model(account.id(), model.as_str())
+                    && account.model_access().allows(model.as_str()))
+            });
+            let ids = accounts.iter().map(|a| a.id().clone()).collect::<Vec<_>>();
+            let state = leases.load_state(
+                context.client_api_key_ref(), self.provider.kind(), &ids, ProviderConcurrencyPool::Shared,
+            ).await.map_err(|_| unavailable())?;
+            let mut candidates = Vec::with_capacity(accounts.len());
+            let mut scopes = std::collections::HashMap::new();
             let mut catalog_mismatch = false;
-            let mut capacity_limited = false;
-            let mut preferred_busy = false;
-
             for account in accounts {
-                if context
-                    .required_account()
-                    .is_some_and(|required| required != account.id())
-                {
-                    continue;
+                if is_diagnostic && crate::transport::rest::explicit_model(
+                    account.authentication_kind(), account.model_access(), model.as_str(),
+                ).is_none() {
+                    self.provider.account_catalog_with_state_mutation(account.id(), false, account.enabled())
+                        .await.map_err(|_| unavailable())?;
                 }
-                if !is_diagnostic
-                    && (!account.enabled() || context.excluded_accounts().contains(account.id()))
-                {
-                    continue;
-                }
-                if !is_diagnostic
-                    && (!request
-                        .candidate()
-                        .account_scope()
-                        .allows_model(account.id(), model.as_str())
-                        || !account.model_access().allows(model.as_str()))
-                {
-                    continue;
-                }
-                if !is_diagnostic
-                    && (!matches!(
-                        account.credential_state(),
-                        CredentialState::Ready | CredentialState::Unknown
-                    ) || account.quota().is_exhausted())
-                {
-                    continue;
-                }
-                if is_diagnostic
-                    && crate::transport::rest::explicit_model(
-                        account.authentication_kind(),
-                        account.model_access(),
-                        model.as_str(),
-                    )
-                    .is_none()
-                {
-                    self.provider
-                        .account_catalog_with_state_mutation(account.id(), false, account.enabled())
-                        .await
-                        .map_err(|_| {
-                            ProviderError::new(
-                                ProviderErrorKind::ProviderInfrastructureUnavailable,
-                                UpstreamSendState::NotSent,
-                            )
-                        })?;
-                }
-                let Some(cooldown_scope) = self.provider.catalog_cooldown_scope(
-                    &account,
-                    model,
-                    effort.as_deref(),
-                    request.operation().kind(),
+                let Some(scope) = self.provider.catalog_cooldown_scope(
+                    &account, model, effort.as_deref(), request.operation().kind(),
                 ) else {
                     catalog_mismatch = true;
                     continue;
                 };
-                if !is_diagnostic {
+                let cooldown = if is_diagnostic {
+                    None
+                } else {
                     let (global, scoped) = tokio::try_join!(
                         cooldowns.read(account.id()),
-                        cooldowns.read_scoped(account.id(), &cooldown_scope),
-                    )
-                    .map_err(|_| {
-                        ProviderError::new(
-                            ProviderErrorKind::ProviderInfrastructureUnavailable,
-                            UpstreamSendState::NotSent,
-                        )
-                    })?;
-                    if global.is_some_and(|c| c.credential_revision() == account.revision())
-                        || scoped.is_some_and(|c| c.credential_revision() == account.revision())
-                    {
-                        capacity_limited = true;
-                        continue;
+                        cooldowns.read_scoped(account.id(), &scope),
+                    ).map_err(|_| unavailable())?;
+                    global.filter(|c| c.credential_revision() == account.revision())
+                        .map(|c| c.scheduling_state())
+                        .into_iter()
+                        .chain(scoped.filter(|c| c.credential_revision() == account.revision())
+                            .map(|c| ovload_core::provider_ports::ProviderCooldown::new(
+                                account.id().clone(), account.revision(), c.until(),
+                            ).scheduling_state()))
+                        .max_by_key(|c| c.until)
+                };
+                let health = feedback.scheduling_signals(self.provider.kind(), account.id());
+                let signals = state.signals().get(account.id()).cloned().ok_or_else(unavailable)?
+                    .with_rate_limit(cooldown)
+                    .with_runtime_health(health.0, health.1);
+                scopes.insert(account.id().clone(), scope);
+                candidates.push(AccountCandidate { account, signals });
+            }
+            if candidates.is_empty() && catalog_mismatch {
+                return Err(recovery_failure.unwrap_or_else(|| error(ProviderErrorKind::InvalidRequest)));
+            }
+            let mut selection = AccountSelectionContext {
+                excluded_accounts: context.excluded_accounts().clone(),
+                busy_accounts: ids.into_iter().filter(|id| !waiting.can_try(id)).collect(),
+                preferred_account: preferred.clone(),
+                round_robin_cursor: state.round_robin_cursor(),
+                eligibility: if is_diagnostic {
+                    AccountEligibilityPolicy::BypassForDiagnostic
+                } else {
+                    AccountEligibilityPolicy::Enforce
+                },
+                account_scope: (!is_diagnostic).then(|| Arc::clone(request.candidate().account_scope())),
+                ..AccountSelectionContext::new(policy, std::time::SystemTime::now())
+            };
+            loop {
+                let selected = match context.select_account(
+                    self.provider.kind(), Some(model.as_str()), &candidates, &mut selection,
+                ).await {
+                    Ok(selected) => selected,
+                    Err(AccountPolicyError::StaleCandidate) => continue 'refresh,
+                    Err(AccountPolicyError::Fault) => return Err(unavailable()),
+                    Err(_) => return Err(error(ProviderErrorKind::RequestPolicyDenied)),
+                };
+                if selected.is_none()
+                    && let Some(account) = recovery_candidate(&candidates, &selection, &recovery_attempted)
+                {
+                    recovery_attempted.insert(account.id().clone());
+                    // Unknown credentials may have no expiry, so the normal margin check is insufficient.
+                    let force = account.credential_state() == CredentialState::Unknown;
+                    if let Err(failure) = self.provider.refresh_attempt_credential(account.clone(), force, true).await {
+                        recovery_failure = Some(failure);
                     }
+                    continue 'refresh;
                 }
-                let Ok(envelope) = self
-                    .provider
-                    .repository()
-                    .load_envelope(account.id(), account.revision())
-                    .await
-                else {
+                let busy = AccountSelector.preferred_concurrency_blocked(&candidates, &selection, selected);
+                if affinity_wait.recheck(busy).await {
+                    continue 'refresh;
+                }
+                let Some(selected) = selected else {
+                    if busy && affinity_wait.expired() {
+                        return Err(error(ProviderErrorKind::ConcurrencyQueueTimeout));
+                    }
+                    let keys = AccountSelector.wait_candidates(&candidates, &selection);
+                    if keys.is_empty() && let Some(failure) = recovery_failure {
+                        return Err(failure);
+                    }
+                    if is_diagnostic || policy.queue_policy().max_waiting == 0 || keys.is_empty() {
+                        return Err(error(ProviderErrorKind::AccountCapacityUnavailable));
+                    }
+                    AccountSelector.wait_for_capacity(&mut waiting, &keys, &candidates, &selection)
+                        .await.map_err(|failure| error(failure.provider_kind()))?;
+                    continue 'refresh;
+                };
+                let account = &selected.candidate().account;
+                let Ok(envelope) = self.provider.repository().load_envelope(account.id(), account.revision()).await else {
+                    selection.excluded_accounts.insert(account.id().clone());
                     continue;
                 };
-                let is_api_key =
-                    envelope.channel_kind == crate::credential::model::GeminiChannelKind::ApiKey;
-                if is_api_key != (account.authentication_kind() == "api_key")
-                    || (is_api_key && envelope.api_key_header().is_err())
-                {
+                let api_key = envelope.channel_kind == crate::credential::model::GeminiChannelKind::ApiKey;
+                if api_key != (account.authentication_kind() == "api_key") || (api_key && envelope.api_key_header().is_err()) {
+                    selection.excluded_accounts.insert(account.id().clone());
                     continue;
                 }
-                let lease_req = ProviderLeaseRequest::Scheduling(
+                let lease = ProviderLeaseRequest::Scheduling(
                     ProviderSchedulingLeaseRequest::new(
-                        self.provider.kind().clone(),
-                        account.id().clone(),
-                        account.revision(),
-                        account.effective_concurrency(
-                            context
-                                .account_selection_policy()
-                                .max_concurrent_per_account(),
-                        ),
-                        context.deadline(),
+                        self.provider.kind().clone(), account.id().clone(), account.revision(),
+                        selection.concurrency_limit(account), context.deadline(),
                     )
                     .with_concurrency_pool(ProviderConcurrencyPool::Shared)
                     .with_cancellation(context.cancellation().clone())
                     .with_metadata(context.lease_metadata()),
                 );
-                match leases.try_acquire(lease_req).await {
-                    Ok(ProviderLeaseAcquisition::Acquired(guard)) => {
+                match leases.try_acquire(lease).await.map_err(|_| unavailable())? {
+                    ProviderLeaseAcquisition::Acquired(guard) => {
                         return Ok(SelectedGeminiAccount {
-                            account,
-                            cooldown_scope,
+                            account: account.clone(),
+                            cooldown_scope: scopes.remove(account.id()).ok_or_else(unavailable)?,
                             _guard: guard,
                         });
                     }
-                    Ok(ProviderLeaseAcquisition::Busy { .. }) => {
-                        if preferred.as_ref() == Some(account.id()) {
-                            preferred_busy = true;
-                            if affinity_wait.recheck(true).await {
-                                continue 'refresh;
-                            }
-                        }
-                        capacity_limited = true;
-                    }
-                    Err(_) => {
-                        return Err(ProviderError::new(
-                            ProviderErrorKind::ProviderInfrastructureUnavailable,
-                            UpstreamSendState::NotSent,
-                        ));
+                    ProviderLeaseAcquisition::Busy { .. } => {
+                        selection.busy_accounts.insert(account.id().clone());
                     }
                 }
             }
-
-            return Err(ProviderError::new(
-                if preferred_busy && affinity_wait.expired() {
-                    ProviderErrorKind::ConcurrencyQueueTimeout
-                } else if catalog_mismatch && !capacity_limited {
-                    ProviderErrorKind::InvalidRequest
-                } else {
-                    ProviderErrorKind::AccountCapacityUnavailable
-                },
-                UpstreamSendState::NotSent,
-            ));
         }
     }
 }
@@ -288,6 +313,7 @@ impl AccountScheduler for GeminiAccountScheduler {
             selected = self.select_account(&request, &model, &context) => selected?,
         };
         let account_id = selected.account.id().clone();
+        let needs_lock = selected.account.needs_auto_os_lock();
         let provider = Arc::clone(&self.provider);
         let kind = provider.kind().clone();
         let operation = request.operation().clone();
@@ -329,7 +355,7 @@ impl AccountScheduler for GeminiAccountScheduler {
                     )
                     .await
             }),
-        ))
+        ).with_auto_os_lock(needs_lock))
     }
 }
 
@@ -338,6 +364,93 @@ mod tests {
     use super::*;
     use ovload_core::operation::{GenerateRequest, ProtocolPayload};
     use serde_json::json;
+
+    fn selection_context(max_waiting: u32) -> AccountSelectionContext {
+        use ovload_core::account::{AccountSelectionPolicy, RotationStrategy};
+        use ovload_core::concurrency::ConcurrencyQueuePolicy;
+
+        AccountSelectionContext::new(
+            AccountSelectionPolicy::new(RotationStrategy::Smart, std::num::NonZeroU32::MIN)
+                .with_queue(ConcurrencyQueuePolicy {
+                    max_waiting,
+                    timeout: std::time::Duration::from_secs(5),
+                }),
+            std::time::SystemTime::now(),
+        )
+    }
+
+    fn candidate(id: &str, state: CredentialState, expiry: Option<std::time::SystemTime>) -> AccountCandidate {
+        use ovload_core::account::{AccountRuntimeSignals, CredentialRevision, QuotaState};
+        use ovload_core::routing::ProviderKind;
+
+        AccountCandidate {
+            account: ProviderAccount::new(
+                ProviderAccountId::new(id).unwrap(), ProviderKind::new("gemini").unwrap(),
+                "test".into(), None, "oauth".into(), CredentialRevision::new(1).unwrap(), expiry,
+            )
+            .with_account_facts(true, state, QuotaState::unknown(), None, None)
+            .with_refresh_schedule(true, None),
+            signals: AccountRuntimeSignals {
+                in_flight: 0,
+                last_started_at: None,
+                quota_reset_at: None,
+                quota_remaining_rank: None,
+                cooldown: None,
+                failure_rate_basis_points: None,
+                first_output_latency_ms: None,
+            },
+        }
+    }
+
+    fn saturated_account() -> AccountCandidate {
+        let mut busy = candidate("acct_ready", CredentialState::Ready, None);
+        busy.signals.in_flight = 1;
+        busy
+    }
+
+    #[test]
+    fn oauth_recovery_is_bounded_and_selects_refreshed_account_when_queue_disabled() {
+        let selection = selection_context(0);
+        for (state, expiry) in [
+            (CredentialState::Ready, Some(std::time::UNIX_EPOCH)),
+            (CredentialState::Unknown, None),
+        ] {
+            let mut candidates = [candidate("acct_gemini", state, expiry), saturated_account()];
+            let mut attempted = BTreeSet::new();
+            assert!(AccountSelector.select(&candidates, &selection).is_none());
+            assert_eq!(AccountSelector.wait_candidates(&candidates, &selection).len(), 1);
+            let id = recovery_candidate(&candidates, &selection, &attempted).unwrap().id().clone();
+            assert_eq!(id.as_str(), "acct_gemini");
+            attempted.insert(id.clone());
+            assert!(recovery_candidate(&candidates, &selection, &attempted).is_none());
+            candidates[0].account = candidates[0].account.clone().with_refresh_schedule(false, None);
+            assert!(recovery_candidate(&candidates, &selection, &BTreeSet::new()).is_none());
+            candidates[0] = candidate(id.as_str(), CredentialState::Ready, None);
+            let selected = AccountSelector.select(&candidates, &selection).unwrap();
+            assert_eq!(selected.candidate().account.id(), &id);
+        }
+    }
+
+    #[tokio::test]
+    async fn saturated_ready_account_queues_instead_of_refreshing_when_waiting_is_enabled() {
+        use ovload_core::concurrency::{CapacityWait, ConcurrencyWaitBudget, ConcurrencyWaitQueue};
+
+        let selection = selection_context(1);
+        let mut candidates = [candidate("acct_gemini", CredentialState::Unknown, None), saturated_account()];
+        let attempted = BTreeSet::new();
+        assert!(recovery_candidate(&candidates[..1], &selection, &attempted).is_some());
+        assert!(AccountSelector.select(&candidates, &selection).is_none());
+        assert!(recovery_candidate(&candidates, &selection, &attempted).is_none());
+        let keys = AccountSelector.wait_candidates(&candidates, &selection);
+        let queue = ConcurrencyWaitQueue::default();
+        let budget = ConcurrencyWaitBudget::default();
+        let mut waiting = CapacityWait::new(&queue, selection.policy.queue_policy(), None, &budget);
+        AccountSelector.wait_for_capacity(&mut waiting, &keys, &candidates, &selection).await.unwrap();
+        assert!(queue.has_waiters(candidates[1].account.id()));
+        candidates[1].signals.in_flight = 0;
+        let selected = AccountSelector.select(&candidates, &selection).unwrap();
+        assert_eq!(selected.candidate().account.id().as_str(), "acct_ready");
+    }
 
     #[test]
     fn explicit_reasoning_levels_from_either_protocol_must_agree() {

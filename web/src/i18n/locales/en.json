@@ -206,6 +206,17 @@
     "createBackupConfirm": "Queue a database backup?"
   },
   "realGatewaySettings": {
+    "softMaxTenantsPerAccount": "Tenants per account · soft limit",
+    "qualityProbe": "Scheduled quality probe",
+    "intervalHours": "Probe interval",
+    "hours": "{{hours}} h",
+    "degradedAction": "Degraded accounts",
+    "probeModels": {
+      "openai": "OpenAI model",
+      "claude": "Claude model",
+      "gemini": "Gemini model",
+      "xai": "xAI model"
+    },
     "accountProtection": "Account protection",
     "scheduling": "Account scheduling",
     "selection": "Account selection",
@@ -257,6 +268,9 @@
     "numberError": "{{field}} must be an integer from {{min}} to {{max}}",
     "modelError": "Enter a model of at most 128 UTF-8 bytes without surrounding whitespace or control characters",
     "options": {
+      "deprioritize": "Deprioritize",
+      "cooldown": "Cooldown",
+      "tag_only": "Tag only",
       "smart": "Smart scheduling",
       "quota_reset_priority": "Quota reset priority",
       "round_robin": "Round robin",
@@ -2451,6 +2465,7 @@
     "dateZone": "Time ({{zone}})"
   },
   "proxies": {
+    "oauthDensity": "OAuth {{count}}",
     "title": "Proxy management",
     "local": "Local preview",
     "localOnly": "Local preview only. No backend connection; reloading restores fixtures. Passwords are not saved.",

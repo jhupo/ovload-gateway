@@ -310,6 +310,20 @@ impl MemoryProviderAccountStore {
 
 #[async_trait]
 impl ProviderAccountStore for MemoryProviderAccountStore {
+    async fn try_lock_auto_os_persona(
+        &self,
+        id: &ProviderAccountId,
+        os: ovload_core::account::ClientOsFamily,
+    ) -> Result<bool, StoreError> {
+        let mut accounts = lock(&self.accounts);
+        let Some(stored) = accounts.get_mut(id) else { return Ok(false) };
+        if stored.account.authentication_kind() != "oauth" || !stored.account.os_persona().needs_auto_lock() {
+            return Ok(false);
+        }
+        stored.account = stored.account.clone().with_os_persona(ovload_core::account::AccountOsPersona::Auto(Some(os)));
+        Ok(true)
+    }
+
     async fn create_account(&self, account: NewProviderAccount) -> Result<(), StoreError> {
         let mut accounts = lock(&self.accounts);
         if accounts.contains_key(account.account.id()) {
@@ -595,6 +609,15 @@ impl ProviderAccountStore for MemoryProviderAccountStore {
                 plan_type: update.plan_type,
             },
         );
+        if let Some(persona) = update.os_persona {
+            stored.account = stored.account.clone().with_os_persona(persona);
+        }
+        if let Some(schedule) = update.quality_schedule_override {
+            let mut quality = stored.account.quality().cloned().unwrap_or_default();
+            quality.schedule_override = schedule;
+            quality.revision += 1;
+            stored.account = stored.account.clone().with_quality(Some(quality));
+        }
         Ok(())
     }
 
@@ -693,6 +716,8 @@ fn rebuild_account(previous: &ProviderAccount, replacement: AccountReplacement) 
         replacement.last_error_message,
     )
     .with_scheduling(previous.concurrency_limit(), previous.weight())
+    .with_os_persona(previous.os_persona())
+    .with_quality(previous.quality().cloned())
     .with_refresh_schedule(replacement.has_refresh_token, replacement.next_refresh_at)
     .with_outbound_proxy(previous.outbound_proxy().cloned())
 }

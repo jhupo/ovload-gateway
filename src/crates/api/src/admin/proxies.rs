@@ -171,6 +171,7 @@ struct ProxyView {
     has_authentication: bool,
     revision: u64,
     account_count: u64,
+    oauth_account_counts: std::collections::BTreeMap<String, u64>,
     last_test_at: Option<String>,
     last_test_at_display: Option<String>,
     last_test: Option<ProxyTestView>,
@@ -196,6 +197,7 @@ impl From<(ProxyRecord, crate::time::TimePresenter)> for ProxyView {
             endpoint,
             revision: record.revision.get(),
             account_count: record.account_count,
+            oauth_account_counts: record.oauth_account_counts,
             last_test_at_display: record
                 .last_test_at
                 .as_ref()

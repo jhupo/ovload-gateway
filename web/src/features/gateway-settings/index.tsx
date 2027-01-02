@@ -412,6 +412,7 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                     retryableStatusesError={errors.retryableHttpStatuses}
                   />
                   <AccountProtectionSettings
+                    tenantError={errors.softMaxTenantsPerAccount}
                     draft={draft}
                     update={update}
                     disabled={controlsDisabled}

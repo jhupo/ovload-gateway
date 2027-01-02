@@ -12,6 +12,7 @@ use ovload_core::engine::{
 
 pub fn request() -> Arc<RequestContext> {
     Arc::new(RequestContext {
+        client_os: None,
         method: "POST".into(),
         uri: "/entry?fixture=original".into(),
         http_version: "HTTP/2".into(),

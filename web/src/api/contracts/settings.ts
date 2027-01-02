@@ -1,3 +1,15 @@
+import { z } from 'zod'
+
+export const degradedActions = ['deprioritize', 'cooldown', 'tag_only'] as const
+export type DegradedAccountAction = (typeof degradedActions)[number]
+export const qualityProbeSchema = z.object({
+  enabled: z.boolean(),
+  intervalHours: z.number().int().min(1).max(168),
+  degradedAction: z.enum(degradedActions),
+  providerModels: z.record(z.string(), z.string().min(1)),
+})
+export type QualityProbeSettings = z.infer<typeof qualityProbeSchema>
+
 /** Wire types shared by settings API adapters and feature state. */
 export type AuditNode = {
   id: string

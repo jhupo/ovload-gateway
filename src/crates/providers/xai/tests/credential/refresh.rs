@@ -500,6 +500,8 @@ async fn force_due(store: &MemoryProviderAccountStore, id: &ProviderAccountId) {
         id.clone(),
         account.revision(),
         ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: id.clone(),
             name: account.name().to_owned(),
             email: account.email().map(str::to_owned),
@@ -532,6 +534,8 @@ async fn set_token_deadlines(
         id.clone(),
         account.revision(),
         ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: id.clone(),
             name: account.name().to_owned(),
             email: account.email().map(str::to_owned),

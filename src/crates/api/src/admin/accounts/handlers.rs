@@ -12,6 +12,7 @@ where
     Router::new()
         .merge(super::import_tasks::router::<S>())
         .route("/api/admin/accounts", get(list_accounts::<S>))
+        .route("/api/admin/accounts/{id}/quality-probe", post(quality_probe::<S>))
         .route(
             "/api/admin/accounts/concurrency",
             get(super::concurrency::list::<S>),
@@ -98,6 +99,31 @@ where
         StatusCode::OK,
         AdminEnvelope::ok(BatchUpdatedAccountsData::from(result)),
     ))
+}
+
+async fn quality_probe<S>(
+    auth: AdminAuth,
+    State(state): State<S>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    request: axum::extract::Request,
+) -> Result<impl IntoResponse, AdminError>
+where
+    S: SessionState + Send + Sync,
+{
+    use axum::extract::FromRequest as _;
+    use http_body::Body as _;
+
+    let id = AccountIdQuery { account_id: id }.into_id().map_err(map_wire_error)?;
+    let body = if request.body().is_end_stream() || request.body().size_hint().exact() == Some(0) {
+        QualityProbeRequest::default()
+    } else {
+        AdminJson::<QualityProbeRequest>::from_request(request, &state).await?.0
+    };
+    validate_reasoning_effort(body.reasoning_effort.as_deref()).map_err(map_wire_error)?;
+    let result = state.admin_services().accounts()
+        .run_quality_probe(&auth.context().mutation_context(), id, body.model, body.reasoning_effort)
+        .await.map_err(map_service_error)?;
+    Ok(AdminResponse::new(StatusCode::OK, AdminEnvelope::ok(result)))
 }
 
 async fn list_accounts<S>(

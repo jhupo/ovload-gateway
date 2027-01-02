@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { qualityProbeSchema } from './contracts/settings'
 import {
   privacyPolicySchema,
   requestLocationSchema,
@@ -10,6 +11,7 @@ const uint = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const u32Max = 4_294_967_295
 const u32 = uint.max(u32Max)
 export const gatewayNumericFields = {
+  softMaxTenantsPerAccount: { min: 0, max: 64 },
   refreshMarginSeconds: { min: 1, max: Number.MAX_SAFE_INTEGER },
   refreshConcurrency: { min: 0, max: u32Max },
   maxAccountRotations: { min: 0, max: 31 },
@@ -57,6 +59,8 @@ export const smartSchedulingSchema = z
 
 // Read metadata separately; writes only include changed provider configurations.
 export const gatewaySettingsSchema = z.object({
+  softMaxTenantsPerAccount: gatewayNumber('softMaxTenantsPerAccount'),
+  qualityProbe: qualityProbeSchema,
   configRevision: uint.positive(),
   codexPrivacyPolicy: privacyPolicySchema.refine(safeJsonNumbers),
   requestLocationEnabled: z.boolean(),

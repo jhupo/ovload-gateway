@@ -1161,6 +1161,27 @@ fn unavailable_system() -> SystemOperationError {
 mod service_contract;
 
 #[async_trait]
+impl ovload_admin::ports::quality_probe::QualityProbeStore for UnavailableStore {
+    async fn due_quality_probe_accounts(
+        &self,
+        _: chrono::DateTime<chrono::Utc>,
+        _: &ovload_core::account::QualityProbePolicy,
+        _: u32,
+    ) -> AdminStoreResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    async fn save_quality_status(
+        &self,
+        id: &str,
+        snapshot: &ovload_core::account::AccountQualitySnapshot,
+        _: Option<&ovload_admin::model::MutationContext>,
+    ) -> AdminStoreResult<u64> {
+        panic!("unexpected quality update for {id} at {}", snapshot.revision)
+    }
+}
+
+#[async_trait]
 impl ovload_admin::ports::reset_credit_automation::ResetCreditAutomationStore for UnavailableStore {
     async fn reset_credit_automation(
         &self,

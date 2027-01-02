@@ -237,6 +237,7 @@ pub(crate) async fn realtime_credentials(
             upstream_model,
             operation: Operation::ProviderHttp(operation),
             metadata: ExecutionRequestMetadata {
+                client_os: crate::request_context::detect_client_os(&parts.headers),
                 protocol: LIVE_PROTOCOL.to_owned(),
                 endpoint: parts.uri.path().to_owned(),
                 transport: ClientTransport::HttpJson,

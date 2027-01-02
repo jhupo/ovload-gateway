@@ -268,6 +268,7 @@ impl AccountScheduler for CodexAccountScheduler {
         let provider_kind = ProviderKind::new(PROVIDER_NAME)
             .map_err(|_| provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?;
         let account_id = lease.account_id().clone();
+        let needs_lock = lease.account().needs_auto_os_lock();
         let frozen_requirements = Operation::Generate(generate.clone()).capability_requirements();
         let provider = Arc::clone(&self.provider);
         let terminal_context = context.clone();
@@ -317,7 +318,7 @@ impl AccountScheduler for CodexAccountScheduler {
                     )
                     .await
             }),
-        ))
+        ).with_auto_os_lock(needs_lock))
     }
 }
 
@@ -473,6 +474,7 @@ impl CodexAccountScheduler {
         let provider_kind = ProviderKind::new(PROVIDER_NAME)
             .map_err(|_| provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?;
         let account_id = lease.account_id().clone();
+        let needs_lock = lease.account().needs_auto_os_lock();
         let provider = Arc::clone(&self.provider);
         let terminal_context = context.clone();
         Ok(ScheduledProviderAttempt::new(
@@ -502,7 +504,7 @@ impl CodexAccountScheduler {
                     )
                     .await
             }),
-        ))
+        ).with_auto_os_lock(needs_lock))
     }
 
     pub(super) async fn schedule_live_call(
@@ -553,6 +555,7 @@ impl CodexAccountScheduler {
         let provider_kind = ProviderKind::new(PROVIDER_NAME)
             .map_err(|_| provider_error(ProviderErrorKind::Protocol, UpstreamSendState::NotSent))?;
         let account_id = lease.account_id().clone();
+        let needs_lock = lease.account().needs_auto_os_lock();
         let provider = Arc::clone(&self.provider);
         let terminal_context = context.clone();
         Ok(ScheduledProviderAttempt::new(
@@ -582,6 +585,6 @@ impl CodexAccountScheduler {
                     )
                     .await
             }),
-        ))
+        ).with_auto_os_lock(needs_lock))
     }
 }

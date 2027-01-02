@@ -62,6 +62,7 @@ mod core_adapter;
 mod credential_cipher;
 mod mapping;
 mod repository;
+mod quality_probe;
 mod reset_credit_automation;
 mod rows;
 mod runtime;

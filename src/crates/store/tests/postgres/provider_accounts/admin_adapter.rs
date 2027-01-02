@@ -63,6 +63,7 @@ async fn account_capacity_should_resolve_limits_for_list_and_detail() {
                         page_size: PageSize::new(20).unwrap(),
                         provider_kind: None,
                         group_filter: None,
+                        quality_states: Vec::new(),
                         search: None,
                         status: None,
                         sort: None,
@@ -139,6 +140,7 @@ async fn account_search_matches_only_name_and_email_literal_substrings() {
                     page_size: PageSize::new(10).unwrap(),
                     provider_kind: None,
                     group_filter: None,
+                    quality_states: Vec::new(),
                     search: Some(search.to_owned()),
                     status: None,
                     sort: None,
@@ -178,6 +180,7 @@ async fn provider_filter_applies_before_pagination_even_on_an_empty_page() {
         page_size: PageSize::new(1).unwrap(),
         provider_kind: Some(ProviderKind::new("openai").unwrap()),
         group_filter: None,
+        quality_states: Vec::new(),
         search: None,
         status: None,
         sort: None,
@@ -422,6 +425,42 @@ async fn authorization_conflict_preserves_accounts_revision_and_audit() {
             .await
             .unwrap();
     assert_eq!(audit, 1);
+    database.close().await;
+}
+
+#[tokio::test]
+async fn quality_probes_follow_live_policy_and_fence_stale_results() {
+    use ovload_admin::ports::quality_probe::QualityProbeStore as _;
+    use ovload_core::account::{AccountQualitySnapshot, QualityProbePolicy};
+    let Some(database) = TestDatabase::create("quality_probe").await else { return };
+    let repository = PgProviderAccountRepository::new(database.pool.clone(), crate::postgres::credential_cipher());
+    let id = "acct_quality";
+    repository.insert_provider_account(account(id, "quality-user")).await.unwrap();
+    let store = admin_account_store(&database.pool);
+    let now = Utc::now();
+    let mut policy = QualityProbePolicy::default();
+    assert!(store.due_quality_probe_accounts(now, &policy, 3).await.unwrap().is_empty());
+    policy.enabled = true;
+    assert_eq!(store.due_quality_probe_accounts(now, &policy, 3).await.unwrap(), [id]);
+    let mut snapshot = AccountQualitySnapshot {
+        schedule_override: Some(true), checked_at: Some(now),
+        deferred_until: Some(now + TimeDelta::hours(13)), ..Default::default()
+    };
+    let context = MutationContext { actor: MutationActor::System, request_id: "quality-test".into() };
+    let revision = store.save_quality_status(id, &snapshot, Some(&context)).await.unwrap();
+    assert_eq!(revision, 1);
+    assert_eq!(store.save_quality_status(id, &snapshot, None).await.unwrap_err().kind(),
+        ovload_admin::ports::store::AdminStoreErrorKind::Conflict);
+    policy.enabled = false;
+    for hours in [11, 12, 13] {
+        let due = store.due_quality_probe_accounts(now + TimeDelta::hours(hours), &policy, 3).await.unwrap();
+        assert_eq!(due.is_empty(), hours < 13);
+    }
+    snapshot.revision = revision;
+    snapshot.schedule_override = Some(false);
+    assert_eq!(store.save_quality_status(id, &snapshot, None).await.unwrap(), 2);
+    policy.enabled = true;
+    assert!(store.due_quality_probe_accounts(now + TimeDelta::days(1), &policy, 3).await.unwrap().is_empty());
     database.close().await;
 }
 

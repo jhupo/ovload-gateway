@@ -135,6 +135,95 @@ async fn provider_scheduling_list_filters_enabled_accounts_in_scope() {
 }
 
 #[tokio::test]
+async fn auto_os_lock_only_changes_unlocked_oauth_accounts() {
+    use ovload_core::account::{AccountOsPersona, AccountQualitySnapshot, AccountQualityState, ClientOsFamily};
+    let Some(database) = TestDatabase::create("account_os_lock").await else {
+        return;
+    };
+    let repository = PgProviderAccountRepository::new(
+        database.pool.clone(),
+        crate::postgres::credential_cipher(),
+    );
+    let mut unlocked = account("acct_auto", "auto-user");
+    unlocked.quality = Some(AccountQualitySnapshot {
+        state: AccountQualityState::Suspected,
+        schedule_override: Some(false),
+        ..Default::default()
+    });
+    let mut pinned = account("acct_pinned", "pinned-user");
+    pinned.os_persona = AccountOsPersona::Pinned(ClientOsFamily::Macos);
+    let mut api_key = account("acct_key", "key-user");
+    api_key.authentication_kind = "api_key".into();
+    for (record, should_lock) in [(unlocked, true), (pinned, false), (api_key, false)] {
+        let id = ProviderAccountId::new(record.id.clone()).unwrap();
+        let expected = if should_lock {
+            AccountOsPersona::Auto(Some(ClientOsFamily::Windows))
+        } else {
+            record.os_persona
+        };
+        let quality = record.quality.clone();
+        repository.insert_provider_account(record).await.unwrap();
+        assert_eq!(repository.try_lock_auto_os_persona(&id, ClientOsFamily::Windows).await.unwrap(), should_lock);
+        assert!(!repository.try_lock_auto_os_persona(&id, ClientOsFamily::Linux).await.unwrap());
+        let loaded = repository.get_account(&id).await.unwrap().unwrap();
+        assert_eq!(loaded.os_persona(), expected);
+        assert_eq!(loaded.quality(), quality.as_ref());
+    }
+}
+
+#[tokio::test]
+async fn rename_preserves_concurrent_os_lock_and_probe_and_schedule_edits_merge() {
+    use ovload_admin::ports::quality_probe::QualityProbeStore;
+    use ovload_core::account::{AccountOsPersona, AccountQualitySnapshot, AccountQualityState, ClientOsFamily};
+
+    let Some(database) = TestDatabase::create("account_profile_merge").await else {
+        return;
+    };
+    let repository = PgProviderAccountRepository::new(
+        database.pool.clone(),
+        crate::postgres::credential_cipher(),
+    );
+    let id = ProviderAccountId::new("acct_merge").unwrap();
+    repository.insert_provider_account(account(id.as_str(), "merge-user")).await.unwrap();
+    let mut update = ProviderAccountUpdate {
+        account_id: id.clone(),
+        name: "Renamed".into(),
+        email: None,
+        plan_type: None,
+        os_persona: None,
+        quality_schedule_override: None,
+    };
+    let store = admin_account_store(&database.pool);
+    let mut expected = AccountQualitySnapshot {
+        state: AccountQualityState::Normal,
+        score: 2,
+        total: 3,
+        checked_at: Some(Utc::now()),
+        ..Default::default()
+    };
+    expected.revision = store.save_quality_status(id.as_str(), &expected, None).await.unwrap();
+    assert!(repository.try_lock_auto_os_persona(&id, ClientOsFamily::Linux).await.unwrap());
+    for schedule in [None, Some(Some(false)), Some(None)] {
+        update.quality_schedule_override = schedule;
+        repository.update_account(update.clone()).await.unwrap();
+        if let Some(value) = schedule {
+            expected.schedule_override = value;
+            expected.revision += 1;
+        }
+        let loaded = repository.get_account(&id).await.unwrap().unwrap();
+        assert_eq!(loaded.name(), "Renamed");
+        assert_eq!(loaded.os_persona(), AccountOsPersona::Auto(Some(ClientOsFamily::Linux)));
+        assert_eq!(loaded.quality(), Some(&expected));
+    }
+    update.os_persona = Some(AccountOsPersona::Auto(None));
+    update.quality_schedule_override = None;
+    repository.update_account(update).await.unwrap();
+    let loaded = repository.get_account(&id).await.unwrap().unwrap();
+    assert_eq!(loaded.os_persona(), AccountOsPersona::Auto(None));
+    assert_eq!(loaded.quality(), Some(&expected));
+}
+
+#[tokio::test]
 async fn refresh_candidates_should_filter_order_and_bound_in_one_query() {
     let Some(database) = TestDatabase::create("provider_refresh_candidates").await else {
         return;
@@ -558,6 +647,8 @@ async fn quota_plan_changes_survive_inflight_background_and_manual_token_refresh
         id.clone(),
         original.revision(),
         ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: id.clone(),
             name: original.name().to_owned(),
             email: original.email().map(str::to_owned),
@@ -720,6 +811,7 @@ async fn credential_error_message_is_persisted_and_cleared_on_recovery() {
         page_size: PageSize::new(10).unwrap(),
         provider_kind: None,
         group_filter: None,
+        quality_states: Vec::new(),
         search: None,
         status: Some(AccountStatus::Error),
         sort: None,
@@ -880,6 +972,7 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(2).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
+                quality_states: Vec::new(),
                 search: None,
                 status: None,
                 sort: Some(AccountSort {
@@ -923,6 +1016,7 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(2).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
+                quality_states: Vec::new(),
                 search: None,
                 status: None,
                 sort: Some(AccountSort {
@@ -950,6 +1044,7 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(10).expect("page size"),
                 provider_kind: Some(ProviderKind::new("openai").expect("Provider kind")),
                 group_filter: None,
+                quality_states: Vec::new(),
                 search: Some("PHA@EXAM".to_owned()),
                 status: Some(AccountStatus::Normal),
                 sort: None,
@@ -970,6 +1065,7 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(10).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
+                quality_states: Vec::new(),
                 search: None,
                 status: Some(AccountStatus::RateLimited),
                 sort: None,
@@ -996,6 +1092,7 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(2).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
+                quality_states: Vec::new(),
                 search: Some("example.invalid".to_owned()),
                 status: None,
                 sort: None,
@@ -1015,6 +1112,7 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(10).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
+                quality_states: Vec::new(),
                 search: None,
                 status: Some(AccountStatus::Error),
                 sort: None,
@@ -1310,6 +1408,8 @@ async fn terminal_admin_mutations_keep_revision_account_and_audit_atomic() {
     let result = store
         .update_account(
             UpdateAccount {
+                os_persona: None,
+                quality_schedule_override: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 notes: None,
@@ -1394,6 +1494,8 @@ async fn stale_account_edits_preserve_committed_settings_revision_and_audit() {
         request_id: "account-settings-cas".to_owned(),
     };
     let command = UpdateAccount {
+        os_persona: None,
+        quality_schedule_override: None,
         name: None,
         expected_revision: current_admin_revision(&database.pool).await,
         account_id: "acct_settings_cas".to_owned(),
@@ -1484,6 +1586,8 @@ async fn account_proxy_edits_preserve_credentials_and_clear_egress_without_audit
         request_id: "proxy-edit".to_owned(),
     };
     let command = UpdateAccount {
+        os_persona: None,
+        quality_schedule_override: None,
         name: None,
         expected_revision: current_admin_revision(&database.pool).await,
         notes: None,
@@ -1509,6 +1613,8 @@ async fn account_proxy_edits_preserve_credentials_and_clear_egress_without_audit
     store
         .update_account(
             UpdateAccount {
+                os_persona: None,
+                quality_schedule_override: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 outbound_proxy: Some(ovload_admin::model::proxies::AccountProxySelection::Url(
@@ -1565,6 +1671,8 @@ async fn account_notes_round_trip_and_survive_import_and_scheduling_updates() {
         request_id: "notes-edit".to_owned(),
     };
     let command = UpdateAccount {
+        os_persona: None,
+        quality_schedule_override: None,
         name: None,
         expected_revision: current_admin_revision(&database.pool).await,
         account_id: "acct_notes".to_owned(),
@@ -1598,6 +1706,8 @@ async fn account_notes_round_trip_and_survive_import_and_scheduling_updates() {
     store
         .update_account(
             UpdateAccount {
+                os_persona: None,
+                quality_schedule_override: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 notes: None,
@@ -1727,6 +1837,8 @@ async fn invalid_account_notes_roll_back_scheduling_revision_and_audit() {
     let result = admin_account_store(&database.pool)
         .update_account(
             UpdateAccount {
+                os_persona: None,
+                quality_schedule_override: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 account_id: "acct_notes".to_owned(),
@@ -2443,6 +2555,8 @@ async fn core_refresh_cas_updates_profile_and_credential_under_one_revision() {
     );
     repository
         .insert_provider_account(NewProviderAccount {
+            os_persona: Default::default(),
+            quality: None,
             model_access: Default::default(),
             outbound_proxy: None,
             id: "acct_core_refresh".to_owned(),
@@ -2500,6 +2614,8 @@ async fn core_refresh_cas_updates_profile_and_credential_under_one_revision() {
         account_id.clone(),
         CredentialRevision::new(1).expect("credential revision"),
         ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: account_id.clone(),
             name: "after refresh".to_owned(),
             email: Some("after@example.invalid".to_owned()),
@@ -2580,6 +2696,8 @@ async fn core_refresh_cas_updates_profile_and_credential_under_one_revision() {
         account_id.clone(),
         CredentialRevision::new(1).expect("stale credential revision"),
         ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id,
             name: "must not persist".to_owned(),
             email: None,
@@ -2801,6 +2919,8 @@ async fn provider_account_admin_mutations_are_scoped_audited_and_atomic() {
 
     let revision = repository
         .batch_update_provider_accounts_admin(BatchUpdateProviderAccountsAdmin {
+            os_persona: None,
+            quality_schedule_override: None,
             name: None,
             expected_revision: Revision::new(
                 u64::try_from(current_revision(&database.pool).await).expect("positive revision"),
@@ -2877,6 +2997,8 @@ async fn credential_rotation_and_settings_share_one_transaction() {
     .await
     .expect("seed group");
     let settings = UpdateAccount {
+        os_persona: None,
+        quality_schedule_override: None,
         name: Some("renamed account".to_owned()),
         expected_revision: current_admin_revision(&database.pool).await,
         account_id: ACCOUNT_ID.to_owned(),
@@ -2933,6 +3055,8 @@ async fn credential_rotation_and_settings_share_one_transaction() {
             "missing_group",
             2,
             UpdateAccount {
+                os_persona: None,
+                quality_schedule_override: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 enabled: true,
@@ -2946,6 +3070,8 @@ async fn credential_rotation_and_settings_share_one_transaction() {
             "missing_proxy",
             2,
             UpdateAccount {
+                os_persona: None,
+                quality_schedule_override: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 outbound_proxy: Some(AccountProxySelection::Saved("missing_proxy".to_owned())),
@@ -3318,6 +3444,8 @@ async fn core_refresh_cas_updates_credentials_after_scheduling_is_disabled() {
         account_id.clone(),
         revision,
         ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: account_id.clone(),
             name: "unused profile".to_owned(),
             email: None,
@@ -3454,6 +3582,8 @@ async fn disabled_account_updates_credentials_without_enabling_scheduling() {
 
 pub(super) fn account(id: &str, upstream_user_id: &str) -> NewProviderAccount {
     NewProviderAccount {
+        os_persona: Default::default(),
+        quality: None,
         model_access: Default::default(),
         outbound_proxy: None,
         id: id.to_owned(),
@@ -3491,6 +3621,8 @@ fn credential_update(account_id: &str, revision: u64, marker: &str) -> ProviderC
 
 fn profile(account_id: &str, name: &str) -> UpdateProviderAccount {
     UpdateProviderAccount {
+        os_persona: None,
+        quality_schedule_override: None,
         id: account_id.to_owned(),
         name: name.to_owned(),
         email: Some(format!("{account_id}@rotated.example.invalid")),
@@ -3670,6 +3802,8 @@ async fn proxy_edit_preserves_an_inflight_token_refresh() {
         id.clone(),
         loaded.account.revision(),
         ProviderAccountUpdate {
+            os_persona: None,
+            quality_schedule_override: None,
             account_id: id.clone(),
             name: loaded.account.name().to_owned(),
             email: loaded.account.email().map(str::to_owned),
@@ -3684,6 +3818,8 @@ async fn proxy_edit_preserves_an_inflight_token_refresh() {
     admin_account_store(&database.pool)
         .update_account(
             UpdateAccount {
+                os_persona: None,
+                quality_schedule_override: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 notes: None,

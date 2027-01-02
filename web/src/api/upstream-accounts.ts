@@ -66,7 +66,29 @@ export type GroupCatalogDiagnostics = {
     reason: string
   }[]
 }
+export type ClientOsFamily = 'windows' | 'macos' | 'linux'
+export type AccountOsPersona =
+  | { mode: 'auto'; os?: ClientOsFamily }
+  | { mode: 'pinned'; os: ClientOsFamily }
+export type AccountQualityState = 'unknown' | 'normal' | 'suspected' | 'degraded'
+export type AccountQualityStatus = {
+  state: AccountQualityState
+  score: number
+  total: number
+  reasoningTokens: number | null
+  model: string | null
+  checkedAt: string | null
+  deferredUntil: string | null
+  consecutiveSuspected: number
+  consecutiveErrors: number
+  lastProbeError: string | null
+  scheduleOverride: boolean | null
+  revision: number
+}
+
 export type UpstreamAccount = {
+  clientOsPersona: AccountOsPersona
+  qualityStatus: AccountQualityStatus | null
   configRevision: number
   id: string
   name: string
@@ -256,6 +278,8 @@ type AccountSummary = {
   error: number
 }
 export type AccountSettings = {
+  clientOsPersona?: AccountOsPersona
+  qualityScheduleOverride?: boolean | null
   notes: string
   enabled: boolean
   concurrencyLimit: number | null
@@ -336,6 +360,11 @@ export const upstreamAccounts = {
     >(`/accounts?${query}`, {
       signal,
     }),
+  runQualityProbe: (id: string, body?: { model?: string; reasoningEffort?: string }) =>
+    platformRequest<AccountQualityStatus>(
+      `/accounts/${encodeURIComponent(id)}/quality-probe`,
+      { method: 'POST', body, timeoutMs: 900_000 }
+    ),
   detail: (id: string, signal?: AbortSignal) =>
     platformRequest<AccountDetail>(
       `/accounts/detail?${new URLSearchParams({ accountId: id })}`,

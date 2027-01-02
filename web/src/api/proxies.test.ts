@@ -20,6 +20,15 @@ describe('proxy API conditional writes', () => {
     useIdentitySession.getState().clear()
   })
 
+  it('keeps per-provider OAuth density counts on list records', async () => {
+    const oauthAccountCounts = { openai: 3, claude: 2 }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      code: 200, data: { items: [{ id: 'proxy-id', oauthAccountCounts }] },
+    })))
+    const result = await proxies.list(new URLSearchParams())
+    expect(result.items[0].oauthAccountCounts).toEqual(oauthAccountCounts)
+  })
+
   it('sends the observed revision without resending saved credentials', async () => {
     const fetch = vi.fn(() =>
       Promise.resolve(

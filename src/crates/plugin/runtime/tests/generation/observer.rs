@@ -267,6 +267,7 @@ async fn frozen_plan_applies_scope_order_and_instance_deduplication() {
             .with_extension_scope(
                 ovload_core::engine::extensions::ExtensionCallScope::default().with_request(
                     Arc::new(ovload_core::engine::extensions::RequestContext {
+                        client_os: None,
                         method: "POST".into(),
                         uri: "/v1/responses?observer=1".into(),
                         http_version: "HTTP/1.1".into(),

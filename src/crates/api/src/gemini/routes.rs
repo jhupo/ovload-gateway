@@ -320,6 +320,7 @@ pub(crate) async fn handle_model_action(
                 public_model,
                 operation,
                 metadata: ExecutionRequestMetadata {
+                    client_os: crate::request_context::detect_client_os(&parts.headers),
                     protocol: GEMINI_PROTOCOL.to_owned(),
                     endpoint: format!(
                         "{}/models/{{model}}:{}",

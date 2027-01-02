@@ -23,6 +23,7 @@ pub mod pricing;
 pub mod profile_avatar;
 pub mod provider;
 pub mod proxy;
+pub mod quality_probe;
 pub mod reset_credit_automation;
 pub mod retail_pricing;
 pub mod retention;

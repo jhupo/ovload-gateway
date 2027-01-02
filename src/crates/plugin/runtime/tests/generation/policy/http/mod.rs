@@ -659,6 +659,7 @@ async fn benchmark_http_request(
         timeout: None,
     });
     let entry = Arc::new(ovload_core::engine::extensions::RequestContext {
+        client_os: None,
         method: request.method().to_string(),
         uri: request.uri().to_string(),
         http_version: format!("{:?}", request.version()),

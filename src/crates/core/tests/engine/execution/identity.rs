@@ -94,6 +94,7 @@ fn revocation_between_prepare_and_start_rejects_before_admission() {
 
 fn request_metadata() -> ExecutionRequestMetadata {
     ExecutionRequestMetadata {
+        client_os: None,
         protocol: "openai".into(),
         endpoint: "/v1/responses".into(),
         transport: ClientTransport::HttpJson,
@@ -314,6 +315,7 @@ fn execution_scope_limits_apply_only_when_starting_a_model() {
                     public_model: PublicModelId::new("gpt-start").unwrap(),
                     operation: start_operation(),
                     metadata: ExecutionRequestMetadata {
+                        client_os: None,
                         protocol: "openai".into(),
                         endpoint: "host.model".into(),
                         transport: ClientTransport::InternalPlugin,

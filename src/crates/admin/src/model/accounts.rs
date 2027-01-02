@@ -71,6 +71,7 @@ pub struct AccountSort {
 /// 账号列表的存储查询条件
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountListQuery {
+    pub quality_states: Vec<ovload_core::account::AccountQualityState>,
     pub page: u32,
     pub page_size: PageSize,
     pub provider_kind: Option<ProviderKind>,
@@ -107,6 +108,8 @@ pub enum AccountGroupFilter {
 /// 账号公共存储投影；Provider 专属字段不进入此结构
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountRecord {
+    pub os_persona: ovload_core::account::AccountOsPersona,
+    pub quality: Option<ovload_core::account::AccountQualitySnapshot>,
     pub id: String,
     pub provider_kind: ProviderKind,
     pub groups: Vec<AccountGroupRef>,
@@ -225,6 +228,8 @@ pub struct AccountCapacity {
 /// 账号可编辑事实的一次性替换命令
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateAccount {
+    pub os_persona: Option<ovload_core::account::AccountOsPersona>,
+    pub quality_schedule_override: Option<Option<bool>>,
     pub name: Option<String>,
     pub expected_revision: Revision,
     pub account_id: String,

@@ -52,6 +52,7 @@ impl CompiledSettings {
                     .any(|rule| rule.enabled)
         });
         super::validate_request_limits(
+            settings.soft_max_tenants_per_account,
             settings.max_waiting_per_key,
             settings.max_waiting_per_account,
             settings.concurrency_wait_timeout_seconds,
@@ -94,6 +95,8 @@ impl CompiledSettings {
                 u64::from(settings.openai_session_affinity_ttl_hours) * 3600,
             ))
             .with_smart_scheduling(settings.smart_scheduling)
+            .with_soft_max_tenants_per_account(settings.soft_max_tenants_per_account)
+            .with_degraded_account_action(settings.degraded_account_action)
             .with_queue(client_queue_policy);
         let request_location = settings
             .request_location_enabled

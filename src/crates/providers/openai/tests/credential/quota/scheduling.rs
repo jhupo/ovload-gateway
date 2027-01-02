@@ -96,6 +96,9 @@ async fn old_weekly_quota_should_outweigh_one_in_flight_title_request() {
         .collect::<Vec<_>>();
     for cursor in 0..20 {
         let context = AccountSelectionContext {
+            client_os: None,
+            tenant_tracker: None,
+            caller_key: None,
             policy: AccountSelectionPolicy::new(
                 RotationStrategy::Smart,
                 NonZeroU32::new(3).expect("default concurrency"),

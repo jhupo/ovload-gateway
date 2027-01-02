@@ -155,6 +155,7 @@ impl ExecutionExtensionIndex {
 /// 不可变入口快照；正文由所属中间件资源持有，不随每次扩展调用复制
 #[derive(Clone, PartialEq, Eq)]
 pub struct RequestContext {
+    pub client_os: Option<crate::account::ClientOsFamily>,
     pub method: String,
     pub uri: String,
     pub http_version: String,

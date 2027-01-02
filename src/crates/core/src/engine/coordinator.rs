@@ -364,6 +364,7 @@ where
         );
         let image_generation_requested = operation.image_generation_requested();
         let mut session = ResponseExecutionSession {
+            client_os: self.engine.client_os.or_else(|| crate::account::infer_os_from_operation(&operation)),
             model_key_authority,
             engine: Arc::clone(&self.engine),
             request_id,
@@ -531,6 +532,7 @@ struct PendingAttemptRetry {
 /// API 只能提交下游 delivery 边界；账号重试、断流终结与
 /// `model_requests` 写回均留在本类型内
 pub struct ResponseExecutionSession<S: ?Sized> {
+    client_os: Option<crate::account::ClientOsFamily>,
     model_key_authority: Option<super::authentication::ModelKeyExecutionGuard>,
     engine: Arc<GatewayEngine<S>>,
     request_id: ModelRequestId,
@@ -1251,8 +1253,12 @@ where
                 }
             }
         }
+        let mut request = RequestAttemptContext::new(self.request_id.clone(), self.client_api_key_ref.clone());
+        request.client_os = self.client_os;
+        request.tenant_tracker.clone_from(&self.engine.tenant_tracker);
+        request.os_locker.clone_from(&self.engine.os_locker);
         let context = AttemptContext::new(
-            RequestAttemptContext::new(self.request_id.clone(), self.client_api_key_ref.clone())
+            request
                 .with_lease_metadata(Arc::clone(&self.lease_metadata))
                 .with_response_control(self.response_control.clone())
                 .with_request_profile(self.request_profiles.get(candidate.provider()).cloned())

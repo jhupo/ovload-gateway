@@ -6,6 +6,10 @@ pub use fast_mode::FastMode;
 mod location;
 pub use location::{InvalidRequestLocation, RequestLocation};
 mod model;
+mod persona;
+pub use persona::*;
+mod quality;
+pub use quality::*;
 mod model_access;
 pub use model_access::{
     AccountModelAccess, AccountModelAccessMode, InvalidAccountModelAccess,

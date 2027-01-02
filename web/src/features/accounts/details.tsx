@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw } from 'lucide-react'
+import { Brain, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { ApiError } from '@/api/errors'
@@ -20,7 +20,7 @@ import { QueryState } from '@/components/query-state'
 import { RequestErrorToast } from '@/components/request-error-toast'
 import { GeminiGroupCatalog } from './gemini-group-catalog'
 import { type AccountPanel } from './panels'
-import { AccountIdentity, AccountProvider, AccountPlan } from './presentation'
+import { AccountIdentity, AccountProvider, AccountPlan, AccountStatus } from './presentation'
 import { invalidateAccountQueries } from './query-cache'
 import { useAccountFormat } from './details-format'
 import { Usage } from './details-usage'
@@ -59,12 +59,16 @@ const resetIntentKey = (owner: string | undefined, accountId: string) =>
   `${owner ?? ''}:${accountId}`
 
 export function AccountDetails({
+  onProbe,
+  probingDisabled,
   account,
   panel,
   onClose,
   restoreFocus,
 }: {
   account: UpstreamAccount
+  onProbe: (account: UpstreamAccount) => void
+  probingDisabled: boolean
   panel: AccountPanel
   onClose: () => void
   restoreFocus: () => void
@@ -254,17 +258,23 @@ export function AccountDetails({
         }}
       >
         <DialogHeader className='shrink-0 border-b px-5 py-4 text-left'>
-          <DialogTitle
-            ref={heading}
-            tabIndex={-1}
-            className='flex items-center gap-3 pr-8 outline-none'
-          >
-            {t(
-              panel === 'models'
-                ? 'upstreamAccounts.models'
-                : `accounts.${panel}`
+          <div className='flex flex-wrap items-center gap-3 pr-8'>
+            <DialogTitle ref={heading} tabIndex={-1} className='outline-none'>
+              {t(panel === 'models' ? 'upstreamAccounts.models' : `accounts.${panel}`)}
+            </DialogTitle>
+            {canManage && (
+              <Button
+                type='button'
+                size='sm'
+                variant='outline'
+                disabled={probingDisabled}
+                onClick={() => onProbe(current)}
+              >
+                <Brain aria-hidden='true' />
+                {t('upstreamAccounts.qualityProbe')}
+              </Button>
             )}
-          </DialogTitle>
+          </div>
           <DialogDescription className='sr-only'>
             {t('upstreamAccounts.details')} · {current.name}
           </DialogDescription>
@@ -277,9 +287,10 @@ export function AccountDetails({
           {panel !== 'profile' && (
             <div className='flex min-w-0 flex-wrap items-center justify-between gap-3'>
               <AccountIdentity account={current} />
-              <div className='flex shrink-0 flex-wrap justify-end gap-2'>
+              <div className='flex min-w-0 flex-wrap items-start justify-end gap-2'>
                 <AccountProvider account={current} />
                 <AccountPlan account={current} />
+                <AccountStatus account={current} />
               </div>
             </div>
           )}
