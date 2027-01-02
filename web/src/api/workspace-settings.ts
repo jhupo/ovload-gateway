@@ -44,12 +44,25 @@ type ChannelStatusBucketDto = {
   firstTokenMs: number | null
   requests: number
 }
+export type ChannelGroupQualityState =
+  | 'normal'
+  | 'suspected'
+  | 'partial'
+  | 'degraded'
+export type ChannelGroupQuality = {
+  state: ChannelGroupQualityState
+  normal: number
+  suspected: number
+  degraded: number
+  checkedAt?: string
+}
 export type ChannelStatusGroupDto = {
   id: string
   name: string
   enabled: boolean
   providerCounts: Record<string, number>
   health: 'healthy' | 'warning' | 'critical' | 'paused' | 'empty' | 'insufficient'
+  quality?: ChannelGroupQuality
   availability: number | null
   cacheRate: number | null
   firstTokenMs: number | null

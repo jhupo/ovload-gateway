@@ -6,9 +6,10 @@ use chrono::{DateTime, Utc};
 use ovload_admin::model::{
     identity_access::{IdentityError, IdentityOwner, IdentityResult, IdentitySession},
     workspace_settings::{
-        ChannelMonitoringConfig, ChannelStatusBucket, ChannelStatusGroup, ChannelStatusSnapshot,
-        ChannelStatusSummary, ChannelStatusWindow, WorkspaceSettingsKind, evaluate_bucket_status,
-        evaluate_channel_health, is_ignored_monitoring_error,
+        ChannelGroupQuality, ChannelMonitoringConfig, ChannelStatusBucket, ChannelStatusGroup,
+        ChannelStatusSnapshot, ChannelStatusSummary, ChannelStatusWindow, WorkspaceSettingsKind,
+        aggregate_channel_group_quality, evaluate_bucket_status, evaluate_channel_health,
+        is_ignored_monitoring_error,
     },
 };
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -20,6 +21,7 @@ struct GroupMeta {
     name: String,
     enabled: bool,
     provider_counts: BTreeMap<String, u64>,
+    quality: Option<ChannelGroupQuality>,
 }
 
 #[derive(Default)]
@@ -225,6 +227,7 @@ pub(super) async fn read(
             enabled: meta.enabled,
             provider_counts: meta.provider_counts,
             health,
+            quality: meta.quality,
             availability,
             cache_rate,
             first_token_ms,
@@ -251,7 +254,11 @@ async fn load_monitored_groups(
 ) -> IdentityResult<Vec<GroupMeta>> {
     let rows = sqlx::query(
         "select g.id::text as id, g.name, g.enabled, g.platform,
-                coalesce(members.provider_counts, '{}'::jsonb) as provider_counts
+                coalesce(members.provider_counts, '{}'::jsonb) as provider_counts,
+                coalesce(quality.quality_normal, 0)::bigint as quality_normal,
+                coalesce(quality.quality_suspected, 0)::bigint as quality_suspected,
+                coalesce(quality.quality_degraded, 0)::bigint as quality_degraded,
+                coalesce(quality.quality_checked_ats, array[]::text[]) as quality_checked_ats
          from account_groups g
          left join lateral (
            select jsonb_object_agg(counts.provider_kind, counts.provider_count) as provider_counts
@@ -264,6 +271,25 @@ async fn load_monitored_groups(
              group by a.provider_kind
            ) counts
          ) members on true
+         left join lateral (
+           select
+             count(*) filter (where a.quality_status_json ->> 'state' = 'normal')::bigint as quality_normal,
+             count(*) filter (where a.quality_status_json ->> 'state' = 'suspected')::bigint as quality_suspected,
+             count(*) filter (where a.quality_status_json ->> 'state' = 'degraded')::bigint as quality_degraded,
+             coalesce(
+               array_agg(a.quality_status_json ->> 'checkedAt') filter (
+                 where a.quality_status_json ->> 'state' in ('normal', 'suspected', 'degraded')
+                   and a.quality_status_json ->> 'checkedAt' is not null
+               ),
+               array[]::text[]
+             ) as quality_checked_ats
+           from account_group_accounts gm
+           join provider_accounts a on a.id = gm.provider_account_id
+           where gm.account_group_id = g.id
+             and a.enabled
+             and a.credential_state in ('ready', 'unknown')
+             and (g.platform is null or account_platform(g.platform) = account_platform(a.provider_kind))
+         ) quality on true
          where g.id::text = any($1::text[])",
     )
     .bind(group_ids)
@@ -278,6 +304,26 @@ async fn load_monitored_groups(
         let enabled: bool = row.try_get("enabled").map_err(db_error)?;
         let platform: Option<String> = row.try_get("platform").map_err(db_error)?;
         let raw_counts: serde_json::Value = row.try_get("provider_counts").map_err(db_error)?;
+        let quality_normal =
+            u64::try_from(row.try_get::<i64, _>("quality_normal").map_err(db_error)?).unwrap_or(0);
+        let quality_suspected =
+            u64::try_from(row.try_get::<i64, _>("quality_suspected").map_err(db_error)?)
+                .unwrap_or(0);
+        let quality_degraded =
+            u64::try_from(row.try_get::<i64, _>("quality_degraded").map_err(db_error)?)
+                .unwrap_or(0);
+        let checked_ats: Vec<String> = row.try_get("quality_checked_ats").map_err(db_error)?;
+        let checked_at = checked_ats
+            .iter()
+            .filter_map(|raw| DateTime::parse_from_rfc3339(raw).ok())
+            .map(|dt| dt.with_timezone(&Utc))
+            .max();
+        let quality = aggregate_channel_group_quality(
+            quality_normal,
+            quality_suspected,
+            quality_degraded,
+            checked_at,
+        );
         let mut provider_counts =
             serde_json::from_value::<BTreeMap<String, u64>>(raw_counts).unwrap_or_default();
         if provider_counts.is_empty()
@@ -294,6 +340,7 @@ async fn load_monitored_groups(
                 name,
                 enabled,
                 provider_counts,
+                quality,
             },
         );
     }

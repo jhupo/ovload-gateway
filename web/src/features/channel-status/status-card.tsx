@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { ConfigurationSection } from '@/components/configuration-section'
 import type { StatusGroup, StatusWindow } from './data'
-import { HealthBadge } from './health'
+import { HealthBadge, QualityBadge } from './health'
 
 function formatBucketTime(iso: string, locale: string) {
   const timestampMs = Date.parse(iso)
@@ -106,7 +106,14 @@ export function StatusCard({
     >
       <ConfigurationSection
         title={group.name}
-        action={<HealthBadge health={group.health} />}
+        action={
+          <div className='flex flex-wrap items-center justify-end gap-1.5'>
+            {group.enabled && group.quality && (
+              <QualityBadge quality={group.quality} />
+            )}
+            <HealthBadge health={group.health} />
+          </div>
+        }
         className='group h-full transition-[border-color,box-shadow] duration-150 hover:border-foreground/15 hover:shadow-md'
       >
         <dl className='grid grid-cols-3 gap-3 px-1 pt-0.5'>

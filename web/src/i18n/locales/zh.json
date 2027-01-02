@@ -3555,6 +3555,13 @@
       "insufficient": "样本不足",
       "paused": "已停用"
     },
+    "qualityStates": {
+      "normal": "质量正常",
+      "suspected": "疑似降智",
+      "partial": "部分降智",
+      "degraded": "已降智"
+    },
+    "checkedAt": "检测时间",
     "sampleGroups": "示例分组",
     "groupStatus": "分组状态",
     "groupCount": "{{count}} 个分组",

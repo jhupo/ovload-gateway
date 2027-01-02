@@ -3555,6 +3555,13 @@
       "insufficient": "Insufficient samples",
       "paused": "Disabled"
     },
+    "qualityStates": {
+      "normal": "Quality normal",
+      "suspected": "Quality suspected",
+      "partial": "Partially degraded",
+      "degraded": "Quality degraded"
+    },
+    "checkedAt": "Checked",
     "sampleGroups": "Sample groups",
     "groupStatus": "Group status",
     "groupCount": "{{count}} groups",

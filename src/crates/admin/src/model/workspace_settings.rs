@@ -314,6 +314,52 @@ pub struct ChannelStatusBucket {
     pub requests: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelGroupQualityState {
+    Normal,
+    Suspected,
+    Partial,
+    Degraded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelGroupQuality {
+    pub state: ChannelGroupQualityState,
+    pub normal: u64,
+    pub suspected: u64,
+    pub degraded: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<DateTime<Utc>>,
+}
+
+pub fn aggregate_channel_group_quality(
+    normal: u64,
+    suspected: u64,
+    degraded: u64,
+    checked_at: Option<DateTime<Utc>>,
+) -> Option<ChannelGroupQuality> {
+    let state = if degraded > 0 && normal == 0 {
+        ChannelGroupQualityState::Degraded
+    } else if degraded > 0 {
+        ChannelGroupQualityState::Partial
+    } else if suspected > 0 {
+        ChannelGroupQualityState::Suspected
+    } else if normal > 0 {
+        ChannelGroupQualityState::Normal
+    } else {
+        return None;
+    };
+    Some(ChannelGroupQuality {
+        state,
+        normal,
+        suspected,
+        degraded,
+        checked_at,
+    })
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelStatusGroup {
@@ -322,6 +368,8 @@ pub struct ChannelStatusGroup {
     pub enabled: bool,
     pub provider_counts: std::collections::BTreeMap<String, u64>,
     pub health: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality: Option<ChannelGroupQuality>,
     pub availability: Option<f64>,
     pub cache_rate: Option<f64>,
     pub first_token_ms: Option<f64>,
@@ -964,6 +1012,32 @@ mod tests {
         assert_eq!(
             evaluate_bucket_status(true, 0, 0, None, &cfg.thresholds),
             "empty"
+        );
+    }
+
+    #[test]
+    fn channel_group_quality_aggregates_probed_accounts() {
+        let checked_at = Utc::now();
+        assert_eq!(aggregate_channel_group_quality(0, 0, 0, None), None);
+        assert_eq!(
+            aggregate_channel_group_quality(2, 0, 0, Some(checked_at)).map(|q| q.state),
+            Some(ChannelGroupQualityState::Normal)
+        );
+        assert_eq!(
+            aggregate_channel_group_quality(2, 1, 0, Some(checked_at)).map(|q| q.state),
+            Some(ChannelGroupQualityState::Suspected)
+        );
+        assert_eq!(
+            aggregate_channel_group_quality(2, 0, 1, Some(checked_at)).map(|q| q.state),
+            Some(ChannelGroupQualityState::Partial)
+        );
+        assert_eq!(
+            aggregate_channel_group_quality(0, 1, 1, Some(checked_at)).map(|q| q.state),
+            Some(ChannelGroupQualityState::Degraded)
+        );
+        assert_eq!(
+            aggregate_channel_group_quality(0, 0, 1, Some(checked_at)).map(|q| q.state),
+            Some(ChannelGroupQualityState::Degraded)
         );
     }
 }
