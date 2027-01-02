@@ -244,7 +244,7 @@ export function accountColumns({
                   <DropdownMenuItem onSelect={() => onTest(a)}>
                     {tr('testConnection')}
                   </DropdownMenuItem>
-                  <DropdownMenuItem disabled={pending} onSelect={() => send('quality', a)}>
+                  <DropdownMenuItem disabled={pending || !!a.qualityProbing} onSelect={() => send('quality', a)}>
                     <Brain aria-hidden='true' />
                     {tr('qualityProbe')}
                   </DropdownMenuItem>

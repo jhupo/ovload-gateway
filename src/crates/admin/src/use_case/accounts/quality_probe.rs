@@ -1,8 +1,157 @@
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
+
 use super::*;
-use crate::model::{AdminErrorKind, MutationActor, accounts::AccountRecord};
+use crate::model::{
+    AdminErrorKind, MutationActor, accounts::AccountRecord,
+    provider_credentials::AccountQualityProbeStart,
+};
 use crate::ports::provider::ProviderAdmin;
 use ovload_core::account::{AccountQualitySnapshot, AccountQualityState};
 use ovload_core::error::GatewayErrorKind;
+
+const QUESTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+struct QualityProbeGuard {
+    in_flight: Arc<Mutex<HashSet<String>>>,
+    account_id: String,
+}
+
+impl QualityProbeGuard {
+    fn try_acquire(in_flight: &Arc<Mutex<HashSet<String>>>, account_id: &str) -> Option<Self> {
+        let mut active = in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if active.insert(account_id.to_owned()) {
+            Some(Self {
+                in_flight: Arc::clone(in_flight),
+                account_id: account_id.to_owned(),
+            })
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for QualityProbeGuard {
+    fn drop(&mut self) {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.account_id);
+    }
+}
+
+async fn record_probe_error_with(
+    accounts: &dyn AccountStore,
+    id: &ProviderAccountId,
+    audit: Option<&MutationContext>,
+    mut snapshot: AccountQualitySnapshot,
+    message: &str,
+    now: chrono::DateTime<Utc>,
+) -> Result<(), AdminError> {
+    snapshot.consecutive_errors = snapshot.consecutive_errors.saturating_add(1);
+    let delay = 15_i64 << (snapshot.consecutive_errors - 1).min(2);
+    snapshot.deferred_until = Some(now + Duration::minutes(delay));
+    snapshot.last_probe_error = Some(message.to_owned());
+    accounts
+        .save_quality_status(id.as_str(), &snapshot, audit)
+        .await
+        .map_err(|error| map_store_error(error, "quality status"))?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_probe_questions(
+    accounts: Arc<dyn AccountStore>,
+    probe: Arc<dyn AccountProbe>,
+    provider: Arc<dyn ProviderAdmin>,
+    id: ProviderAccountId,
+    model: UpstreamModelId,
+    effort: Option<String>,
+    audit: Option<MutationContext>,
+    manual_override: bool,
+    mut snapshot: AccountQualitySnapshot,
+) -> Result<AccountQualitySnapshot, AdminError> {
+    let mut rng = SplitMix64(uuid::Uuid::new_v4().as_u128() as u64);
+    let mut score = 0;
+    let mut total = 0;
+    let mut tokens = None;
+    for puzzle in [candies, trace, constraints] {
+        if total == 2 && score != 1 {
+            break;
+        }
+        let (question, answer) = puzzle(&mut rng);
+        let prompt =
+            format!("{question}\nEnd your response with a final line FINAL_ANSWER: <integer>.");
+        let result = match prepare_probe_with(
+            &probe,
+            provider.as_ref(),
+            &id,
+            &model,
+            &prompt,
+            "text",
+            effort.as_deref().or(Some("medium")),
+        )
+        .await
+        {
+            Ok((_, dispatch)) => match tokio::time::timeout(QUESTION_TIMEOUT, dispatch).await {
+                Ok(outcome) => outcome.map_err(|error| {
+                    let rejected = matches!(
+                        error.kind(),
+                        GatewayErrorKind::InvalidRequest | GatewayErrorKind::ModelNotFound
+                    ) || matches!(error.upstream_status(), Some(400 | 404));
+                    let code = error.kind().as_str();
+                    let message = error.upstream_status().map_or_else(
+                        || code.to_owned(),
+                        |status| format!("HTTP {status}: {code}"),
+                    );
+                    (AdminError::bad_gateway(message), rejected)
+                }),
+                Err(_) => Err((AdminError::bad_gateway("timeout"), false)),
+            },
+            Err(error) => {
+                let rejected = error.kind() == AdminErrorKind::Invalid;
+                Err((error, rejected))
+            }
+        };
+        let result = match result {
+            Ok(result) => result,
+            Err((error, true)) if manual_override => return Err(error),
+            Err((error, _)) => {
+                record_probe_error_with(
+                    accounts.as_ref(),
+                    &id,
+                    audit.as_ref(),
+                    snapshot,
+                    error.message(),
+                    Utc::now(),
+                )
+                .await?;
+                return Err(error);
+            }
+        };
+        total += 1;
+        score += u8::from(extract_final_answer(&result.text.concat()) == Some(answer));
+        if let Some(count) = result
+            .usage
+            .and_then(|usage| usage.reasoning_output_tokens)
+        {
+            tokens = Some(count.saturating_add(tokens.unwrap_or_default()));
+        }
+    }
+    record_score(&mut snapshot, score, total);
+    snapshot.model = Some(model.as_str().to_owned());
+    snapshot.reasoning_tokens = tokens;
+    snapshot.checked_at = Some(Utc::now());
+    snapshot.revision = accounts
+        .save_quality_status(id.as_str(), &snapshot, audit.as_ref())
+        .await
+        .map_err(|error| map_store_error(error, "quality status"))?;
+    Ok(snapshot)
+}
 
 impl DefaultAccountsService {
     async fn quality_model(
@@ -50,23 +199,6 @@ impl DefaultAccountsService {
         UpstreamModelId::new(model.id).map_err(|_| AdminError::invalid("Invalid quality model"))
     }
 
-    async fn record_probe_error(
-        &self,
-        id: &ProviderAccountId,
-        audit: Option<&MutationContext>,
-        mut snapshot: AccountQualitySnapshot,
-        message: &str,
-        now: chrono::DateTime<Utc>,
-    ) -> Result<(), AdminError> {
-        snapshot.consecutive_errors = snapshot.consecutive_errors.saturating_add(1);
-        let delay = 15_i64 << (snapshot.consecutive_errors - 1).min(2);
-        snapshot.deferred_until = Some(now + Duration::minutes(delay));
-        snapshot.last_probe_error = Some(message.to_owned());
-        self.accounts.save_quality_status(id.as_str(), &snapshot, audit).await
-            .map_err(|error| map_store_error(error, "quality status"))?;
-        Ok(())
-    }
-
     pub(super) async fn probe_quality(
         &self,
         context: &MutationContext,
@@ -74,70 +206,98 @@ impl DefaultAccountsService {
         requested: Option<UpstreamModelId>,
         effort: Option<&str>,
     ) -> Result<AccountQualitySnapshot, AdminError> {
+        let Some(_guard) = QualityProbeGuard::try_acquire(&self.quality_probes_in_flight, id.as_str()) else {
+            return Err(AdminError::conflict("Quality probe already in progress"));
+        };
         let (item, provider) = self.provider_for_account(id).await?;
-        let audit = (!matches!(context.actor, MutationActor::System)).then_some(context);
+        let audit = (!matches!(context.actor, MutationActor::System)).then(|| context.clone());
         let manual_override = audit.is_some() && requested.is_some();
         let model = self.quality_model(provider.as_ref(), id, &item.account, requested).await;
-        let mut snapshot = item.account.quality.unwrap_or_default();
+        let snapshot = item.account.quality.unwrap_or_default();
         let model = match model {
             Ok(model) => model,
             Err(error) => {
                 if !manual_override || error.kind() != AdminErrorKind::Invalid {
-                    self.record_probe_error(id, audit, snapshot, error.message(), Utc::now()).await?;
+                    record_probe_error_with(
+                        self.accounts.as_ref(),
+                        id,
+                        audit.as_ref(),
+                        snapshot,
+                        error.message(),
+                        Utc::now(),
+                    )
+                    .await?;
                 }
                 return Err(error);
             }
         };
-        let mut rng = SplitMix64(uuid::Uuid::new_v4().as_u128() as u64);
-        let mut score = 0;
-        let mut total = 0;
-        let mut tokens = None;
-        for puzzle in [candies, trace, constraints] {
-            if total == 2 && score != 1 {
-                break;
+        execute_probe_questions(
+            Arc::clone(&self.accounts),
+            Arc::clone(&self.probe),
+            provider,
+            id.clone(),
+            model,
+            effort.map(str::to_owned),
+            audit,
+            manual_override,
+            snapshot,
+        )
+        .await
+    }
+
+    pub(super) async fn begin_quality_probe(
+        &self,
+        context: &MutationContext,
+        id: &ProviderAccountId,
+        requested: Option<UpstreamModelId>,
+        effort: Option<String>,
+    ) -> Result<AccountQualityProbeStart, AdminError> {
+        let (item, provider) = self.provider_for_account(id).await?;
+        let audit = (!matches!(context.actor, MutationActor::System)).then(|| context.clone());
+        let manual_override = audit.is_some() && requested.is_some();
+        let model = self
+            .quality_model(provider.as_ref(), id, &item.account, requested)
+            .await?;
+        let current_quality = item.account.quality.clone();
+        let response = AccountQualityProbeStart {
+            account_id: id.as_str().to_owned(),
+            model: model.as_str().to_owned(),
+            probing: true,
+            quality_status: current_quality.clone(),
+        };
+        let Some(guard) =
+            QualityProbeGuard::try_acquire(&self.quality_probes_in_flight, id.as_str())
+        else {
+            return Ok(response);
+        };
+        let accounts = Arc::clone(&self.accounts);
+        let probe = Arc::clone(&self.probe);
+        let account_id = id.clone();
+        let snapshot = current_quality.unwrap_or_default();
+        tokio::spawn(async move {
+            let _guard = guard;
+            if let Err(error) = execute_probe_questions(
+                accounts,
+                probe,
+                provider,
+                account_id.clone(),
+                model,
+                effort,
+                audit,
+                manual_override,
+                snapshot,
+            )
+            .await
+            {
+                tracing::warn!(
+                    account_id = %account_id,
+                    kind = ?error.kind(),
+                    message = error.message(),
+                    "Background quality probe failed"
+                );
             }
-            let (question, answer) = puzzle(&mut rng);
-            let prompt = format!("{question}\nEnd your response with a final line FINAL_ANSWER: <integer>.");
-            let result = match self.prepare_probe(
-                provider.as_ref(), id, &model, &prompt, "text", effort.or(Some("medium")),
-            ).await {
-                Ok((_, dispatch)) => dispatch.await.map_err(|error| {
-                    let rejected = matches!(
-                        error.kind(),
-                        GatewayErrorKind::InvalidRequest | GatewayErrorKind::ModelNotFound
-                    ) || matches!(error.upstream_status(), Some(400 | 404));
-                    let code = error.kind().as_str();
-                    let message = error.upstream_status().map_or_else(
-                        || code.to_owned(), |status| format!("HTTP {status}: {code}"),
-                    );
-                    (AdminError::bad_gateway(message), rejected)
-                }),
-                Err(error) => {
-                    let rejected = error.kind() == AdminErrorKind::Invalid;
-                    Err((error, rejected))
-                }
-            };
-            let result = match result {
-                Ok(result) => result,
-                Err((error, true)) if manual_override => return Err(error),
-                Err((error, _)) => {
-                    self.record_probe_error(id, audit, snapshot, error.message(), Utc::now()).await?;
-                    return Err(error);
-                }
-            };
-            total += 1;
-            score += u8::from(extract_final_answer(&result.text.concat()) == Some(answer));
-            if let Some(count) = result.usage.and_then(|usage| usage.reasoning_output_tokens) {
-                tokens = Some(count.saturating_add(tokens.unwrap_or_default()));
-            }
-        }
-        record_score(&mut snapshot, score, total);
-        snapshot.model = Some(model.as_str().to_owned());
-        snapshot.reasoning_tokens = tokens;
-        snapshot.checked_at = Some(Utc::now());
-        snapshot.revision = self.accounts.save_quality_status(id.as_str(), &snapshot, audit).await
-            .map_err(|error| map_store_error(error, "quality status"))?;
-        Ok(snapshot)
+        });
+        Ok(response)
     }
 }
 
@@ -330,5 +490,16 @@ mod tests {
             assert_eq!(snapshot.schedule_override, Some(false));
             assert!(snapshot.last_probe_error.is_none() && snapshot.deferred_until.is_none());
         }
+    }
+
+    #[test]
+    fn probe_guard_enforces_single_flight_and_releases_on_drop() {
+        let in_flight = Arc::new(Mutex::new(HashSet::new()));
+        let first = QualityProbeGuard::try_acquire(&in_flight, "acct_1");
+        assert!(first.is_some());
+        assert!(QualityProbeGuard::try_acquire(&in_flight, "acct_1").is_none());
+        assert!(QualityProbeGuard::try_acquire(&in_flight, "acct_2").is_some());
+        drop(first);
+        assert!(QualityProbeGuard::try_acquire(&in_flight, "acct_1").is_some());
     }
 }

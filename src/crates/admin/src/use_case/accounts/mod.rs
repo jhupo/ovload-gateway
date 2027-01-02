@@ -5,7 +5,10 @@
 mod quality_probe;
 mod reset_credit_automation;
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{Arc, Mutex},
+};
 
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
@@ -31,11 +34,12 @@ use crate::{
         observability::{Granularity, RequestMetricPoint, TimeRange, UsageFilter},
         provider_credentials::{
             AccountDirectoryItem, AccountDirectoryPage, AccountExportBundle, AccountPersonalInfo,
-            AccountRefreshResult, AccountUsagePeriod, ConsumeProviderResetCredit,
-            PrepareCredentialRefresh, ProviderModelCatalogDocument, ProviderModels,
-            ProviderProfileAvatar, ProviderProfileDailyUsage, ProviderProfileStatistics,
-            ProviderQuota, ProviderQuotaReadRequest, ProviderQuotaRequest, ProviderQuotaWindow,
-            ProviderResetCreditResult, ProviderResetCredits, QuotaLocalUsageAttribution,
+            AccountQualityProbeStart, AccountRefreshResult, AccountUsagePeriod,
+            ConsumeProviderResetCredit, PrepareCredentialRefresh, ProviderModelCatalogDocument,
+            ProviderModels, ProviderProfileAvatar, ProviderProfileDailyUsage,
+            ProviderProfileStatistics, ProviderQuota, ProviderQuotaReadRequest,
+            ProviderQuotaRequest, ProviderQuotaWindow, ProviderResetCreditResult,
+            ProviderResetCredits, QuotaLocalUsageAttribution,
         },
     },
     ports::{
@@ -61,6 +65,16 @@ pub trait AccountsService: Send + Sync {
         model: Option<UpstreamModelId>,
         reasoning_effort: Option<String>,
     ) -> Result<ovload_core::account::AccountQualitySnapshot, AdminError>;
+
+    async fn start_quality_probe(
+        &self,
+        context: &MutationContext,
+        account_id: ProviderAccountId,
+        model: Option<UpstreamModelId>,
+        reasoning_effort: Option<String>,
+    ) -> Result<AccountQualityProbeStart, AdminError>;
+
+    fn is_quality_probing(&self, account_id: &str) -> bool;
 
     async fn concurrency(
         &self,
@@ -242,6 +256,36 @@ pub(crate) struct DefaultAccountsService {
     probe: Arc<dyn AccountProbe>,
     reset_credit_locks:
         Arc<futures::lock::Mutex<BTreeMap<ProviderAccountId, Arc<futures::lock::Mutex<()>>>>>,
+    quality_probes_in_flight: Arc<Mutex<HashSet<String>>>,
+}
+
+pub(super) async fn prepare_probe_with(
+    probe: &Arc<dyn AccountProbe>,
+    provider: &dyn crate::ports::provider::ProviderAdmin,
+    account_id: &ProviderAccountId,
+    model: &UpstreamModelId,
+    input: &str,
+    kind: &'static str,
+    effort: Option<&str>,
+) -> Result<(ModelRequestId, futures::future::BoxFuture<'static, Result<AccountProbeResult, AccountProbeError>>), AdminError> {
+    let probe_id = new_probe_id()?;
+    let operation = provider.connection_test_operation_for_kind(model, input, kind, effort)
+        .await.map_err(|error| {
+            tracing::warn!(target: "gateway_probe", probe_id = %probe_id,
+                provider_kind = provider.provider_kind().as_str(), account_id = account_id.as_str(),
+                upstream_model = model.as_str(), diagnostic_stage = "build_operation",
+                error_kind = ?error.kind(), "Could not build probe operation");
+            map_provider_error(error, "provider connection test")
+        })?;
+    let request = AccountProbeRequest {
+        probe_id: Some(probe_id.clone()),
+        account_id: account_id.clone(),
+        provider_kind: provider.provider_kind().clone(),
+        upstream_model: model.clone(),
+        operation,
+    };
+    let probe = Arc::clone(probe);
+    Ok((probe_id, Box::pin(async move { probe.probe(request, None).await })))
 }
 
 impl DefaultAccountsService {
@@ -255,24 +299,7 @@ impl DefaultAccountsService {
         kind: &'static str,
         effort: Option<&str>,
     ) -> Result<(ModelRequestId, futures::future::BoxFuture<'static, Result<AccountProbeResult, AccountProbeError>>), AdminError> {
-        let probe_id = new_probe_id()?;
-        let operation = provider.connection_test_operation_for_kind(model, input, kind, effort)
-            .await.map_err(|error| {
-                tracing::warn!(target: "gateway_probe", probe_id = %probe_id,
-                    provider_kind = provider.provider_kind().as_str(), account_id = account_id.as_str(),
-                    upstream_model = model.as_str(), diagnostic_stage = "build_operation",
-                    error_kind = ?error.kind(), "Could not build probe operation");
-                map_provider_error(error, "provider connection test")
-            })?;
-        let request = AccountProbeRequest {
-            probe_id: Some(probe_id.clone()),
-            account_id: account_id.clone(),
-            provider_kind: provider.provider_kind().clone(),
-            upstream_model: model.clone(),
-            operation,
-        };
-        let probe = Arc::clone(&self.probe);
-        Ok((probe_id, Box::pin(async move { probe.probe(request, None).await })))
+        prepare_probe_with(&self.probe, provider, account_id, model, input, kind, effort).await
     }
 
     async fn add_gateway_profile_usage(
@@ -327,6 +354,7 @@ impl DefaultAccountsService {
             snapshot,
             probe,
             reset_credit_locks: Arc::new(futures::lock::Mutex::new(BTreeMap::new())),
+            quality_probes_in_flight: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -585,6 +613,7 @@ impl DefaultAccountsService {
                 Some(&quota),
             ),
             projection: stored.projection,
+            quality_probing: self.is_quality_probing(account_id.as_str()),
             usage,
             account: stored.account,
             quota,
@@ -602,6 +631,23 @@ impl AccountsService for DefaultAccountsService {
         reasoning_effort: Option<String>,
     ) -> Result<ovload_core::account::AccountQualitySnapshot, AdminError> {
         self.probe_quality(context, &account_id, model, reasoning_effort.as_deref()).await
+    }
+
+    async fn start_quality_probe(
+        &self,
+        context: &MutationContext,
+        account_id: ProviderAccountId,
+        model: Option<UpstreamModelId>,
+        reasoning_effort: Option<String>,
+    ) -> Result<AccountQualityProbeStart, AdminError> {
+        self.begin_quality_probe(context, &account_id, model, reasoning_effort).await
+    }
+
+    fn is_quality_probing(&self, account_id: &str) -> bool {
+        self.quality_probes_in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(account_id)
     }
 
     async fn concurrency(
@@ -705,6 +751,7 @@ impl AccountsService for DefaultAccountsService {
                         Some(&quota),
                     ),
                     usage,
+                    quality_probing: self.is_quality_probing(item.account.id.as_str()),
                     account: item.account,
                     projection: item.projection,
                     quota,

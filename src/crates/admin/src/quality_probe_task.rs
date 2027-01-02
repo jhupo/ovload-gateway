@@ -36,6 +36,9 @@ impl ScheduledTask for QualityProbeTask {
                 if context.cancellation().is_cancelled() {
                     break;
                 }
+                if self.accounts.is_quality_probing(&id) {
+                    continue;
+                }
                 let runtime = self.runtime.account_runtime(std::slice::from_ref(&id)).await
                     .map_err(|_| WorkerTaskError::safe("Cannot read account activity"))?;
                 let busy = runtime.in_flight.as_ref()

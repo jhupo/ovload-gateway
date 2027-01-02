@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { MonitoringSnapshot } from '@/api/monitoring'
 import { useSiteTimezone } from '@/hooks/use-site-timezone'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { TelemetryChart, telemetryLine, type ChartPalette } from '@/components/telemetry-chart'
 
-export function ProviderThroughput({ data }: { data?: MonitoringSnapshot }) {
+export const ProviderThroughput = memo(function ProviderThroughput({ data }: { data?: MonitoringSnapshot }) {
   const { t, i18n } = useTranslation()
   const timeZone = useSiteTimezone()
   const [mode, setMode] = useState<'throughput' | 'latency'>('throughput')
@@ -210,6 +210,7 @@ export function ProviderThroughput({ data }: { data?: MonitoringSnapshot }) {
           option={trend}
           label={t('monitoring.throughput.chartLabel')}
           className='h-full min-h-0'
+          animateUpdates={false}
         />
         <div className='pointer-events-none absolute inset-0 flex items-center justify-center'>
           {!points.length && (
@@ -221,4 +222,4 @@ export function ProviderThroughput({ data }: { data?: MonitoringSnapshot }) {
       </div>
     </section>
   )
-}
+})

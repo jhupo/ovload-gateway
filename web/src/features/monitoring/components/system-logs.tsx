@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   type ColumnDef,
@@ -49,7 +49,9 @@ function formatLogInlineFields(row: SystemLog): string[] {
   return parts
 }
 
-export function SystemLogs({
+const emptyLogs: SystemLog[] = []
+
+export const SystemLogs = memo(function SystemLogs({
   owner,
   params,
   enabled,
@@ -117,71 +119,74 @@ export function SystemLogs({
     }
   }
 
-  const columns: ColumnDef<SystemLog>[] = [
-    {
-      id: 'occurredAt',
-      header: tr('table.time'),
-      cell: ({ row }) => (
-        <span className='font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
-          {format.date(row.original.occurredAt)}
-        </span>
-      ),
-    },
-    {
-      id: 'component',
-      header: tr('fields.component'),
-      accessorKey: 'component',
-      cell: ({ row }) => (
-        <span
-          className='block max-w-44 truncate font-mono text-xs text-foreground'
-          title={row.original.component}
-        >
-          {row.original.component}
-        </span>
-      ),
-    },
-    {
-      id: 'level',
-      header: tr('level'),
-      accessorKey: 'level',
-      cell: ({ row }) => (
-        <Badge
-          variant={levelVariant(row.original.level)}
-          className='font-mono text-[11px]'
-        >
-          {row.original.level}
-        </Badge>
-      ),
-    },
-    {
-      id: 'details',
-      meta: { thClassName: 'w-full', tdClassName: 'whitespace-normal' },
-      header: tr('table.details'),
-      cell: ({ row }) => {
-        const inlineFields = formatLogInlineFields(row.original)
-        return (
-          <div className='min-w-0 space-y-1 py-0.5 whitespace-normal'>
-            <p className='text-xs leading-relaxed break-words text-foreground'>
-              {logMessage(row.original.message)}
-            </p>
-            {inlineFields.length > 0 && (
-              <p className='font-mono text-[11px] leading-relaxed break-all text-muted-foreground'>
-                {inlineFields.join('  ')}
-              </p>
-            )}
-          </div>
-        )
+  const columns = useMemo<ColumnDef<SystemLog>[]>(
+    () => [
+      {
+        id: 'occurredAt',
+        header: t('monitoring.systemLogs.table.time'),
+        cell: ({ row }) => (
+          <span className='font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums'>
+            {format.date(row.original.occurredAt)}
+          </span>
+        ),
       },
-    },
-    { id: 'timeRange', enableHiding: false },
-  ]
+      {
+        id: 'component',
+        header: t('monitoring.systemLogs.fields.component'),
+        accessorKey: 'component',
+        cell: ({ row }) => (
+          <span
+            className='block max-w-44 truncate font-mono text-xs text-foreground'
+            title={row.original.component}
+          >
+            {row.original.component}
+          </span>
+        ),
+      },
+      {
+        id: 'level',
+        header: t('monitoring.systemLogs.level'),
+        accessorKey: 'level',
+        cell: ({ row }) => (
+          <Badge
+            variant={levelVariant(row.original.level)}
+            className='font-mono text-[11px]'
+          >
+            {row.original.level}
+          </Badge>
+        ),
+      },
+      {
+        id: 'details',
+        meta: { thClassName: 'w-full', tdClassName: 'whitespace-normal' },
+        header: t('monitoring.systemLogs.table.details'),
+        cell: ({ row }) => {
+          const inlineFields = formatLogInlineFields(row.original)
+          return (
+            <div className='min-w-0 space-y-1 py-0.5 whitespace-normal'>
+              <p className='text-xs leading-relaxed break-words text-foreground'>
+                {logMessage(row.original.message)}
+              </p>
+              {inlineFields.length > 0 && (
+                <p className='font-mono text-[11px] leading-relaxed break-all text-muted-foreground'>
+                  {inlineFields.join('  ')}
+                </p>
+              )}
+            </div>
+          )
+        },
+      },
+      { id: 'timeRange', enableHiding: false },
+    ],
+    [format, t]
+  )
 
   const resetPage = () =>
     setPagination((current) => ({ ...current, pageIndex: 0 }))
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
-    data: logs.data?.items ?? [],
+    data: logs.data?.items ?? emptyLogs,
     columns,
     getRowId: (row) => row.id,
     getCoreRowModel: getCoreRowModel(),
@@ -298,4 +303,4 @@ export function SystemLogs({
       />
     </section>
   )
-}
+})

@@ -3,7 +3,7 @@
   "quality": "Quality",
   "qualityProbe": "Quality Probe",
   "probing": "Probing quality…",
-  "probeComplete": "Quality probe complete",
+  "probeStarted": "Quality probe started",
   "qualityStates": {
     "normal": "Quality normal",
     "suspected": "Suspected",

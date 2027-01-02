@@ -160,7 +160,10 @@ function AccountsContent() {
     queryKey: ['upstream-accounts', owner, params.toString()],
     queryFn: ({ signal }) => upstreamAccounts.list(params, signal),
     enabled: !!owner && canRead,
-    refetchInterval: 15_000,
+    refetchInterval: (query) =>
+      query.state.data?.items.some((account) => account.qualityProbing)
+        ? 3_000
+        : 15_000,
     retry: false,
   })
   const counts = directory.data?.summary
@@ -178,14 +181,8 @@ function AccountsContent() {
       if (useIdentitySession.getState().session?.id !== command.owner)
         throw new Error(tr('sessionChanged'))
       switch (command.action) {
-        case 'quality': {
-          const loading = toast.loading(tr('probing'))
-          try {
-            return await upstreamAccounts.runQualityProbe(command.account.id)
-          } finally {
-            toast.dismiss(loading)
-          }
-        }
+        case 'quality':
+          return upstreamAccounts.runQualityProbe(command.account.id)
         case 'delete': {
           const byProvider = new Map<string, string[]>()
           for (const { provider, id } of command.accounts) {
@@ -228,7 +225,7 @@ function AccountsContent() {
         focusAccount()
       }
       if (command.action === 'quality') {
-        toast.success(tr('probeComplete'), { id: 'upstream-account-command' })
+        toast.success(tr('probeStarted'), { id: 'upstream-account-command' })
       } else toast.success(tr('saved'))
     },
     onError: (error, command) => {

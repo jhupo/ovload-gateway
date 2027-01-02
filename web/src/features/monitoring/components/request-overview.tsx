@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { CircleAlert, CloudAlert, Gauge, Info, ShieldCheck } from 'lucide-react'
@@ -28,7 +28,7 @@ function formatMs(value: number | null | undefined, locale: string) {
   return value >= 1000 ? `${fmt.format(value / 1000)} s` : `${fmt.format(value)} ms`
 }
 
-export function RequestOverview({
+export const RequestOverview = memo(function RequestOverview({
   data,
   rangeParams,
 }: {
@@ -175,7 +175,7 @@ export function RequestOverview({
       </Dialog>
     </section>
   )
-}
+})
 
 function RequestDetailDialogContent({
   cardKey,

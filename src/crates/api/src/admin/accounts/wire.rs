@@ -318,6 +318,7 @@ pub struct AccountView {
     pub weight: u16,
     pub client_os_persona: ovload_core::account::AccountOsPersona,
     pub quality_status: Option<ovload_core::account::AccountQualitySnapshot>,
+    pub quality_probing: bool,
     pub model_access: ovload_core::account::AccountModelAccess,
     pub access_token_expires_at: Option<String>,
     pub access_token_expires_at_display: Option<String>,

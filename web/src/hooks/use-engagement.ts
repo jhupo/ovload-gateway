@@ -88,8 +88,12 @@ export function useEngagementCommand<T extends Record<string, unknown>>(
   return { execute: mutation.mutateAsync, busy: mutation.isPending }
 }
 
-export function useEngagement<T>(view: string, enabled = true) {
-  const query = useEngagementQuery<T>(view, enabled)
+export function useEngagement<T>(
+  view: string,
+  enabled = true,
+  interval: number | false = 15000
+) {
+  const query = useEngagementQuery<T>(view, enabled, interval)
   const command = useEngagementCommand((session, body) => {
     if (body.op === 'lottery_challenge') return []
     const keys: QueryKey[] = [['engagement', session.audience, session.id, view]]

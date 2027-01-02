@@ -125,9 +125,9 @@ where
     };
     validate_reasoning_effort(body.reasoning_effort.as_deref()).map_err(map_wire_error)?;
     let result = state.admin_services().accounts()
-        .run_quality_probe(&auth.context().mutation_context(), id, body.model, body.reasoning_effort)
+        .start_quality_probe(&auth.context().mutation_context(), id, body.model, body.reasoning_effort)
         .await.map_err(map_service_error)?;
-    Ok(AdminResponse::new(StatusCode::OK, AdminEnvelope::ok(result)))
+    Ok(AdminResponse::new(StatusCode::ACCEPTED, AdminEnvelope::ok(result)))
 }
 
 async fn list_accounts<S>(

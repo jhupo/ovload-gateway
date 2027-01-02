@@ -69,16 +69,19 @@ export function TelemetryChart({
   className = 'h-64',
   deferMs = 0,
   tooltipKey,
+  animateUpdates = true,
 }: {
   option: (palette: ChartPalette) => EChartsCoreOption
   label: string
   className?: string
   deferMs?: number
   tooltipKey?: string
+  animateUpdates?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const container = useRef<HTMLDivElement>(null)
   const instance = useRef<EChartsType | null>(null)
+  const paletteRef = useRef<ChartPalette | null>(null)
   const previousSeriesIds = useRef<string[] | null>(null)
   const hasRendered = useRef(false)
   const hasPopulated = useRef(false)
@@ -86,21 +89,24 @@ export function TelemetryChart({
   const [loadFailed, setLoadFailed] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
 
-  const render = useEffectEvent((animate = true, force = false) => {
-    const chart = instance.current
-    if (!chart) return
-
+  const readPalette = (): ChartPalette => {
     const styles = getComputedStyle(document.documentElement)
     const token = (name: string) =>
       styles.getPropertyValue(`--telemetry-${name}`).trim()
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-    const shouldAnimate = animate && !reduced
-    const palette: ChartPalette = {
+    return {
       colors: ['1', '2', '3', '4', '5', '6', '7'].map(token),
       text: token('text'),
       grid: token('grid'),
       surface: token('surface'),
     }
+  }
+
+  const render = useEffectEvent((animate = true, force = false) => {
+    const chart = instance.current
+    if (!chart) return
+
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const palette = paletteRef.current ?? (paletteRef.current = readPalette())
     const configuration = option(palette)
     const signature = JSON.stringify([configuration, label, i18n.language, tooltipKey])
     if (!force && signature === lastSignature.current) return
@@ -108,6 +114,8 @@ export function TelemetryChart({
     const populated = hasMeaningfulData(configuration.series)
     const playInitialDraw =
       !hasRendered.current || (!hasPopulated.current && populated)
+    const shouldAnimate =
+      animate && !reduced && (playInitialDraw || animateUpdates)
     const seriesIds = Array.isArray(configuration.series)
       ? configuration.series.map((series, index) =>
           typeof series === 'object' && series !== null && 'id' in series
@@ -178,7 +186,10 @@ export function TelemetryChart({
     let theme: MutationObserver | undefined
     let motion: MediaQueryList | undefined
     let frame: number | undefined
-    const refreshWithoutMotion = () => render(false, true)
+    const refreshWithoutMotion = () => {
+      paletteRef.current = null
+      render(false, true)
+    }
     const timer = window.setTimeout(() => {
       frame = requestAnimationFrame(() => {
         void import('./telemetry-chart-runtime')
@@ -219,6 +230,7 @@ export function TelemetryChart({
       motion?.removeEventListener('change', refreshWithoutMotion)
       instance.current?.dispose()
       instance.current = null
+      paletteRef.current = null
       hasRendered.current = false
       hasPopulated.current = false
       lastSignature.current = null

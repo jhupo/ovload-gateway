@@ -19,7 +19,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 import { useQuery } from '@tanstack/react-query'
-import { FileText, KeyRound, ShieldCheck, UsersRound } from 'lucide-react'
+import { FileText, KeyRound, RefreshCw, ShieldCheck, UsersRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useEngagement } from '@/hooks/use-engagement'
 import { useSettingsGroups } from '@/hooks/use-settings-options'
@@ -64,11 +64,13 @@ const highest = (record: AuditRecord) =>
     ? Math.max(...record.risks.map((risk) => risk.score))
     : null
 
+const emptyAuditRecords: AuditRecord[] = []
+
 export function SecurityAudit() {
   const compact = useIsMobile()
   const timeZone = useSiteTimezone()
-  const state = useEngagement<AuditRecord[]>('audit')
-  const records = state.data ?? []
+  const state = useEngagement<AuditRecord[]>('audit', true, false)
+  const records = state.data ?? emptyAuditRecords
   const isInitialLoading = state.isPending && !state.data
   const groups = useSettingsGroups()
   const groupName = useCallback(
@@ -386,11 +388,20 @@ export function SecurityAudit() {
       <Main id='content' fixed>
         <div
           data-slot='page-heading'
-          className='flex flex-wrap items-center gap-3'
+          className='flex flex-wrap items-center justify-between gap-3'
         >
           <h1 className='text-2xl font-semibold tracking-tight'>
             {t('sidebar.security_audit')}
           </h1>
+          <Button
+            size='icon-sm'
+            variant='outline'
+            aria-label={t('adminObservability.refresh')}
+            disabled={state.isFetching}
+            onClick={() => void state.refresh()}
+          >
+            <RefreshCw className={`size-4 ${state.isFetching ? 'animate-spin' : ''}`} />
+          </Button>
         </div>
         <div className='flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto sm:gap-5 lg:overflow-hidden'>
           <dl className='grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4'>

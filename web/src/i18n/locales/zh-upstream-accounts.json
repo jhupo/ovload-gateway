@@ -3,7 +3,7 @@
   "quality": "质量",
   "qualityProbe": "降智检测",
   "probing": "降智检测中…",
-  "probeComplete": "降智检测完成",
+  "probeStarted": "已开始降智检测",
   "qualityStates": {
     "normal": "质量正常",
     "suspected": "疑似降智",

@@ -63,10 +63,30 @@ async fn quality_probe_accepts_optional_overrides_and_filters_the_saved_state() 
         (Some(r#"{"model":"basic","reasoningEffort":"high"}"#), json, "basic"),
     ] {
         let response = router.clone().oneshot(probe(body, content_type)).await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
         let body = to_bytes(response.into_body(), 8192).await.unwrap();
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        let status = &value["data"];
+        let started = &value["data"];
+        assert_eq!(started["accountId"], "acct_cooldown");
+        assert_eq!(started["model"], model);
+        assert_eq!(started["probing"], true);
+        let mut status = serde_json::Value::Null;
+        for _ in 0..50 {
+            let list = router
+                .clone()
+                .oneshot(request().uri("/api/admin/accounts").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(list.status(), StatusCode::OK);
+            let list_body = to_bytes(list.into_body(), 32768).await.unwrap();
+            let list_json: serde_json::Value = serde_json::from_slice(&list_body).unwrap();
+            let item = &list_json["data"]["items"][0];
+            if item["qualityProbing"] == false && item["qualityStatus"]["model"] == model {
+                status = item["qualityStatus"].clone();
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
         assert_eq!(status["model"], model);
         assert_eq!(status["state"], "degraded");
         assert_eq!(status["total"], 2);

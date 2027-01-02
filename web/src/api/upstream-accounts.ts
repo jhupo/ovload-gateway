@@ -86,8 +86,16 @@ export type AccountQualityStatus = {
   revision: number
 }
 
+export type AccountQualityProbeStart = {
+  accountId: string
+  model: string
+  probing: boolean
+  qualityStatus: AccountQualityStatus | null
+}
+
 export type UpstreamAccount = {
   clientOsPersona: AccountOsPersona
+  qualityProbing?: boolean
   qualityStatus: AccountQualityStatus | null
   configRevision: number
   id: string
@@ -361,9 +369,9 @@ export const upstreamAccounts = {
       signal,
     }),
   runQualityProbe: (id: string, body?: { model?: string; reasoningEffort?: string }) =>
-    platformRequest<AccountQualityStatus>(
+    platformRequest<AccountQualityProbeStart>(
       `/accounts/${encodeURIComponent(id)}/quality-probe`,
-      { method: 'POST', body, timeoutMs: 900_000 }
+      { method: 'POST', body }
     ),
   detail: (id: string, signal?: AbortSignal) =>
     platformRequest<AccountDetail>(

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Brain, RefreshCw } from 'lucide-react'
+import { Brain, Loader2, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { ApiError } from '@/api/errors'
@@ -102,7 +102,12 @@ export function AccountDetails({
     retry: false,
     staleTime: 0,
     refetchOnMount: 'always',
-    refetchInterval: panel === 'usage' ? 15_000 : false,
+    refetchInterval: (query) =>
+      query.state.data?.account.qualityProbing
+        ? 3_000
+        : panel === 'usage'
+          ? 15_000
+          : false,
   })
   const current = detail.data?.account ?? account
   const personal = useQuery({
@@ -267,11 +272,19 @@ export function AccountDetails({
                 type='button'
                 size='sm'
                 variant='outline'
-                disabled={probingDisabled}
+                disabled={probingDisabled || !!current.qualityProbing}
                 onClick={() => onProbe(current)}
               >
-                <Brain aria-hidden='true' />
-                {t('upstreamAccounts.qualityProbe')}
+                {current.qualityProbing ? (
+                  <Loader2 aria-hidden='true' className='animate-spin' />
+                ) : (
+                  <Brain aria-hidden='true' />
+                )}
+                {t(
+                  current.qualityProbing
+                    ? 'upstreamAccounts.probing'
+                    : 'upstreamAccounts.qualityProbe'
+                )}
               </Button>
             )}
           </div>

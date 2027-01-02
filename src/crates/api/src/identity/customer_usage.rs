@@ -165,20 +165,45 @@ async fn monitoring_stream<S: SessionState + Clone + Send + Sync + 'static>(
         .await?;
     let provider = query.provider;
     let group_id = query.group_id;
-    let mut interval = tokio::time::interval(Duration::from_secs(2));
+    let mut interval = tokio::time::interval(Duration::from_secs(5));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let event_stream = stream::unfold(
-        (state, session, interval, provider, group_id, window_seconds, page, size, false),
-        |(state, session, mut interval, provider, group_id, window_seconds, page, size, stopped)| async move {
+        (
+            state,
+            session,
+            interval,
+            provider,
+            group_id,
+            window_seconds,
+            page,
+            size,
+            None::<String>,
+            false,
+        ),
+        |(
+            state,
+            session,
+            mut interval,
+            provider,
+            group_id,
+            window_seconds,
+            page,
+            size,
+            mut last_snapshot,
+            stopped,
+        )| async move {
             if stopped {
                 return None;
             }
             interval.tick().await;
             let now = Utc::now();
-            let from = now - chrono::Duration::seconds(window_seconds);
+            // Align the sliding window to a whole-minute ceiling so bucket durations stay stable across ticks.
+            let anchor_end = (now.timestamp().div_euclid(60) + 1) * 60;
+            let to = DateTime::from_timestamp(anchor_end, 0).unwrap_or(now);
+            let from = to - chrono::Duration::seconds(window_seconds);
             let mut events = Vec::with_capacity(2);
             let mut stop_after = false;
-            if let Ok(filter) = CustomerUsageFilter::new(from, now, None, None, None) {
+            if let Ok(filter) = CustomerUsageFilter::new(from, to, None, None, None) {
                 match state
                     .admin_services()
                     .customer_usage()
@@ -187,9 +212,13 @@ async fn monitoring_stream<S: SessionState + Clone + Send + Sync + 'static>(
                 {
                     Ok(mut snapshot) => {
                         paginate_active(&mut snapshot, page, size);
-                        events.push(Ok::<Event, Infallible>(
-                            Event::default().event("snapshot").data(snapshot.to_string()),
-                        ));
+                        let payload = snapshot.to_string();
+                        if last_snapshot.as_deref() != Some(payload.as_str()) {
+                            last_snapshot = Some(payload.clone());
+                            events.push(Ok::<Event, Infallible>(
+                                Event::default().event("snapshot").data(payload),
+                            ));
+                        }
                     }
                     Err(IdentityError::Unauthorized | IdentityError::Forbidden) => {
                         events.push(Ok(Event::default().event("auth_error").data("{}")));
@@ -217,7 +246,18 @@ async fn monitoring_stream<S: SessionState + Clone + Send + Sync + 'static>(
             }
             Some((
                 stream::iter(events),
-                (state, session, interval, provider, group_id, window_seconds, page, size, stop_after),
+                (
+                    state,
+                    session,
+                    interval,
+                    provider,
+                    group_id,
+                    window_seconds,
+                    page,
+                    size,
+                    last_snapshot,
+                    stop_after,
+                ),
             ))
         },
     );

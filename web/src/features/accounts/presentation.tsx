@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { KeyRound, Link, Grid2X2, Info } from 'lucide-react'
+import { KeyRound, Link, Grid2X2, Info, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { UpstreamAccount } from '@/api/upstream-accounts'
 import { accountProviderLabel } from '@/lib/upstream-platforms'
@@ -122,7 +122,13 @@ export function AccountStatus({ account }: { account: UpstreamAccount }) {
         <span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
         {t(`upstreamAccounts.statuses.${status}`)}
       </Badge>
-      {!terminal && quality && quality.state !== 'unknown' && (
+      {!terminal && account.qualityProbing && (
+        <Badge variant='info'>
+          <Loader2 aria-hidden='true' className='size-3 animate-spin' />
+          {t('upstreamAccounts.probing')}
+        </Badge>
+      )}
+      {!terminal && !account.qualityProbing && quality && quality.state !== 'unknown' && (
         <Popover>
           <PopoverTrigger asChild>
             <Badge asChild variant={qualityVariants[quality.state]}>

@@ -67,7 +67,16 @@ function MonitoringContent() {
   const [group, setGroup] = useState('all')
   const [activePage, setActivePage] = useState(0)
   const [activePageSize, setActivePageSize] = useState(10)
+  const [pageVisible, setPageVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  )
   const groups = useSettingsGroups()
+
+  useEffect(() => {
+    const onVisibility = () => setPageVisible(document.visibilityState !== 'hidden')
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
 
   const isLive = cadence === 'live'
   const pollMs: number | false =
@@ -107,7 +116,7 @@ function MonitoringContent() {
   })
 
   useEffect(() => {
-    if (!canRead || !isLive || !session?.id) return
+    if (!canRead || !isLive || !session?.id || !pageVisible) return
     const streamParams = new URLSearchParams({
       window,
       active_page: String(activePage + 1),
@@ -142,7 +151,7 @@ function MonitoringContent() {
     return () => {
       source.close()
     }
-  }, [canRead, isLive, session?.id, window, provider, group, activePage, activePageSize, queryClient, snapshotQueryKey])
+  }, [canRead, isLive, session?.id, pageVisible, window, provider, group, activePage, activePageSize, queryClient, snapshotQueryKey])
 
   const clampedPage = snapshot.data
     ? Math.max(0, snapshot.data.activeSummary.page - 1)

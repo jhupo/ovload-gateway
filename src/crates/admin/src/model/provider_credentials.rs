@@ -1283,8 +1283,18 @@ pub struct AccountDirectoryItem {
     /// Provider 提供的套餐展示名称；未识别到套餐时为空
     pub plan_type_display: Option<String>,
     pub projection: ovload_core::account::AccountStatusProjection,
+    pub quality_probing: bool,
     pub usage: Option<super::accounts::AccountUsage>,
     pub quota: ProviderQuota,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountQualityProbeStart {
+    pub account_id: String,
+    pub model: String,
+    pub probing: bool,
+    pub quality_status: Option<ovload_core::account::AccountQualitySnapshot>,
 }
 
 /// 统一账号目录页
