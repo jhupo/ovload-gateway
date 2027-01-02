@@ -46,7 +46,7 @@ async fn response_json(response: axum::response::Response) -> Value {
 }
 
 fn update_body() -> Value {
-    json!({
+    let mut body = json!({
         "configRevision": 7,
         "codexPrivacyPolicy": {"enabled":false,"onError":"skip_rule","rules":[]},
         "requestLocationEnabled": false,
@@ -82,12 +82,13 @@ fn update_body() -> Value {
         "accountAutoFreezeProbeEnabled": true,
         "accountAutoFreezeProbeModel": null,
         "accountAutoFreezeAdaptiveConcurrency": true,
-        "accountWarmupEnabled": false,
-        "accountWarmupScheduleTime": "08:00",
-        "accountWarmupModel": null,
-        "resetCreditLeadMinutes": 10,
-        "resetCreditMaxWeeklyRemainingPercent": null
-    })
+    });
+    body["accountWarmupEnabled"] = json!(false);
+    body["accountWarmupScheduleTime"] = json!("08:00");
+    body["accountWarmupModel"] = Value::Null;
+    body["resetCreditLeadMinutes"] = json!(10);
+    body["resetCreditMaxWeeklyRemainingPercent"] = Value::Null;
+    body
 }
 
 #[tokio::test]
@@ -434,57 +435,15 @@ fn settings_response_should_cover_the_full_runtime_settings_contract() {
         ovload_api::TimePresenter::new(Default::default()),
     )))
     .expect("serialize view");
-    assert_eq!(
-        value,
-        json!({
-            "configRevision": 7,
-            "providerRequestProfiles": {},
-        "codexPrivacyPolicy": {"enabled":false,"onError":"skip_rule","rules":[]},
-        "requestLocationEnabled": false,
-        "requestLocation": {"country":"US", "region":"Ohio", "city":"Piketon", "timezone":"America/New_York"},
-            "modelMappings": {
-                "gpt-5.4": "gpt-5.5",
-                "grok-latest": "grok-4.5"
-            },
-            "refreshMarginSeconds": 1800,
-            "refreshConcurrency": 4,
-            "maxConcurrentPerAccount": 5,
-            "maxWaitingPerKey": 0,
-            "maxWaitingPerAccount": 0,
-            "openaiGuardianReservedConcurrency": 0,
-            "openaiAccountAffinity": "relaxed",
-            "openaiAffinityConcurrencyWaitSeconds": 3,
-            "maxAccountRotations": 3,
-            "retryableHttpStatuses": [],
-            "openaiSessionAffinityTtlHours": 24,
-            "concurrencyWaitTimeoutSeconds": 30,
-            "responsesMaxDecompressedBodyBytes": 67108864,
-            "rotationStrategy": "round_robin",
-            "softMaxTenantsPerAccount": 2,
-            "qualityProbe": ovload_core::account::QualityProbePolicy::default(),
-            "smartScheduling": ovload_core::account::SmartSchedulingConfig::default(),
-            "smartSchedulingDefaults": ovload_core::account::SmartSchedulingConfig::default(),
-            "minCodexDesktopVersion": "26.825.6671",
-            "minCodexCliVersion": "0.40.0",
-            "usageRetentionDays": 31,
-            "opsEventRetentionDays": 31,
-            "auditRetentionDays": 91,
-            "accountAutoFreezeEnabled": true,
-            "accountAutoFreezeThreshold": 12,
-            "accountAutoFreezeWindowSeconds": 600,
-            "accountAutoFreezeDurationSeconds": 7200,
-                "accountAutoFreezeProbeEnabled": true,
-                "accountAutoFreezeProbeModel": null,
-                "accountAutoFreezeAdaptiveConcurrency": true,
-                "accountWarmupEnabled": false,
-                "accountWarmupScheduleTime": "08:00",
-                "accountWarmupModel": null,
-                "resetCreditLeadMinutes": 10,
-                "resetCreditMaxWeeklyRemainingPercent": null,
-                "updatedAt": "2026-08-02T10:30:00Z",
-                "updatedAtDisplay": "2026-08-02 18:30:00"
-        })
-    );
+    let mut expected = update_body();
+    expected["providerRequestProfiles"] = json!({});
+    expected["openaiAffinityConcurrencyWaitSeconds"] = json!(3);
+    expected["retryableHttpStatuses"] = json!([]);
+    expected["smartSchedulingDefaults"] =
+        json!(ovload_core::account::SmartSchedulingConfig::default());
+    expected["updatedAt"] = json!("2026-08-02T10:30:00Z");
+    expected["updatedAtDisplay"] = json!("2026-08-02 18:30:00");
+    assert_eq!(value, expected);
 }
 
 #[test]

@@ -92,7 +92,7 @@ test('usage leaves the single quality badge in the details header', async () => 
       lastUsedAt: null,
       lastUsedAtRelative: null,
     } satisfies UpstreamAccount['usage'],
-  } as UpstreamAccount
+  } as unknown as UpstreamAccount
   const screen = await render(
     <>
       <AccountStatus account={account} />
