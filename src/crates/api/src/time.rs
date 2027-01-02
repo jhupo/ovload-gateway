@@ -44,15 +44,11 @@ pub(crate) fn query_range(
 #[derive(Clone, Copy)]
 pub struct TimePresenter {
     timezone: DeploymentTimeZone,
-    now: DateTime<Utc>,
 }
 
 impl TimePresenter {
     pub(crate) fn timezone_name(self) -> &'static str {
         self.timezone.name()
-    }
-    pub(crate) fn today(self) -> chrono::NaiveDate {
-        self.timezone.local(self.now).date_naive()
     }
     pub(crate) fn rfc_display(self, value: Option<&str>) -> Option<String> {
         value
@@ -77,10 +73,7 @@ impl TimePresenter {
 
     #[must_use]
     pub fn new(timezone: DeploymentTimeZone) -> Self {
-        Self {
-            timezone,
-            now: Utc::now(),
-        }
+        Self { timezone }
     }
 
     pub(crate) fn datetime(self, value: &DateTime<Utc>) -> String {

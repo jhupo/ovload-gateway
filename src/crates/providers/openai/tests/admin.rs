@@ -1857,6 +1857,7 @@ pub(crate) fn account_record(account: &ProviderAccount) -> AccountRecord {
     AccountRecord {
         os_persona: Default::default(),
         quality: None,
+        api_retry_policy: None,
         outbound_proxy_id: None,
         outbound_proxy_enabled: true,
         notes: None,
