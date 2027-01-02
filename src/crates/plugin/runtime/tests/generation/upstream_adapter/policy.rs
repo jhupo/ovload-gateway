@@ -183,10 +183,7 @@ fn policy_context(
         request,
         NonZeroU32::MIN,
         Deadline::default(),
-        AccountSelectionPolicy::new(
-            ovload_core::account::RotationStrategy::RoundRobin,
-            NonZeroU32::MIN,
-        ),
+        AccountSelectionPolicy::new(NonZeroU32::MIN),
         AccountAttemptContext::new(Default::default(), None, None),
         None,
         cancellation,
@@ -854,10 +851,7 @@ async fn diagnostic_privacy_cancellation_cannot_reach_the_host_send() {
         request,
         NonZeroU32::MIN,
         Deadline::default(),
-        AccountSelectionPolicy::new(
-            ovload_core::account::RotationStrategy::RoundRobin,
-            NonZeroU32::MIN,
-        ),
+        AccountSelectionPolicy::new(NonZeroU32::MIN),
         AccountAttemptContext::diagnostic(Default::default(), account.id.clone(), None),
         None,
         cancellation,

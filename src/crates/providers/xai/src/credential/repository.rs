@@ -424,7 +424,6 @@ impl GrokCredentialRepository {
         ensure_xai(&current.account)?;
         let profile = ProviderAccountUpdate {
             os_persona: None,
-            quality_schedule_override: None,
             account_id: account_id.clone(),
             name: current.account.name().to_owned(),
             email: current.account.email().map(str::to_owned),
@@ -731,7 +730,6 @@ fn prepare_rotation(
     }
     let profile = ProviderAccountUpdate {
         os_persona: None,
-        quality_schedule_override: None,
         account_id: current.id().clone(),
         name: current.name().to_owned(),
         email: verified_account.email.clone(),

@@ -14,111 +14,6 @@ use tower::ServiceExt as _;
 use super::super::{AdminTestFixture, AdminTestState};
 
 #[tokio::test]
-async fn quality_probe_accepts_optional_overrides_and_filters_the_saved_state() {
-    use ovload_core::account::{AccountStatusFacts, CredentialState, QuotaState};
-    let fixture = AdminTestFixture::new().await;
-    fixture.insert_management_session();
-    *fixture.account.lock().unwrap() = Some(account_page_item(AccountStatusFacts {
-        enabled: true,
-        credential_state: CredentialState::Ready,
-        access_token_expires_at: None,
-        quota: QuotaState::unknown(),
-        cooldown: None,
-        last_error_reason: None,
-        last_error_message: None,
-    }, chrono::Utc::now(), "oauth"));
-    let router = admin::router::<AdminTestState>().with_state(fixture.state()).with_browser_policy();
-    let path = "/api/admin/accounts/acct_cooldown/quality-probe";
-    let request = || Request::builder()
-        .header("x-request-id", "req_quality")
-        .header(header::COOKIE, crate::admin::MANAGEMENT_COOKIE)
-        .header("origin", crate::admin::MANAGEMENT_ORIGIN)
-        .header("x-csrf-token", crate::admin::management_csrf());
-    let missing_csrf = Request::post(path)
-        .header("x-request-id", "req_quality_missing_csrf")
-        .header("origin", crate::admin::MANAGEMENT_ORIGIN)
-        .body(Body::empty())
-        .unwrap();
-    let response = router.clone().oneshot(missing_csrf).await.unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-
-    let missing_session = Request::get("/api/admin/accounts?qualityStates=degraded")
-        .header("x-request-id", "req_quality_unauthenticated")
-        .body(Body::empty())
-        .unwrap();
-    let response = router.clone().oneshot(missing_session).await.unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let probe = |body: Option<&'static str>, content_type: Option<&'static str>| {
-        let mut builder = request().method("POST").uri(path);
-        if let Some(content_type) = content_type {
-            builder = builder.header(header::CONTENT_TYPE, content_type);
-        }
-        builder.body(body.map_or_else(Body::empty, Body::from)).unwrap()
-    };
-    let json = Some("application/json");
-    for (body, content_type, model) in [
-        (None, json, "gpt-6"),
-        (None, None, "gpt-6"),
-        (Some(" \t\r\n"), json, "gpt-6"),
-        (Some(r#"{"model":"basic","reasoningEffort":"high"}"#), json, "basic"),
-    ] {
-        let response = router.clone().oneshot(probe(body, content_type)).await.unwrap();
-        assert_eq!(response.status(), StatusCode::ACCEPTED);
-        let body = to_bytes(response.into_body(), 8192).await.unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        let started = &value["data"];
-        assert_eq!(started["accountId"], "acct_cooldown");
-        assert_eq!(started["model"], model);
-        assert_eq!(started["probing"], true);
-        let mut status = serde_json::Value::Null;
-        for _ in 0..50 {
-            let list = router
-                .clone()
-                .oneshot(request().uri("/api/admin/accounts").body(Body::empty()).unwrap())
-                .await
-                .unwrap();
-            assert_eq!(list.status(), StatusCode::OK);
-            let list_body = to_bytes(list.into_body(), 32768).await.unwrap();
-            let list_json: serde_json::Value = serde_json::from_slice(&list_body).unwrap();
-            let item = &list_json["data"]["items"][0];
-            if item["qualityProbing"] == false && item["qualityStatus"]["model"] == model {
-                status = item["qualityStatus"].clone();
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        assert_eq!(status["model"], model);
-        assert_eq!(status["state"], "degraded");
-        assert_eq!(status["total"], 2);
-        assert_eq!(status["reasoningTokens"], 34);
-    }
-    for (body, content_type, expected) in [
-        ("{", json, StatusCode::BAD_REQUEST),
-        ("{}", None, StatusCode::UNSUPPORTED_MEDIA_TYPE),
-        (r#"{"unexpected":1}"#, json, StatusCode::UNPROCESSABLE_ENTITY),
-        (r#"{"model":"o3"}"#, json, StatusCode::BAD_REQUEST),
-        (r#"{"reasoningEffort":"invalid"}"#, json, StatusCode::BAD_REQUEST),
-    ] {
-        let response = router.clone().oneshot(probe(Some(body), content_type)).await.unwrap();
-        assert_eq!(response.status(), expected);
-    }
-    for (states, expected) in [("normal,degraded", Some(1)), ("unknown,suspected", Some(0)),
-        ("normal,invalid", None), ("normal,", None)] {
-        let response = router.clone().oneshot(request()
-            .uri(format!("/api/admin/accounts?qualityStates={states}"))
-            .body(Body::empty()).unwrap()).await.unwrap();
-        if let Some(count) = expected {
-            assert_eq!(response.status(), StatusCode::OK);
-            let body = to_bytes(response.into_body(), 32768).await.unwrap();
-            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(value["data"]["items"].as_array().unwrap().len(), count);
-        } else {
-            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        }
-    }
-}
-
-#[tokio::test]
 async fn account_proxy_binding_is_distinct_from_the_redacted_endpoint() {
     use chrono::Utc;
     use ovload_core::account::{AccountStatusFacts, CredentialState, OutboundProxy, QuotaState};
@@ -375,6 +270,7 @@ fn account_page_item(
         account: AccountRecord {
             os_persona: Default::default(),
             quality: None,
+            api_retry_policy: (authentication_kind == "api_key").then(Default::default),
             outbound_proxy_id: None,
             outbound_proxy_enabled: true,
             id: "acct_cooldown".to_owned(),
@@ -534,46 +430,6 @@ async fn connection_update_requires_admin_and_validates_before_calling_the_servi
             .await
             .unwrap();
         assert_eq!(response.status(), expected);
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-    }
-}
-
-#[tokio::test]
-async fn personal_info_requires_admin_and_a_valid_account_query() {
-    let fixture = AdminTestFixture::new().await;
-    fixture.insert_management_session();
-    for (query, authenticated, expected) in [
-        ("?accountId=acct_test", false, StatusCode::UNAUTHORIZED),
-        ("", true, StatusCode::BAD_REQUEST),
-        ("?accountId=bad", true, StatusCode::BAD_REQUEST),
-        (
-            "?accountId=acct_test&refresh=true",
-            true,
-            StatusCode::BAD_REQUEST,
-        ),
-        // 此夹具未提供账号 Store，合法查询应透传服务不可用，而非绕过查询
-        (
-            "?accountId=acct_test",
-            true,
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-    ] {
-        let mut request = Request::builder()
-            .uri(format!("/api/admin/accounts/personal-info{query}"))
-            .header("x-request-id", "req_personal_info");
-        if authenticated {
-            request = request
-                .header(header::COOKIE, crate::admin::MANAGEMENT_COOKIE)
-                .header("origin", crate::admin::MANAGEMENT_ORIGIN)
-                .header("x-csrf-token", crate::admin::management_csrf());
-        }
-        let response = admin::router::<AdminTestState>()
-            .with_state(fixture.state())
-            .with_browser_policy()
-            .oneshot(request.body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), expected, "{query}");
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     }
 }

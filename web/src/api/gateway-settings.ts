@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { qualityProbeSchema } from './contracts/settings'
 import {
   privacyPolicySchema,
   requestLocationSchema,
@@ -27,10 +26,6 @@ const gatewayNumber = (field: keyof typeof gatewayNumericFields) => {
   const { min, max } = gatewayNumericFields[field]
   return z.number().int().min(min).max(max)
 }
-export const retryableHttpStatusesSchema = z
-  .array(z.number().int().min(400).max(599))
-  .max(20)
-  .refine((codes) => codes.every((code, i) => i === 0 || codes[i - 1] < code))
 function safeJsonNumbers(value: unknown): boolean {
   if (typeof value === 'number')
     return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER
@@ -60,7 +55,6 @@ export const smartSchedulingSchema = z
 // Read metadata separately; writes only include changed provider configurations.
 export const gatewaySettingsSchema = z.object({
   softMaxTenantsPerAccount: gatewayNumber('softMaxTenantsPerAccount'),
-  qualityProbe: qualityProbeSchema,
   configRevision: uint.positive(),
   codexPrivacyPolicy: privacyPolicySchema.refine(safeJsonNumbers),
   requestLocationEnabled: z.boolean(),
@@ -75,7 +69,6 @@ export const gatewaySettingsSchema = z.object({
   openaiAccountAffinity: z.enum(['relaxed', 'preferred', 'strict']),
   openaiAffinityConcurrencyWaitSeconds: gatewayNumber('openaiAffinityConcurrencyWaitSeconds').default(3),
   maxAccountRotations: gatewayNumber('maxAccountRotations'),
-  retryableHttpStatuses: retryableHttpStatusesSchema.default([]),
   openaiSessionAffinityTtlHours: u32.min(1).max(720),
   responsesMaxDecompressedBodyBytes: uint.positive(),
   minCodexDesktopVersion: z.string().nullable(),
@@ -99,12 +92,6 @@ export const gatewaySettingsSchema = z.object({
   resetCreditLeadMinutes: u32.min(1).max(1440),
   resetCreditMaxWeeklyRemainingPercent: u32.max(100).nullable(),
   modelMappings: z.record(z.string(), z.string()),
-  rotationStrategy: z.enum([
-    'smart',
-    'quota_reset_priority',
-    'round_robin',
-    'sticky',
-  ]),
 })
 
 export type GatewaySettingsSnapshot = z.infer<typeof gatewaySettingsSchema>

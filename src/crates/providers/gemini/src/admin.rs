@@ -1,7 +1,6 @@
 //! Gemini account import, OAuth authorization, refresh, and catalog administration.
 
 mod catalog;
-mod oauth_profile;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,13 +25,11 @@ use ovload_admin::{
             PreparedAuthorizationCredential, PreparedCredentialCreate, PreparedCredentialImport,
             PreparedCredentialRotation, PreparedCredentialRotationFacts, ProviderDocument,
             ProviderExport, ProviderExportCredentialInput, ProviderModel, ProviderModels,
-            ProviderProfileStatistics, ProviderQuota, ProviderQuotaRequest, ProviderQuotaWindow,
+            ProviderQuota, ProviderQuotaRequest, ProviderQuotaWindow,
             QuotaLocalUsageAttribution,
         },
     },
-    ports::provider::{
-        ProfileCredentialRevisions, ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind,
-    },
+    ports::provider::{ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind},
 };
 use ovload_core::{
     account::{AccountModelAccessMode, CredentialRevision, OpaqueProviderData, ProviderAccountId},
@@ -411,9 +408,7 @@ impl GeminiAdminProvider {
 #[derive(Deserialize)]
 struct GoogleUserInfo {
     id: String,
-    name: Option<String>,
     email: Option<String>,
-    picture: Option<String>,
     #[serde(default)]
     verified_email: bool,
 }
@@ -585,40 +580,8 @@ impl ProviderAdmin for GeminiAdminProvider {
         ProviderAccountCapabilities {
             quota: oauth,
             quota_refresh: oauth,
-            profile: oauth,
-            avatar: oauth,
             ..Default::default()
         }
-    }
-
-    async fn profile_statistics(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<ProviderProfileStatistics, ProviderAdminError> {
-        self.profile_statistics_with_revision(account_id)
-            .await
-            .map(|(profile, _)| profile)
-    }
-
-    async fn profile_statistics_with_revision(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<
-        (
-            ProviderProfileStatistics,
-            Option<ProfileCredentialRevisions>,
-        ),
-        ProviderAdminError,
-    > {
-        self.oauth_profile_statistics(account_id).await
-    }
-
-    async fn profile_avatar(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<ovload_admin::model::provider_credentials::ProviderProfileAvatar, ProviderAdminError>
-    {
-        self.oauth_profile_avatar(account_id).await
     }
 
     async fn account_unavailable(&self, account_id: &ProviderAccountId) {

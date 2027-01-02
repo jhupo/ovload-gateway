@@ -31,20 +31,18 @@ use crate::{
             AccountPageItem, AccountUpdateResult, AccountUsage, AccountUsageWindowQuery,
             AccountsUpdateResult, BatchUpdateAccounts, UpdateAccount,
         },
-        observability::{Granularity, RequestMetricPoint, TimeRange, UsageFilter},
+        observability::TimeRange,
         provider_credentials::{
-            AccountDirectoryItem, AccountDirectoryPage, AccountExportBundle, AccountPersonalInfo,
-            AccountQualityProbeStart, AccountRefreshResult, AccountUsagePeriod,
-            ConsumeProviderResetCredit, PrepareCredentialRefresh, ProviderModelCatalogDocument,
-            ProviderModels, ProviderProfileAvatar, ProviderProfileDailyUsage,
-            ProviderProfileStatistics, ProviderQuota, ProviderQuotaReadRequest,
+            AccountDirectoryItem, AccountDirectoryPage, AccountExportBundle, AccountRefreshResult,
+            AccountUsagePeriod, ConsumeProviderResetCredit, PrepareCredentialRefresh,
+            ProviderModelCatalogDocument, ProviderModels, ProviderQuota, ProviderQuotaReadRequest,
             ProviderQuotaRequest, ProviderQuotaWindow, ProviderResetCreditResult,
             ProviderResetCredits, QuotaLocalUsageAttribution,
         },
     },
     ports::{
-        provider::{ProviderAdminErrorKind, ProviderAdminRegistry},
-        store::{AccountRuntimeStore, AccountStore, AdminStorePorts, ObservabilityStore},
+        provider::ProviderAdminRegistry,
+        store::{AccountRuntimeStore, AccountStore, AdminStorePorts},
     },
 };
 
@@ -65,16 +63,6 @@ pub trait AccountsService: Send + Sync {
         model: Option<UpstreamModelId>,
         reasoning_effort: Option<String>,
     ) -> Result<ovload_core::account::AccountQualitySnapshot, AdminError>;
-
-    async fn start_quality_probe(
-        &self,
-        context: &MutationContext,
-        account_id: ProviderAccountId,
-        model: Option<UpstreamModelId>,
-        reasoning_effort: Option<String>,
-    ) -> Result<AccountQualityProbeStart, AdminError>;
-
-    fn is_quality_probing(&self, account_id: &str) -> bool;
 
     async fn concurrency(
         &self,
@@ -133,20 +121,6 @@ pub trait AccountsService: Send + Sync {
         account_id: &ProviderAccountId,
         refresh: bool,
     ) -> Result<AccountDirectoryItem, AdminError>;
-
-    async fn personal_info(
-        &self,
-        _account_id: &ProviderAccountId,
-    ) -> Result<AccountPersonalInfo, AdminError> {
-        Err(AdminError::invalid("当前 Provider 不支持个人信息"))
-    }
-
-    async fn profile_avatar(
-        &self,
-        _account_id: &ProviderAccountId,
-    ) -> Result<ProviderProfileAvatar, AdminError> {
-        Err(AdminError::invalid("当前 Provider 不支持账号头像"))
-    }
 
     async fn reset_credit_automation_status(
         &self,
@@ -248,7 +222,6 @@ pub trait AccountsService: Send + Sync {
 pub(crate) struct DefaultAccountsService {
     accounts: Arc<dyn AccountStore>,
     account_runtime: Arc<dyn AccountRuntimeStore>,
-    observability: Arc<dyn ObservabilityStore>,
     settings: Arc<dyn crate::ports::store::SettingsStore>,
     timezone: ovload_core::time::DeploymentTimeZone,
     providers: ProviderAdminRegistry,
@@ -302,40 +275,6 @@ impl DefaultAccountsService {
         prepare_probe_with(&self.probe, provider, account_id, model, input, kind, effort).await
     }
 
-    async fn add_gateway_profile_usage(
-        &self,
-        account_id: &ProviderAccountId,
-        provider: &ProviderKind,
-        profile: &mut ProviderProfileStatistics,
-    ) {
-        let now = Utc::now();
-        let Some(start) = self.timezone.days_before(now, 364) else {
-            return;
-        };
-        let Ok(range) = TimeRange::new(start, now) else {
-            return;
-        };
-        let filter = UsageFilter {
-            provider_account_ref: Some(account_id.as_str().to_owned()),
-            provider_kind: Some(provider.as_str().to_owned()),
-            ..UsageFilter::default()
-        };
-        match self
-            .observability
-            .usage_trend(range, filter, Granularity::Day)
-            .await
-        {
-            Ok(points) => fill_profile_usage(profile, points, self.timezone, range),
-            Err(error) => tracing::warn!(
-                provider = %provider,
-                account_id = %account_id,
-                diagnostic_stage = "profile_usage_trend",
-                error_kind = ?error.kind(),
-                "Gateway account usage trend unavailable"
-            ),
-        }
-    }
-
     #[must_use]
     pub(crate) fn new(
         store: &AdminStorePorts,
@@ -347,7 +286,6 @@ impl DefaultAccountsService {
         Self {
             accounts: store.accounts(),
             account_runtime: store.account_runtime(),
-            observability: store.observability(),
             settings: store.settings(),
             timezone,
             providers,
@@ -613,7 +551,6 @@ impl DefaultAccountsService {
                 Some(&quota),
             ),
             projection: stored.projection,
-            quality_probing: self.is_quality_probing(account_id.as_str()),
             usage,
             account: stored.account,
             quota,
@@ -630,24 +567,8 @@ impl AccountsService for DefaultAccountsService {
         model: Option<UpstreamModelId>,
         reasoning_effort: Option<String>,
     ) -> Result<ovload_core::account::AccountQualitySnapshot, AdminError> {
-        self.probe_quality(context, &account_id, model, reasoning_effort.as_deref()).await
-    }
-
-    async fn start_quality_probe(
-        &self,
-        context: &MutationContext,
-        account_id: ProviderAccountId,
-        model: Option<UpstreamModelId>,
-        reasoning_effort: Option<String>,
-    ) -> Result<AccountQualityProbeStart, AdminError> {
-        self.begin_quality_probe(context, &account_id, model, reasoning_effort).await
-    }
-
-    fn is_quality_probing(&self, account_id: &str) -> bool {
-        self.quality_probes_in_flight
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(account_id)
+        self.probe_quality(context, &account_id, model, reasoning_effort.as_deref())
+            .await
     }
 
     async fn concurrency(
@@ -751,7 +672,6 @@ impl AccountsService for DefaultAccountsService {
                         Some(&quota),
                     ),
                     usage,
-                    quality_probing: self.is_quality_probing(item.account.id.as_str()),
                     account: item.account,
                     projection: item.projection,
                     quota,
@@ -1021,88 +941,6 @@ impl AccountsService for DefaultAccountsService {
         refresh: bool,
     ) -> Result<AccountDirectoryItem, AdminError> {
         self.load_directory_item(account_id, refresh).await
-    }
-
-    async fn personal_info(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<AccountPersonalInfo, AdminError> {
-        let (initial, provider) = self.provider_for_account(account_id).await?;
-        let initial = initial.account;
-        let (profile, subscription) = futures::join!(
-            provider.profile_statistics_with_revision(account_id),
-            provider.subscription(account_id),
-        );
-        let (profile, observed_revisions) = match profile {
-            Ok((profile, revision)) => (Ok(profile), revision),
-            Err(error)
-                if error.kind() == ProviderAdminErrorKind::Unsupported
-                    && initial.authentication_kind == "oauth"
-                    && matches!(initial.provider_kind.as_str(), "claude" | "xai") =>
-            {
-                (
-                    Ok(ProviderProfileStatistics {
-                        plan_type: initial.plan_type.clone(),
-                        ..Default::default()
-                    }),
-                    None,
-                )
-            }
-            Err(error) => (
-                Err(map_provider_error(error, "provider profile statistics")),
-                None,
-            ),
-        };
-        let (subscription, subscription_error) = match subscription {
-            Ok(subscription) => (subscription, None),
-            Err(error) if error.kind() == ProviderAdminErrorKind::Unsupported => (None, None),
-            Err(error) => (
-                None,
-                Some(map_provider_error(error, "provider subscription")),
-            ),
-        };
-
-        let mut profile = profile;
-        if let Ok(stats) = &mut profile
-            && stats.daily_usage.is_none()
-        {
-            self.add_gateway_profile_usage(account_id, &initial.provider_kind, stats)
-                .await;
-        }
-
-        let current = self.load_account(account_id).await?.account;
-        let initial_revision = initial.credential_revision.get();
-        let (selected_revision, verified_revision) = observed_revisions
-            .map_or((initial_revision, initial_revision), |revisions| {
-                (revisions.selected.get(), revisions.verified.get())
-            });
-        if current.provider_kind != initial.provider_kind
-            || current.authentication_kind != initial.authentication_kind
-            || selected_revision != initial_revision
-            || current.credential_revision.get() != verified_revision
-            || current.upstream_user_id != initial.upstream_user_id
-            || current.upstream_account_id != initial.upstream_account_id
-            || (current.credential_revision != initial.credential_revision
-                && (subscription.is_some() || subscription_error.is_some()))
-        {
-            return Err(AdminError::conflict("账号身份已变化，请刷新信息后重试"));
-        }
-        Ok(AccountPersonalInfo {
-            profile,
-            subscription,
-            subscription_error,
-        })
-    }
-
-    async fn profile_avatar(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<ProviderProfileAvatar, AdminError> {
-        let (_, provider) = self.provider_for_account(account_id).await?;
-        provider
-            .profile_avatar(account_id)
-            .await
-            .map_err(|error| map_provider_error(error, "provider profile avatar"))
     }
 
     async fn reset_credit_automation_status(
@@ -1469,41 +1307,4 @@ fn quota_usage_window(
         key: window.key.clone(),
         range,
     })
-}
-
-fn fill_profile_usage(
-    profile: &mut ProviderProfileStatistics,
-    points: Vec<RequestMetricPoint>,
-    timezone: ovload_core::time::DeploymentTimeZone,
-    range: TimeRange,
-) {
-    let mut tokens_by_date = BTreeMap::<_, u64>::new();
-    for point in points {
-        let date = timezone.local(point.bucket_start).date_naive();
-        let tokens = tokens_by_date.entry(date).or_default();
-        *tokens = tokens.saturating_add(point.metrics.total_tokens);
-    }
-    let first = timezone.local(range.start).date_naive();
-    let today = timezone.local(range.end).date_naive();
-    let mut usage = Vec::with_capacity(365);
-    let (mut total, mut peak, mut streak, mut longest) = (0_u64, 0_u64, 0_u64, 0_u64);
-    for date in first.iter_days().take_while(|date| *date <= today) {
-        let tokens = tokens_by_date.remove(&date).unwrap_or(0);
-        total = total.saturating_add(tokens);
-        peak = peak.max(tokens);
-        if tokens > 0 {
-            streak += 1;
-            longest = longest.max(streak);
-        } else if date < today {
-            // An unfinished day does not end yesterday's streak.
-            streak = 0;
-        }
-        usage.push(ProviderProfileDailyUsage { date, tokens });
-    }
-    let summary = &mut profile.summary;
-    summary.total_text_tokens.get_or_insert(total);
-    summary.peak_tokens.get_or_insert(peak);
-    summary.current_streak_days.get_or_insert(streak);
-    summary.longest_streak_days.get_or_insert(longest);
-    profile.daily_usage = Some(usage);
 }

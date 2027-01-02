@@ -157,12 +157,13 @@ impl UpstreamAccountConnection for SelectedConnection {
 
     fn record_failure(&self, error: ProviderError) -> BoxFuture<'_, ProviderError> {
         Box::pin(async move {
+            let error = apply_api_retry_intent(self.lease.account(), error);
             if !self.lease.allows_account_state_mutation()
                 || error.send_state() == UpstreamSendState::NotSent
             {
                 return error;
             }
-            let failure = match error.kind() {
+            let default_failure = match error.kind() {
                 ProviderErrorKind::Unauthorized => Some(CodexAccountFailure::CredentialExpired),
                 ProviderErrorKind::PermissionDenied if is_account_permission_denial(&error) => {
                     Some(CodexAccountFailure::PermissionDenied)
@@ -172,6 +173,42 @@ impl UpstreamAccountConnection for SelectedConnection {
                 }),
                 ProviderErrorKind::QuotaExhausted => Some(CodexAccountFailure::QuotaExhausted),
                 _ => None,
+            };
+            let failure = if self.lease.account().authentication_kind()
+                == crate::CODEX_AUTHENTICATION_KIND_API_KEY
+            {
+                let policy = self.lease.account().effective_api_retry_policy();
+                if policy.is_default() {
+                    default_failure
+                } else {
+                    let default_invalid = matches!(
+                        default_failure,
+                        Some(
+                            CodexAccountFailure::CredentialExpired
+                                | CodexAccountFailure::PermissionDenied
+                        )
+                    );
+                    let default_cooldown = match default_failure {
+                        Some(CodexAccountFailure::RateLimited { retry_after }) => {
+                            Some(retry_after.unwrap_or(Duration::from_secs(60)))
+                        }
+                        Some(CodexAccountFailure::QuotaExhausted) => Some(Duration::from_secs(60)),
+                        _ => error.relay_cooldown(),
+                    };
+                    match policy.classify_failure(&error, default_invalid, default_cooldown) {
+                        ovload_core::account::ApiAccountFailureAction::Ignore => None,
+                        ovload_core::account::ApiAccountFailureAction::MarkInvalid => Some(
+                            default_failure.unwrap_or(CodexAccountFailure::CredentialExpired),
+                        ),
+                        ovload_core::account::ApiAccountFailureAction::Cooldown(delay) => {
+                            Some(CodexAccountFailure::RateLimited {
+                                retry_after: Some(delay),
+                            })
+                        }
+                    }
+                }
+            } else {
+                default_failure
             };
             if let Some(failure) = failure {
                 if let Err(error) = self
@@ -189,7 +226,7 @@ impl UpstreamAccountConnection for SelectedConnection {
                         "Failed to persist OpenAI account failure state from upstream adapter"
                     );
                 }
-                if error.kind() == ProviderErrorKind::QuotaExhausted {
+                if matches!(failure, CodexAccountFailure::QuotaExhausted) {
                     schedule_authoritative_quota_refresh_after_failure(
                         &self.provider.quota,
                         self.lease.account(),

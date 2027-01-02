@@ -207,16 +207,6 @@
   },
   "realGatewaySettings": {
     "softMaxTenantsPerAccount": "Tenants per account · soft limit",
-    "qualityProbe": "Scheduled quality probe",
-    "intervalHours": "Probe interval",
-    "hours": "{{hours}} h",
-    "degradedAction": "Degraded accounts",
-    "probeModels": {
-      "openai": "OpenAI model",
-      "claude": "Claude model",
-      "gemini": "Gemini model",
-      "xai": "xAI model"
-    },
     "accountProtection": "Account protection",
     "scheduling": "Account scheduling",
     "selection": "Account selection",
@@ -251,8 +241,6 @@
     "maxWaitingPerAccount": "Queued requests per account · 0 = disabled",
     "concurrencyWaitTimeoutSeconds": "Queue wait timeout · seconds",
     "maxAccountRotations": "Account rotations per request",
-    "retryableHttpStatuses": "Retryable HTTP statuses",
-    "retryableHttpStatusesError": "Enter up to 20 unique codes from 400 to 599, separated by commas.",
     "openaiAffinityConcurrencyWaitSeconds": "Preferred account wait (seconds)",
     "usageRetentionDays": "Request records · days",
     "opsEventRetentionDays": "Operations events · days",
@@ -264,18 +252,8 @@
     "accountAutoFreezeProbeEnabled": "Probe frozen accounts",
     "accountAutoFreezeAdaptiveConcurrency": "Adaptive account concurrency",
     "accountAutoFreezeProbeModel": "Probe model · empty uses provider default",
-    "rotationStrategy": "Account selection strategy",
     "numberError": "{{field}} must be an integer from {{min}} to {{max}}",
-    "modelError": "Enter a model of at most 128 UTF-8 bytes without surrounding whitespace or control characters",
-    "options": {
-      "deprioritize": "Deprioritize",
-      "cooldown": "Cooldown",
-      "tag_only": "Tag only",
-      "smart": "Smart scheduling",
-      "quota_reset_priority": "Quota reset priority",
-      "round_robin": "Round robin",
-      "sticky": "Sticky"
-    }
+    "modelError": "Enter a model of at most 128 UTF-8 bytes without surrounding whitespace or control characters"
   },
   "procurementPricing": {
     "operationFeeError": "Use a nonnegative USD amount with up to 10 integer and 10 fractional digits. The multiplied fee must also fit this range.",
@@ -3113,7 +3091,6 @@
   "gatewaySettings": {
     "title": "Gateway settings",
     "basic": "Basic settings",
-    "clientProfiles": "Client profiles",
     "modelPricing": "Model pricing",
     "save": "Save",
     "reset": "Discard changes",
@@ -3837,6 +3814,9 @@
     }
   },
   "channelMonitoringSettings": {
+    "qualityProbe": "Scheduled quality probe",
+    "intervalHours": "Probe interval",
+    "hours": "{{hours}} h",
     "thresholds": "Monitoring thresholds",
     "addGroup": "Add monitoring group",
     "selectGroup": "Select a group",

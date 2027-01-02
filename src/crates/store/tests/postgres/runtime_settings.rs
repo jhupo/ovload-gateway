@@ -14,7 +14,6 @@ use super::TestDatabase;
 pub(super) fn settings_with_margin(refresh_margin_seconds: u64) -> RuntimeSettingsUpdate {
     RuntimeSettingsUpdate {
         request_profile_updates: BTreeMap::new(),
-        rotation_strategy: "smart".to_owned(),
         model_mappings: BTreeMap::from([
             ("gpt-5.4".to_owned(), "gpt-5.5".to_owned()),
             ("grok-latest".to_owned(), "grok-4.5".to_owned()),
@@ -33,11 +32,9 @@ pub(super) fn settings_with_margin(refresh_margin_seconds: u64) -> RuntimeSettin
             openai_account_affinity: ovload_core::account::AccountAffinity::Relaxed,
             openai_affinity_concurrency_wait_seconds: 3,
             max_account_rotations: 3,
-            retryable_http_statuses: Vec::new(),
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
             soft_max_tenants_per_account: 2,
-            quality_probe: Default::default(),
             smart_scheduling: ovload_core::account::SmartSchedulingConfig::default(),
             min_codex_desktop_version: None,
             min_codex_cli_version: None,
@@ -1117,7 +1114,6 @@ async fn account_affinity_defaults_and_updates_reach_the_snapshot() {
     );
     assert_eq!(before.values.openai_affinity_concurrency_wait_seconds, 3);
     assert_eq!(before.values.max_account_rotations, 3);
-    assert!(before.values.retryable_http_statuses.is_empty());
     assert_eq!(before.values.openai_session_affinity_ttl_hours, 24);
     for (mode, budget, ttl, wait) in [
         (AccountAffinity::Preferred, 3, 24, 3),
@@ -1127,7 +1123,6 @@ async fn account_affinity_defaults_and_updates_reach_the_snapshot() {
         let mut update = settings_with_margin(3600);
         update.values.openai_account_affinity = mode;
         update.values.max_account_rotations = budget;
-        update.values.retryable_http_statuses = vec![502, 529];
         update.values.openai_session_affinity_ttl_hours = ttl;
         update.values.openai_affinity_concurrency_wait_seconds = wait;
         repository.update_runtime_settings(update).await.unwrap();
@@ -1144,11 +1139,6 @@ async fn account_affinity_defaults_and_updates_reach_the_snapshot() {
             .await
             .unwrap();
         let snapshot_values = serde_json::to_value(&snapshot.settings).unwrap();
-        assert_eq!(loaded.values.retryable_http_statuses, vec![502, 529]);
-        assert_eq!(
-            snapshot_values["retryable_http_statuses"],
-            serde_json::json!([502, 529])
-        );
         assert_eq!(
             (
                 serde_json::from_value::<AccountAffinity>(

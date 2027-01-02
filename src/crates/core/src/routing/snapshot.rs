@@ -2042,9 +2042,6 @@ impl RuntimeSnapshot {
             request_location: self.settings.request_location.clone(),
             privacy: self.settings.privacy.clone(),
             account_selection_policy: self.settings.account_selection_policy,
-            retryable_http_statuses: Arc::from(
-                self.settings.values.retryable_http_statuses.as_slice(),
-            ),
             operation: operation.kind(),
             max_attempts: NonZeroU32::new(super::MAX_REQUEST_ATTEMPTS)
                 .expect("constant request attempt limit is non-zero"),
@@ -2205,9 +2202,6 @@ impl RuntimeSnapshot {
             request_location: self.settings.request_location.clone(),
             privacy: self.settings.privacy.clone(),
             account_selection_policy: self.settings.account_selection_policy,
-            retryable_http_statuses: Arc::from(
-                self.settings.values.retryable_http_statuses.as_slice(),
-            ),
             operation: operation.kind(),
             max_attempts: NonZeroU32::new(super::MAX_REQUEST_ATTEMPTS)
                 .expect("constant request attempt limit is non-zero"),

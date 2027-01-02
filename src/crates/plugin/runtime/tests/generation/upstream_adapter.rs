@@ -189,10 +189,7 @@ fn context_with_body_limit(
         .with_request_body_limit(bytes),
         NonZeroU32::new(1).unwrap(),
         SystemTime::now() + Duration::from_secs(5),
-        AccountSelectionPolicy::new(
-            ovload_core::account::RotationStrategy::RoundRobin,
-            std::num::NonZeroU32::new(1).unwrap(),
-        ),
+        AccountSelectionPolicy::new(std::num::NonZeroU32::new(1).unwrap()),
         AccountAttemptContext::new(Default::default(), None, None),
         None,
         CancellationToken::new(),

@@ -681,16 +681,22 @@ impl XaiApiProvider {
             return;
         }
         let update = async {
-            match failure.kind() {
-                _ if is_api_key_rejection(failure) => self
+            let default_invalid = is_api_key_rejection(failure);
+            let default_cooldown = (!diagnostic).then(|| failure.relay_cooldown()).flatten();
+            match account.effective_api_retry_policy().classify_failure(
+                failure,
+                default_invalid,
+                default_cooldown,
+            ) {
+                ovload_core::account::ApiAccountFailureAction::Ignore => Ok(()),
+                ovload_core::account::ApiAccountFailureAction::MarkInvalid => self
                     .write_state(account, CredentialState::Invalid)
                     .await
                     .map(|_| ()),
-                _ if diagnostic => Ok(()),
-                _ => {
-                    let Some(delay) = failure.relay_cooldown() else {
+                ovload_core::account::ApiAccountFailureAction::Cooldown(delay) => {
+                    if diagnostic {
                         return Ok(());
-                    };
+                    }
                     let until = SystemTime::now().checked_add(delay).ok_or(())?;
                     self.ports
                         .cooldowns()
@@ -1434,7 +1440,10 @@ fn run_native_stream(
         }
         yield ProviderEvent::observation(observation.clone());
         if !response.status().is_success() {
-            let failure = status_error(response, &selected.credential.api_key).await;
+            let failure = selected
+                .account
+                .effective_api_retry_policy()
+                .apply_retry_intent(status_error(response, &selected.credential.api_key).await);
             provider.record_failure(&selected.account, &failure, diagnostic).await;
             Err(failure)?;
             return;
@@ -1670,6 +1679,11 @@ impl UpstreamAccountConnection for ManagedConnection {
     }
     fn record_failure(&self, failure: ProviderError) -> BoxFuture<'_, ProviderError> {
         Box::pin(async move {
+            let failure = self
+                .selected
+                .account
+                .effective_api_retry_policy()
+                .apply_retry_intent(failure);
             self.provider
                 .record_failure(
                     &self.selected.account,
@@ -2307,7 +2321,7 @@ mod tests {
 
     #[test]
     fn custom_voice_chooses_the_first_schedulable_account() {
-        use ovload_core::account::{AccountSelectionPolicy, RotationStrategy};
+        use ovload_core::account::AccountSelectionPolicy;
         let now = SystemTime::now();
         let revision = CredentialRevision::new(1).unwrap();
         let candidates = ["cooled", "excluded", "busy", "voice_b", "voice_a"].map(|name| {
@@ -2348,7 +2362,7 @@ mod tests {
             client_os: None,
             tenant_tracker: None,
             caller_key: None,
-            policy: AccountSelectionPolicy::new(RotationStrategy::Smart, std::num::NonZeroU32::MIN),
+            policy: AccountSelectionPolicy::new(std::num::NonZeroU32::MIN),
             now,
             excluded_accounts: [ProviderAccountId::new("acct_excluded").unwrap()].into(),
             busy_accounts: BTreeSet::new(),

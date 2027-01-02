@@ -207,7 +207,7 @@ async fn data_plane_http_callbacks_keep_the_frozen_body_budget_across_publicatio
     let snapshot = |limit: u64, revision| {
         RuntimeSnapshot::new(
             ConfigRevision::new(revision).unwrap(),
-            SettingsValues::new(1, "smart", Default::default(), None, None)
+            SettingsValues::new(1, Default::default(), None, None)
                 .with_responses_max_decompressed_body_bytes(limit),
             vec![],
             vec![],

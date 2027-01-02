@@ -12,7 +12,6 @@ where
     Router::new()
         .merge(super::import_tasks::router::<S>())
         .route("/api/admin/accounts", get(list_accounts::<S>))
-        .route("/api/admin/accounts/{id}/quality-probe", post(quality_probe::<S>))
         .route(
             "/api/admin/accounts/concurrency",
             get(super::concurrency::list::<S>),
@@ -36,14 +35,6 @@ where
             post(batch_update_accounts::<S>),
         )
         .route("/api/admin/accounts/quota", get(account_quota::<S>))
-        .route(
-            "/api/admin/accounts/personal-info",
-            get(account_personal_info::<S>),
-        )
-        .route(
-            "/api/admin/accounts/profile-avatar",
-            get(account_profile_avatar::<S>),
-        )
         .route(
             "/api/admin/accounts/reset-credits/automation",
             get(account_reset_credit_automation::<S>)
@@ -99,35 +90,6 @@ where
         StatusCode::OK,
         AdminEnvelope::ok(BatchUpdatedAccountsData::from(result)),
     ))
-}
-
-async fn quality_probe<S>(
-    auth: AdminAuth,
-    State(state): State<S>,
-    axum::extract::Path(id): axum::extract::Path<String>,
-    request: axum::extract::Request,
-) -> Result<impl IntoResponse, AdminError>
-where
-    S: SessionState + Send + Sync,
-{
-    use axum::extract::{FromRequest as _, Request};
-
-    let id = AccountIdQuery { account_id: id }.into_id().map_err(map_wire_error)?;
-    let (parts, body) = request.into_parts();
-    let bytes = axum::body::to_bytes(body, 16 * 1024)
-        .await
-        .map_err(|_| AdminError::bad_request("Invalid request body"))?;
-    let body = if bytes.iter().all(u8::is_ascii_whitespace) {
-        QualityProbeRequest::default()
-    } else {
-        let rebuilt = Request::from_parts(parts, Body::from(bytes));
-        AdminJson::<QualityProbeRequest>::from_request(rebuilt, &state).await?.0
-    };
-    validate_reasoning_effort(body.reasoning_effort.as_deref()).map_err(map_wire_error)?;
-    let result = state.admin_services().accounts()
-        .start_quality_probe(&auth.context().mutation_context(), id, body.model, body.reasoning_effort)
-        .await.map_err(map_service_error)?;
-    Ok(AdminResponse::new(StatusCode::ACCEPTED, AdminEnvelope::ok(result)))
 }
 
 async fn list_accounts<S>(
@@ -408,91 +370,6 @@ where
         account: account_view(result, Utc::now(), time),
     };
     Ok(AdminResponse::new(StatusCode::OK, AdminEnvelope::ok(data)))
-}
-
-async fn account_personal_info<S>(
-    _auth: AdminAuth,
-    State(state): State<S>,
-    AdminQuery(query): AdminQuery<AccountIdQuery>,
-) -> Result<impl IntoResponse, AdminError>
-where
-    S: SessionState + Send + Sync,
-{
-    let time = crate::time::TimePresenter::new(state.admin_services().timezone());
-    let account_id = query.into_id().map_err(map_wire_error)?;
-    let result = state
-        .admin_services()
-        .accounts()
-        .personal_info(&account_id)
-        .await
-        .map_err(map_service_error)?;
-    Ok(AdminResponse::new(
-        StatusCode::OK,
-        AdminEnvelope::ok(AccountPersonalInfoData::from((result, time))),
-    ))
-}
-
-async fn account_profile_avatar<S>(
-    _auth: AdminAuth,
-    State(state): State<S>,
-    AdminQuery(query): AdminQuery<AccountProfileAvatarQuery>,
-) -> Result<Response, AdminError>
-where
-    S: SessionState + Send + Sync,
-{
-    let account_id = query.into_id().map_err(map_wire_error)?;
-    let avatar = state
-        .admin_services()
-        .accounts()
-        .profile_avatar(&account_id)
-        .await
-        .map_err(map_service_error)?;
-    Ok(profile_avatar_response(avatar))
-}
-
-/// 将 Provider 头像流投影为受保护的同源 HTTP 响应
-#[must_use]
-pub fn profile_avatar_response(avatar: ProviderProfileAvatar) -> Response {
-    let ProviderProfileAvatar {
-        content_type,
-        content_length,
-        etag,
-        body,
-    } = avatar;
-    let mut response = Response::new(Body::from_stream(body));
-    *response.status_mut() = StatusCode::OK;
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        content_type
-            .and_then(|value| HeaderValue::from_str(&value).ok())
-            .unwrap_or_else(|| HeaderValue::from_static("application/octet-stream")),
-    );
-    if let Some(value) =
-        content_length.and_then(|length| HeaderValue::from_str(&length.to_string()).ok())
-    {
-        headers.insert(header::CONTENT_LENGTH, value);
-    }
-    if let Some(value) = etag.and_then(|value| HeaderValue::from_str(&value).ok()) {
-        headers.insert(header::ETAG, value);
-    }
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=3600"),
-    );
-    headers.insert(
-        HeaderName::from_static("x-content-type-options"),
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(
-        HeaderName::from_static("cross-origin-resource-policy"),
-        HeaderValue::from_static("same-origin"),
-    );
-    headers.insert(
-        HeaderName::from_static("content-security-policy"),
-        HeaderValue::from_static("sandbox; default-src 'none'"),
-    );
-    response
 }
 
 async fn refresh_account_quota<S>(

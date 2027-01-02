@@ -30,8 +30,15 @@ import {
   validApiBaseUrl,
   validApiKey,
 } from './connection'
+import { AccountApiRetryFields } from './api-retry-fields'
 import { AccountConnectionFields } from './connection-fields'
-import { defaultSettings, invalidSettings } from './settings'
+import {
+  apiRetryDraft,
+  defaultSettings,
+  invalidApiRetryDraft,
+  invalidSettings,
+  toApiRetryPolicy,
+} from './settings'
 import { AccountSettingsFields } from './settings-fields'
 import { SupportedModels } from './supported-models'
 
@@ -58,6 +65,7 @@ export function AccountOnboarding({
   const [settings, setSettings] = useState(() =>
     account ? settingsFor(account) : defaultSettings
   )
+  const [apiRetry, setApiRetry] = useState(() => apiRetryDraft())
   const [proxyId, setProxyId] = useState(account?.outboundProxyId ?? '')
   const [name, setName] = useState(account?.name ?? '')
   const [callbackUrl, setCallbackUrl] = useState('')
@@ -95,6 +103,8 @@ export function AccountOnboarding({
     upstreamProtocol !== 'responses' ||
     JSON.stringify(settings) !==
       JSON.stringify(account ? settingsFor(account) : defaultSettings) ||
+    (keyAccount &&
+      JSON.stringify(apiRetry) !== JSON.stringify(apiRetryDraft())) ||
     proxyId !== (account?.outboundProxyId ?? '')
   const currentOwner = () =>
     !!owner && useIdentitySession.getState().session?.id === owner
@@ -105,11 +115,12 @@ export function AccountOnboarding({
   }
   async function submit() {
     if (pending || !currentOwner()) return
-    const issue = invalidSettings({
-      ...settings,
-      modelAccess:
-        step === 'models' ? settings.modelAccess : defaultSettings.modelAccess,
-    })
+    const issue =
+      invalidSettings({
+        ...settings,
+        modelAccess:
+          step === 'models' ? settings.modelAccess : defaultSettings.modelAccess,
+      }) ?? (keyAccount ? invalidApiRetryDraft(apiRetry) : null)
     if (issue) return validation(issue)
     if (step === 'details') {
       if (!name.trim() || new TextEncoder().encode(name.trim()).length > 512)
@@ -184,7 +195,10 @@ export function AccountOnboarding({
                 ? { upstream_protocol: upstreamProtocol }
                 : {}),
             },
-            settings,
+            {
+              ...settings,
+              apiRetryPolicy: toApiRetryPolicy(apiRetry),
+            },
             proxyId
           )
           if (!currentOwner()) return
@@ -313,6 +327,7 @@ export function AccountOnboarding({
                     setName('')
                     setUpstreamProtocol('responses')
                     setMethod('oauth')
+                    setApiRetry(apiRetryDraft())
                     setBaseUrl(defaultApiBaseUrl(value))
                     setCallbackUrl('')
                     setInvalid(null)
@@ -330,6 +345,7 @@ export function AccountOnboarding({
                     }))
                     setApiKey('')
                     setUpstreamProtocol('responses')
+                    setApiRetry(apiRetryDraft())
                     setBaseUrl(defaultApiBaseUrl(provider))
                     setCallbackUrl('')
                     setInvalid(null)
@@ -391,6 +407,13 @@ export function AccountOnboarding({
                         ? { value: upstreamProtocol, onChange: setUpstreamProtocol }
                         : undefined
                     }
+                  />
+                  <AccountApiRetryFields
+                    value={apiRetry}
+                    disabled={pending}
+                    invalid={invalid}
+                    validationId='account-onboarding-validation'
+                    onChange={setApiRetry}
                   />
                 </>
               ) : (

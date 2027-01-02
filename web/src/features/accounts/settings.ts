@@ -1,4 +1,77 @@
-import type { AccountSettings } from '@/api/upstream-accounts'
+import type {
+  AccountApiRetryPolicy,
+  AccountSettings,
+} from '@/api/upstream-accounts'
+
+export type ApiRetryPolicyDraft = {
+  poolMode: boolean
+  sameAccountMaxRetries: string
+  sameAccountRetryStatuses: string
+  customErrorCodesEnabled: boolean
+  customErrorCodes: string
+}
+
+export function defaultApiRetryPolicy(): AccountApiRetryPolicy {
+  return {
+    poolMode: false,
+    sameAccountMaxRetries: 3,
+    sameAccountRetryStatuses: [],
+    customErrorCodesEnabled: false,
+    customErrorCodes: [],
+  }
+}
+
+export function apiRetryDraft(
+  policy?: AccountApiRetryPolicy
+): ApiRetryPolicyDraft {
+  const effective = policy ?? defaultApiRetryPolicy()
+  return {
+    poolMode: effective.poolMode,
+    sameAccountMaxRetries: String(effective.sameAccountMaxRetries),
+    sameAccountRetryStatuses: effective.sameAccountRetryStatuses.join(', '),
+    customErrorCodesEnabled: effective.customErrorCodesEnabled,
+    customErrorCodes: effective.customErrorCodes.join(', '),
+  }
+}
+
+export function parseHttpStatusCodes(raw: string): number[] | null {
+  if (!raw.trim()) return []
+  const codes: number[] = []
+  for (const part of raw.split(/[,，]/)) {
+    const token = part.trim()
+    if (!/^\d{3}$/.test(token)) return null
+    const code = Number(token)
+    if (code < 100 || code > 599) return null
+    codes.push(code)
+  }
+  const unique = Array.from(new Set(codes)).sort((a, b) => a - b)
+  if (unique.length > 32) return null
+  return unique
+}
+
+export function invalidApiRetryDraft(draft: ApiRetryPolicyDraft): string | null {
+  const retries = draft.sameAccountMaxRetries.trim()
+  if (!/^\d+$/.test(retries) || Number(retries) > 10)
+    return 'sameAccountMaxRetries'
+  if (parseHttpStatusCodes(draft.sameAccountRetryStatuses) === null)
+    return 'sameAccountRetryStatuses'
+  if (parseHttpStatusCodes(draft.customErrorCodes) === null)
+    return 'customErrorCodes'
+  return null
+}
+
+export function toApiRetryPolicy(
+  draft: ApiRetryPolicyDraft
+): AccountApiRetryPolicy {
+  return {
+    poolMode: draft.poolMode,
+    sameAccountMaxRetries: Number(draft.sameAccountMaxRetries.trim()),
+    sameAccountRetryStatuses:
+      parseHttpStatusCodes(draft.sameAccountRetryStatuses) ?? [],
+    customErrorCodesEnabled: draft.customErrorCodesEnabled,
+    customErrorCodes: parseHttpStatusCodes(draft.customErrorCodes) ?? [],
+  }
+}
 
 export function accountChanges(
   initial: AccountSettings,
@@ -11,8 +84,11 @@ export function accountChanges(
     persona?.os === initial.clientOsPersona?.os
   )
     delete changes.clientOsPersona
-  if (settings.qualityScheduleOverride === initial.qualityScheduleOverride)
-    delete changes.qualityScheduleOverride
+  if (
+    JSON.stringify(settings.apiRetryPolicy) ===
+    JSON.stringify(initial.apiRetryPolicy)
+  )
+    delete changes.apiRetryPolicy
   return changes
 }
 

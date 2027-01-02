@@ -1289,16 +1289,19 @@ impl OpenAiApiProvider {
             return;
         }
         let update = async {
-            match failure.kind() {
-                kind if kind == ProviderErrorKind::Unauthorized
-                    || crate::provider::is_account_permission_denial(failure) => self
+            let default_invalid = failure.kind() == ProviderErrorKind::Unauthorized
+                || crate::provider::is_account_permission_denial(failure);
+            match account.effective_api_retry_policy().classify_failure(
+                failure,
+                default_invalid,
+                failure.relay_cooldown(),
+            ) {
+                ovload_core::account::ApiAccountFailureAction::Ignore => Ok(()),
+                ovload_core::account::ApiAccountFailureAction::MarkInvalid => self
                     .write_state(account, CredentialState::Invalid, false)
                     .await
                     .map(|_| ()),
-                _ => {
-                    let Some(delay) = failure.relay_cooldown() else {
-                        return Ok(());
-                    };
+                ovload_core::account::ApiAccountFailureAction::Cooldown(delay) => {
                     let until = SystemTime::now().checked_add(delay).ok_or(())?;
                     self.ports
                         .cooldowns()
@@ -1931,7 +1934,10 @@ fn run_native_stream(
         }
         yield ProviderEvent::observation(observation.clone());
         if !response.status().is_success() {
-            let failure = status_error(response).await;
+            let failure = selected
+                .account
+                .effective_api_retry_policy()
+                .apply_retry_intent(status_error(response).await);
             provider.record_failure(&selected.account, &failure).await;
             Err(failure)?;
             return;
@@ -2314,6 +2320,11 @@ impl UpstreamAccountConnection for ManagedConnection {
     }
     fn record_failure(&self, failure: ProviderError) -> BoxFuture<'_, ProviderError> {
         Box::pin(async move {
+            let failure = self
+                .selected
+                .account
+                .effective_api_retry_policy()
+                .apply_retry_intent(failure);
             self.provider
                 .record_failure(&self.selected.account, &failure)
                 .await;

@@ -16,7 +16,7 @@ use ovload_core::account::{
     AccountSelectionPolicy, AccountStateChange, AccountStatus, AccountWeight, CredentialState,
     OpaqueProviderData, ProviderAccount, ProviderAccountId, ProviderAccountStore as _,
     ProviderRefreshQuery, QuotaAccessChange, QuotaAccessState, QuotaEvidence, QuotaObservation,
-    QuotaState, QuotaWriteOutcome, RotationStrategy,
+    QuotaState, QuotaWriteOutcome,
 };
 use ovload_core::engine::continuation::{
     ContinuationBinding, NativeContinuationPin, PreviousResponseId,
@@ -119,7 +119,6 @@ fn round_robin_attempt() -> AttemptContext {
         NonZeroU32::new(1).expect("attempt"),
         SystemTime::now() + Duration::from_secs(30),
         AccountSelectionPolicy::new(
-            RotationStrategy::RoundRobin,
             NonZeroU32::new(2).expect("concurrency"),
         ),
         AccountAttemptContext::new(BTreeSet::new(), None, None)
@@ -604,7 +603,6 @@ fn selector_uses_rotated_credentials_after_a_snapshot_conflict() {
                     account.revision(),
                     ProviderAccountUpdate {
                         os_persona: None,
-                        quality_schedule_override: None,
                         account_id: id.clone(),
                         name: account.name().to_owned(),
                         email: account.email().map(str::to_owned),
@@ -2040,7 +2038,7 @@ fn queued_attempt(timeout: Duration) -> AttemptContext {
         )),
         NonZeroU32::new(1).unwrap(),
         SystemTime::now() + Duration::from_secs(5),
-        AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+        AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap())
             .with_openai_account_affinity(ovload_core::account::AccountAffinity::Strict)
             .with_queue(ovload_core::concurrency::ConcurrencyQueuePolicy {
                 max_waiting: 1,

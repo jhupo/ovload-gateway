@@ -3,7 +3,7 @@
 //! 出站准备链的返回顺序、预算、生命周期与不可修改归属
 
 use super::*;
-use ovload_core::account::{AccountSelectionPolicy, RotationStrategy};
+use ovload_core::account::AccountSelectionPolicy;
 use ovload_core::engine::middleware::outbound::{Pipeline, Request, Target};
 use ovload_core::engine::{AccountAttemptContext, AttemptContext, RequestAttemptContext};
 use ovload_core::error::ProviderErrorKind;
@@ -138,7 +138,7 @@ fn attempt(
         request,
         NonZeroU32::new(2).unwrap(),
         deadline,
-        AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(1).unwrap()),
+        AccountSelectionPolicy::new(NonZeroU32::new(1).unwrap()),
         AccountAttemptContext::new(Default::default(), None, None),
         None,
         cancellation,

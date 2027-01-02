@@ -349,7 +349,7 @@ fn snapshot_with_image_policy(
     let capabilities = ModelCapabilities::new(operations, Some(16_000));
     RuntimeSnapshot::new(
         ConfigRevision::new(1).expect("revision"),
-        ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None),
+        ovload_core::settings::SettingsValues::new(2, Default::default(), None, None),
         vec![provider.clone()],
         ["model-a", "model-b"]
             .into_iter()

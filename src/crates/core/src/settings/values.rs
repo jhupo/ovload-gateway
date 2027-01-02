@@ -9,7 +9,6 @@ use crate::identity::ProviderKind;
 #[serde(deny_unknown_fields)]
 pub struct SettingsValues {
     pub(crate) soft_max_tenants_per_account: u32,
-    pub(crate) degraded_account_action: crate::account::DegradedAccountAction,
     pub(crate) pricing: Arc<crate::metering::PricingOverrides>,
     pub(crate) request_profiles: Arc<BTreeMap<ProviderKind, crate::account::OpaqueProviderData>>,
     pub(crate) codex_privacy_policy: super::privacy::CodexPrivacyPolicy,
@@ -24,12 +23,9 @@ pub struct SettingsValues {
     #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
     pub(crate) openai_affinity_concurrency_wait_seconds: u32,
     pub(crate) max_account_rotations: u32,
-    #[serde(default)]
-    pub(crate) retryable_http_statuses: Vec<u16>,
     pub(crate) openai_session_affinity_ttl_hours: u32,
     pub(crate) responses_max_decompressed_body_bytes: u64,
     pub(crate) smart_scheduling: crate::account::SmartSchedulingConfig,
-    pub(crate) rotation_strategy: String,
     pub(crate) model_mappings: Arc<BTreeMap<String, String>>,
     pub(crate) min_codex_desktop_version: Option<String>,
     pub(crate) min_codex_cli_version: Option<String>,
@@ -37,13 +33,8 @@ pub struct SettingsValues {
 
 impl SettingsValues {
     #[must_use]
-    pub const fn with_account_isolation(
-        mut self,
-        max: u32,
-        action: crate::account::DegradedAccountAction,
-    ) -> Self {
+    pub const fn with_soft_max_tenants_per_account(mut self, max: u32) -> Self {
         self.soft_max_tenants_per_account = max;
-        self.degraded_account_action = action;
         self
     }
 
@@ -77,12 +68,6 @@ impl SettingsValues {
     #[must_use]
     pub const fn with_max_account_rotations(mut self, rotations: u32) -> Self {
         self.max_account_rotations = rotations;
-        self
-    }
-
-    #[must_use]
-    pub fn with_retryable_http_statuses(mut self, statuses: Vec<u16>) -> Self {
-        self.retryable_http_statuses = statuses;
         self
     }
 
@@ -158,7 +143,6 @@ impl SettingsValues {
     #[must_use]
     pub fn new(
         _max_concurrent_per_account: u32,
-        rotation_strategy: impl Into<String>,
         model_mappings: BTreeMap<String, String>,
         min_codex_desktop_version: Option<String>,
         min_codex_cli_version: Option<String>,
@@ -178,13 +162,10 @@ impl SettingsValues {
             openai_affinity_concurrency_wait_seconds:
                 default_openai_affinity_concurrency_wait_seconds(),
             max_account_rotations: 3,
-            retryable_http_statuses: Vec::new(),
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
             smart_scheduling: crate::account::SmartSchedulingConfig::default(),
             soft_max_tenants_per_account: 2,
-            degraded_account_action: crate::account::DegradedAccountAction::default(),
-            rotation_strategy: rotation_strategy.into(),
             model_mappings: Arc::new(model_mappings),
             min_codex_desktop_version,
             min_codex_cli_version,
@@ -249,14 +230,6 @@ pub const fn default_openai_affinity_concurrency_wait_seconds() -> u32 {
     3
 }
 
-pub fn validate_retryable_http_statuses(statuses: &[u16]) -> Result<(), &'static str> {
-    (statuses.len() <= 20
-        && statuses.iter().all(|status| (400..=599).contains(status))
-        && statuses.windows(2).all(|pair| pair[0] < pair[1]))
-    .then_some(())
-    .ok_or("retryable_http_statuses")
-}
-
 pub fn validate_openai_affinity_concurrency_wait(seconds: u32) -> Result<(), &'static str> {
     (seconds <= 10)
         .then_some(())
@@ -270,26 +243,6 @@ fn soft_tenant_limit_cannot_exceed_tracking_capacity() {
     assert_eq!(validate(0), Ok(()));
     assert_eq!(validate(64), Ok(()));
     assert_eq!(validate(65), Err("soft_max_tenants_per_account"));
-}
-
-#[cfg(test)]
-#[test]
-fn retryable_http_statuses_must_be_sorted_unique_and_bounded() {
-    assert!(validate_retryable_http_statuses(&[]).is_ok());
-    assert!(validate_retryable_http_statuses(&[400, 502, 599]).is_ok());
-    assert!(validate_retryable_http_statuses(&(400..420).collect::<Vec<_>>()).is_ok());
-    for invalid in [
-        vec![399],
-        vec![600],
-        vec![502, 502],
-        vec![529, 502],
-        (400..421).collect(),
-    ] {
-        assert_eq!(
-            validate_retryable_http_statuses(&invalid),
-            Err("retryable_http_statuses")
-        );
-    }
 }
 
 /// 解压上限必须能作为非零缓冲区长度使用

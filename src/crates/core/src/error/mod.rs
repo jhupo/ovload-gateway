@@ -139,6 +139,11 @@ pub enum TransientRetryPolicy {
 pub enum PreDeliveryRetry {
     /// 排除本次账号，按普通调度策略重新选号
     AccountRotation,
+    /// API 账号池模式的同账号重试；耗尽后允许按正常换号预算轮换账号
+    SameAccountPoolRetry {
+        /// 每个账号在本请求中允许的原地重试次数上限（1..=10）
+        max_retries: NonZeroU32,
+    },
     /// 上游明确拒绝后的同账号退避；耗尽动作由 Provider 显式选择
     SameAccountTransientRetry {
         /// 每个账号在本请求中的重试上限，同时受总路由预算约束
@@ -697,6 +702,15 @@ impl ProviderError {
     #[must_use]
     pub fn with_pre_delivery_retry(mut self) -> Self {
         self.pre_delivery_retry = Some(Box::new(PreDeliveryRetry::AccountRotation));
+        self
+    }
+
+    /// Enable bounded same-account retries for an API-key pool account before downstream delivery.
+    #[must_use]
+    pub fn with_pool_retry(mut self, max_retries: NonZeroU32) -> Self {
+        self.pre_delivery_retry = Some(Box::new(PreDeliveryRetry::SameAccountPoolRetry {
+            max_retries,
+        }));
         self
     }
 

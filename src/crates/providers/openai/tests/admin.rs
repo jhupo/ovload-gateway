@@ -116,9 +116,6 @@ async fn account_capabilities_distinguish_oauth_from_api_key_and_unknown_credent
     assert!(
         oauth.quota
             && oauth.quota_refresh
-            && oauth.profile
-            && oauth.subscription
-            && oauth.avatar
             && oauth.reset_credits
             && oauth.consume_reset_credit
     );
@@ -1756,7 +1753,7 @@ fn initialized_provider_request(operation: Operation, account_id: &str) -> Provi
     let account_scope = initialized_account_scope(account_id);
     let snapshot = RuntimeSnapshot::new(
         ConfigRevision::new(1).expect("revision"),
-        ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None),
+        ovload_core::settings::SettingsValues::new(2, Default::default(), None, None),
         vec![provider.clone()],
         vec![ProviderModel::new(
             provider,
@@ -2768,10 +2765,6 @@ async fn api_key_admin_exposes_only_configuration_and_preserves_key_when_rotatin
             .await
             .unwrap_err()
             .kind(),
-        ProviderAdminErrorKind::Unsupported
-    );
-    assert_eq!(
-        admin.subscription(account.id()).await.unwrap_err().kind(),
         ProviderAdminErrorKind::Unsupported
     );
     assert_eq!(

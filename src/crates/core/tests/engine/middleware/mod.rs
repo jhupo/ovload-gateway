@@ -693,7 +693,7 @@ impl MiddlewarePlan for AddingImageTool {
 
 #[test]
 fn attempt_middleware_cannot_add_image_generation_to_a_denied_scope() {
-    use ovload_core::account::{AccountSelectionPolicy, RotationStrategy};
+    use ovload_core::account::AccountSelectionPolicy;
     use ovload_core::engine::{AccountAttemptContext, AttemptContext, RequestAttemptContext};
     use ovload_core::error::ProviderErrorKind;
     use ovload_core::routing::{ClientRoutingScope, FrozenAccountScope, RuntimeAccountDirectory};
@@ -726,7 +726,7 @@ fn attempt_middleware_cannot_add_image_generation_to_a_denied_scope() {
             request,
             NonZeroU32::new(1).unwrap(),
             SystemTime::now() + Duration::from_secs(5),
-            AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(1).unwrap()),
+            AccountSelectionPolicy::new(NonZeroU32::new(1).unwrap()),
             AccountAttemptContext::new(Default::default(), None, None)
                 .with_account_scope(Arc::new(scope)),
             None,

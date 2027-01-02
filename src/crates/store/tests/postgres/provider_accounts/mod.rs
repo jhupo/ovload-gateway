@@ -172,7 +172,7 @@ async fn auto_os_lock_only_changes_unlocked_oauth_accounts() {
 }
 
 #[tokio::test]
-async fn rename_preserves_concurrent_os_lock_and_probe_and_schedule_edits_merge() {
+async fn rename_preserves_concurrent_os_lock_and_probe() {
     use ovload_admin::ports::quality_probe::QualityProbeStore;
     use ovload_core::account::{AccountOsPersona, AccountQualitySnapshot, AccountQualityState, ClientOsFamily};
 
@@ -191,7 +191,6 @@ async fn rename_preserves_concurrent_os_lock_and_probe_and_schedule_edits_merge(
         email: None,
         plan_type: None,
         os_persona: None,
-        quality_schedule_override: None,
     };
     let store = admin_account_store(&database.pool);
     let mut expected = AccountQualitySnapshot {
@@ -203,20 +202,12 @@ async fn rename_preserves_concurrent_os_lock_and_probe_and_schedule_edits_merge(
     };
     expected.revision = store.save_quality_status(id.as_str(), &expected, None).await.unwrap();
     assert!(repository.try_lock_auto_os_persona(&id, ClientOsFamily::Linux).await.unwrap());
-    for schedule in [None, Some(Some(false)), Some(None)] {
-        update.quality_schedule_override = schedule;
-        repository.update_account(update.clone()).await.unwrap();
-        if let Some(value) = schedule {
-            expected.schedule_override = value;
-            expected.revision += 1;
-        }
-        let loaded = repository.get_account(&id).await.unwrap().unwrap();
-        assert_eq!(loaded.name(), "Renamed");
-        assert_eq!(loaded.os_persona(), AccountOsPersona::Auto(Some(ClientOsFamily::Linux)));
-        assert_eq!(loaded.quality(), Some(&expected));
-    }
+    repository.update_account(update.clone()).await.unwrap();
+    let loaded = repository.get_account(&id).await.unwrap().unwrap();
+    assert_eq!(loaded.name(), "Renamed");
+    assert_eq!(loaded.os_persona(), AccountOsPersona::Auto(Some(ClientOsFamily::Linux)));
+    assert_eq!(loaded.quality(), Some(&expected));
     update.os_persona = Some(AccountOsPersona::Auto(None));
-    update.quality_schedule_override = None;
     repository.update_account(update).await.unwrap();
     let loaded = repository.get_account(&id).await.unwrap().unwrap();
     assert_eq!(loaded.os_persona(), AccountOsPersona::Auto(None));
@@ -648,7 +639,6 @@ async fn quota_plan_changes_survive_inflight_background_and_manual_token_refresh
         original.revision(),
         ProviderAccountUpdate {
             os_persona: None,
-            quality_schedule_override: None,
             account_id: id.clone(),
             name: original.name().to_owned(),
             email: original.email().map(str::to_owned),
@@ -811,7 +801,6 @@ async fn credential_error_message_is_persisted_and_cleared_on_recovery() {
         page_size: PageSize::new(10).unwrap(),
         provider_kind: None,
         group_filter: None,
-        quality_states: Vec::new(),
         search: None,
         status: Some(AccountStatus::Error),
         sort: None,
@@ -972,7 +961,6 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(2).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
-                quality_states: Vec::new(),
                 search: None,
                 status: None,
                 sort: Some(AccountSort {
@@ -1016,7 +1004,6 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(2).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
-                quality_states: Vec::new(),
                 search: None,
                 status: None,
                 sort: Some(AccountSort {
@@ -1044,7 +1031,6 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(10).expect("page size"),
                 provider_kind: Some(ProviderKind::new("openai").expect("Provider kind")),
                 group_filter: None,
-                quality_states: Vec::new(),
                 search: Some("PHA@EXAM".to_owned()),
                 status: Some(AccountStatus::Normal),
                 sort: None,
@@ -1065,7 +1051,6 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(10).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
-                quality_states: Vec::new(),
                 search: None,
                 status: Some(AccountStatus::RateLimited),
                 sort: None,
@@ -1092,7 +1077,6 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(2).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
-                quality_states: Vec::new(),
                 search: Some("example.invalid".to_owned()),
                 status: None,
                 sort: None,
@@ -1112,7 +1096,6 @@ async fn terminal_admin_list_filters_and_sorts_before_pagination_with_retained_u
                 page_size: PageSize::new(10).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
-                quality_states: Vec::new(),
                 search: None,
                 status: Some(AccountStatus::Error),
                 sort: None,
@@ -1409,7 +1392,7 @@ async fn terminal_admin_mutations_keep_revision_account_and_audit_atomic() {
         .update_account(
             UpdateAccount {
                 os_persona: None,
-                quality_schedule_override: None,
+                api_retry_policy: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 notes: None,
@@ -1495,7 +1478,7 @@ async fn stale_account_edits_preserve_committed_settings_revision_and_audit() {
     };
     let command = UpdateAccount {
         os_persona: None,
-        quality_schedule_override: None,
+        api_retry_policy: None,
         name: None,
         expected_revision: current_admin_revision(&database.pool).await,
         account_id: "acct_settings_cas".to_owned(),
@@ -1587,7 +1570,7 @@ async fn account_proxy_edits_preserve_credentials_and_clear_egress_without_audit
     };
     let command = UpdateAccount {
         os_persona: None,
-        quality_schedule_override: None,
+        api_retry_policy: None,
         name: None,
         expected_revision: current_admin_revision(&database.pool).await,
         notes: None,
@@ -1614,7 +1597,7 @@ async fn account_proxy_edits_preserve_credentials_and_clear_egress_without_audit
         .update_account(
             UpdateAccount {
                 os_persona: None,
-                quality_schedule_override: None,
+                api_retry_policy: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 outbound_proxy: Some(ovload_admin::model::proxies::AccountProxySelection::Url(
@@ -1672,7 +1655,7 @@ async fn account_notes_round_trip_and_survive_import_and_scheduling_updates() {
     };
     let command = UpdateAccount {
         os_persona: None,
-        quality_schedule_override: None,
+        api_retry_policy: None,
         name: None,
         expected_revision: current_admin_revision(&database.pool).await,
         account_id: "acct_notes".to_owned(),
@@ -1707,7 +1690,7 @@ async fn account_notes_round_trip_and_survive_import_and_scheduling_updates() {
         .update_account(
             UpdateAccount {
                 os_persona: None,
-                quality_schedule_override: None,
+                api_retry_policy: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 notes: None,
@@ -1768,6 +1751,7 @@ async fn account_notes_round_trip_and_survive_import_and_scheduling_updates() {
                 weight: ovload_core::account::AccountWeight::DEFAULT,
                 group_ids: vec![],
                 model_access: None,
+                api_retry_policy: None,
             }),
             outbound_proxy: None,
             audit: audit("audit_notes_reimport", "import", "acct_notes"),
@@ -1838,7 +1822,7 @@ async fn invalid_account_notes_roll_back_scheduling_revision_and_audit() {
         .update_account(
             UpdateAccount {
                 os_persona: None,
-                quality_schedule_override: None,
+                api_retry_policy: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 account_id: "acct_notes".to_owned(),
@@ -2361,6 +2345,7 @@ async fn authorization_create_returns_existing_account_id_when_identity_is_upser
                     concurrency_limit: None,
                     weight: ovload_core::account::AccountWeight::new(9).expect("weight"),
                     group_ids: Vec::new(),
+                    api_retry_policy: None,
                 }),
                 pending: PendingAuthorizationMutation::new(
                     provider_kind.clone(),
@@ -2557,6 +2542,7 @@ async fn core_refresh_cas_updates_profile_and_credential_under_one_revision() {
         .insert_provider_account(NewProviderAccount {
             os_persona: Default::default(),
             quality: None,
+            api_retry_policy: None,
             model_access: Default::default(),
             outbound_proxy: None,
             id: "acct_core_refresh".to_owned(),
@@ -2615,7 +2601,6 @@ async fn core_refresh_cas_updates_profile_and_credential_under_one_revision() {
         CredentialRevision::new(1).expect("credential revision"),
         ProviderAccountUpdate {
             os_persona: None,
-            quality_schedule_override: None,
             account_id: account_id.clone(),
             name: "after refresh".to_owned(),
             email: Some("after@example.invalid".to_owned()),
@@ -2697,7 +2682,6 @@ async fn core_refresh_cas_updates_profile_and_credential_under_one_revision() {
         CredentialRevision::new(1).expect("stale credential revision"),
         ProviderAccountUpdate {
             os_persona: None,
-            quality_schedule_override: None,
             account_id,
             name: "must not persist".to_owned(),
             email: None,
@@ -2920,7 +2904,7 @@ async fn provider_account_admin_mutations_are_scoped_audited_and_atomic() {
     let revision = repository
         .batch_update_provider_accounts_admin(BatchUpdateProviderAccountsAdmin {
             os_persona: None,
-            quality_schedule_override: None,
+            api_retry_policy: None,
             name: None,
             expected_revision: Revision::new(
                 u64::try_from(current_revision(&database.pool).await).expect("positive revision"),
@@ -2998,7 +2982,7 @@ async fn credential_rotation_and_settings_share_one_transaction() {
     .expect("seed group");
     let settings = UpdateAccount {
         os_persona: None,
-        quality_schedule_override: None,
+        api_retry_policy: None,
         name: Some("renamed account".to_owned()),
         expected_revision: current_admin_revision(&database.pool).await,
         account_id: ACCOUNT_ID.to_owned(),
@@ -3056,7 +3040,7 @@ async fn credential_rotation_and_settings_share_one_transaction() {
             2,
             UpdateAccount {
                 os_persona: None,
-                quality_schedule_override: None,
+                api_retry_policy: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 enabled: true,
@@ -3071,7 +3055,7 @@ async fn credential_rotation_and_settings_share_one_transaction() {
             2,
             UpdateAccount {
                 os_persona: None,
-                quality_schedule_override: None,
+                api_retry_policy: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 outbound_proxy: Some(AccountProxySelection::Saved("missing_proxy".to_owned())),
@@ -3445,7 +3429,6 @@ async fn core_refresh_cas_updates_credentials_after_scheduling_is_disabled() {
         revision,
         ProviderAccountUpdate {
             os_persona: None,
-            quality_schedule_override: None,
             account_id: account_id.clone(),
             name: "unused profile".to_owned(),
             email: None,
@@ -3584,6 +3567,7 @@ pub(super) fn account(id: &str, upstream_user_id: &str) -> NewProviderAccount {
     NewProviderAccount {
         os_persona: Default::default(),
         quality: None,
+        api_retry_policy: None,
         model_access: Default::default(),
         outbound_proxy: None,
         id: id.to_owned(),
@@ -3622,7 +3606,6 @@ fn credential_update(account_id: &str, revision: u64, marker: &str) -> ProviderC
 fn profile(account_id: &str, name: &str) -> UpdateProviderAccount {
     UpdateProviderAccount {
         os_persona: None,
-        quality_schedule_override: None,
         id: account_id.to_owned(),
         name: name.to_owned(),
         email: Some(format!("{account_id}@rotated.example.invalid")),
@@ -3803,7 +3786,6 @@ async fn proxy_edit_preserves_an_inflight_token_refresh() {
         loaded.account.revision(),
         ProviderAccountUpdate {
             os_persona: None,
-            quality_schedule_override: None,
             account_id: id.clone(),
             name: loaded.account.name().to_owned(),
             email: loaded.account.email().map(str::to_owned),
@@ -3819,7 +3801,7 @@ async fn proxy_edit_preserves_an_inflight_token_refresh() {
         .update_account(
             UpdateAccount {
                 os_persona: None,
-                quality_schedule_override: None,
+                api_retry_policy: None,
                 name: None,
                 expected_revision: current_admin_revision(&database.pool).await,
                 notes: None,
@@ -3889,6 +3871,7 @@ async fn account_import_settings_apply_atomically_to_new_and_existing_identities
         concurrency_limit: Some(AccountConcurrencyLimit::new(3).expect("concurrency")),
         weight: AccountWeight::new(7).expect("weight"),
         group_ids: vec![AccountGroupId::new(GROUP_ID).expect("group ID")],
+        api_retry_policy: None,
     };
     let result = repository
         .import_provider_accounts(ImportProviderAccounts {
@@ -4230,5 +4213,109 @@ async fn connection_configuration_update_preserves_credential_health() {
         );
     }
     assert_eq!(after["credential_revision"], 2);
+    database.close().await;
+}
+
+#[tokio::test]
+async fn api_retry_policy_round_trips_for_api_key_accounts_and_rejects_oauth() {
+    use ovload_core::account::AccountApiRetryPolicy;
+
+    let Some(database) = TestDatabase::create("api_retry_policy").await else {
+        return;
+    };
+    let repository = PgProviderAccountRepository::new(
+        database.pool.clone(),
+        crate::postgres::credential_cipher(),
+    );
+    let mut api_key = account("acct_api_retry", "api-retry-user");
+    api_key.provider_kind = "openai_api".to_owned();
+    api_key.authentication_kind = "api_key".to_owned();
+    api_key.upstream_user_id = None;
+    api_key.access_token_expires_at = None;
+    api_key.provider_credentials_json = JsonObject::try_from_value(
+        "provider_credentials_json",
+        json!({ "api_key": "sk-test-retry" }),
+        256 * 1024,
+    )
+    .unwrap();
+    let policy = AccountApiRetryPolicy {
+        pool_mode: true,
+        same_account_max_retries: 5,
+        same_account_retry_statuses: vec![429, 502, 429],
+        custom_error_codes_enabled: true,
+        custom_error_codes: vec![401, 403],
+    };
+    api_key.api_retry_policy = Some(policy.clone());
+    repository.insert_provider_account(api_key).await.unwrap();
+    let expected = policy.normalized();
+    let loaded = repository
+        .get_account(&ProviderAccountId::new("acct_api_retry").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.api_retry_policy(), Some(&expected));
+
+    let store = admin_account_store(&database.pool);
+    let context = MutationContext {
+        actor: MutationActor::System,
+        request_id: "api-retry-edit".to_owned(),
+    };
+    store
+        .update_account(
+            UpdateAccount {
+                os_persona: None,
+                api_retry_policy: Some(AccountApiRetryPolicy::default()),
+                name: None,
+                expected_revision: current_admin_revision(&database.pool).await,
+                account_id: "acct_api_retry".to_owned(),
+                notes: None,
+                enabled: true,
+                concurrency_limit: None,
+                weight: ovload_core::account::AccountWeight::DEFAULT,
+                group_ids: vec![],
+                model_access: None,
+                outbound_proxy: None,
+            },
+            &context,
+        )
+        .await
+        .unwrap();
+    let cleared = repository
+        .get_account(&ProviderAccountId::new("acct_api_retry").unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cleared.api_retry_policy(), None);
+
+    let mut oauth = account("acct_oauth_retry", "oauth-retry-user");
+    oauth.api_retry_policy = Some(expected.clone());
+    assert!(repository.insert_provider_account(oauth).await.is_err());
+
+    repository
+        .insert_provider_account(account("acct_oauth_retry_edit", "oauth-retry-edit"))
+        .await
+        .unwrap();
+    assert!(
+        store
+            .update_account(
+                UpdateAccount {
+                    os_persona: None,
+                    api_retry_policy: Some(expected),
+                    name: None,
+                    expected_revision: current_admin_revision(&database.pool).await,
+                    account_id: "acct_oauth_retry_edit".to_owned(),
+                    notes: None,
+                    enabled: true,
+                    concurrency_limit: None,
+                    weight: ovload_core::account::AccountWeight::DEFAULT,
+                    group_ids: vec![],
+                    model_access: None,
+                    outbound_proxy: None,
+                },
+                &context,
+            )
+            .await
+            .is_err()
+    );
     database.close().await;
 }

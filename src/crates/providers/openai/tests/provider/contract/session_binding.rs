@@ -1258,7 +1258,7 @@ async fn relaxed_and_preferred_session_requests_apply_distinct_scheduling_polici
                 let provider_kind = ProviderKind::new("openai").unwrap();
                 let snapshot = RuntimeSnapshot::new(
                     ConfigRevision::new(1).unwrap(),
-                    SettingsValues::new(2, "smart", BTreeMap::new(), None, None),
+                    SettingsValues::new(2, BTreeMap::new(), None, None),
                     vec![provider_kind.clone()],
                     Vec::new(),
                     Vec::new(),
@@ -1723,7 +1723,7 @@ async fn preferred_spillover_uses_selected_credentials_on_the_wire() {
 #[tokio::test]
 async fn preferred_unavailable_primary_can_recover_without_losing_its_binding() {
     use ovload_core::account::{
-        AccountAffinity, AccountRuntimeSignals, AccountSelectionPolicy, RotationStrategy,
+        AccountAffinity, AccountRuntimeSignals, AccountSelectionPolicy,
     };
     use ovload_core::concurrency::ConcurrencyQueuePolicy;
 
@@ -1737,7 +1737,7 @@ async fn preferred_unavailable_primary_can_recover_without_losing_its_binding() 
         server.uri(),
         leases.clone(),
     );
-    let policy = AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+    let policy = AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap())
         .with_openai_account_affinity(AccountAffinity::Preferred)
         .with_openai_affinity_concurrency_wait(Duration::ZERO)
         .with_queue(ConcurrencyQueuePolicy {

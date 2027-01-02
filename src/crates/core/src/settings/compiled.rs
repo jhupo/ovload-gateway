@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use super::{InvalidSettings, SettingsValues};
 use crate::{
-    account::{AccountConcurrency, AccountSelectionPolicy, RotationStrategy},
+    account::{AccountConcurrency, AccountSelectionPolicy},
     concurrency::ConcurrencyQueuePolicy,
     metering::{canonical_pricing_provider, standardize_pricing},
     policy::CodexClientMinVersions,
@@ -64,8 +64,6 @@ impl CompiledSettings {
             settings.openai_affinity_concurrency_wait_seconds,
         )
         .map_err(|_| InvalidSettings)?;
-        super::validate_retryable_http_statuses(&settings.retryable_http_statuses)
-            .map_err(|_| InvalidSettings)?;
         let responses_max_decompressed_body_bytes =
             super::response_body_limit(settings.responses_max_decompressed_body_bytes)
                 .map_err(|_| InvalidSettings)?;
@@ -74,15 +72,13 @@ impl CompiledSettings {
             settings.min_codex_cli_version.as_deref(),
         )
         .map_err(|_| InvalidSettings)?;
-        let strategy =
-            RotationStrategy::parse(&settings.rotation_strategy).ok_or(InvalidSettings)?;
         // Retain validation for stored settings while disabling runtime queues.
         let client_queue_policy = ConcurrencyQueuePolicy {
             max_waiting: 0,
             timeout: Duration::ZERO,
         };
         let account_concurrency = AccountConcurrency::new(0);
-        let account_selection_policy = AccountSelectionPolicy::new(strategy, account_concurrency)
+        let account_selection_policy = AccountSelectionPolicy::new(account_concurrency)
             .with_openai_guardian_reserved_concurrency(
                 settings.openai_guardian_reserved_concurrency,
             )
@@ -96,7 +92,6 @@ impl CompiledSettings {
             ))
             .with_smart_scheduling(settings.smart_scheduling)
             .with_soft_max_tenants_per_account(settings.soft_max_tenants_per_account)
-            .with_degraded_account_action(settings.degraded_account_action)
             .with_queue(client_queue_policy);
         let request_location = settings
             .request_location_enabled

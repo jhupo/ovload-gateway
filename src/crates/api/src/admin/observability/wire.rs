@@ -620,7 +620,6 @@ pub struct DashboardDataView {
     pub usage_records: Vec<UsageListRecordView>,
     pub pool_summary: DashboardPoolSummaryView,
     pub capacity_info: DashboardCapacityInfoView,
-    pub rotation_strategy: String,
 }
 
 /// 用量汇总响应数据

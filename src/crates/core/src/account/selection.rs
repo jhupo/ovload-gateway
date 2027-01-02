@@ -13,44 +13,11 @@ use crate::identity::ProviderKind;
 use crate::lifecycle::Deadline;
 use crate::operation::Operation;
 use crate::policy::ClientApiKeyId;
-use super::{AccountQualityState, ClientOsFamily, DegradedAccountAction};
+use super::{AccountQualityState, ClientOsFamily};
 
 use super::{
     AccountConcurrency, AccountStatus, ProviderAccount, ProviderAccountId, SmartSchedulingConfig,
 };
-
-/// `runtime_settings.rotation_strategy` 的稳定值
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RotationStrategy {
-    Smart,
-    QuotaResetPriority,
-    RoundRobin,
-    Sticky,
-}
-
-impl RotationStrategy {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Smart => "smart",
-            Self::QuotaResetPriority => "quota_reset_priority",
-            Self::RoundRobin => "round_robin",
-            Self::Sticky => "sticky",
-        }
-    }
-
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "smart" => Some(Self::Smart),
-            "quota_reset_priority" => Some(Self::QuotaResetPriority),
-            "round_robin" => Some(Self::RoundRobin),
-            "sticky" => Some(Self::Sticky),
-            _ => None,
-        }
-    }
-}
 
 /// 单请求换号预算不能超过路由尝试总数减一
 pub const MAX_ACCOUNT_ROTATIONS: u32 = 31;
@@ -93,8 +60,6 @@ impl AccountAffinity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AccountSelectionPolicy {
     soft_max_tenants_per_account: u32,
-    degraded_account_action: DegradedAccountAction,
-    strategy: RotationStrategy,
     smart_scheduling: SmartSchedulingConfig,
     max_concurrent_per_account: AccountConcurrency,
     queue_policy: ConcurrencyQueuePolicy,
@@ -107,14 +72,9 @@ pub struct AccountSelectionPolicy {
 
 impl AccountSelectionPolicy {
     #[must_use]
-    pub fn new(
-        strategy: RotationStrategy,
-        max_concurrent_per_account: impl Into<AccountConcurrency>,
-    ) -> Self {
+    pub fn new(max_concurrent_per_account: impl Into<AccountConcurrency>) -> Self {
         Self {
-            strategy,
             soft_max_tenants_per_account: 2,
-            degraded_account_action: DegradedAccountAction::default(),
             smart_scheduling: SmartSchedulingConfig::default(),
             max_concurrent_per_account: max_concurrent_per_account.into(),
             openai_guardian_reserved_concurrency: 0,
@@ -139,16 +99,6 @@ impl AccountSelectionPolicy {
 
     pub const fn soft_max_tenants_per_account(self) -> u32 {
         self.soft_max_tenants_per_account
-    }
-
-    #[must_use]
-    pub const fn with_degraded_account_action(mut self, action: DegradedAccountAction) -> Self {
-        self.degraded_account_action = action;
-        self
-    }
-
-    pub const fn degraded_account_action(self) -> DegradedAccountAction {
-        self.degraded_account_action
     }
 
     #[must_use]
@@ -230,11 +180,6 @@ impl AccountSelectionPolicy {
     #[must_use]
     pub const fn queue_policy(self) -> ConcurrencyQueuePolicy {
         self.queue_policy
-    }
-
-    #[must_use]
-    pub const fn strategy(self) -> RotationStrategy {
-        self.strategy
     }
 
     #[must_use]
@@ -666,7 +611,6 @@ impl AccountSelectionContext {
 
     fn deprioritizes_degraded(&self) -> bool {
         !self.eligibility.bypasses_local_eligibility()
-            && self.policy.degraded_account_action() == DegradedAccountAction::Deprioritize
     }
 
     /// 本请求在该账号上可使用的并发上限；资格判断、租约与策略投影必须共用这一口径
@@ -1004,46 +948,7 @@ impl AccountSelector {
         }
         eligible.retain(|candidate| candidate.account.weight() == highest_weight);
 
-        let candidate = match context.policy.strategy() {
-            RotationStrategy::QuotaResetPriority => {
-                eligible.sort_by(|left, right| {
-                    (
-                        left.signals.quota_reset_at.is_none(),
-                        left.signals.quota_reset_at,
-                    )
-                        .cmp(&(
-                            right.signals.quota_reset_at.is_none(),
-                            right.signals.quota_reset_at,
-                        ))
-                        .then_with(|| {
-                            capacity_utilization(left, context)
-                                .total_cmp(&capacity_utilization(right, context))
-                        })
-                        .then_with(|| {
-                            left.signals
-                                .last_started_at
-                                .cmp(&right.signals.last_started_at)
-                        })
-                        .then_with(|| left.account.id().cmp(right.account.id()))
-                });
-                eligible.first().copied()?
-            }
-            RotationStrategy::RoundRobin => {
-                eligible.sort_by_key(|candidate| candidate.account.id().clone());
-                let index = context.round_robin_cursor as usize % eligible.len();
-                eligible.get(index).copied()?
-            }
-            RotationStrategy::Smart => select_smart_candidate(&eligible, context)?,
-            RotationStrategy::Sticky => {
-                eligible.sort_by_key(|candidate| {
-                    (
-                        Reverse(candidate.signals.last_started_at),
-                        candidate.account.id().clone(),
-                    )
-                });
-                eligible.first().copied()?
-            }
-        };
+        let candidate = select_smart_candidate(&eligible, context)?;
         Some(AccountSelection {
             candidate,
             preferred,
@@ -1116,7 +1021,7 @@ impl AccountSelector {
     ) -> Result<(), QueueRejection> {
         let config = context.policy.smart_scheduling();
         let queue_weight = config.weights()[5];
-        if context.policy.strategy() != RotationStrategy::Smart || queue_weight == 0.0 {
+        if queue_weight == 0.0 {
             return waiting.wait(keys).await;
         }
         // 账号信号在队列锁外评分，锁内只读取实时队长并查表，避免扫描候选阻塞其他等待者
@@ -1144,11 +1049,6 @@ impl AccountSelector {
             return Some(AccountSchedulingBlocker::OutsideClientScope);
         }
         if !context.eligibility.bypasses_local_eligibility() {
-            if context.policy.degraded_account_action() == DegradedAccountAction::Cooldown
-                && candidate.account.quality_state() == AccountQualityState::Degraded
-            {
-                return Some(AccountSchedulingBlocker::QualityDegraded);
-            }
             let status = candidate
                 .account
                 .status_projection(context.now, candidate.signals.cooldown)

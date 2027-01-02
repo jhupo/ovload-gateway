@@ -1216,7 +1216,7 @@ fn request_policy_snapshot(
         ModelCapabilities::new(BTreeSet::from([OperationKind::Generate]), Some(16_000));
     RuntimeSnapshot::new(
         ConfigRevision::new(1).unwrap(),
-        ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None),
+        ovload_core::settings::SettingsValues::new(2, Default::default(), None, None),
         providers.to_vec(),
         providers
             .iter()
@@ -1960,7 +1960,7 @@ fn model_routing_cannot_expand_the_frozen_key_model_scope() {
             ModelCapabilities::new(BTreeSet::from([OperationKind::Generate]), Some(16_000));
         let snapshot = RuntimeSnapshot::new(
             ConfigRevision::new(1).unwrap(),
-            ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None),
+            ovload_core::settings::SettingsValues::new(2, Default::default(), None, None),
             vec![kind.clone()],
             ["gpt-start", "gpt-blocked"]
                 .into_iter()
@@ -2213,7 +2213,7 @@ fn fallback_observation_snapshot(reference: ExtensionSetReference) -> RuntimeSna
         ModelCapabilities::new(BTreeSet::from([OperationKind::Generate]), Some(16_000));
     RuntimeSnapshot::new(
         ConfigRevision::new(1).unwrap(),
-        ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None),
+        ovload_core::settings::SettingsValues::new(2, Default::default(), None, None),
         providers.to_vec(),
         providers
             .iter()
@@ -3289,7 +3289,6 @@ fn direct_realtime_models_follow_scope_without_a_token_tariff() {
                 ConfigRevision::new(1).unwrap(),
                 ovload_core::settings::SettingsValues::new(
                     1,
-                    "smart",
                     Default::default(),
                     None,
                     None,
@@ -4176,7 +4175,7 @@ fn probe_snapshot() -> RuntimeSnapshot {
         ModelCapabilities::new(BTreeSet::from([OperationKind::Generate]), Some(16_000));
     RuntimeSnapshot::new(
         ConfigRevision::new(1).expect("config revision"),
-        ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+        ovload_core::settings::SettingsValues::new(1, Default::default(), None, None),
         vec![provider.clone()],
         vec![ProviderModel::new(
             provider,
@@ -4192,7 +4191,7 @@ fn client_snapshot() -> RuntimeSnapshot {
     let provider = ProviderKind::new("openai").expect("provider kind");
     RuntimeSnapshot::new(
         ConfigRevision::new(1).expect("config revision"),
-        ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+        ovload_core::settings::SettingsValues::new(1, Default::default(), None, None),
         vec![provider.clone()],
         Vec::new(),
         vec![ClientPolicy::new(
@@ -4231,7 +4230,7 @@ fn start_snapshot_with_image_policy(
         ModelCapabilities::new(BTreeSet::from([OperationKind::Generate]), Some(16_000));
     RuntimeSnapshot::new(
         ConfigRevision::new(revision).expect("config revision"),
-        ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+        ovload_core::settings::SettingsValues::new(1, Default::default(), None, None),
         vec![provider.clone()],
         vec![ProviderModel::new(
             provider.clone(),
@@ -5096,7 +5095,7 @@ fn child_settings_recompute_key_scope_without_inheriting_parent_defaults() {
         .collect();
         let snapshot = RuntimeSnapshot::new(
             ConfigRevision::new(1).unwrap(),
-            ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+            ovload_core::settings::SettingsValues::new(1, Default::default(), None, None),
             vec![provider],
             vec![],
             policies,

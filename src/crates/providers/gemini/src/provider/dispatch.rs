@@ -528,16 +528,33 @@ pub fn stream_attempt(
                                 Some("PERMISSION_DENIED" | "CONSUMER_INVALID")))
                         })
                 });
-                if invalid_key || key_permission_error {
-                    write_credential_state(&provider, &active_account, &context,
-                        CredentialState::Invalid, Some(AccountErrorReason::CredentialInvalid)).await;
-                }
-                if let Some(delay) = failure.relay_cooldown() {
-                    let result = provider.ports().cooldowns().put_if_later(ProviderCooldown::new(
-                        active_account.id().clone(), active_account.revision(), SystemTime::now() + delay,
-                    )).await;
-                    if result.is_err() {
-                        tracing::warn!(account_id = %active_account.id(), "Gemini cooldown write failed");
+                let policy = active_account.effective_api_retry_policy();
+                let failure = policy.apply_retry_intent(failure);
+                match policy.classify_failure(
+                    &failure,
+                    invalid_key || key_permission_error,
+                    failure.relay_cooldown(),
+                ) {
+                    ovload_core::account::ApiAccountFailureAction::Ignore => {}
+                    ovload_core::account::ApiAccountFailureAction::MarkInvalid => {
+                        write_credential_state(
+                            &provider,
+                            &active_account,
+                            &context,
+                            CredentialState::Invalid,
+                            Some(AccountErrorReason::CredentialInvalid),
+                        )
+                        .await;
+                    }
+                    ovload_core::account::ApiAccountFailureAction::Cooldown(delay) => {
+                        let result = provider.ports().cooldowns().put_if_later(ProviderCooldown::new(
+                            active_account.id().clone(),
+                            active_account.revision(),
+                            SystemTime::now() + delay,
+                        )).await;
+                        if result.is_err() {
+                            tracing::warn!(account_id = %active_account.id(), "Gemini cooldown write failed");
+                        }
                     }
                 }
                 Err(failure)?;
@@ -1876,7 +1893,7 @@ mod stream_completion_tests {
 
         let snapshot = RuntimeSnapshot::new(
             ConfigRevision::new(1).unwrap(),
-            SettingsValues::new(3, "smart", Default::default(), None, None),
+            SettingsValues::new(3, Default::default(), None, None),
             vec![kind.clone()],
             vec![ProviderModel::new(
                 kind.clone(),

@@ -648,8 +648,8 @@ impl AccountStore for PgAdminAccountStore {
         if command.os_persona.is_some() {
             changed_fields.push("client_os_persona".to_owned());
         }
-        if command.quality_schedule_override.is_some() {
-            changed_fields.push("quality_schedule_override".to_owned());
+        if command.api_retry_policy.is_some() {
+            changed_fields.push("api_retry_policy".to_owned());
         }
         if command.model_access.is_some() {
             changed_fields.push("model_access".to_owned());
@@ -667,7 +667,7 @@ impl AccountStore for PgAdminAccountStore {
             .accounts
             .batch_update_provider_accounts_admin(BatchUpdateProviderAccountsAdmin {
                 os_persona: command.os_persona,
-                quality_schedule_override: command.quality_schedule_override,
+                api_retry_policy: command.api_retry_policy,
                 expected_revision: store_revision(command.expected_revision)?,
                 account_ids: vec![command.account_id.clone()],
                 name: command.name,
@@ -833,7 +833,7 @@ impl AccountStore for PgAdminAccountStore {
             .accounts
             .batch_update_provider_accounts_admin(BatchUpdateProviderAccountsAdmin {
                 os_persona: None,
-                quality_schedule_override: None,
+                api_retry_policy: None,
                 expected_revision: store_revision(command.expected_revision)?,
                 account_ids: command.account_ids,
                 name: None,
@@ -984,6 +984,9 @@ pub(super) fn prepare_import(
         if settings.notes.is_some() {
             changed_fields.push("notes".to_owned());
         }
+        if settings.api_retry_policy.is_some() {
+            changed_fields.push("api_retry_policy".to_owned());
+        }
     }
     Ok(ImportProviderAccounts {
         settings,
@@ -1064,8 +1067,8 @@ pub(super) fn prepare_rotation(
         if settings.os_persona.is_some() {
             changed_fields.push("client_os_persona".to_owned());
         }
-        if settings.quality_schedule_override.is_some() {
-            changed_fields.push("quality_schedule_override".to_owned());
+        if settings.api_retry_policy.is_some() {
+            changed_fields.push("api_retry_policy".to_owned());
         }
         if settings.model_access.is_some() {
             changed_fields.push("model_access".to_owned());
@@ -1085,7 +1088,6 @@ pub(super) fn prepare_rotation(
         scope,
         profile: UpdateProviderAccount {
             os_persona: None,
-            quality_schedule_override: None,
             id: account_id.as_str().to_owned(),
             name: prepared.name,
             email: prepared.email,

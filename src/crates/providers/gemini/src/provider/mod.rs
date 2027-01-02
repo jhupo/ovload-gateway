@@ -409,7 +409,6 @@ impl GeminiProvider {
             latest.revision(),
             ProviderAccountUpdate {
                 os_persona: None,
-                quality_schedule_override: None,
                 account_id: latest.id().clone(),
                 name: latest.name().to_owned(),
                 email: latest.email().map(str::to_owned),

@@ -25,7 +25,7 @@ mod request_settings;
 mod snapshot;
 
 fn settings() -> ovload_core::settings::SettingsValues {
-    ovload_core::settings::SettingsValues::new(3, "smart", BTreeMap::new(), None, None)
+    ovload_core::settings::SettingsValues::new(3, BTreeMap::new(), None, None)
 }
 
 fn capabilities() -> ModelCapabilities {

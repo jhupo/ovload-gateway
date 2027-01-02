@@ -55,6 +55,7 @@ pub(crate) fn parse_error_reason(value: Option<String>) -> StoreResult<Option<Ac
 pub struct ProviderAccountSummary {
     pub os_persona: ovload_core::account::AccountOsPersona,
     pub quality: Option<ovload_core::account::AccountQualitySnapshot>,
+    pub api_retry_policy: Option<ovload_core::account::AccountApiRetryPolicy>,
     pub outbound_proxy_id: Option<String>,
     pub outbound_proxy_enabled: bool,
     pub request_location: Option<ovload_core::account::RequestLocation>,
@@ -110,6 +111,7 @@ impl fmt::Debug for ProviderAccountRecord {
 pub struct NewProviderAccount {
     pub os_persona: ovload_core::account::AccountOsPersona,
     pub quality: Option<ovload_core::account::AccountQualitySnapshot>,
+    pub api_retry_policy: Option<ovload_core::account::AccountApiRetryPolicy>,
     pub outbound_proxy: Option<ovload_core::account::OutboundProxy>,
     pub id: String,
     pub provider_kind: String,
@@ -134,7 +136,6 @@ pub struct NewProviderAccount {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateProviderAccount {
     pub os_persona: Option<ovload_core::account::AccountOsPersona>,
-    pub quality_schedule_override: Option<Option<bool>>,
     pub id: String,
     pub name: String,
     pub email: Option<String>,
@@ -164,6 +165,14 @@ impl NewProviderAccount {
             require_nonempty(ENTITY, "upstream_user_id", upstream_user_id)?;
         }
         require_nonempty(ENTITY, "authentication_kind", &self.authentication_kind)?;
+        if let Some(policy) = &self.api_retry_policy {
+            if self.authentication_kind != "api_key" {
+                return Err(invalid("api_retry_policy is only supported for api_key accounts"));
+            }
+            policy
+                .validate()
+                .map_err(|_| invalid("invalid api_retry_policy"))?;
+        }
         if !self.has_refresh_token && self.next_refresh_at.is_some() {
             return Err(invalid("next_refresh_at requires a refresh token"));
         }
@@ -214,6 +223,20 @@ impl ImportProviderAccounts {
     pub fn validate(&self) -> StoreResult<()> {
         if let Some(settings) = &self.settings {
             repository::validate_batch_update_group_ids(&settings.group_ids)?;
+            if let Some(policy) = &settings.api_retry_policy {
+                policy
+                    .validate()
+                    .map_err(|_| invalid("invalid api_retry_policy"))?;
+                if self
+                    .accounts
+                    .iter()
+                    .any(|account| account.authentication_kind != "api_key")
+                {
+                    return Err(invalid(
+                        "api_retry_policy is only supported for api_key accounts",
+                    ));
+                }
+            }
         }
         self.scope.validate()?;
         if self.accounts.is_empty() || self.accounts.len() > MAX_ADMIN_IMPORT_BATCH {
@@ -264,7 +287,7 @@ impl fmt::Debug for RotateProviderAccount {
 #[derive(Debug, Clone)]
 pub struct BatchUpdateProviderAccountsAdmin {
     pub os_persona: Option<ovload_core::account::AccountOsPersona>,
-    pub quality_schedule_override: Option<Option<bool>>,
+    pub api_retry_policy: Option<ovload_core::account::AccountApiRetryPolicy>,
     pub name: Option<String>,
     pub expected_revision: Revision,
     pub outbound_proxy: Option<ovload_admin::model::proxies::AccountProxySelection>,
@@ -340,7 +363,7 @@ impl ProviderAccountStateUpdate {
 
 pub(crate) const ACCOUNT_SELECT: &str = "select coalesce(proxy_enabled, true) as outbound_proxy_enabled, coalesce(max_websocket_connections, 0) as outbound_proxy_max_websocket_connections, coalesce(ip_family, 'auto') as outbound_proxy_ip_family, auto_location, detected_location_json, location_country, location_region, location_city, location_timezone, outbound_proxy_id, outbound_proxy_url, id, provider_kind, name, notes, email, upstream_user_id,
             upstream_account_id, plan_type, authentication_kind, provider_credentials_json, credential_revision,
-            has_refresh_token, access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, model_access_json, credential_state,
+            has_refresh_token, access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, api_retry_policy_json, model_access_json, credential_state,
             provider_quota_json, quota_access_state, quota_evidence, quota_access_observed_at, quota_reset_at,
             last_error_reason, last_error_message,
             credential_observed_at, quota_observed_at, created_at, updated_at
@@ -351,7 +374,7 @@ pub(crate) const ACCOUNT_SELECT: &str = "select coalesce(proxy_enabled, true) as
 
 pub(crate) const ACCOUNT_SELECT_BY_IDS: &str = "select coalesce(proxy_enabled, true) as outbound_proxy_enabled, coalesce(max_websocket_connections, 0) as outbound_proxy_max_websocket_connections, coalesce(ip_family, 'auto') as outbound_proxy_ip_family, auto_location, detected_location_json, location_country, location_region, location_city, location_timezone, outbound_proxy_id, outbound_proxy_url, id, provider_kind, name, notes, email, upstream_user_id,
             upstream_account_id, plan_type, authentication_kind, provider_credentials_json, credential_revision,
-            has_refresh_token, access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, model_access_json, credential_state,
+            has_refresh_token, access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, api_retry_policy_json, model_access_json, credential_state,
             provider_quota_json, quota_access_state, quota_evidence, quota_access_observed_at, quota_reset_at,
             last_error_reason, last_error_message,
             credential_observed_at, quota_observed_at, created_at, updated_at
@@ -363,7 +386,7 @@ pub(crate) const ACCOUNT_SELECT_BY_IDS: &str = "select coalesce(proxy_enabled, t
 
 pub(crate) const REFRESH_CANDIDATES_SELECT: &str = "select coalesce(proxy_enabled, true) as outbound_proxy_enabled, coalesce(max_websocket_connections, 0) as outbound_proxy_max_websocket_connections, coalesce(ip_family, 'auto') as outbound_proxy_ip_family, auto_location, detected_location_json, location_country, location_region, location_city, location_timezone, outbound_proxy_id, outbound_proxy_url, id, provider_kind, name, notes, email, upstream_user_id,
             upstream_account_id, plan_type, authentication_kind, provider_credentials_json, credential_revision,
-            has_refresh_token, access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, model_access_json, credential_state,
+            has_refresh_token, access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, api_retry_policy_json, model_access_json, credential_state,
             provider_quota_json, quota_access_state, quota_evidence, quota_access_observed_at, quota_reset_at,
             last_error_reason, last_error_message,
             credential_observed_at, quota_observed_at, created_at, updated_at
@@ -448,6 +471,7 @@ pub(crate) fn core_account_from_summary(
     .with_scheduling(summary.concurrency_limit, summary.weight)
     .with_os_persona(summary.os_persona)
     .with_quality(summary.quality)
+    .with_api_retry_policy(summary.api_retry_policy)
     .with_model_access(summary.model_access)
     .with_outbound_proxy(
         summary
@@ -493,6 +517,8 @@ pub(crate) fn account_summary_from_row(
             &get::<String>(&row, "client_os_persona")?,
         ).ok_or_else(|| invalid("invalid account OS persona"))?,
         quality: get::<Option<sqlx::types::Json<_>>>(&row, "quality_status_json")?.map(|json| json.0),
+        api_retry_policy: get::<Option<sqlx::types::Json<_>>>(&row, "api_retry_policy_json")?
+            .map(|json| json.0),
         outbound_proxy_id: get(&row, "outbound_proxy_id")?,
         outbound_proxy_enabled: get(&row, "outbound_proxy_enabled")?,
         request_location: super::super::proxies::effective_location_from_row(&row)?,

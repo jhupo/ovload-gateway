@@ -1276,7 +1276,6 @@ pub struct DashboardResult {
     pub health_timeline: HealthTimeline,
     pub wire_profiles: Vec<DashboardWireProfile>,
     pub capacity: DashboardCapacity,
-    pub rotation_strategy: super::settings::RotationStrategy,
 }
 
 /// 洞察健康时间点的语义结果

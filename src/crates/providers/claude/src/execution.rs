@@ -216,7 +216,7 @@ async fn http_phase<T>(
 #[cfg(test)]
 #[test]
 fn token_count_privacy_redacts_or_rejects_before_serialization() {
-    use ovload_core::account::{AccountConcurrency, AccountSelectionPolicy, RotationStrategy};
+    use ovload_core::account::{AccountConcurrency, AccountSelectionPolicy};
     use ovload_core::engine::{ModelRequestId, RequestAttemptContext};
     use ovload_core::lifecycle::{CancellationToken, Deadline};
     use ovload_core::policy::ClientApiKeyId;
@@ -243,7 +243,7 @@ fn token_count_privacy_redacts_or_rejects_before_serialization() {
             ClientApiKeyId::new("test-key").unwrap()).with_privacy(Some(Arc::new(Redaction(reject))));
         let context = AttemptContext::new(request, std::num::NonZeroU32::MIN,
             Deadline::from_timeout(std::time::SystemTime::now(), None).unwrap(),
-            AccountSelectionPolicy::new(RotationStrategy::RoundRobin, AccountConcurrency::Unlimited),
+            AccountSelectionPolicy::new(AccountConcurrency::Unlimited),
             Default::default(), None, CancellationToken::new());
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert("x-sensitive", HeaderValue::from_static("test"));
@@ -405,10 +405,13 @@ pub(crate) fn stream_operation(
         )?;
         yield ProviderEvent::observation(observation.clone());
         if !response.status().is_success() {
-            let failure = http_phase(
+            let mut failure = http_phase(
                 context.cancellation(), context.deadline(), None, UpstreamSendState::Sent,
                 async { Ok(status_error(response).await) },
             ).await?;
+            if account.authentication_kind() == "api_key" {
+                failure = account.effective_api_retry_policy().apply_retry_intent(failure);
+            }
             provider.record_failure(&account, &failure).await;
             Err(failure)?;
             return;
@@ -883,10 +886,13 @@ fn count_tokens_stream(
             build_claude_observation(&response, elapsed_ms(context.timing_started_at()), None)?;
         yield ProviderEvent::observation(observation);
         if !response.status().is_success() {
-            let failure = http_phase(
+            let mut failure = http_phase(
                 context.cancellation(), context.deadline(), Some(timeout_at), UpstreamSendState::Sent,
                 async { Ok(status_error(response).await) },
             ).await?;
+            if account.authentication_kind() == "api_key" {
+                failure = account.effective_api_retry_policy().apply_retry_intent(failure);
+            }
             provider.record_failure(&account, &failure).await;
             Err(failure)?;
             return;
@@ -1146,8 +1152,15 @@ impl UpstreamAccountConnection for ManagedClaudeConnection {
         )
         .map(|b| b.calculated_cost())
     }
-    fn record_failure(&self, failure: ProviderError) -> BoxFuture<'_, ProviderError> {
+    fn record_failure(&self, mut failure: ProviderError) -> BoxFuture<'_, ProviderError> {
         Box::pin(async move {
+            if self.selected.account.authentication_kind() == "api_key" {
+                failure = self
+                    .selected
+                    .account
+                    .effective_api_retry_policy()
+                    .apply_retry_intent(failure);
+            }
             self.provider
                 .record_failure(&self.selected.account, &failure)
                 .await;

@@ -24,9 +24,8 @@ use crate::model::provider_credentials::{
     PrepareCredentialImport, PrepareCredentialRefresh, PrepareCredentialRotation,
     PreparedAuthorizationCommit, PreparedCredentialImport, PreparedCredentialRotation,
     ProviderExport, ProviderExportCredentialInput, ProviderModelCatalogDocument, ProviderModels,
-    ProviderProfileAvatar, ProviderProfileStatistics, ProviderQuota, ProviderQuotaReadRequest,
-    ProviderQuotaRequest, ProviderResetCreditResult, ProviderResetCredits, ProviderSubscription,
-    explicit_plan_type,
+    ProviderQuota, ProviderQuotaReadRequest, ProviderQuotaRequest, ProviderResetCreditResult,
+    ProviderResetCredits, explicit_plan_type,
 };
 
 /// 按原生 Token 口径计算的报价输入，额外费用由调用方处理
@@ -51,12 +50,6 @@ pub enum ProviderAdminErrorKind {
     UpstreamPermissionDenied,
     BadGateway,
     Internal,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ProfileCredentialRevisions {
-    pub selected: ovload_core::account::CredentialRevision,
-    pub verified: ovload_core::account::CredentialRevision,
 }
 
 /// 不携带 OAuth 请求材料的管理错误
@@ -440,46 +433,6 @@ pub trait ProviderAdmin: Send + Sync {
             .await
         }))
         .await
-    }
-
-    /// 查询 Provider 官方个人资料统计；不支持该能力的 Provider 使用默认拒绝
-    /// 只由个人信息显式查询，不在额度刷新或后台任务中预取
-    async fn subscription(
-        &self,
-        _account_id: &ProviderAccountId,
-    ) -> Result<Option<ProviderSubscription>, ProviderAdminError> {
-        Err(ProviderAdminError::new(ProviderAdminErrorKind::Unsupported))
-    }
-
-    async fn profile_statistics(
-        &self,
-        _account_id: &ProviderAccountId,
-    ) -> Result<ProviderProfileStatistics, ProviderAdminError> {
-        Err(ProviderAdminError::new(ProviderAdminErrorKind::Unsupported))
-    }
-
-    /// Profile and its selected and verified credential revisions, if the provider refreshes on read.
-    async fn profile_statistics_with_revision(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<
-        (
-            ProviderProfileStatistics,
-            Option<ProfileCredentialRevisions>,
-        ),
-        ProviderAdminError,
-    > {
-        self.profile_statistics(account_id)
-            .await
-            .map(|profile| (profile, None))
-    }
-
-    /// 打开 Provider 官方头像字节流；不支持该能力的 Provider 使用默认拒绝
-    async fn profile_avatar(
-        &self,
-        _account_id: &ProviderAccountId,
-    ) -> Result<ProviderProfileAvatar, ProviderAdminError> {
-        Err(ProviderAdminError::new(ProviderAdminErrorKind::Unsupported))
     }
 
     /// 查询 Provider 主动额度重置卡；不支持该能力的 Provider 使用默认拒绝

@@ -50,7 +50,6 @@ pub(super) fn proxy_selection(
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListQuery {
-    pub quality_states: Option<String>,
     pub page: Option<u32>,
     pub page_size: Option<u32>,
     pub provider: Option<String>,
@@ -213,11 +212,6 @@ impl ListQuery {
             _ => return Err(WireValidationError::new("sort")),
         };
         Ok(AccountListQuery {
-            quality_states: self.quality_states.as_deref().into_iter()
-                .flat_map(|states| states.split(','))
-                .map(|state| ovload_core::account::AccountQualityState::parse(state)
-                    .ok_or_else(|| WireValidationError::new("qualityStates")))
-                .collect::<Result<_, _>>()?,
             page,
             page_size: PageSize::new(
                 u16::try_from(page_size).map_err(|_| WireValidationError::new("pageSize"))?,
@@ -317,8 +311,8 @@ pub struct AccountView {
     pub capacity: AccountCapacityView,
     pub weight: u16,
     pub client_os_persona: ovload_core::account::AccountOsPersona,
-    pub quality_status: Option<ovload_core::account::AccountQualitySnapshot>,
-    pub quality_probing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_retry_policy: Option<ovload_core::account::AccountApiRetryPolicy>,
     pub model_access: ovload_core::account::AccountModelAccess,
     pub access_token_expires_at: Option<String>,
     pub access_token_expires_at_display: Option<String>,
@@ -345,9 +339,6 @@ pub struct AccountCapacityView {
 pub struct AccountCapabilitiesView {
     pub quota: bool,
     pub quota_refresh: bool,
-    pub profile: bool,
-    pub subscription: bool,
-    pub avatar: bool,
     pub reset_credits: bool,
     pub consume_reset_credit: bool,
 }
@@ -357,9 +348,6 @@ impl From<ovload_admin::model::accounts::ProviderAccountCapabilities> for Accoun
         Self {
             quota: value.quota,
             quota_refresh: value.quota_refresh,
-            profile: value.profile,
-            subscription: value.subscription,
-            avatar: value.avatar,
             reset_credits: value.reset_credits,
             consume_reset_credit: value.consume_reset_credit,
         }
@@ -592,33 +580,6 @@ impl AccountIdQuery {
     }
 }
 
-/// 头像 GET 的固定 query；`version` 只参与浏览器缓存键，不进入上游请求
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AccountProfileAvatarQuery {
-    pub account_id: String,
-    pub version: Option<String>,
-}
-
-impl AccountProfileAvatarQuery {
-    pub fn validate(&self) -> Result<(), WireValidationError> {
-        require_account_id(&self.account_id, "accountId")?;
-        if self.version.as_deref().is_some_and(|version| {
-            version.is_empty()
-                || version.len() > MAX_AVATAR_VERSION_BYTES
-                || !version.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        }) {
-            return Err(WireValidationError::new("version"));
-        }
-        Ok(())
-    }
-
-    pub(super) fn into_id(self) -> Result<ProviderAccountId, WireValidationError> {
-        self.validate()?;
-        ProviderAccountId::new(self.account_id).map_err(|_| WireValidationError::new("accountId"))
-    }
-}
-
 /// 账号运行期动作
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -713,13 +674,6 @@ pub struct AccountTestQuery {
 }
 fn regular_test_mode() -> String {
     "regular".to_owned()
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-pub struct QualityProbeRequest {
-    pub model: Option<UpstreamModelId>,
-    pub reasoning_effort: Option<String>,
 }
 
 pub(super) fn validate_reasoning_effort(effort: Option<&str>) -> Result<(), WireValidationError> {
@@ -822,200 +776,6 @@ pub struct AccountDetailData {
     pub account: AccountView,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credential_configuration: Option<serde_json::Value>,
-}
-
-/// 个人资料、累计统计与订阅的统一响应
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountPersonalInfoData {
-    pub profile: Option<AccountProfileStatisticsData>,
-    pub profile_error: Option<String>,
-    pub subscription: Option<AccountSubscriptionData>,
-    pub subscription_error: Option<String>,
-}
-
-impl From<(AccountPersonalInfo, crate::time::TimePresenter)> for AccountPersonalInfoData {
-    fn from((info, time): (AccountPersonalInfo, crate::time::TimePresenter)) -> Self {
-        let (profile, profile_error) = match info.profile {
-            Ok(profile) => (
-                Some(AccountProfileStatisticsData::from((profile, time))),
-                None,
-            ),
-            Err(error) => (None, Some(error.message().to_owned())),
-        };
-        Self {
-            profile,
-            profile_error,
-            subscription: info
-                .subscription
-                .map(|value| AccountSubscriptionData::from((value, time))),
-            subscription_error: info
-                .subscription_error
-                .map(|error| error.message().to_owned()),
-        }
-    }
-}
-
-/// 按需读取的订阅安全字段，不暴露原始上游响应
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountSubscriptionData {
-    pub starts_at: Option<String>,
-    pub starts_at_display: Option<String>,
-    pub expires_at: String,
-    pub expires_at_display: String,
-    pub will_renew: Option<bool>,
-    pub billing_period: Option<String>,
-    pub billing_currency: Option<String>,
-    pub observed_at: String,
-    pub observed_at_display: String,
-}
-
-impl From<(ProviderSubscription, crate::time::TimePresenter)> for AccountSubscriptionData {
-    fn from((subscription, time): (ProviderSubscription, crate::time::TimePresenter)) -> Self {
-        Self {
-            starts_at_display: subscription
-                .starts_at
-                .as_ref()
-                .map(|value| time.datetime(value)),
-            starts_at: subscription.starts_at.map(|value| value.to_rfc3339()),
-            expires_at_display: time.datetime(&subscription.expires_at),
-            expires_at: subscription.expires_at.to_rfc3339(),
-            will_renew: subscription.will_renew,
-            billing_period: subscription.billing_period,
-            billing_currency: subscription.billing_currency,
-            observed_at_display: time.datetime(&subscription.observed_at),
-            observed_at: subscription.observed_at.to_rfc3339(),
-        }
-    }
-}
-
-/// Provider 官方个人资料统计响应
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountProfileStatisticsData {
-    pub activity_calendar: Option<ProfileActivityCalendar>,
-    pub display_name: Option<String>,
-    pub username: Option<String>,
-    pub image_url: Option<String>,
-    pub plan_type: Option<String>,
-    pub has_stats_error: bool,
-    pub summary: AccountProfileStatisticsSummaryView,
-    pub daily_usage: Option<Vec<AccountProfileDailyUsageView>>,
-    pub activity_insights: AccountProfileActivityInsightsView,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountProfileStatisticsSummaryView {
-    pub total_text_tokens: Option<u64>,
-    pub peak_tokens: Option<u64>,
-    pub longest_task_duration_ms: Option<u64>,
-    pub current_streak_days: Option<u64>,
-    pub longest_streak_days: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountProfileDailyUsageView {
-    pub date: String,
-    pub tokens: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountProfileActivityInsightsView {
-    pub fast_mode_percent: Option<f64>,
-    pub reasoning_effort: Option<String>,
-    pub reasoning_effort_percent: Option<f64>,
-    pub skills_explored: Option<u64>,
-    pub total_skills_used: Option<u64>,
-    pub total_threads: Option<u64>,
-    pub invocations: Option<Vec<AccountProfileInvocationView>>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountProfileInvocationView {
-    #[serde(rename = "type")]
-    pub invocation_type: String,
-    pub plugin_id: Option<String>,
-    pub plugin_name: Option<String>,
-    pub skill_id: Option<String>,
-    pub skill_name: Option<String>,
-    pub usage_count: Option<u64>,
-}
-
-impl From<(ProviderProfileStatistics, crate::time::TimePresenter)>
-    for AccountProfileStatisticsData
-{
-    fn from((statistics, time): (ProviderProfileStatistics, crate::time::TimePresenter)) -> Self {
-        Self {
-            activity_calendar: statistics
-                .daily_usage
-                .as_deref()
-                .and_then(|daily| profile_activity_calendar(daily, time.today())),
-            display_name: statistics.display_name,
-            username: statistics.username,
-            image_url: statistics.image_url,
-            plan_type: statistics.plan_type,
-            has_stats_error: statistics.has_stats_error,
-            summary: profile_statistics_summary_view(statistics.summary),
-            daily_usage: statistics
-                .daily_usage
-                .map(|daily| daily.into_iter().map(profile_daily_usage_view).collect()),
-            activity_insights: profile_activity_insights_view(statistics.activity_insights),
-        }
-    }
-}
-
-const fn profile_statistics_summary_view(
-    summary: ProviderProfileStatisticsSummary,
-) -> AccountProfileStatisticsSummaryView {
-    AccountProfileStatisticsSummaryView {
-        total_text_tokens: summary.total_text_tokens,
-        peak_tokens: summary.peak_tokens,
-        longest_task_duration_ms: summary.longest_task_duration_ms,
-        current_streak_days: summary.current_streak_days,
-        longest_streak_days: summary.longest_streak_days,
-    }
-}
-
-fn profile_daily_usage_view(daily: ProviderProfileDailyUsage) -> AccountProfileDailyUsageView {
-    AccountProfileDailyUsageView {
-        date: daily.date.to_string(),
-        tokens: daily.tokens,
-    }
-}
-
-fn profile_activity_insights_view(
-    insights: ProviderProfileActivityInsights,
-) -> AccountProfileActivityInsightsView {
-    AccountProfileActivityInsightsView {
-        fast_mode_percent: insights.fast_mode_percent,
-        reasoning_effort: insights.reasoning_effort,
-        reasoning_effort_percent: insights.reasoning_effort_percent,
-        skills_explored: insights.skills_explored,
-        total_skills_used: insights.total_skills_used,
-        total_threads: insights.total_threads,
-        invocations: insights.invocations.map(|invocations| {
-            invocations
-                .into_iter()
-                .map(profile_invocation_view)
-                .collect()
-        }),
-    }
-}
-
-fn profile_invocation_view(invocation: ProviderProfileInvocation) -> AccountProfileInvocationView {
-    AccountProfileInvocationView {
-        invocation_type: invocation.invocation_type,
-        plugin_id: invocation.plugin_id,
-        plugin_name: invocation.plugin_name,
-        skill_id: invocation.skill_id,
-        skill_name: invocation.skill_name,
-        usage_count: invocation.usage_count,
-    }
 }
 
 /// 主动额度重置卡列表响应
@@ -1151,71 +911,6 @@ impl From<(DomainConnectionTestEvent, crate::time::TimePresenter)> for AccountCo
         data["timeDisplay"] = time.time(&now).into();
         Self { data }
     }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileActivityCalendar {
-    pub range_label: String,
-    pub weeks: Vec<ProfileActivityWeek>,
-}
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileActivityWeek {
-    pub key: String,
-    pub month_label: Option<String>,
-    pub cells: Vec<ProfileActivityCell>,
-}
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileActivityCell {
-    pub date: String,
-    pub date_display: String,
-    pub tokens: u64,
-    pub is_future: bool,
-}
-fn profile_activity_calendar(
-    daily: &[ProviderProfileDailyUsage],
-    today: chrono::NaiveDate,
-) -> Option<ProfileActivityCalendar> {
-    use chrono::{Datelike as _, Days};
-    let week_start =
-        today.checked_sub_days(Days::new(u64::from(today.weekday().num_days_from_sunday())))?;
-    let start = week_start.checked_sub_days(Days::new(51 * 7))?;
-    let mut counts = std::collections::BTreeMap::<_, u64>::new();
-    for entry in daily {
-        if entry.date >= start && entry.date <= today {
-            let value = counts.entry(entry.date).or_default();
-            *value = value.saturating_add(entry.tokens);
-        }
-    }
-    let mut weeks = Vec::with_capacity(52);
-    for index in 0..52 {
-        let mut cells = Vec::with_capacity(7);
-        let mut month_label = None;
-        let week = start.checked_add_days(Days::new(index * 7))?;
-        for day in 0..7 {
-            let date = week.checked_add_days(Days::new(day))?;
-            if date.day() == 1 {
-                month_label = Some(format!("{}月", date.month()));
-            }
-            cells.push(ProfileActivityCell {
-                date: date.to_string(),
-                date_display: format!("{}年{}月{}日", date.year(), date.month(), date.day()),
-                tokens: counts.get(&date).copied().unwrap_or_default(),
-                is_future: date > today,
-            });
-        }
-        weeks.push(ProfileActivityWeek {
-            key: week.to_string(),
-            month_label,
-            cells,
-        });
-    }
-    Some(ProfileActivityCalendar {
-        range_label: format!("{start} 至 {today}"),
-        weeks,
-    })
 }
 
 /// 账号自动使用临期重置卡开关

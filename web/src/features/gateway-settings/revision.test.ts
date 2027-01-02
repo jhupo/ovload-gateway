@@ -17,7 +17,6 @@ const snapshot: GatewaySettingsSnapshot = {
   refreshConcurrency: 2,
   maxConcurrentPerAccount: 5,
   softMaxTenantsPerAccount: 0,
-  qualityProbe: { enabled: false, intervalHours: 12, degradedAction: 'deprioritize', providerModels: {} },
   maxWaitingPerKey: 0,
   maxWaitingPerAccount: 0,
   concurrencyWaitTimeoutSeconds: 30,
@@ -25,7 +24,6 @@ const snapshot: GatewaySettingsSnapshot = {
   openaiAccountAffinity: 'strict',
   openaiAffinityConcurrencyWaitSeconds: 3,
   maxAccountRotations: 3,
-  retryableHttpStatuses: [],
   openaiSessionAffinityTtlHours: 24,
   responsesMaxDecompressedBodyBytes: 67_108_864,
   minCodexDesktopVersion: '26.825.6671',
@@ -57,7 +55,6 @@ const snapshot: GatewaySettingsSnapshot = {
   providerRequestProfiles: {
     fixture: { first: 'one', second: { enabled: true } },
   },
-  rotationStrategy: 'smart',
 }
 
 test('a price revision preserves unsaved gateway changes without mutating its baseline', () => {

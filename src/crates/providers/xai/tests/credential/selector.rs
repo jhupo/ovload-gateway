@@ -12,7 +12,6 @@ use ovload_core::account::{
     AccountSelectionPolicy, AccountWeight, CredentialCasOutcome, CredentialRevision,
     CredentialState, OpaqueProviderData, ProviderAccountId, ProviderAccountStore,
     ProviderAccountUpdate, QuotaAccessState, QuotaObservation, QuotaState, QuotaWriteOutcome,
-    RotationStrategy,
 };
 use ovload_core::policy::ClientApiKeyId;
 use ovload_core::provider_ports::{
@@ -190,16 +189,7 @@ impl SelectorFixture {
         excluded: BTreeSet<ProviderAccountId>,
         required_account: Option<ProviderAccountId>,
     ) -> GrokSessionSelection {
-        self.request_with_policy(excluded, required_account, RotationStrategy::Smart)
-    }
-
-    fn request_with_policy(
-        &self,
-        excluded: BTreeSet<ProviderAccountId>,
-        required_account: Option<ProviderAccountId>,
-        strategy: RotationStrategy,
-    ) -> GrokSessionSelection {
-        self.request_for_model_with_policy("grok-4.5", excluded, required_account, strategy)
+        self.request_for_model_with_excluded("grok-4.5", excluded, required_account)
     }
 
     fn request_for_model(
@@ -207,20 +197,14 @@ impl SelectorFixture {
         upstream_model: &str,
         required_account: Option<ProviderAccountId>,
     ) -> GrokSessionSelection {
-        self.request_for_model_with_policy(
-            upstream_model,
-            BTreeSet::new(),
-            required_account,
-            RotationStrategy::Smart,
-        )
+        self.request_for_model_with_excluded(upstream_model, BTreeSet::new(), required_account)
     }
 
-    fn request_for_model_with_policy(
+    fn request_for_model_with_excluded(
         &self,
         upstream_model: &str,
         excluded: BTreeSet<ProviderAccountId>,
         required_account: Option<ProviderAccountId>,
-        strategy: RotationStrategy,
     ) -> GrokSessionSelection {
         let provider = ovload_core::routing::ProviderKind::new("xai").expect("provider");
         let accounts = self
@@ -241,7 +225,7 @@ impl SelectorFixture {
             UpstreamModelId::new(upstream_model).expect("model"),
             excluded,
             required_account,
-            AccountSelectionPolicy::new(strategy, std::num::NonZeroU32::new(2).expect("limit")),
+            AccountSelectionPolicy::new(std::num::NonZeroU32::new(2).expect("limit")),
             SystemTime::now() + Duration::from_secs(30),
             Arc::new(FrozenAccountScope::new(
                 Arc::new(RuntimeAccountDirectory::new(accounts)),
@@ -870,7 +854,6 @@ async fn catalog_without_responses_support_excludes_only_unsupported_account() {
         .store
         .update_account(ProviderAccountUpdate {
             os_persona: None,
-            quality_schedule_override: None,
             account_id: supported_id.clone(),
             name: supported.name().to_owned(),
             email: supported.email().map(str::to_owned),
@@ -1023,35 +1006,6 @@ async fn smart_strategy_never_reuses_quota_projection_after_credential_rotation(
         .expect("current quota-ranked account");
 
     assert_eq!(selected.account_id(), &account_id("zzz-current-known"));
-}
-
-#[tokio::test]
-async fn quota_reset_strategy_uses_provider_reported_earliest_reset() {
-    let fixture = SelectorFixture::new(&["aaa-later-reset", "zzz-earlier-reset"]).await;
-    fixture
-        .seed_quota(
-            &account_id("aaa-later-reset"),
-            10.0,
-            Duration::from_secs(1_200),
-        )
-        .await;
-    fixture
-        .seed_quota(
-            &account_id("zzz-earlier-reset"),
-            90.0,
-            Duration::from_secs(600),
-        )
-        .await;
-    let request =
-        fixture.request_with_policy(BTreeSet::new(), None, RotationStrategy::QuotaResetPriority);
-
-    let session = fixture
-        .selector
-        .select(request)
-        .await
-        .expect("reset-ranked account");
-
-    assert_eq!(session.account_id(), &account_id("zzz-earlier-reset"));
 }
 
 #[tokio::test]
@@ -1357,7 +1311,6 @@ async fn model_access_excludes_a_required_xai_account_before_acquiring_a_lease()
             BTreeSet::new(),
             required,
             AccountSelectionPolicy::new(
-                RotationStrategy::Smart,
                 std::num::NonZeroU32::new(2).expect("limit"),
             )
             .with_queue(ovload_core::concurrency::ConcurrencyQueuePolicy {

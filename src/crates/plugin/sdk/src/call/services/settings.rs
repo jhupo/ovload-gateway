@@ -12,7 +12,6 @@ pub type ProviderRequestProfileUpdates =
     BTreeMap<String, Option<serde_json::Map<String, serde_json::Value>>>;
 pub type ModelMappings = BTreeMap<String, String>;
 pub type Revision = NonZeroU64;
-pub type RotationStrategy = String;
 pub type AccountAffinity = String;
 
 const fn default_openai_affinity_concurrency_wait_seconds() -> u32 {
@@ -99,7 +98,6 @@ pub struct PrivacyPreviewResult {
 #[serde(deny_unknown_fields)]
 pub struct RuntimeSettings {
     pub soft_max_tenants_per_account: u32,
-    pub quality_probe: QualityProbePolicy,
     pub codex_privacy_policy: CodexPrivacyPolicy,
     pub request_location_enabled: bool,
     pub request_location: RequestLocation,
@@ -114,8 +112,6 @@ pub struct RuntimeSettings {
     #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
     pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
-    #[serde(default)]
-    pub retryable_http_statuses: Vec<u16>,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
     pub smart_scheduling: SmartSchedulingConfig,
@@ -139,14 +135,12 @@ pub struct RuntimeSettings {
     pub request_profiles: ProviderRequestProfiles,
     pub config_revision: Revision,
     pub model_mappings: ModelMappings,
-    pub rotation_strategy: RotationStrategy,
     pub updated_at: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplaceRuntimeSettings {
     pub soft_max_tenants_per_account: u32,
-    pub quality_probe: QualityProbePolicy,
     pub codex_privacy_policy: CodexPrivacyPolicy,
     pub request_location_enabled: bool,
     pub request_location: RequestLocation,
@@ -161,8 +155,6 @@ pub struct ReplaceRuntimeSettings {
     #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
     pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
-    #[serde(default)]
-    pub retryable_http_statuses: Vec<u16>,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
     pub smart_scheduling: SmartSchedulingConfig,
@@ -188,7 +180,6 @@ pub struct ReplaceRuntimeSettings {
     /// 只覆盖提交的 Provider；未提交项保留当前持久值
     pub request_profile_updates: ProviderRequestProfileUpdates,
     pub model_mappings: ModelMappings,
-    pub rotation_strategy: RotationStrategy,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -223,21 +214,6 @@ pub struct RequestLocation {
     pub region: String,
     pub city: String,
     pub timezone: String,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DegradedAccountAction {
-    Deprioritize,
-    Cooldown,
-    TagOnly,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct QualityProbePolicy {
-    pub enabled: bool,
-    pub interval_hours: u32,
-    pub degraded_action: DegradedAccountAction,
-    pub provider_models: BTreeMap<String, String>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -378,7 +354,6 @@ impl From<RuntimeSettings> for ReplaceRuntimeSettings {
     fn from(settings: RuntimeSettings) -> Self {
         Self {
             soft_max_tenants_per_account: settings.soft_max_tenants_per_account,
-            quality_probe: settings.quality_probe,
             codex_privacy_policy: settings.codex_privacy_policy,
             request_location_enabled: settings.request_location_enabled,
             request_location: settings.request_location,
@@ -393,7 +368,6 @@ impl From<RuntimeSettings> for ReplaceRuntimeSettings {
             openai_affinity_concurrency_wait_seconds: settings
                 .openai_affinity_concurrency_wait_seconds,
             max_account_rotations: settings.max_account_rotations,
-            retryable_http_statuses: settings.retryable_http_statuses,
             openai_session_affinity_ttl_hours: settings.openai_session_affinity_ttl_hours,
             responses_max_decompressed_body_bytes: settings.responses_max_decompressed_body_bytes,
             smart_scheduling: settings.smart_scheduling,
@@ -423,7 +397,6 @@ impl From<RuntimeSettings> for ReplaceRuntimeSettings {
                 .map(|(provider, value)| (provider, Some(value)))
                 .collect(),
             model_mappings: settings.model_mappings,
-            rotation_strategy: settings.rotation_strategy,
         }
     }
 }

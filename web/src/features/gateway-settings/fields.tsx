@@ -1,11 +1,4 @@
 import { useTranslation } from 'react-i18next'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { SettingsToggle } from '@/components/settings-toggle'
 import { TextField } from '@/components/text-field'
 
@@ -62,45 +55,6 @@ export function GatewayField({
       spellCheck={false}
       onChange={(event) => onChange(event.target.value)}
     />
-  )
-}
-
-export function GatewaySelect({
-  id,
-  name,
-  value,
-  options,
-  onChange,
-  disabled = false,
-  namespace = 'gatewaySettings',
-}: {
-  id?: string
-  name: string
-  value: string
-  options: readonly string[]
-  onChange: (value: string) => void
-  disabled?: boolean
-  namespace?: string
-}) {
-  const { t } = useTranslation()
-  return (
-    <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger
-        id={id}
-        size='sm'
-        className='w-auto min-w-32'
-        aria-label={t(fieldKey(namespace, name))}
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option} value={option}>
-            {t(fieldKey(namespace, 'options.' + option))}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   )
 }
 

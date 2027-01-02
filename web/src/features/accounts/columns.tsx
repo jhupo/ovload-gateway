@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Brain, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import type { UpstreamAccount } from '@/api/upstream-accounts'
 import { isAccountPlatform } from '@/lib/upstream-platforms'
 import { cn } from '@/lib/utils'
@@ -55,7 +55,7 @@ export function accountColumns({
   onReauthorize: (account: UpstreamAccount) => void
   onDetail: (account: UpstreamAccount, panel: AccountPanel) => void
   onDelete: (account: UpstreamAccount) => void
-  send: (action: 'toggle' | 'refresh' | 'quota' | 'recover' | 'quality', account: UpstreamAccount) => void
+  send: (action: 'toggle' | 'refresh' | 'quota' | 'recover', account: UpstreamAccount) => void
 }): ColumnDef<UpstreamAccount>[] {
   return [
     ...(canManage
@@ -121,12 +121,6 @@ export function accountColumns({
         <DataTableColumnHeader column={column} title={tr('status')} />
       ),
       cell: ({ row }) => <AccountStatus account={row.original} />,
-    },
-    {
-      id: 'qualityStates',
-      accessorFn: (account) => account.qualityStatus?.state ?? 'unknown',
-      enableSorting: false,
-      enableHiding: false,
     },
     {
       id: 'planType',
@@ -243,10 +237,6 @@ export function accountColumns({
                   )}
                   <DropdownMenuItem onSelect={() => onTest(a)}>
                     {tr('testConnection')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem disabled={pending || !!a.qualityProbing} onSelect={() => send('quality', a)}>
-                    <Brain aria-hidden='true' />
-                    {tr('qualityProbe')}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     disabled={pending}

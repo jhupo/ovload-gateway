@@ -366,7 +366,6 @@ impl ProviderAdmin for XaiAdminProvider {
         ovload_admin::model::accounts::ProviderAccountCapabilities {
             quota: oauth,
             quota_refresh: oauth,
-            profile: oauth,
             ..Default::default()
         }
     }

@@ -407,7 +407,7 @@ fn cold_live_call_stream(request: ColdLiveCall) -> EventStream {
                     yield ProviderEvent::observation(observation);
                 }
                 apply_failure(&failure_context, &active_account, &failure).await;
-                Err(failure.error)?;
+                Err(apply_api_retry_intent(&active_account, failure.error))?;
                 return;
             }
         };

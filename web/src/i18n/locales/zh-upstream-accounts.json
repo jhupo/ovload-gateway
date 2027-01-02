@@ -1,27 +1,13 @@
 {
   "title": "上游账号",
-  "quality": "质量",
-  "qualityProbe": "降智检测",
-  "probing": "降智检测中…",
-  "probeStarted": "已开始降智检测",
-  "qualityStates": {
-    "normal": "质量正常",
-    "suspected": "疑似降智",
-    "degraded": "已降智",
-    "unknown": "未知"
-  },
-  "probe": {
-    "score": "得分",
-    "model": "模型",
-    "reasoningTokens": "推理令牌",
-    "checkedAt": "检测时间",
-    "lastProbeError": "检测错误"
-  },
   "deviceOs": "设备系统",
   "os": { "auto": "自动", "windows": "Windows", "macos": "macOS", "linux": "Linux" },
   "resetOs": "重置为自动",
-  "scheduledQuality": "定时降智检测",
-  "schedule": { "inherit": "继承", "enabled": "启用", "disabled": "禁用" },
+  "poolMode": "池模式",
+  "sameAccountMaxRetries": "同账号重试次数",
+  "sameAccountRetryStatuses": "同账号重试状态码",
+  "customErrorCodes": "自定义错误码",
+  "customErrorCodesList": "错误状态码",
   "geminiObservation": "Gemini 套餐与模型权限",
   "geminiPaidTier": "付费套餐",
   "geminiCurrentTier": "当前权益",

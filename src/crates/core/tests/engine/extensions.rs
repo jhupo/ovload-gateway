@@ -115,7 +115,7 @@ impl UpstreamAdapterPlan for AccountSelectionProbe {
 #[test]
 fn adapter_preselection_follows_only_the_current_attempt_account_owner() {
     use ovload_core::{
-        account::{AccountSelectionPolicy, ProviderAccountId, RotationStrategy},
+        account::{AccountSelectionPolicy, ProviderAccountId},
         engine::continuation::{ContinuationBinding, NativeContinuationPin, PreviousResponseId},
         engine::upstream_adapter::FrozenUpstreamAdapterPlan,
         engine::{
@@ -162,7 +162,7 @@ fn adapter_preselection_follows_only_the_current_attempt_account_owner() {
             ))),
             NonZeroU32::MIN,
             SystemTime::now() + Duration::from_secs(5),
-            AccountSelectionPolicy::new(RotationStrategy::RoundRobin, NonZeroU32::MIN),
+            AccountSelectionPolicy::new(NonZeroU32::MIN),
             AccountAttemptContext::new(
                 Default::default(),
                 required.map(|id| ProviderAccountId::new(id).unwrap()),

@@ -7,9 +7,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use chrono::{DateTime, Utc};
-use futures::TryStreamExt as _;
 use ovload_admin::model::Revision;
 use ovload_admin::model::accounts::AccountRecord;
 use ovload_admin::model::observability::{
@@ -25,11 +23,9 @@ use ovload_admin::model::provider_credentials::{
     PreparedCredentialCreate, PreparedCredentialImport, PreparedCredentialRotation,
     PreparedCredentialRotationFacts, ProviderDocument, ProviderExport,
     ProviderExportCredentialInput, ProviderModel, ProviderModelCatalogDocument, ProviderModels,
-    ProviderProfileActivityInsights, ProviderProfileAvatar, ProviderProfileAvatarStreamError,
-    ProviderProfileDailyUsage, ProviderProfileInvocation, ProviderProfileStatistics,
-    ProviderProfileStatisticsSummary, ProviderQuota, ProviderQuotaCredits,
+    ProviderQuota, ProviderQuotaCredits,
     ProviderQuotaReadRequest, ProviderQuotaRequest, ProviderQuotaWindow, ProviderQuotaWindowRole,
-    ProviderResetCredit, ProviderResetCreditResult, ProviderResetCredits, ProviderSubscription,
+    ProviderResetCredit, ProviderResetCreditResult, ProviderResetCredits,
     QuotaLocalUsageAttribution,
 };
 use ovload_admin::ports::provider::{ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind};
@@ -54,10 +50,10 @@ use serde_json::{Map, Number, Value};
 use crate::credential::{
     CodexAccountQuotaSnapshot, CodexCredentialAdmin, CodexCredentialAdminError,
     CodexCredentialAdminService, CodexCredentialCatalogError, CodexCredentialCatalogService,
-    CodexCredentialProfileService, CodexCredentialQuotaError, CodexCredentialQuotaService,
+    CodexCredentialQuotaError, CodexCredentialQuotaService,
     CodexOAuthAdmin, CodexOAuthAdminError, CodexOAuthPendingClaimOutcome, CodexOAuthPendingStore,
-    CodexOAuthPendingStoreError, CodexPendingAuthorization, CodexProfileAvatarError,
-    CodexProfileStatisticsError, CodexQuotaWindow, CodexQuotaWindowKind, CodexQuotaWindowRole,
+    CodexOAuthPendingStoreError, CodexPendingAuthorization,
+    CodexQuotaWindow, CodexQuotaWindowKind, CodexQuotaWindowRole,
     CodexResetCreditsError, CompleteCodexOAuthAuthorization, CompletedCodexOAuthCredential,
     ExportManagedCodexCredential, StartCodexOAuthAuthorization, StoredCodexPendingAuthorization,
 };
@@ -69,9 +65,7 @@ use crate::transport::profile::{
     CodexWireProfileState,
     selection::{ClientKind, ClientProfileSelection},
 };
-use crate::transport::{
-    CodexProfileAvatar, CodexProfileStatistics, OpenAiBillingUsage,
-};
+use crate::transport::OpenAiBillingUsage;
 
 const PROVIDER_NAME: &str = "openai";
 const PENDING_DOCUMENT_SCHEMA_VERSION: u64 = 3;
@@ -83,7 +77,6 @@ pub(crate) struct OpenAiAdminProvider {
     accounts: Arc<dyn ProviderAccountStore>,
     credentials: Arc<CodexCredentialAdminService>,
     oauth: Arc<dyn CodexOAuthAdmin>,
-    profile_statistics: Arc<CodexCredentialProfileService>,
     quota: Arc<CodexCredentialQuotaService>,
     catalog: Arc<CodexCredentialCatalogService>,
     websocket_pool: Arc<CodexWebSocketPool>,
@@ -92,7 +85,6 @@ pub(crate) struct OpenAiAdminProvider {
 pub(crate) struct OpenAiAdminServices {
     pub(crate) credentials: Arc<CodexCredentialAdminService>,
     pub(crate) oauth: Arc<dyn CodexOAuthAdmin>,
-    pub(crate) profile_statistics: Arc<CodexCredentialProfileService>,
     pub(crate) quota: Arc<CodexCredentialQuotaService>,
     pub(crate) catalog: Arc<CodexCredentialCatalogService>,
 }
@@ -112,7 +104,6 @@ impl OpenAiAdminProvider {
             accounts,
             credentials: services.credentials,
             oauth: services.oauth,
-            profile_statistics: services.profile_statistics,
             quota: services.quota,
             catalog: services.catalog,
             websocket_pool,
@@ -194,9 +185,6 @@ impl ProviderAdmin for OpenAiAdminProvider {
         ovload_admin::model::accounts::ProviderAccountCapabilities {
             quota: oauth,
             quota_refresh: oauth,
-            profile: oauth,
-            subscription: oauth,
-            avatar: oauth,
             reset_credits: oauth,
             consume_reset_credit: oauth,
         }
@@ -787,64 +775,6 @@ impl ProviderAdmin for OpenAiAdminProvider {
             .collect()
     }
 
-    async fn subscription(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<Option<ProviderSubscription>, ProviderAdminError> {
-        if self.account(account_id).await?.authentication_kind()
-            != crate::credential::CODEX_AUTHENTICATION_KIND_OAUTH
-        {
-            return Err(provider_admin_error(ProviderAdminErrorKind::Unsupported));
-        }
-        self.profile_statistics
-            .subscription(account_id)
-            .await
-            .map(|subscription| {
-                subscription.map(|subscription| ProviderSubscription {
-                    starts_at: subscription.starts_at,
-                    expires_at: subscription.expires_at,
-                    will_renew: subscription.will_renew,
-                    billing_period: subscription.billing_period,
-                    billing_currency: subscription.billing_currency,
-                    observed_at: subscription.observed_at,
-                })
-            })
-            .map_err(map_profile_statistics_error)
-    }
-
-    async fn profile_statistics(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<ProviderProfileStatistics, ProviderAdminError> {
-        if self.account(account_id).await?.authentication_kind()
-            != crate::credential::CODEX_AUTHENTICATION_KIND_OAUTH
-        {
-            return Err(provider_admin_error(ProviderAdminErrorKind::Unsupported));
-        }
-        let statistics = self
-            .profile_statistics
-            .profile_statistics(account_id)
-            .await
-            .map_err(map_profile_statistics_error)?;
-        Ok(project_profile_statistics(statistics))
-    }
-
-    async fn profile_avatar(
-        &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<ProviderProfileAvatar, ProviderAdminError> {
-        if self.account(account_id).await?.authentication_kind()
-            != crate::credential::CODEX_AUTHENTICATION_KIND_OAUTH
-        {
-            return Err(provider_admin_error(ProviderAdminErrorKind::Unsupported));
-        }
-        self.profile_statistics
-            .profile_avatar(account_id)
-            .await
-            .map(project_profile_avatar)
-            .map_err(map_profile_avatar_error)
-    }
-
     async fn reset_credits(
         &self,
         account_id: &ProviderAccountId,
@@ -1224,62 +1154,6 @@ fn project_quota_snapshot(snapshot: CodexAccountQuotaSnapshot) -> ProviderQuota 
         provider_data: Some(ProviderDocument::new(OpaqueProviderData::new(
             provider_data,
         ))),
-    }
-}
-
-fn project_profile_statistics(statistics: CodexProfileStatistics) -> ProviderProfileStatistics {
-    ProviderProfileStatistics {
-        display_name: statistics.display_name,
-        username: statistics.username,
-        image_url: statistics.image_url,
-        plan_type: None,
-        has_stats_error: statistics.has_stats_error,
-        summary: ProviderProfileStatisticsSummary {
-            total_text_tokens: statistics.summary.total_text_tokens,
-            peak_tokens: statistics.summary.peak_tokens,
-            longest_task_duration_ms: statistics.summary.longest_task_duration_ms,
-            current_streak_days: statistics.summary.current_streak_days,
-            longest_streak_days: statistics.summary.longest_streak_days,
-        },
-        daily_usage: statistics.daily_usage.map(|daily| {
-            daily
-                .into_iter()
-                .map(|entry| ProviderProfileDailyUsage {
-                    date: entry.date,
-                    tokens: entry.tokens,
-                })
-                .collect()
-        }),
-        activity_insights: ProviderProfileActivityInsights {
-            fast_mode_percent: statistics.activity_insights.fast_mode_percent,
-            reasoning_effort: statistics.activity_insights.reasoning_effort,
-            reasoning_effort_percent: statistics.activity_insights.reasoning_effort_percent,
-            skills_explored: statistics.activity_insights.skills_explored,
-            total_skills_used: statistics.activity_insights.total_skills_used,
-            total_threads: statistics.activity_insights.total_threads,
-            invocations: statistics.activity_insights.invocations.map(|invocations| {
-                invocations
-                    .into_iter()
-                    .map(|invocation| ProviderProfileInvocation {
-                        invocation_type: invocation.invocation_type,
-                        plugin_id: invocation.plugin_id,
-                        plugin_name: invocation.plugin_name,
-                        skill_id: invocation.skill_id,
-                        skill_name: invocation.skill_name,
-                        usage_count: invocation.usage_count,
-                    })
-                    .collect()
-            }),
-        },
-    }
-}
-
-fn project_profile_avatar(avatar: CodexProfileAvatar) -> ProviderProfileAvatar {
-    ProviderProfileAvatar {
-        content_type: avatar.content_type,
-        content_length: avatar.content_length,
-        etag: avatar.etag,
-        body: Box::pin(avatar.body.map_err(|_| ProviderProfileAvatarStreamError)),
     }
 }
 
@@ -1970,57 +1844,6 @@ fn map_quota_error(error: CodexCredentialQuotaError) -> ProviderAdminError {
     match upstream_message {
         Some(message) => error.with_message(message),
         None => error,
-    }
-}
-
-fn map_profile_statistics_error(error: CodexProfileStatisticsError) -> ProviderAdminError {
-    use CodexProfileStatisticsError as Error;
-
-    match error {
-        Error::InvalidCredentialData => provider_admin_error(ProviderAdminErrorKind::Invalid),
-        Error::NotFound => provider_admin_error(ProviderAdminErrorKind::NotFound),
-        Error::Store { .. } | Error::TransportUnavailable => {
-            provider_admin_error(ProviderAdminErrorKind::Unavailable)
-        }
-        Error::CredentialRefreshRequired { upstream_body } => {
-            let mut error = provider_admin_error(ProviderAdminErrorKind::CredentialRefreshRequired)
-                .with_public_message("OpenAI 资料查询需要有效凭据，请刷新令牌后重试");
-            if let Some(body) = upstream_body {
-                error = error.with_message(format!(
-                    "OpenAI profile-statistics upstream returned HTTP 401: {}",
-                    bounded_upstream_body(&body)
-                ));
-            }
-            error
-        }
-        Error::Upstream {
-            status,
-            body,
-            retry_after_seconds,
-        } => {
-            let retry_after = retry_after_seconds
-                .map(|seconds| format!("; retry-after={seconds}s"))
-                .unwrap_or_default();
-            provider_admin_error(ProviderAdminErrorKind::BadGateway)
-                .with_public_message("OpenAI 资料查询失败，请检查账号授权与上游服务")
-                .with_message(format!(
-                    "OpenAI profile-statistics upstream returned HTTP {status}{retry_after}: {}",
-                    bounded_upstream_body(&body)
-                ))
-        }
-    }
-}
-
-fn map_profile_avatar_error(error: CodexProfileAvatarError) -> ProviderAdminError {
-    match error {
-        CodexProfileAvatarError::ProfileStatistics(error) => map_profile_statistics_error(error),
-        CodexProfileAvatarError::Missing => provider_admin_error(ProviderAdminErrorKind::NotFound),
-        CodexProfileAvatarError::InvalidSource | CodexProfileAvatarError::Upstream { .. } => {
-            provider_admin_error(ProviderAdminErrorKind::BadGateway)
-        }
-        CodexProfileAvatarError::TransportUnavailable => {
-            provider_admin_error(ProviderAdminErrorKind::Unavailable)
-        }
     }
 }
 

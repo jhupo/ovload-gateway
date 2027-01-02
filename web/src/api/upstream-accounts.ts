@@ -70,33 +70,17 @@ export type ClientOsFamily = 'windows' | 'macos' | 'linux'
 export type AccountOsPersona =
   | { mode: 'auto'; os?: ClientOsFamily }
   | { mode: 'pinned'; os: ClientOsFamily }
-export type AccountQualityState = 'unknown' | 'normal' | 'suspected' | 'degraded'
-export type AccountQualityStatus = {
-  state: AccountQualityState
-  score: number
-  total: number
-  reasoningTokens: number | null
-  model: string | null
-  checkedAt: string | null
-  deferredUntil: string | null
-  consecutiveSuspected: number
-  consecutiveErrors: number
-  lastProbeError: string | null
-  scheduleOverride: boolean | null
-  revision: number
-}
-
-export type AccountQualityProbeStart = {
-  accountId: string
-  model: string
-  probing: boolean
-  qualityStatus: AccountQualityStatus | null
+export type AccountApiRetryPolicy = {
+  poolMode: boolean
+  sameAccountMaxRetries: number
+  sameAccountRetryStatuses: number[]
+  customErrorCodesEnabled: boolean
+  customErrorCodes: number[]
 }
 
 export type UpstreamAccount = {
   clientOsPersona: AccountOsPersona
-  qualityProbing?: boolean
-  qualityStatus: AccountQualityStatus | null
+  apiRetryPolicy?: AccountApiRetryPolicy
   configRevision: number
   id: string
   name: string
@@ -125,9 +109,6 @@ export type UpstreamAccount = {
   capabilities: {
     quota: boolean
     quotaRefresh: boolean
-    profile: boolean
-    subscription: boolean
-    avatar: boolean
     resetCredits: boolean
     consumeResetCredit: boolean
   }
@@ -195,67 +176,6 @@ export type UpstreamAccount = {
     }[]
   }
 }
-export type AccountPersonalInfo = {
-  profile: {
-    displayName: string | null
-    username: string | null
-    imageUrl: string | null
-    planType?: string | null
-    hasStatsError: boolean
-    summary: {
-      totalTextTokens: number | null
-      peakTokens: number | null
-      longestTaskDurationMs: number | null
-      currentStreakDays: number | null
-      longestStreakDays: number | null
-    }
-    activityCalendar: {
-      rangeLabel: string
-      weeks: {
-        key: string
-        monthLabel: string | null
-        cells: {
-          date: string
-          dateDisplay: string
-          tokens: number
-          isFuture: boolean
-        }[]
-      }[]
-    } | null
-    dailyUsage: { date: string; tokens: number }[] | null
-    activityInsights: {
-      fastModePercent: number | null
-      reasoningEffort: string | null
-      reasoningEffortPercent: number | null
-      skillsExplored: number | null
-      totalSkillsUsed: number | null
-      totalThreads: number | null
-      invocations:
-        | {
-            type: string
-            pluginId: string | null
-            pluginName: string | null
-            skillId: string | null
-            skillName: string | null
-            usageCount: number | null
-          }[]
-        | null
-    }
-  } | null
-  profileError: string | null
-  subscriptionError?: string | null
-  subscription: {
-    startsAt: string | null
-    startsAtDisplay: string | null
-    expiresAt: string
-    expiresAtDisplay: string
-    willRenew: boolean | null
-    billingPeriod: string | null
-    billingCurrency: string | null
-    observedAt: string
-    observedAtDisplay: string
-  } | null
-}
 export type AccountResetCredit = {
   id: string
   status: string | null
@@ -287,7 +207,7 @@ type AccountSummary = {
 }
 export type AccountSettings = {
   clientOsPersona?: AccountOsPersona
-  qualityScheduleOverride?: boolean | null
+  apiRetryPolicy?: AccountApiRetryPolicy
   notes: string
   enabled: boolean
   concurrencyLimit: number | null
@@ -368,11 +288,6 @@ export const upstreamAccounts = {
     >(`/accounts?${query}`, {
       signal,
     }),
-  runQualityProbe: (id: string, body?: { model?: string; reasoningEffort?: string }) =>
-    platformRequest<AccountQualityProbeStart>(
-      `/accounts/${encodeURIComponent(id)}/quality-probe`,
-      { method: 'POST', body }
-    ),
   detail: (id: string, signal?: AbortSignal) =>
     platformRequest<AccountDetail>(
       `/accounts/detail?${new URLSearchParams({ accountId: id })}`,
@@ -490,11 +405,6 @@ export const upstreamAccounts = {
   models: (id: string, signal?: AbortSignal) =>
     platformRequest<{ models: { id: string; label: string }[] }>(
       `/accounts/models?${new URLSearchParams({ accountId: id })}`,
-      { signal }
-    ),
-  personalInfo: (id: string, signal?: AbortSignal) =>
-    platformRequest<AccountPersonalInfo>(
-      `/accounts/personal-info?${new URLSearchParams({ accountId: id })}`,
       { signal }
     ),
   resetCredits: (id: string, signal?: AbortSignal) =>

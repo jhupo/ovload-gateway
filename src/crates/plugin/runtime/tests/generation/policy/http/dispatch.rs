@@ -397,7 +397,7 @@ async fn active_http_children_inherit_settings_and_preserve_override_sources() {
     let baseline = RequestSettings::new(Arc::new(
         RuntimeSnapshot::new(
             ConfigRevision::new(1).unwrap(),
-            ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+            ovload_core::settings::SettingsValues::new(1, Default::default(), None, None),
             vec![],
             vec![],
             vec![],

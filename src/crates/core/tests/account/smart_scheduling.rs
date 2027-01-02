@@ -3,7 +3,7 @@
 //! 验证智能调度权重、软亲和与容量约束的组合行为
 
 use ovload_core::account::{
-    AccountSelector, PreferredAccountSelection, RotationStrategy, SmartSchedulingConfig,
+    AccountSelector, PreferredAccountSelection, SmartSchedulingConfig,
 };
 use serde_json::json;
 use std::time::{Duration, Instant, SystemTime};
@@ -17,7 +17,7 @@ use super::{candidate_with_concurrency, context, weighted_candidate};
 
 #[test]
 fn reserved_pool_scoring_and_trace_use_its_capacity_instead_of_the_normal_limit() {
-    let mut context = context(RotationStrategy::Smart);
+    let mut context = context();
     context.reserved_concurrency = 5;
     context.policy = context
         .policy
@@ -63,7 +63,7 @@ fn smart_config_rejects_invalid_weights_and_incomplete_wire_values() {
 
 #[test]
 fn reset_weight_rewards_only_future_resets_and_preserves_capacity_checks() {
-    let mut context = context(RotationStrategy::Smart);
+    let mut context = context();
     context.policy = context
         .policy
         .with_smart_scheduling(SmartSchedulingConfig::new([0.0, 0.0, 0.0, 0.0, 1.0, 0.0]).unwrap());
@@ -124,20 +124,17 @@ fn reset_weight_rewards_only_future_resets_and_preserves_capacity_checks() {
 
 #[test]
 fn queue_weight_balances_live_pressure_and_health_only_when_enabled_for_smart() {
-    for (strategy, queue_weight, expects_shortest) in [
-        (RotationStrategy::Smart, 0.0, true),
-        (RotationStrategy::Smart, 0.2, false),
-        (RotationStrategy::Smart, 2.0, true),
-        (RotationStrategy::RoundRobin, 0.2, true),
-        (RotationStrategy::QuotaResetPriority, 0.2, true),
-        (RotationStrategy::Sticky, 0.2, true),
+    for (queue_weight, expects_shortest) in [
+        (0.0, true),
+        (0.2, false),
+        (2.0, true),
     ] {
         let mut candidates = [
             candidate_with_concurrency("acct_healthy", 2, 2),
             candidate_with_concurrency("acct_shortest", 2, 2),
         ];
         candidates[1].signals.failure_rate_basis_points = Some(6000);
-        let mut context = context(strategy);
+        let mut context = context();
         context.policy = context.policy.with_smart_scheduling(
             SmartSchedulingConfig::new([0.0, 0.0, 1.0, 0.0, 0.0, queue_weight]).unwrap(),
         );
@@ -170,7 +167,7 @@ fn queue_weight_balances_live_pressure_and_health_only_when_enabled_for_smart() 
         assert_eq!(
             queue.has_waiters(candidates[1].account.id()),
             expects_shortest,
-            "{strategy:?}, {queue_weight}"
+            "{queue_weight}"
         );
         // 新请求不能绕过已经选定的队列，取消请求同步归还位置
         let newcomer = CapacityWait::new(
@@ -195,7 +192,7 @@ fn queue_weight_does_not_widen_immediate_selection_tolerance() {
     ];
     candidates[0].signals.quota_remaining_rank = Some(10000);
     candidates[1].signals.quota_remaining_rank = Some(9000);
-    let mut context = context(RotationStrategy::Smart);
+    let mut context = context();
     context.round_robin_cursor = 1;
     for queue_weight in [0.0, 10.0] {
         context.policy = context.policy.with_smart_scheduling(
@@ -243,7 +240,7 @@ fn each_smart_weight_controls_its_signal_without_relaxing_capacity() {
     for dimension in 0..4 {
         let mut weights = [0.0; 6];
         weights[dimension] = 1.0;
-        let mut context = context(RotationStrategy::Smart);
+        let mut context = context();
         context.policy = context
             .policy
             .with_smart_scheduling(SmartSchedulingConfig::new(weights).unwrap());
@@ -283,7 +280,7 @@ fn proportional_coefficients_preserve_near_best_rotation_and_diagnostics() {
         candidate.signals.quota_remaining_rank = Some(quota);
     }
     for scale in [1.0, 2.0, 5.0] {
-        let mut context = context(RotationStrategy::Smart);
+        let mut context = context();
         context.policy = context.policy.with_smart_scheduling(
             SmartSchedulingConfig::new([scale, 0.8 * scale, scale, 0.5 * scale, 0.0, 0.0]).unwrap(),
         );
@@ -315,39 +312,32 @@ fn proportional_coefficients_preserve_near_best_rotation_and_diagnostics() {
 
 #[test]
 fn higher_weight_recovery_preserves_usable_soft_affinity() {
-    for strategy in [
-        RotationStrategy::Smart,
-        RotationStrategy::Sticky,
-        RotationStrategy::RoundRobin,
-        RotationStrategy::QuotaResetPriority,
-    ] {
-        let mut candidates = [
-            weighted_candidate("acct_affinity", 10, 0),
-            weighted_candidate("acct_primary", 100, 3),
-        ];
-        let mut context = context(strategy);
-        context.preferred_account = Some(candidates[0].account.id().clone());
-        context.preferred_account_overrides_weight = true;
-        for primary_in_flight in [3, 0] {
-            candidates[1].signals.in_flight = primary_in_flight;
-            let selected = AccountSelector.select(&candidates, &context).unwrap();
-            assert_eq!(
-                selected.candidate().account.id(),
-                candidates[0].account.id()
-            );
-            assert_eq!(selected.preferred(), PreferredAccountSelection::Hit);
-        }
-        context
-            .excluded_accounts
-            .insert(candidates[0].account.id().clone());
+    let mut candidates = [
+        weighted_candidate("acct_affinity", 10, 0),
+        weighted_candidate("acct_primary", 100, 3),
+    ];
+    let mut context = context();
+    context.preferred_account = Some(candidates[0].account.id().clone());
+    context.preferred_account_overrides_weight = true;
+    for primary_in_flight in [3, 0] {
+        candidates[1].signals.in_flight = primary_in_flight;
+        let selected = AccountSelector.select(&candidates, &context).unwrap();
         assert_eq!(
-            AccountSelector
-                .select(&candidates, &context)
-                .unwrap()
-                .candidate()
-                .account
-                .id(),
-            candidates[1].account.id()
+            selected.candidate().account.id(),
+            candidates[0].account.id()
         );
+        assert_eq!(selected.preferred(), PreferredAccountSelection::Hit);
     }
+    context
+        .excluded_accounts
+        .insert(candidates[0].account.id().clone());
+    assert_eq!(
+        AccountSelector
+            .select(&candidates, &context)
+            .unwrap()
+            .candidate()
+            .account
+            .id(),
+        candidates[1].account.id()
+    );
 }

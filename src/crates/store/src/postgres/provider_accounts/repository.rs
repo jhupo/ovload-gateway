@@ -129,7 +129,7 @@ impl ProviderAccountRepository for PgProviderAccountRepository {
         let rows = sqlx::query(
             "select coalesce(proxy_enabled, true) as outbound_proxy_enabled, coalesce(max_websocket_connections, 0) as outbound_proxy_max_websocket_connections, coalesce(ip_family, 'auto') as outbound_proxy_ip_family, auto_location, detected_location_json, location_country, location_region, location_city, location_timezone, outbound_proxy_id, outbound_proxy_url, id, provider_kind, name, notes, email, upstream_user_id,
                     upstream_account_id, plan_type, authentication_kind, credential_revision, has_refresh_token,
-                    access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, model_access_json, credential_state,
+                    access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, api_retry_policy_json, model_access_json, credential_state,
                     credential_observed_at, quota_access_state, quota_evidence,
                     quota_access_observed_at, quota_reset_at,
                     quota_observed_at, last_error_reason, last_error_message, created_at, updated_at
@@ -159,7 +159,7 @@ impl ProviderAccountRepository for PgProviderAccountRepository {
         let rows = sqlx::query(
             "select coalesce(proxy_enabled, true) as outbound_proxy_enabled, coalesce(max_websocket_connections, 0) as outbound_proxy_max_websocket_connections, coalesce(ip_family, 'auto') as outbound_proxy_ip_family, auto_location, detected_location_json, location_country, location_region, location_city, location_timezone, outbound_proxy_id, outbound_proxy_url, id, provider_kind, name, notes, email, upstream_user_id,
                     upstream_account_id, plan_type, authentication_kind, credential_revision, has_refresh_token,
-                    access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, model_access_json, credential_state,
+                    access_token_expires_at, next_refresh_at, enabled, concurrency_limit, weight, client_os_persona, quality_status_json, api_retry_policy_json, model_access_json, credential_state,
                     credential_observed_at, quota_access_state, quota_evidence,
                     quota_access_observed_at, quota_reset_at,
                     quota_observed_at, last_error_reason, last_error_message, created_at, updated_at
@@ -198,16 +198,25 @@ impl ProviderAccountRepository for PgProviderAccountRepository {
             ),
             None => None,
         };
+        let api_retry_policy = account
+            .api_retry_policy
+            .map(|policy| {
+                policy
+                    .normalized()
+                    .map_err(|_| invalid("invalid api_retry_policy"))
+            })
+            .transpose()?
+            .filter(|policy| !policy.is_default());
         sqlx::query(
             "insert into provider_accounts (
                outbound_proxy_url, outbound_proxy_id, id, provider_kind, name, email, upstream_user_id,
                upstream_account_id, plan_type, authentication_kind, provider_credentials_json, credential_revision,
                has_refresh_token, access_token_expires_at, next_refresh_at, enabled,
                concurrency_limit, weight, model_access_json, credential_state, provider_quota_json,
-               credential_observed_at, quota_access_observed_at, quota_observed_at, created_at, updated_at, client_os_persona, quality_status_json
+               credential_observed_at, quota_access_observed_at, quota_observed_at, created_at, updated_at, client_os_persona, quality_status_json, api_retry_policy_json
              ) values (
                $18, $19, $1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, $11, $12, $13,
-               $14, $15, coalesce($20, '{\"mode\":\"all\",\"models\":[]}'::jsonb), $16, null, $17, null, null, now(), greatest(now(), $17), $21, $22
+               $14, $15, coalesce($20, '{\"mode\":\"all\",\"models\":[]}'::jsonb), $16, null, $17, null, null, now(), greatest(now(), $17), $21, $22, $23
              )",
         )
         .bind(account.id)
@@ -232,6 +241,7 @@ impl ProviderAccountRepository for PgProviderAccountRepository {
         .bind(account.model_access.as_ref().map(sqlx::types::Json))
         .bind(account.os_persona.to_db_str())
         .bind(account.quality.as_ref().map(sqlx::types::Json))
+        .bind(api_retry_policy.map(sqlx::types::Json))
         .execute(&mut *transaction)
         .await
         .map_err(|source| postgres_unavailable("insert provider account", source))?;
@@ -264,8 +274,8 @@ impl ProviderAccountRepository for PgProviderAccountRepository {
                 &mut transaction,
                 std::slice::from_ref(&account.id),
                 account.os_persona,
-                account.quality_schedule_override,
-            ).await?;
+            )
+            .await?;
         }
         transaction.commit().await
             .map_err(|source| postgres_unavailable("commit provider account update", source))?;
@@ -564,8 +574,17 @@ impl ProviderAccountAdminRepository for PgProviderAccountRepository {
             )
             .await?;
             update_account_persona_in_transaction(
-                &mut transaction, &command.account_ids, command.os_persona, command.quality_schedule_override,
-            ).await?;
+                &mut transaction,
+                &command.account_ids,
+                command.os_persona,
+            )
+            .await?;
+            update_provider_accounts_api_retry_policy_in_transaction(
+                &mut transaction,
+                &command.account_ids,
+                command.api_retry_policy.as_ref(),
+            )
+            .await?;
             if let Some(group_ids) = &command.group_ids {
                 replace_account_group_assignments_in_transaction(
                     &mut transaction,
@@ -782,16 +801,27 @@ pub(crate) async fn upsert_provider_account_in_transaction(
         ),
         None => None,
     };
+    let api_retry_policy = account
+        .api_retry_policy
+        .as_ref()
+        .map(|policy| {
+            policy
+                .clone()
+                .normalized()
+                .map_err(|_| invalid("invalid api_retry_policy"))
+        })
+        .transpose()?
+        .filter(|policy| !policy.is_default());
     let imported = sqlx::query_as::<_, (String, i64)>(
         "insert into provider_accounts (
            outbound_proxy_url, outbound_proxy_id, id, provider_kind, name, email, upstream_user_id,
            upstream_account_id, plan_type, authentication_kind, provider_credentials_json, credential_revision,
            has_refresh_token, access_token_expires_at, next_refresh_at, enabled,
            concurrency_limit, weight, model_access_json, credential_state, provider_quota_json,
-           credential_observed_at, quota_access_observed_at, quota_observed_at, created_at, updated_at, client_os_persona, quality_status_json
+           credential_observed_at, quota_access_observed_at, quota_observed_at, created_at, updated_at, client_os_persona, quality_status_json, api_retry_policy_json
          ) values (
            $18, $19, $1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, $11, $12, $13,
-           $14, $15, coalesce($20, '{\"mode\":\"all\",\"models\":[]}'::jsonb), $16, null, $17, null, null, now(), greatest(now(), $17), $21, $22
+           $14, $15, coalesce($20, '{\"mode\":\"all\",\"models\":[]}'::jsonb), $16, null, $17, null, null, now(), greatest(now(), $17), $21, $22, $23
          )
          on conflict (
            provider_kind,
@@ -799,6 +829,7 @@ pub(crate) async fn upsert_provider_account_in_transaction(
            (coalesce(upstream_account_id, ''))
          ) do update set
            model_access_json = coalesce($20, provider_accounts.model_access_json),
+           api_retry_policy_json = coalesce($23, provider_accounts.api_retry_policy_json),
            name = excluded.name,
            email = excluded.email,
            plan_type = excluded.plan_type,
@@ -846,6 +877,7 @@ pub(crate) async fn upsert_provider_account_in_transaction(
     .bind(account.model_access.as_ref().map(sqlx::types::Json))
     .bind(account.os_persona.to_db_str())
     .bind(account.quality.as_ref().map(sqlx::types::Json))
+    .bind(api_retry_policy.map(sqlx::types::Json))
     .fetch_optional(&mut **transaction)
     .await
     .map_err(|error| {
@@ -968,26 +1000,56 @@ async fn update_account_persona_in_transaction(
     transaction: &mut Transaction<'_, Postgres>,
     ids: &[String],
     persona: Option<ovload_core::account::AccountOsPersona>,
-    schedule: Option<Option<bool>>,
 ) -> StoreResult<()> {
-    if persona.is_none() && schedule.is_none() {
+    let Some(persona) = persona else {
         return Ok(());
-    }
-    sqlx::query(
-        "update provider_accounts set client_os_persona = coalesce($2, client_os_persona),
-         quality_status_json = case when $3 then
-            jsonb_set(jsonb_set(coalesce(quality_status_json, $4), '{scheduleOverride}', $5),
-                '{revision}', to_jsonb(coalesce((quality_status_json ->> 'revision')::bigint, 0) + 1))
-            else quality_status_json end where id = any($1::text[])",
+    };
+    sqlx::query("update provider_accounts set client_os_persona = $2 where id = any($1::text[])")
+        .bind(ids)
+        .bind(persona.to_db_str())
+        .execute(&mut **transaction)
+        .await
+        .map_err(|source| postgres_unavailable("update account persona", source))?;
+    Ok(())
+}
+
+async fn update_provider_accounts_api_retry_policy_in_transaction(
+    transaction: &mut Transaction<'_, Postgres>,
+    ids: &[String],
+    policy: Option<&ovload_core::account::AccountApiRetryPolicy>,
+) -> StoreResult<()> {
+    let Some(policy) = policy else {
+        return Ok(());
+    };
+    let normalized = policy
+        .clone()
+        .normalized()
+        .map_err(|_| invalid("invalid api_retry_policy"))?;
+    let has_non_api_key: bool = sqlx::query_scalar(
+        "select exists(select 1 from provider_accounts where id = any($1::text[]) and authentication_kind <> 'api_key')",
     )
     .bind(ids)
-    .bind(persona.map(|value| value.to_db_str()))
-    .bind(schedule.is_some())
-    .bind(sqlx::types::Json(ovload_core::account::AccountQualitySnapshot::default()))
-    .bind(sqlx::types::Json(schedule.flatten()))
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(|source| {
+        postgres_unavailable("validate account authentication kind for api retry policy", source)
+    })?;
+    if has_non_api_key {
+        return Err(invalid(
+            "api_retry_policy is only supported for api_key accounts",
+        ));
+    }
+    let stored = (!normalized.is_default()).then_some(sqlx::types::Json(normalized));
+    sqlx::query(
+        "update provider_accounts
+         set api_retry_policy_json = $2, updated_at = greatest(now(), updated_at)
+         where id = any($1::text[])",
+    )
+    .bind(ids)
+    .bind(stored)
     .execute(&mut **transaction)
     .await
-    .map_err(|source| postgres_unavailable("update account persona and quality schedule", source))?;
+    .map_err(|source| postgres_unavailable("update provider account api retry policy", source))?;
     Ok(())
 }
 
@@ -1201,6 +1263,12 @@ pub(super) async fn import_provider_accounts_in_transaction(
             None,
         )
         .await?;
+        update_provider_accounts_api_retry_policy_in_transaction(
+            transaction,
+            &unique_ids,
+            settings.api_retry_policy.as_ref(),
+        )
+        .await?;
         replace_account_group_assignments_in_transaction(
             transaction,
             &unique_ids,
@@ -1262,9 +1330,13 @@ pub(super) async fn rotate_provider_account_admin_in_transaction(
     // 凭据 CAS、普通设置和审计共享事务，任何设置失败都回滚凭据更新
     if let Some(settings) = &command.settings {
         let ids = std::slice::from_ref(&settings.account_id);
-        update_account_persona_in_transaction(
-            transaction, ids, settings.os_persona, settings.quality_schedule_override,
-        ).await?;
+        update_account_persona_in_transaction(transaction, ids, settings.os_persona).await?;
+        update_provider_accounts_api_retry_policy_in_transaction(
+            transaction,
+            ids,
+            settings.api_retry_policy.as_ref(),
+        )
+        .await?;
         update_provider_accounts_scheduling_in_transaction(
             transaction,
             ids,

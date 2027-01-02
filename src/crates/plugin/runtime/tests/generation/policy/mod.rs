@@ -39,7 +39,7 @@ use ovload_core::{
     account::{
         AccountCandidate, AccountEligibilityPolicy, AccountRuntimeSignals, AccountSelectionContext,
         AccountSelectionPolicy, AccountWeight, CredentialRevision, CredentialState,
-        ProviderAccount, ProviderAccountId, QuotaState, RotationStrategy,
+        ProviderAccount, ProviderAccountId, QuotaState,
     },
     engine::{
         ModelRequestId,
@@ -644,10 +644,7 @@ fn selection_context() -> AccountSelectionContext {
         client_os: None,
         tenant_tracker: None,
         caller_key: None,
-        policy: AccountSelectionPolicy::new(
-            RotationStrategy::RoundRobin,
-            NonZeroU32::new(4).unwrap(),
-        ),
+        policy: AccountSelectionPolicy::new(NonZeroU32::new(4).unwrap()),
         now: SystemTime::now(),
         excluded_accounts: BTreeSet::new(),
         busy_accounts: Default::default(),
@@ -1276,7 +1273,7 @@ async fn real_request_plugins_rewrite_settings_in_onion_order() {
         )])
     };
     let baseline = ExecutionSettings {
-        runtime: SettingsValues::new(3, "smart", BTreeMap::new(), None, None)
+        runtime: SettingsValues::new(3, BTreeMap::new(), None, None)
             .with_request_profiles(profiles("key-default")),
         fast_mode: FastMode::Default,
         client_limits: RateLimits {
@@ -1288,7 +1285,7 @@ async fn real_request_plugins_rewrite_settings_in_onion_order() {
     let baseline_json = serde_json::to_value(&baseline).unwrap();
     let host_snapshot = ovload_core::routing::RuntimeSnapshot::new(
         ConfigRevision::new(1).unwrap(),
-        ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+        ovload_core::settings::SettingsValues::new(1, Default::default(), None, None),
         vec![],
         vec![],
         vec![],

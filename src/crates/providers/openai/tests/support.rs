@@ -632,12 +632,6 @@ impl ProviderAccountStore for MemoryAccountStore {
         if let Some(persona) = update.os_persona {
             stored.account = stored.account.clone().with_os_persona(persona);
         }
-        if let Some(schedule) = update.quality_schedule_override {
-            let mut quality = stored.account.quality().cloned().unwrap_or_default();
-            quality.schedule_override = schedule;
-            quality.revision += 1;
-            stored.account = stored.account.clone().with_quality(Some(quality));
-        }
         Ok(())
     }
 
@@ -1226,7 +1220,6 @@ pub(crate) fn secret(access_token: &str) -> CodexOAuthSecret {
 
 pub(crate) fn account_policy() -> ovload_core::account::AccountSelectionPolicy {
     ovload_core::account::AccountSelectionPolicy::new(
-        ovload_core::account::RotationStrategy::Smart,
         NonZeroU32::new(2).expect("nonzero concurrency"),
     )
     .with_openai_account_affinity(ovload_core::account::AccountAffinity::Strict)

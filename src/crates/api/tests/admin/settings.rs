@@ -66,9 +66,7 @@ fn update_body() -> Value {
         "openaiSessionAffinityTtlHours": 24,
         "concurrencyWaitTimeoutSeconds": 30,
         "responsesMaxDecompressedBodyBytes": 67108864,
-        "rotationStrategy": "round_robin",
         "softMaxTenantsPerAccount": 2,
-        "qualityProbe": ovload_core::account::QualityProbePolicy::default(),
         "smartScheduling": ovload_core::account::SmartSchedulingConfig::default(),
         "minCodexDesktopVersion": "26.825.6671",
         "minCodexCliVersion": "0.40.0",
@@ -266,16 +264,6 @@ async fn smart_settings_round_trip_and_invalid_updates_leave_the_saved_value_int
     );
 }
 
-#[test]
-fn settings_request_should_reject_unknown_rotation_strategy() {
-    let mut body = update_body();
-    body["rotationStrategy"] = json!("random");
-    let request: UpdateRuntimeSettingsRequest =
-        serde_json::from_value(body).expect("decode settings");
-
-    assert_eq!(request.validate().unwrap_err().field(), "rotationStrategy");
-}
-
 #[tokio::test]
 async fn request_retention_round_trips_and_invalid_days_do_not_replace_it() {
     let fixture = AdminTestFixture::new().await;
@@ -369,7 +357,6 @@ fn settings_response_should_cover_the_full_runtime_settings_contract() {
     use ovload_admin::model::Revision;
     use ovload_admin::model::settings::RuntimeSettings;
     use ovload_api::admin::settings::RuntimeSettingsView;
-    use ovload_core::account::RotationStrategy;
     use ovload_core::routing::{PublicModelId, UpstreamModelId};
 
     let settings = RuntimeSettings {
@@ -385,7 +372,6 @@ fn settings_response_should_cover_the_full_runtime_settings_contract() {
                 UpstreamModelId::new("grok-4.5").expect("upstream model"),
             ),
         ]),
-        rotation_strategy: RotationStrategy::RoundRobin,
         updated_at: Utc
             .with_ymd_and_hms(2026, 8, 2, 10, 30, 0)
             .single()
@@ -404,11 +390,9 @@ fn settings_response_should_cover_the_full_runtime_settings_contract() {
             openai_account_affinity: ovload_core::account::AccountAffinity::Relaxed,
             openai_affinity_concurrency_wait_seconds: 3,
             max_account_rotations: 3,
-            retryable_http_statuses: Vec::new(),
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
             soft_max_tenants_per_account: 2,
-            quality_probe: Default::default(),
             smart_scheduling: ovload_core::account::SmartSchedulingConfig::default(),
             min_codex_desktop_version: Some("26.825.6671".to_owned()),
             min_codex_cli_version: Some("0.40.0".to_owned()),
@@ -438,7 +422,6 @@ fn settings_response_should_cover_the_full_runtime_settings_contract() {
     let mut expected = update_body();
     expected["providerRequestProfiles"] = json!({});
     expected["openaiAffinityConcurrencyWaitSeconds"] = json!(3);
-    expected["retryableHttpStatuses"] = json!([]);
     expected["smartSchedulingDefaults"] =
         json!(ovload_core::account::SmartSchedulingConfig::default());
     expected["updatedAt"] = json!("2026-08-02T10:30:00Z");
@@ -499,9 +482,8 @@ async fn settings_get_should_preserve_global_model_mappings() {
         (
             data["modelMappings"]["coding-default"].as_str(),
             data["modelMappings"]["grok-latest"].as_str(),
-            data["rotationStrategy"].as_str()
         ),
-        (Some("gpt-5.4"), Some("grok-4.5"), Some("smart"))
+        (Some("gpt-5.4"), Some("grok-4.5"))
     );
 }
 
@@ -1441,7 +1423,6 @@ async fn account_affinity_and_rotation_budget_round_trip_and_reject_invalid_valu
     let fixture = AdminTestFixture::new().await;
     fixture.insert_management_session();
     let mut body = update_body();
-    body["retryableHttpStatuses"] = json!([502, 529]);
     for (mode, rotations, ttl, wait) in [
         ("relaxed", 0, 1, 0),
         ("preferred", 3, 24, 3),
@@ -1463,7 +1444,6 @@ async fn account_affinity_and_rotation_budget_round_trip_and_reject_invalid_valu
         let response = response_json(response).await;
         assert_eq!(response["data"]["openaiAccountAffinity"], mode);
         assert_eq!(response["data"]["maxAccountRotations"], rotations);
-        assert_eq!(response["data"]["retryableHttpStatuses"], json!([502, 529]));
         assert_eq!(response["data"]["openaiSessionAffinityTtlHours"], ttl);
         assert_eq!(
             response["data"]["openaiAffinityConcurrencyWaitSeconds"],
@@ -1485,11 +1465,6 @@ async fn account_affinity_and_rotation_budget_round_trip_and_reject_invalid_valu
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         ("maxAccountRotations", json!(32), StatusCode::BAD_REQUEST),
-        (
-            "retryableHttpStatuses",
-            json!([529, 502]),
-            StatusCode::BAD_REQUEST,
-        ),
         (
             "openaiAffinityConcurrencyWaitSeconds",
             json!(11),

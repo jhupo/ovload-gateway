@@ -14,7 +14,7 @@ async fn each_core_endpoint_uses_the_current_bundled_release() {
     let server = MockServer::start().await;
     Mock::given(any())
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error":"audit fixture"})))
-        .expect(12)
+        .expect(10)
         .mount(&server)
         .await;
     let profile = test_wire_profile();
@@ -43,10 +43,6 @@ async fn each_core_endpoint_uses_the_current_bundled_release() {
             .await
             .expect_err("fixture rejection");
         client
-            .fetch_profile_statistics(context)
-            .await
-            .expect_err("fixture rejection");
-        client
             .list_rate_limit_reset_credits(context)
             .await
             .expect_err("fixture rejection");
@@ -64,7 +60,7 @@ async fn each_core_endpoint_uses_the_current_bundled_release() {
             .expect_err("fixture rejection");
 
         let captured = server.received_requests().await.expect("captured requests");
-        for request in &captured[captured.len() - 6..] {
+        for request in &captured[captured.len() - 5..] {
             let headers = &request.headers;
             assert_eq!(headers["user-agent"], profile.snapshot().user_agent());
             assert_eq!(headers["authorization"], "Bearer access-token");
@@ -327,44 +323,4 @@ async fn model_transports_apply_configured_routing_and_discard_downstream_values
             }
         }
     }
-}
-
-#[tokio::test]
-async fn profile_statistics_should_fallback_when_custom_upstream_returns_404() {
-    let custom_server = MockServer::start().await;
-    let official_server = MockServer::start().await;
-
-    Mock::given(wiremock::matchers::method("GET"))
-        .and(wiremock::matchers::path("/api/codex/profiles/me"))
-        .respond_with(ResponseTemplate::new(404))
-        .expect(1)
-        .mount(&custom_server)
-        .await;
-
-    Mock::given(wiremock::matchers::method("GET"))
-        .and(wiremock::matchers::path("/api/codex/profiles/me"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "profile": {
-                "display_name": "Fallback User"
-            },
-            "stats": {}
-        })))
-        .expect(1)
-        .mount(&official_server)
-        .await;
-
-    let client = CodexBackendClient::new(
-        build_reqwest_client().expect("HTTP client"),
-        custom_server.uri(),
-        test_wire_profile(),
-    )
-    .with_official_base_url(official_server.uri());
-
-    let context = request_context("audit", Some("audit-account"));
-    let statistics = client
-        .fetch_profile_statistics(context)
-        .await
-        .expect("profile statistics after fallback");
-
-    assert_eq!(statistics.display_name.as_deref(), Some("Fallback User"));
 }

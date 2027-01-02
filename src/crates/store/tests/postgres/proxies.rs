@@ -430,7 +430,7 @@ async fn update(
 ) -> UpdateAccount {
     UpdateAccount {
         os_persona: None,
-        quality_schedule_override: None,
+        api_retry_policy: None,
         name: None,
         expected_revision: current_account_revision(pool).await,
         notes: None,

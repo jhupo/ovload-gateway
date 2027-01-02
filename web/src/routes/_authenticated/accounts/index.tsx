@@ -15,7 +15,6 @@ export const Route = createFileRoute('/_authenticated/accounts/')({
       })
       .optional()
       .catch(undefined),
-    qualityStates: z.array(z.enum(['normal', 'suspected', 'degraded'])).optional().catch(undefined),
     status: z
       .enum([
         'normal',

@@ -1162,10 +1162,16 @@ mod service_contract;
 
 #[async_trait]
 impl ovload_admin::ports::quality_probe::QualityProbeStore for UnavailableStore {
+    async fn load_channel_quality_probe_schedule(
+        &self,
+    ) -> AdminStoreResult<ovload_admin::ports::quality_probe::ChannelQualityProbeSchedule> {
+        Ok(Default::default())
+    }
+
     async fn due_quality_probe_accounts(
         &self,
         _: chrono::DateTime<chrono::Utc>,
-        _: &ovload_core::account::QualityProbePolicy,
+        _: &ovload_admin::ports::quality_probe::ChannelQualityProbeSchedule,
         _: u32,
     ) -> AdminStoreResult<Vec<String>> {
         Ok(Vec::new())

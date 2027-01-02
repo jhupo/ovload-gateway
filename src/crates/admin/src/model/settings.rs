@@ -41,14 +41,10 @@ pub type ProviderRequestProfiles = BTreeMap<ProviderKind, ovload_core::account::
 pub type ProviderRequestProfileUpdates =
     BTreeMap<ProviderKind, Option<ovload_core::account::OpaqueProviderData>>;
 
-/// 账号调度策略；由 Core 拥有稳定值与 wire 映射
-pub use ovload_core::account::RotationStrategy;
-
 /// 运行设置的共同值；版本、Provider 画像更新和数据库秘密由外层类型拥有
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeSettingsValues {
     pub soft_max_tenants_per_account: u32,
-    pub quality_probe: ovload_core::account::QualityProbePolicy,
     pub codex_privacy_policy: ovload_core::settings::privacy::CodexPrivacyPolicy,
     pub request_location_enabled: bool,
     pub request_location: ovload_core::account::RequestLocation,
@@ -63,8 +59,6 @@ pub struct RuntimeSettingsValues {
     #[serde(default = "default_openai_affinity_concurrency_wait_seconds")]
     pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
-    #[serde(default)]
-    pub retryable_http_statuses: Vec<u16>,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
     pub smart_scheduling: ovload_core::account::SmartSchedulingConfig,
@@ -96,7 +90,6 @@ pub struct RuntimeSettings {
     pub request_profiles: ProviderRequestProfiles,
     pub config_revision: Revision,
     pub model_mappings: ModelMappings,
-    pub rotation_strategy: RotationStrategy,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -111,7 +104,6 @@ pub struct ReplaceRuntimeSettings {
     /// 只覆盖提交的 Provider；未提交项保留当前持久值
     pub request_profile_updates: ProviderRequestProfileUpdates,
     pub model_mappings: ModelMappings,
-    pub rotation_strategy: RotationStrategy,
 }
 
 /// 明文管理员 API Key；按产品约束明文落库，但禁止 Debug 泄漏
@@ -191,7 +183,6 @@ impl From<RuntimeSettings> for ReplaceRuntimeSettings {
                 .collect(),
             values: settings.values,
             model_mappings: settings.model_mappings,
-            rotation_strategy: settings.rotation_strategy,
         }
     }
 }
@@ -199,7 +190,6 @@ impl From<RuntimeSettings> for ReplaceRuntimeSettings {
 impl RuntimeSettingsValues {
     /// 校验共同事实，返回字段名供边界转换错误；SQL 类型转换仍由 Store 处理
     pub fn validate(&self) -> Result<(), &'static str> {
-        self.quality_probe.validate().map_err(|_| "quality_probe")?;
         if !(1..=1440).contains(&self.reset_credit_lead_minutes) {
             return Err("reset_credit_lead_minutes");
         }
@@ -224,7 +214,6 @@ impl RuntimeSettingsValues {
             self.openai_affinity_concurrency_wait_seconds,
         )?;
         ovload_core::settings::response_body_limit(self.responses_max_decompressed_body_bytes)?;
-        ovload_core::settings::validate_retryable_http_statuses(&self.retryable_http_statuses)?;
         ovload_core::settings::client_min_versions(
             self.min_codex_desktop_version.as_deref(),
             self.min_codex_cli_version.as_deref(),

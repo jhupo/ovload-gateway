@@ -556,7 +556,7 @@ async fn http_onion_performance_baseline() {
         let plan = runtime.execution_registry().middleware(&generation);
         let snapshot = ovload_core::routing::RuntimeSnapshot::new(
             ConfigRevision::new(1).unwrap(),
-            ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+            ovload_core::settings::SettingsValues::new(1, Default::default(), None, None),
             vec![],
             vec![],
             vec![],

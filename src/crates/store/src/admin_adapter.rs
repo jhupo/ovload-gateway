@@ -86,7 +86,6 @@ impl SettingsStore for AdminSettingsStoreAdapter {
             expected_revision: store_revision(command.expected_revision)?,
             settings: postgres::RuntimeSettingsUpdate {
                 request_profile_updates: command.request_profile_updates,
-                rotation_strategy: command.rotation_strategy.as_str().to_owned(),
                 model_mappings: store_model_mappings(command.model_mappings),
                 values: command.values,
             },
@@ -111,10 +110,8 @@ impl SettingsStore for AdminSettingsStoreAdapter {
                     "max_account_rotations".to_owned(),
                     "openai_session_affinity_ttl_hours".to_owned(),
                     "responses_max_decompressed_body_bytes".to_owned(),
-                    "rotation_strategy".to_owned(),
                     "smart_scheduling_json".to_owned(),
                     "soft_max_tenants_per_account".to_owned(),
-                    "quality_probe_json".to_owned(),
                     "min_codex_desktop_version".to_owned(),
                     "min_codex_cli_version".to_owned(),
                     "retention".to_owned(),
@@ -177,14 +174,6 @@ impl AdminSettingsStoreAdapter {
 pub(crate) fn admin_runtime_settings(
     settings: postgres::RuntimeSettings,
 ) -> AdminStoreResult<AdminRuntimeSettings> {
-    let rotation_strategy = AdminRotationStrategy::parse(settings.rotation_strategy.as_str())
-        .ok_or_else(|| {
-            AdminStoreError::new(
-                AdminStoreErrorKind::Invalid,
-                "runtime settings",
-                "rotation strategy is invalid",
-            )
-        })?;
     let model_mappings = settings
         .model_mappings
         .into_iter()
@@ -210,7 +199,6 @@ pub(crate) fn admin_runtime_settings(
         request_profiles: settings.request_profiles,
         config_revision: admin_revision(settings.config_revision)?,
         model_mappings,
-        rotation_strategy,
         updated_at: settings.updated_at,
         values: settings.values,
     })

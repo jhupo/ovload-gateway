@@ -304,6 +304,19 @@ pub(super) fn log_upstream_error_summary(
     );
 }
 
+pub(super) fn apply_api_retry_intent(
+    account: &ProviderAccount,
+    error: ProviderError,
+) -> ProviderError {
+    if account.authentication_kind() == crate::CODEX_AUTHENTICATION_KIND_API_KEY {
+        account
+            .effective_api_retry_policy()
+            .apply_retry_intent(error)
+    } else {
+        error
+    }
+}
+
 pub(super) async fn apply_failure(
     context: &OpenAiFailureContext<'_>,
     account: &ProviderAccount,
@@ -313,17 +326,55 @@ pub(super) async fn apply_failure(
         return;
     }
     synchronize_passive_quota_headers(context.quota, account, &failure.rate_limit_headers).await;
+    let is_api_key = account.authentication_kind() == crate::CODEX_AUTHENTICATION_KIND_API_KEY;
+    let api_policy = is_api_key.then(|| account.effective_api_retry_policy());
+    let suppress_pool_taint = api_policy.as_ref().is_some_and(|policy| policy.pool_mode);
+    let effective_account_failure = if let Some(policy) = api_policy.filter(|p| !p.is_default()) {
+        let default_invalid = matches!(
+            failure.account_failure,
+            Some(
+                CodexAccountFailure::CredentialExpired
+                    | CodexAccountFailure::PermissionDenied
+                    | CodexAccountFailure::AccountBanned
+            )
+        );
+        let default_cooldown = match failure.account_failure {
+            Some(CodexAccountFailure::RateLimited { retry_after }) => {
+                Some(retry_after.unwrap_or(Duration::from_secs(60)))
+            }
+            Some(
+                CodexAccountFailure::QuotaExhausted
+                | CodexAccountFailure::UsageLimitExhausted { .. },
+            ) => Some(Duration::from_secs(60)),
+            _ => failure.error.relay_cooldown(),
+        };
+        match policy.classify_failure(&failure.error, default_invalid, default_cooldown) {
+            ovload_core::account::ApiAccountFailureAction::Ignore => None,
+            ovload_core::account::ApiAccountFailureAction::MarkInvalid => Some(
+                failure
+                    .account_failure
+                    .unwrap_or(CodexAccountFailure::CredentialExpired),
+            ),
+            ovload_core::account::ApiAccountFailureAction::Cooldown(delay) => {
+                Some(CodexAccountFailure::RateLimited {
+                    retry_after: Some(delay),
+                })
+            }
+        }
+    } else {
+        failure.account_failure
+    };
     let needs_authoritative_quota_refresh = matches!(
-        failure.account_failure,
+        effective_account_failure,
         Some(CodexAccountFailure::QuotaExhausted | CodexAccountFailure::UsageLimitExhausted { .. })
     );
-    if failure.cyber_policy_failure {
+    if failure.cyber_policy_failure && !suppress_pool_taint {
         context
             .selector
             .record_cyber_policy_failure(context.cyber_policy_scope, account)
             .await;
     }
-    if let Some(account_failure) = failure.account_failure {
+    if let Some(account_failure) = effective_account_failure {
         context
             .client
             .evict_websocket_account(account.id().as_str())
@@ -365,7 +416,7 @@ pub(super) async fn apply_failure(
         );
     }
     // 探测只验证恢复，不能把探测自身的单请求并发当作业务负载证据
-    if context.allows_capacity_feedback && failure.upstream_capacity_failure {
+    if context.allows_capacity_feedback && failure.upstream_capacity_failure && !suppress_pool_taint {
         context
             .quota
             .apply_capacity_failure(account, SystemTime::now())

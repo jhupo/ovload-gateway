@@ -1088,7 +1088,7 @@ impl AttemptContext {
 
 #[test]
 fn oauth_attempt_uses_the_triggering_os_only_for_unlocked_non_diagnostic_requests() {
-    use crate::account::{AccountOsPersona, ClientOsFamily, RotationStrategy};
+    use crate::account::{AccountOsPersona, ClientOsFamily};
 
     let mut request = RequestAttemptContext::new(
         ModelRequestId::new("req_os").unwrap(),
@@ -1099,7 +1099,7 @@ fn oauth_attempt_uses_the_triggering_os_only_for_unlocked_non_diagnostic_request
         request,
         NonZeroU32::MIN,
         Deadline::default(),
-        AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::MIN),
+        AccountSelectionPolicy::new(NonZeroU32::MIN),
         AccountAttemptContext::default(),
         None,
         CancellationToken::new(),

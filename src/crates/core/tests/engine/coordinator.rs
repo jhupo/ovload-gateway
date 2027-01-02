@@ -17,7 +17,7 @@ use futures::channel::oneshot;
 use futures::executor::block_on;
 
 use ovload_core::account::FastMode;
-use ovload_core::account::{AccountSelectionPolicy, ProviderAccountId, RotationStrategy};
+use ovload_core::account::{AccountSelectionPolicy, ProviderAccountId};
 use ovload_core::engine::client_retry::{ClientRetryKey, ClientRetryStore};
 use ovload_core::engine::continuation::{
     ContinuationBinding, NativeContinuationPin, PreviousResponseId,
@@ -1119,10 +1119,7 @@ const ROTATION_TEST_ACCOUNTS: [&str; 33] = [
 fn plan(operation: &Operation) -> RoutingPlan {
     plan_with_policy(
         operation,
-        AccountSelectionPolicy::new(
-            RotationStrategy::Smart,
-            NonZeroU32::new(2).expect("account concurrency"),
-        ),
+        AccountSelectionPolicy::new(NonZeroU32::new(2).expect("account concurrency")),
     )
 }
 
@@ -1201,7 +1198,6 @@ fn plan_with_profiles(
         ConfigRevision::new(1).expect("config revision"),
         ovload_core::settings::SettingsValues::new(
             account_selection_policy.max_concurrent_per_account().get(),
-            account_selection_policy.strategy().as_str(),
             Default::default(),
             None,
             None,
@@ -1252,15 +1248,8 @@ fn dual_provider_plan(
     operation: &Operation,
     max_account_rotations: u32,
     secondary: &str,
-    retryable_http_statuses: Vec<u16>,
 ) -> RoutingPlan {
-    dual_provider_plan_between(
-        operation,
-        max_account_rotations,
-        "openai",
-        secondary,
-        retryable_http_statuses,
-    )
+    dual_provider_plan_between(operation, max_account_rotations, "openai", secondary)
 }
 
 fn dual_provider_plan_between(
@@ -1268,7 +1257,6 @@ fn dual_provider_plan_between(
     max_account_rotations: u32,
     primary: &str,
     secondary: &str,
-    retryable_http_statuses: Vec<u16>,
 ) -> RoutingPlan {
     let primary_provider = ProviderKind::new(primary).expect("provider");
     let secondary_provider = ProviderKind::new(secondary).expect("provider");
@@ -1308,9 +1296,8 @@ fn dual_provider_plan_between(
     .unwrap();
     let snapshot = RuntimeSnapshot::new(
         ConfigRevision::new(1).expect("config revision"),
-        ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None)
-            .with_max_account_rotations(max_account_rotations)
-            .with_retryable_http_statuses(retryable_http_statuses),
+        ovload_core::settings::SettingsValues::new(2, Default::default(), None, None)
+            .with_max_account_rotations(max_account_rotations),
         vec![primary_provider.clone(), secondary_provider.clone()],
         vec![
             ProviderModel::new(
@@ -2798,7 +2785,6 @@ fn unavailable_native_continuation_uses_provider_recovery_with_the_configured_ac
             ProviderSessionState::new("openai", Map::new()).expect("provider session state"),
         ));
         let policy = AccountSelectionPolicy::new(
-            RotationStrategy::RoundRobin,
             NonZeroU32::new(2).expect("account concurrency"),
         );
         let route_plan = plan_with_policy(&operation, policy);
@@ -2847,10 +2833,6 @@ fn unavailable_native_continuation_uses_provider_recovery_with_the_configured_ac
         assert_eq!(
             contexts[1].continuation_attempt(),
             ContinuationAttempt::ReplayAny
-        );
-        assert_eq!(
-            contexts[1].account_selection_policy().strategy(),
-            RotationStrategy::RoundRobin
         );
         assert!(contexts[1].excluded_accounts().contains(&original));
         let state = store.state.lock().expect("store lock");
@@ -3477,10 +3459,6 @@ fn pre_commit_failure_excludes_account_and_retries_same_target() {
             .excluded_accounts()
             .contains(&ProviderAccountId::new("acct_first").expect("account id"))
     );
-    assert_eq!(
-        contexts[1].account_selection_policy().strategy(),
-        RotationStrategy::Smart
-    );
     let state = store.state.lock().expect("store lock");
     assert_eq!(state.created, 1);
     assert_eq!(state.attempts.len(), 2);
@@ -3932,7 +3910,7 @@ fn exhausted_atomic_response_failed_should_deliver_only_the_last_failure_once() 
     let operation = generate_operation();
     let route_plan = plan_with_policy(
         &operation,
-        AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+        AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap())
             .with_max_account_rotations(ovload_core::account::MAX_ACCOUNT_ROTATIONS),
     );
     let expected_attempts = route_plan.max_attempts().get();
@@ -6902,7 +6880,7 @@ fn connection_recovery_stays_on_account_when_rotation_is_not_allowed() {
         } else {
             plan_with_policy(
                 &operation,
-                AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+                AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap())
                     .with_max_account_rotations(0),
             )
         };
@@ -7384,7 +7362,7 @@ fn provider_candidate_advance_stops_at_the_account_rotation_budget() {
     // openai 上第三次换号耗尽预算后，空选路不再推进到 xai
     // 沿用容量失败的原有终态语义，返回最后一个可重试上游错误
     let operation = generate_operation();
-    let route_plan = dual_provider_plan(&operation, 3, "xai", Vec::new());
+    let route_plan = dual_provider_plan(&operation, 3, "xai");
     let store = Arc::new(FakeStore::default());
     let openai = Arc::new(ScriptedProvider::new(vec![
         Script::Stream {
@@ -7492,15 +7470,13 @@ fn openai_pools_fail_over_only_for_eligible_uncommitted_retries() {
         (false, 502, true, false, false, 0, false),
     ] {
         let operation = generate_operation();
-        let route_plan = dual_provider_plan(
-            &operation,
-            rotations,
-            "openai_api",
-            if configured { vec![502] } else { Vec::new() },
-        );
+        let route_plan = dual_provider_plan(&operation, rotations, "openai_api");
         let mut error = ProviderError::from_relay_status(status);
         if matches!(status, 401 | 429) {
             error = error.with_replay_safe();
+        }
+        if configured {
+            error = error.with_pre_delivery_retry();
         }
         if prohibited {
             error = error.with_retry_prohibited();
@@ -7597,16 +7573,13 @@ fn xai_pools_fail_over_in_both_directions() {
         (false, 502, false, false),
     ] {
         let operation = generate_operation();
-        let route_plan = dual_provider_plan_between(
-            &operation,
-            1,
-            "xai",
-            "xai_api",
-            if configured { vec![502] } else { Vec::new() },
-        );
+        let route_plan = dual_provider_plan_between(&operation, 1, "xai", "xai_api");
         let mut error = ProviderError::from_relay_status(status);
         if matches!(status, 401 | 429) {
             error = error.with_replay_safe();
+        }
+        if configured {
+            error = error.with_pre_delivery_retry();
         }
         let unavailable = || {
             Script::Error(ProviderError::new(
@@ -7678,7 +7651,7 @@ fn prepare_failure_can_forbid_provider_fallback_without_affecting_ordinary_empty
         (ProviderErrorKind::SessionPolicyRestricted, true, false),
     ] {
         let operation = generate_operation();
-        let route_plan = dual_provider_plan(&operation, 0, "xai", Vec::new());
+        let route_plan = dual_provider_plan(&operation, 0, "xai");
         let mut error = ProviderError::new(kind, UpstreamSendState::NotSent);
         if prohibited {
             error = error.with_retry_prohibited();
@@ -7724,7 +7697,7 @@ fn configured_rotation_budget_limits_actual_account_changes() {
         let operation = generate_operation();
         let route_plan = plan_with_policy(
             &operation,
-            AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+            AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap())
                 .with_max_account_rotations(budget)
                 .with_openai_session_affinity_ttl(Duration::from_secs(168 * 3600)),
         );
@@ -7802,7 +7775,7 @@ fn larger_rotation_budget_reaches_a_healthy_account_after_four_failures() {
     let operation = generate_operation();
     let route_plan = plan_with_policy(
         &operation,
-        AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+        AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap())
             .with_max_account_rotations(4),
     );
     let mut scripts = ROTATION_TEST_ACCOUNTS[..4]
@@ -7845,7 +7818,7 @@ fn zero_rotation_budget_still_allows_retrying_the_same_account() {
     let operation = generate_operation();
     let route_plan = plan_with_policy(
         &operation,
-        AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+        AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap())
             .with_max_account_rotations(0),
     );
     let (coordinator, _, provider) = coordinator(vec![
@@ -8257,4 +8230,75 @@ fn dispatch_cannot_substitute_the_scheduled_account() {
     assert_eq!(provider.dispatches.load(Ordering::SeqCst), 1);
     assert_eq!(provider.released_leases.load(Ordering::SeqCst), 1);
     assert!(store.state.lock().unwrap().attempts.is_empty());
+}
+
+#[test]
+fn pool_mode_retries_same_account_up_to_limit_then_rotates_on_exhaustion() {
+    let operation = generate_operation();
+    let route_plan = plan_with_policy(
+        &operation,
+        AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap()).with_max_account_rotations(1),
+    );
+    let pool_error = || {
+        ProviderError::from_relay_status(502)
+            .with_retry_after(Duration::ZERO)
+            .with_pool_retry(NonZeroU32::new(2).unwrap())
+    };
+    let (coordinator, store, provider) = coordinator(vec![
+        // Initial attempt + 2 in-place pool retries on acct_first, then exhaustion rotates to acct_second.
+        Script::Stream {
+            account_id: "acct_first",
+            items: vec![Err(pool_error())],
+        },
+        Script::Stream {
+            account_id: "acct_first",
+            items: vec![Err(pool_error())],
+        },
+        Script::Stream {
+            account_id: "acct_first",
+            items: vec![Err(pool_error())],
+        },
+        Script::Stream {
+            account_id: "acct_second",
+            items: complete_stream(None),
+        },
+    ]);
+    let mut session = block_on(
+        coordinator.start(
+            ovload_core::engine::coordinator::AuthorizedModelRequest::new(
+                model_request(&operation, SystemTime::now() + Duration::from_secs(30)),
+                crate::model_keys::guard("key_client_1"),
+            )
+            .unwrap(),
+            operation,
+            route_plan,
+            None,
+            None,
+            CancellationToken::new(),
+        ),
+    )
+    .unwrap();
+    block_on(session.collect_uncommitted()).unwrap();
+    block_on(session.commit_downstream(Some(200))).unwrap();
+
+    let contexts = provider.contexts.lock().unwrap();
+    assert_eq!(contexts.len(), 4);
+    assert_eq!(
+        contexts[1].required_account(),
+        Some(&ProviderAccountId::new("acct_first").unwrap())
+    );
+    assert_eq!(
+        contexts[2].required_account(),
+        Some(&ProviderAccountId::new("acct_first").unwrap())
+    );
+    assert_eq!(contexts[3].required_account(), None);
+    assert!(
+        contexts[3]
+            .excluded_accounts()
+            .contains(&ProviderAccountId::new("acct_first").unwrap())
+    );
+    let state = store.state.lock().unwrap();
+    assert_eq!(state.attempts.len(), 4);
+    assert_eq!(state.intermediate_failures, 3);
+    assert_eq!(state.finalizations[0].outcome, ExecutionOutcome::Succeeded);
 }

@@ -77,7 +77,6 @@ pub(super) fn account_view(
         capabilities,
         plan_type_display,
         projection,
-        quality_probing,
         usage,
         quota,
     } = item;
@@ -130,8 +129,7 @@ pub(super) fn account_view(
         },
         weight: account.weight.get(),
         client_os_persona: account.os_persona,
-        quality_status: account.quality,
-        quality_probing,
+        api_retry_policy: account.api_retry_policy,
         model_access: account.model_access,
         outbound_proxy_id: account.outbound_proxy_id,
         outbound_proxy_endpoint: account

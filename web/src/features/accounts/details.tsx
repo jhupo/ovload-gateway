@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Brain, Loader2, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { ApiError } from '@/api/errors'
@@ -25,7 +25,6 @@ import { invalidateAccountQueries } from './query-cache'
 import { useAccountFormat } from './details-format'
 import { Usage } from './details-usage'
 import { ResetCredits } from './details-credits'
-import { Profile } from './details-profile'
 import { Models } from './details-models'
 
 type ResetIntent = {
@@ -59,16 +58,12 @@ const resetIntentKey = (owner: string | undefined, accountId: string) =>
   `${owner ?? ''}:${accountId}`
 
 export function AccountDetails({
-  onProbe,
-  probingDisabled,
   account,
   panel,
   onClose,
   restoreFocus,
 }: {
   account: UpstreamAccount
-  onProbe: (account: UpstreamAccount) => void
-  probingDisabled: boolean
   panel: AccountPanel
   onClose: () => void
   restoreFocus: () => void
@@ -102,23 +97,9 @@ export function AccountDetails({
     retry: false,
     staleTime: 0,
     refetchOnMount: 'always',
-    refetchInterval: (query) =>
-      query.state.data?.account.qualityProbing
-        ? 3_000
-        : panel === 'usage'
-          ? 15_000
-          : false,
+    refetchInterval: panel === 'usage' ? 15_000 : false,
   })
   const current = detail.data?.account ?? account
-  const personal = useQuery({
-    queryKey: ['upstream-account-personal-info', owner, account.id],
-    queryFn: ({ signal }) => upstreamAccounts.personalInfo(account.id, signal),
-    enabled:
-      canRead &&
-      panel === 'profile' &&
-      (current.capabilities.profile || current.capabilities.subscription),
-    retry: false,
-  })
   const credits = useQuery({
     queryKey: ['upstream-account-reset-credits', owner, account.id],
     queryFn: ({ signal }) => upstreamAccounts.resetCredits(account.id, signal),
@@ -133,8 +114,7 @@ export function AccountDetails({
     if (!ownsSession() || refreshing) return
     setRefreshing(true)
     try {
-      if (panel === 'profile') await personal.refetch({ throwOnError: true })
-      else if (
+      if (
         panel === 'models' &&
         !(current.provider === 'gemini' && current.capabilities.quotaRefresh)
       ) {
@@ -224,23 +204,11 @@ export function AccountDetails({
   }
   const canRefresh =
     canRead &&
-    (panel === 'profile'
-      ? current.capabilities.profile || current.capabilities.subscription
-      : canManage && (panel === 'models' || current.capabilities.quotaRefresh))
-  const error =
-    panel === 'profile'
-      ? personal.error
-      : panel === 'reset'
-        ? credits.error
-        : null
-  const isLoading =
-    panel === 'profile'
-      ? personal.isFetching
-      : panel === 'reset'
-        ? credits.isFetching
-        : false
+    canManage &&
+    (panel === 'models' || current.capabilities.quotaRefresh)
+  const error = panel === 'reset' ? credits.error : null
+  const isLoading = panel === 'reset' ? credits.isFetching : false
   const retry = () => {
-    if (panel === 'profile') void personal.refetch()
     if (panel === 'reset') void credits.refetch()
   }
   return (
@@ -252,7 +220,7 @@ export function AccountDetails({
     >
       <DialogContent
         fixedHeight
-        className={`gap-0 overflow-hidden p-0 ${panel === 'usage' || panel === 'profile' || panel === 'models' ? 'sm:max-w-4xl' : 'sm:max-w-xl'}`}
+        className={`gap-0 overflow-hidden p-0 ${panel === 'usage' || panel === 'models' ? 'sm:max-w-4xl' : 'sm:max-w-xl'}`}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           heading.current?.focus()
@@ -267,26 +235,6 @@ export function AccountDetails({
             <DialogTitle ref={heading} tabIndex={-1} className='outline-none'>
               {t(panel === 'models' ? 'upstreamAccounts.models' : `accounts.${panel}`)}
             </DialogTitle>
-            {canManage && (
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                disabled={probingDisabled || !!current.qualityProbing}
-                onClick={() => onProbe(current)}
-              >
-                {current.qualityProbing ? (
-                  <Loader2 aria-hidden='true' className='animate-spin' />
-                ) : (
-                  <Brain aria-hidden='true' />
-                )}
-                {t(
-                  current.qualityProbing
-                    ? 'upstreamAccounts.probing'
-                    : 'upstreamAccounts.qualityProbe'
-                )}
-              </Button>
-            )}
           </div>
           <DialogDescription className='sr-only'>
             {t('upstreamAccounts.details')} · {current.name}
@@ -297,16 +245,14 @@ export function AccountDetails({
           className='min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5'
           data-testid='account-detail-body'
         >
-          {panel !== 'profile' && (
-            <div className='flex min-w-0 flex-wrap items-center justify-between gap-3'>
-              <AccountIdentity account={current} />
-              <div className='flex min-w-0 flex-wrap items-start justify-end gap-2'>
-                <AccountProvider account={current} />
-                <AccountPlan account={current} />
-                <AccountStatus account={current} />
-              </div>
+          <div className='flex min-w-0 flex-wrap items-center justify-between gap-3'>
+            <AccountIdentity account={current} />
+            <div className='flex min-w-0 flex-wrap items-start justify-end gap-2'>
+              <AccountProvider account={current} />
+              <AccountPlan account={current} />
+              <AccountStatus account={current} />
             </div>
-          )}
+          </div>
           <div className='min-w-0 space-y-5'>
             {detail.error && (
               <RequestErrorToast
@@ -325,13 +271,6 @@ export function AccountDetails({
                   retry={() => detail.refetch()}
                 />
               ))}
-            {panel === 'profile' && (
-              <Profile
-                account={current}
-                data={personal.data}
-                loading={personal.isFetching && !personal.data}
-              />
-            )}
             {panel === 'reset' && !credits.isLoading && (
               <ResetCredits
                 account={current}
@@ -369,11 +308,9 @@ export function AccountDetails({
                 disabled={refreshing || isLoading}
                 onClick={() => void refresh()}
                 aria-label={t(
-                  panel === 'profile'
-                    ? 'accounts.refreshProfile'
-                    : panel === 'models'
-                      ? 'upstreamAccounts.refresh'
-                      : 'accounts.refreshQuota'
+                  panel === 'models'
+                    ? 'upstreamAccounts.refresh'
+                    : 'accounts.refreshQuota'
                 )}
               >
                 <RefreshCw
@@ -382,11 +319,9 @@ export function AccountDetails({
                 />
                 <span className='hidden sm:inline'>
                   {t(
-                    panel === 'profile'
-                      ? 'accounts.refreshProfile'
-                      : panel === 'models'
-                        ? 'upstreamAccounts.refresh'
-                        : 'accounts.refreshQuota'
+                    panel === 'models'
+                      ? 'upstreamAccounts.refresh'
+                      : 'accounts.refreshQuota'
                   )}
                 </span>
               </Button>

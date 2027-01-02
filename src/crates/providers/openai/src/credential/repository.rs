@@ -232,7 +232,6 @@ impl CodexCredentialRepository {
             account.revision(),
             ProviderAccountUpdate {
                 os_persona: None,
-                quality_schedule_override: None,
                 account_id: account.id().clone(),
                 name: account.name().to_owned(),
                 email: account.email().map(str::to_owned),
@@ -296,7 +295,6 @@ impl CodexCredentialRepository {
 fn unchanged_profile(account: &ProviderAccount) -> ProviderAccountUpdate {
     ProviderAccountUpdate {
         os_persona: None,
-        quality_schedule_override: None,
         account_id: account.id().clone(),
         name: account.name().to_owned(),
         email: account.email().map(str::to_owned),

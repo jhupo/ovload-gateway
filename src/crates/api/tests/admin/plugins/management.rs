@@ -116,7 +116,7 @@ async fn published_fixture() -> AdminTestFixture {
     fixture.published_snapshot.publish(
         RuntimeSnapshot::new(
             ConfigRevision::new(7).unwrap(),
-            ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+            ovload_core::settings::SettingsValues::new(1, Default::default(), None, None),
             vec![],
             vec![],
             vec![],

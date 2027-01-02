@@ -2,12 +2,10 @@
 
 //! Provider 管理能力交换的中立 Command 与 Result
 
-use std::{fmt, pin::Pin};
+use std::fmt;
 
 use async_trait::async_trait;
-use bytes::Bytes;
-use chrono::{DateTime, NaiveDate, Utc};
-use futures::Stream;
+use chrono::{DateTime, Utc};
 use ovload_core::{
     account::{OpaqueProviderData, ProviderAccountId, ProviderAccountIdentity},
     operation::RawJsonPayload,
@@ -885,107 +883,6 @@ pub(crate) fn explicit_plan_type(value: Option<&str>) -> Option<&str> {
     })
 }
 
-/// 按需查询的订阅周期，不参与额度或账号可用性判断
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderSubscription {
-    pub starts_at: Option<DateTime<Utc>>,
-    pub expires_at: DateTime<Utc>,
-    pub will_renew: Option<bool>,
-    pub billing_period: Option<String>,
-    pub billing_currency: Option<String>,
-    pub observed_at: DateTime<Utc>,
-}
-
-/// 按需汇聚的个人信息；资料查询失败不丢弃可用的订阅结果
-#[derive(Debug, Clone)]
-pub struct AccountPersonalInfo {
-    pub profile: Result<ProviderProfileStatistics, AdminError>,
-    pub subscription: Option<ProviderSubscription>,
-    pub subscription_error: Option<AdminError>,
-}
-
-/// Provider 官方个人资料中的累计摘要
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ProviderProfileStatisticsSummary {
-    pub total_text_tokens: Option<u64>,
-    pub peak_tokens: Option<u64>,
-    pub longest_task_duration_ms: Option<u64>,
-    pub current_streak_days: Option<u64>,
-    pub longest_streak_days: Option<u64>,
-}
-
-/// Provider 官方个人资料中的单日 Token bucket
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderProfileDailyUsage {
-    pub date: NaiveDate,
-    pub tokens: u64,
-}
-
-/// Provider 官方个人资料中的插件或 Skill 调用排行
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderProfileInvocation {
-    pub invocation_type: String,
-    pub plugin_id: Option<String>,
-    pub plugin_name: Option<String>,
-    pub skill_id: Option<String>,
-    pub skill_name: Option<String>,
-    pub usage_count: Option<u64>,
-}
-
-/// Provider 官方个人资料中的活动洞察
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ProviderProfileActivityInsights {
-    pub fast_mode_percent: Option<f64>,
-    pub reasoning_effort: Option<String>,
-    pub reasoning_effort_percent: Option<f64>,
-    pub skills_explored: Option<u64>,
-    pub total_skills_used: Option<u64>,
-    pub total_threads: Option<u64>,
-    pub invocations: Option<Vec<ProviderProfileInvocation>>,
-}
-
-/// Provider 已解释的官方个人资料统计
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ProviderProfileStatistics {
-    pub display_name: Option<String>,
-    pub username: Option<String>,
-    pub image_url: Option<String>,
-    pub plan_type: Option<String>,
-    pub has_stats_error: bool,
-    pub summary: ProviderProfileStatisticsSummary,
-    pub daily_usage: Option<Vec<ProviderProfileDailyUsage>>,
-    pub activity_insights: ProviderProfileActivityInsights,
-}
-
-/// Provider 头像正文的中立字节流；公共层不解释 MIME，也不限制总字节数
-pub type ProviderProfileAvatarStream =
-    Pin<Box<dyn Stream<Item = Result<Bytes, ProviderProfileAvatarStreamError>> + Send + 'static>>;
-
-/// Provider 头像流在响应开始后的通用失败，不携带上游 URL 或正文
-#[derive(Debug, thiserror::Error)]
-#[error("provider profile avatar stream failed")]
-pub struct ProviderProfileAvatarStreamError;
-
-/// Provider 已校验并打开的官方头像响应
-pub struct ProviderProfileAvatar {
-    pub content_type: Option<String>,
-    pub content_length: Option<u64>,
-    pub etag: Option<String>,
-    pub body: ProviderProfileAvatarStream,
-}
-
-impl fmt::Debug for ProviderProfileAvatar {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ProviderProfileAvatar")
-            .field("content_type", &self.content_type)
-            .field("content_length", &self.content_length)
-            .field("etag", &self.etag)
-            .field("body", &"<stream>")
-            .finish()
-    }
-}
-
 /// Provider 返回的一张安全主动额度重置卡
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderResetCredit {
@@ -1283,18 +1180,8 @@ pub struct AccountDirectoryItem {
     /// Provider 提供的套餐展示名称；未识别到套餐时为空
     pub plan_type_display: Option<String>,
     pub projection: ovload_core::account::AccountStatusProjection,
-    pub quality_probing: bool,
     pub usage: Option<super::accounts::AccountUsage>,
     pub quota: ProviderQuota,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountQualityProbeStart {
-    pub account_id: String,
-    pub model: String,
-    pub probing: bool,
-    pub quality_status: Option<ovload_core::account::AccountQualitySnapshot>,
 }
 
 /// 统一账号目录页

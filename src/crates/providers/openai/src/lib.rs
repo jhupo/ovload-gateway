@@ -36,7 +36,7 @@ use crate::admin::{OpenAiAdminProvider, OpenAiAdminServices, OpenAiOAuthPendingS
 use crate::credential::token_client::{AuthorizationCodeExchanger, TokenRefresher};
 use crate::credential::{
     CodexCookiePolicy, CodexCredentialAdmin, CodexCredentialAdminService,
-    CodexCredentialCatalogService, CodexCredentialProfileService, CodexCredentialQuotaService,
+    CodexCredentialCatalogService, CodexCredentialQuotaService,
     CodexCredentialRefreshService, CodexCredentialRepository, CodexCredentialSelector,
     CodexOAuthAdmin, CodexOAuthAdminService,
 };
@@ -141,12 +141,6 @@ pub async fn initialize_with_proxy_probe(
         Arc::clone(&leases),
         Arc::clone(&runtime_policy),
     ));
-    let profile_statistics = Arc::new(CodexCredentialProfileService::new(
-        repository.clone(),
-        profile.clone(),
-        http.clone(),
-        config.base_url().to_owned(),
-    ));
     let selector = Arc::new(CodexCredentialSelector::new(
         provider_kind.clone(),
         repository.clone(),
@@ -221,7 +215,6 @@ pub async fn initialize_with_proxy_probe(
         OpenAiAdminServices {
             credentials: credential_admin,
             oauth: oauth_admin,
-            profile_statistics,
             quota: Arc::clone(&quota),
             catalog: Arc::clone(&catalog),
         },

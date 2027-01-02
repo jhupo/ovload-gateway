@@ -18,7 +18,7 @@ use bytes::Bytes;
 use futures::{StreamExt, future::BoxFuture, stream};
 use ovload_core::account::{
     AccountFeedbackStats, AccountRuntimeSignals, AccountSelectionPolicy, CredentialRevision,
-    CredentialState, ProviderAccountId, ProviderAccountStore, RotationStrategy,
+    CredentialState, ProviderAccountId, ProviderAccountStore,
 };
 use ovload_core::engine::continuation::{
     ContinuationBinding, NativeContinuationPin, PreviousResponseId,
@@ -1665,7 +1665,7 @@ fn provider_request_with_model_capabilities(
     ));
     let snapshot = RuntimeSnapshot::new(
         ConfigRevision::new(1).expect("revision"),
-        ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None),
+        ovload_core::settings::SettingsValues::new(2, Default::default(), None, None),
         vec![provider],
         vec![provider_model],
         vec![],
@@ -1683,7 +1683,7 @@ fn provider_request_with_model_capabilities(
 }
 
 fn selection_policy() -> AccountSelectionPolicy {
-    AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).expect("limit"))
+    AccountSelectionPolicy::new(NonZeroU32::new(2).expect("limit"))
 }
 
 #[derive(Debug)]

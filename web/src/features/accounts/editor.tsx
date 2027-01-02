@@ -30,8 +30,15 @@ import {
   validApiBaseUrl,
   validApiKey,
 } from './connection'
+import { AccountApiRetryFields } from './api-retry-fields'
 import { AccountConnectionFields } from './connection-fields'
-import { accountChanges, invalidSettings } from './settings'
+import {
+  accountChanges,
+  apiRetryDraft,
+  invalidApiRetryDraft,
+  invalidSettings,
+  toApiRetryPolicy,
+} from './settings'
 import { AccountSettingsFields } from './settings-fields'
 
 export function AccountEditor({
@@ -45,13 +52,18 @@ export function AccountEditor({
 }) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`upstreamAccounts.${key}`)
+  const isApiKey = account.authenticationKind === 'api_key'
   const [name, setName] = useState(account.name)
   const [initial] = useState<AccountSettings>(() => ({
     ...settingsFor(account),
     ...(account.authenticationKind === 'oauth' && { clientOsPersona: account.clientOsPersona }),
-    qualityScheduleOverride: account.qualityStatus?.scheduleOverride ?? null,
+    ...(isApiKey && {
+      apiRetryPolicy: toApiRetryPolicy(apiRetryDraft(account.apiRetryPolicy)),
+    }),
   }))
   const [settings, setSettings] = useState(initial)
+  const [initialRetry] = useState(() => apiRetryDraft(account.apiRetryPolicy))
+  const [apiRetry, setApiRetry] = useState(initialRetry)
   const [proxyId, setProxyId] = useState(account.outboundProxyId ?? '')
   const [pending, setPending] = useState(false)
   const [invalid, setInvalid] = useState<string | null>(null)
@@ -78,6 +90,7 @@ export function AccountEditor({
   const dirty =
     name !== account.name ||
     JSON.stringify(initial) !== JSON.stringify(settings) ||
+    (isApiKey && JSON.stringify(initialRetry) !== JSON.stringify(apiRetry)) ||
     proxyId !== (account.outboundProxyId ?? '') ||
     editConnection
   async function save() {
@@ -90,7 +103,7 @@ export function AccountEditor({
           character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127
       )
         ? 'name'
-        : invalidSettings(settings)
+        : invalidSettings(settings) ?? (isApiKey ? invalidApiRetryDraft(apiRetry) : null)
     setInvalid(issue)
     if (issue) {
       toast.error(tr('invalid'), { id: 'account-validation' })
@@ -135,9 +148,12 @@ export function AccountEditor({
     }
     setPending(true)
     try {
+      const nextSettings: AccountSettings = isApiKey
+        ? { ...settings, apiRetryPolicy: toApiRetryPolicy(apiRetry) }
+        : settings
       await upstreamAccounts.update(
         account,
-        accountChanges(initial, settings),
+        accountChanges(initial, nextSettings),
         proxyId,
         connection,
         name.trim()
@@ -283,6 +299,17 @@ export function AccountEditor({
                   )}
               </fieldset>
             )}
+          </div>
+        )}
+        {isApiKey && (
+          <div className='mb-5'>
+            <AccountApiRetryFields
+              value={apiRetry}
+              disabled={pending}
+              invalid={invalid}
+              validationId='account-editor-validation'
+              onChange={setApiRetry}
+            />
           </div>
         )}
         <AccountSettingsFields

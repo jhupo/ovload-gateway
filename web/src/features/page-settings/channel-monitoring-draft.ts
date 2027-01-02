@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { errorCategories } from '@/api/contracts/channel-errors'
+import { channelQualityProbeSchema } from '@/api/contracts/settings'
 
 type ThresholdKey =
   | 'samples'
@@ -46,6 +47,7 @@ export const channelMonitoringSchema = z
       .array(z.enum(errorCategories))
       .max(errorCategories.length)
       .refine(unique, 'errorError'),
+    qualityProbe: channelQualityProbeSchema,
   })
   .superRefine(({ thresholds: v }, ctx) => {
     const order = (left: ThresholdKey, right: ThresholdKey) => {
@@ -77,6 +79,7 @@ export const defaultChannelMonitoring = (): ChannelMonitoringDraft => ({
   },
   groupIds: [],
   ignoredErrors: [],
+  qualityProbe: { enabled: false, intervalHours: 12 },
 })
 export function channelMonitoringErrors(
   draft: ChannelMonitoringDraft

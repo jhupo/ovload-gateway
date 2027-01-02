@@ -25,9 +25,6 @@ pub use ovload_core::account::{
 pub struct ProviderAccountCapabilities {
     pub quota: bool,
     pub quota_refresh: bool,
-    pub profile: bool,
-    pub subscription: bool,
-    pub avatar: bool,
     pub reset_credits: bool,
     pub consume_reset_credit: bool,
 }
@@ -41,6 +38,7 @@ pub struct AccountImportSettings {
     pub weight: AccountWeight,
     pub model_access: Option<ovload_core::account::AccountModelAccess>,
     pub group_ids: Vec<ovload_core::routing::AccountGroupId>,
+    pub api_retry_policy: Option<ovload_core::account::AccountApiRetryPolicy>,
 }
 
 /// 账号列表排序字段
@@ -71,7 +69,6 @@ pub struct AccountSort {
 /// 账号列表的存储查询条件
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountListQuery {
-    pub quality_states: Vec<ovload_core::account::AccountQualityState>,
     pub page: u32,
     pub page_size: PageSize,
     pub provider_kind: Option<ProviderKind>,
@@ -110,6 +107,7 @@ pub enum AccountGroupFilter {
 pub struct AccountRecord {
     pub os_persona: ovload_core::account::AccountOsPersona,
     pub quality: Option<ovload_core::account::AccountQualitySnapshot>,
+    pub api_retry_policy: Option<ovload_core::account::AccountApiRetryPolicy>,
     pub id: String,
     pub provider_kind: ProviderKind,
     pub groups: Vec<AccountGroupRef>,
@@ -229,7 +227,7 @@ pub struct AccountCapacity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateAccount {
     pub os_persona: Option<ovload_core::account::AccountOsPersona>,
-    pub quality_schedule_override: Option<Option<bool>>,
+    pub api_retry_policy: Option<ovload_core::account::AccountApiRetryPolicy>,
     pub name: Option<String>,
     pub expected_revision: Revision,
     pub account_id: String,

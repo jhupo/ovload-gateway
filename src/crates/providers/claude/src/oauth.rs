@@ -830,7 +830,6 @@ impl OAuthRefresh {
             account.id().clone(), account.revision(),
             ProviderAccountUpdate {
                 os_persona: None,
-                quality_schedule_override: None,
                 account_id: account.id().clone(), name: account.name().to_owned(),
                 email: account.email().map(str::to_owned), plan_type: account.plan_type().map(str::to_owned),
             },

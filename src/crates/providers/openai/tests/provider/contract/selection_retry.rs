@@ -150,7 +150,7 @@ async fn contributed_model_scope_survives_affinity_and_account_rotation() {
         };
         let snapshot = RuntimeSnapshot::new(
             ConfigRevision::new(1).unwrap(),
-            SettingsValues::new(3, "smart", Default::default(), None, None),
+            SettingsValues::new(3, Default::default(), None, None),
             vec![kind.clone()],
             models,
             Vec::new(),
@@ -562,7 +562,7 @@ fn execution_plan(operation: &Operation) -> ovload_core::routing::RoutingPlan {
     let kind = ProviderKind::new("openai").unwrap();
     let snapshot = RuntimeSnapshot::new(
         ConfigRevision::new(1).unwrap(),
-        SettingsValues::new(3, "smart", Default::default(), None, None)
+        SettingsValues::new(3, Default::default(), None, None)
             .with_request_location(global_request_location(), true),
         vec![kind.clone()],
         vec![ProviderModel::new(

@@ -11,7 +11,7 @@ use ovload_core::account::{
     AccountCandidate, AccountConcurrencyLimit, AccountEligibilityPolicy, AccountRuntimeSignals,
     AccountSelectionContext, AccountSelectionPolicy, AccountSelector, AccountWeight,
     OpaqueProviderData, ProviderAccount, ProviderAccountStore as _, QuotaAccessState,
-    QuotaEvidence, QuotaObservation, QuotaState, RotationStrategy,
+    QuotaEvidence, QuotaObservation, QuotaState,
 };
 use serde_json::{Value, json};
 
@@ -100,7 +100,6 @@ async fn old_weekly_quota_should_outweigh_one_in_flight_title_request() {
             tenant_tracker: None,
             caller_key: None,
             policy: AccountSelectionPolicy::new(
-                RotationStrategy::Smart,
                 NonZeroU32::new(3).expect("default concurrency"),
             ),
             now,

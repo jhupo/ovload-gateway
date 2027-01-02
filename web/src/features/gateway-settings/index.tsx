@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
-import { Coins, Save, Settings2, Terminal } from 'lucide-react'
+import { Coins, Save, Settings2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -30,17 +30,14 @@ import {
 } from './draft'
 import { GatewayField } from './fields'
 import { PricingSettings } from './pricing-settings'
-import { RequestProfileSettings } from './request-profile-settings'
 import {
   matchesGatewaySubmission,
   rebaseGatewayDraft,
   reconcileGatewayRevision,
 } from './revision'
-import { SchedulingSettings } from './scheduling-settings'
 
 const gatewayTabs = [
   { id: 'basic', icon: Settings2 },
-  { id: 'clientProfiles', icon: Terminal },
   { id: 'modelPricing', icon: Coins },
 ] as const
 
@@ -353,12 +350,6 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                 onPendingChange={setPricingPending}
                 onWritten={() => verify({ kind: 'pricing' })}
               />
-            ) : tab === 'clientProfiles' ? (
-              canManage ? (
-                <RequestProfileSettings />
-              ) : (
-                <RequestErrorToast persistent message={real('forbidden')} />
-              )
             ) : (
               <>
                 {!canManage && <RequestErrorToast persistent message={real('forbidden')} />}
@@ -405,12 +396,6 @@ function GatewaySettingsPage({ canManage }: { canManage: boolean }) {
                     void save()
                   }}
                 >
-                  <SchedulingSettings
-                    draft={draft}
-                    update={update}
-                    disabled={controlsDisabled}
-                    retryableStatusesError={errors.retryableHttpStatuses}
-                  />
                   <AccountProtectionSettings
                     tenantError={errors.softMaxTenantsPerAccount}
                     draft={draft}

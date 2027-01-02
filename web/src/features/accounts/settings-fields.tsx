@@ -226,21 +226,6 @@ export function AccountSettingsFields({
             </div>
           </div>
         )}
-        {value.qualityScheduleOverride !== undefined && (
-          <div className='min-w-0 space-y-2'>
-            <Label htmlFor='account-quality'>{tr('scheduledQuality')}</Label>
-            <Select disabled={disabled}
-              value={value.qualityScheduleOverride === null ? 'inherit' : value.qualityScheduleOverride ? 'enabled' : 'disabled'}
-              onValueChange={(mode) => onChange({ ...value, qualityScheduleOverride: mode === 'inherit' ? null : mode === 'enabled' })}>
-              <SelectTrigger id='account-quality'><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {['inherit', 'enabled', 'disabled'].map((mode) => (
-                  <SelectItem key={mode} value={mode}>{tr(`schedule.${mode}`)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
       </div>
       <div className={field ? 'grid gap-4' : 'grid gap-4 sm:grid-cols-2'}>
         {show('groupIds') && (

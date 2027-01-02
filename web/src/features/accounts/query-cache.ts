@@ -8,7 +8,6 @@ const accountQueryFamilies = [
   'upstream-account-models',
   'account-supported-models',
   'account-test-models',
-  'upstream-account-personal-info',
   'upstream-account-reset-credits',
 ] as const
 

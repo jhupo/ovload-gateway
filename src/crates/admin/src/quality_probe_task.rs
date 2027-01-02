@@ -8,7 +8,7 @@ use ovload_core::{
 
 use crate::{
     model::{MutationActor, MutationContext},
-    ports::store::{AccountRuntimeStore, AccountStore, SettingsStore},
+    ports::store::{AccountRuntimeStore, AccountStore},
     use_case::accounts::AccountsService,
 };
 
@@ -19,7 +19,6 @@ pub(crate) struct QualityProbeTask {
     pub(crate) accounts: Arc<dyn AccountsService>,
     pub(crate) store: Arc<dyn AccountStore>,
     pub(crate) runtime: Arc<dyn AccountRuntimeStore>,
-    pub(crate) settings: Arc<dyn SettingsStore>,
 }
 
 impl ScheduledTask for QualityProbeTask {
@@ -28,35 +27,66 @@ impl ScheduledTask for QualityProbeTask {
         context: WorkerCycleContext,
     ) -> futures::future::BoxFuture<'_, Result<(), WorkerTaskError>> {
         Box::pin(async move {
-            let settings = self.settings.load_runtime_settings().await
-                .map_err(|_| WorkerTaskError::safe("Cannot read quality policy"))?;
-            let due = self.store.due_quality_probe_accounts(Utc::now(), &settings.values.quality_probe, 3)
-                .await.map_err(|_| WorkerTaskError::safe("Cannot list due quality probes"))?;
+            let schedule = self
+                .store
+                .load_channel_quality_probe_schedule()
+                .await
+                .map_err(|_| WorkerTaskError::safe("Cannot read channel quality probe schedule"))?;
+            if !schedule.enabled || schedule.group_ids.is_empty() {
+                return Ok(());
+            }
+            let due = self
+                .store
+                .due_quality_probe_accounts(Utc::now(), &schedule, 3)
+                .await
+                .map_err(|_| WorkerTaskError::safe("Cannot list due quality probes"))?;
             for id in due {
                 if context.cancellation().is_cancelled() {
                     break;
                 }
-                if self.accounts.is_quality_probing(&id) {
-                    continue;
-                }
-                let runtime = self.runtime.account_runtime(std::slice::from_ref(&id)).await
+                let runtime = self
+                    .runtime
+                    .account_runtime(std::slice::from_ref(&id))
+                    .await
                     .map_err(|_| WorkerTaskError::safe("Cannot read account activity"))?;
-                let busy = runtime.in_flight.as_ref()
+                let busy = runtime
+                    .in_flight
+                    .as_ref()
                     .ok_or_else(|| WorkerTaskError::safe("Account activity unavailable"))?
-                    .get(&id).is_some_and(|count| *count > 0);
-                let settings = self.settings.load_runtime_settings().await
-                    .map_err(|_| WorkerTaskError::safe("Cannot read quality policy"))?;
-                let policy = &settings.values.quality_probe;
-                let Some(item) = self.store.load_account(&id, runtime).await
-                    .map_err(|_| WorkerTaskError::safe("Cannot read account quality"))? else {
+                    .get(&id)
+                    .is_some_and(|count| *count > 0);
+                let schedule = self
+                    .store
+                    .load_channel_quality_probe_schedule()
+                    .await
+                    .map_err(|_| {
+                        WorkerTaskError::safe("Cannot read channel quality probe schedule")
+                    })?;
+                if !schedule.enabled || schedule.group_ids.is_empty() {
+                    break;
+                }
+                let Some(item) = self
+                    .store
+                    .load_account(&id, runtime)
+                    .await
+                    .map_err(|_| WorkerTaskError::safe("Cannot read account quality"))?
+                else {
                     continue;
                 };
+                let in_monitored_group = item
+                    .account
+                    .groups
+                    .iter()
+                    .any(|group| group.enabled && schedule.group_ids.iter().any(|gid| gid == group.id.as_str()));
                 let mut snapshot = item.account.quality.unwrap_or_default();
                 let now = Utc::now();
-                let cutoff = now - chrono::Duration::hours(i64::from(policy.interval_hours));
+                let cutoff = now - chrono::Duration::hours(i64::from(schedule.interval_hours));
                 if !item.account.enabled
-                    || !matches!(item.account.credential_state, CredentialState::Ready | CredentialState::Unknown)
-                    || !snapshot.schedule_override.unwrap_or(policy.enabled)
+                    || !in_monitored_group
+                    || !matches!(
+                        item.account.credential_state,
+                        CredentialState::Ready | CredentialState::Unknown
+                    )
                     || snapshot.checked_at.is_some_and(|checked| checked > cutoff)
                     || snapshot.deferred_until.is_some_and(|until| until > now)
                 {
@@ -75,7 +105,11 @@ impl ScheduledTask for QualityProbeTask {
                     actor: MutationActor::System,
                     request_id: format!("quality-{}", uuid::Uuid::new_v4()),
                 };
-                if let Err(error) = self.accounts.run_quality_probe(&system, account_id, None, None).await {
+                if let Err(error) = self
+                    .accounts
+                    .run_quality_probe(&system, account_id, None, None)
+                    .await
+                {
                     tracing::warn!(request_id = %system.request_id, kind = ?error.kind(), "Quality probe failed");
                 }
             }

@@ -81,6 +81,9 @@ fn provider(error: &ProviderError) -> PluginFault {
         }),
         "pre_delivery_retry": error.pre_delivery_retry().map(|value| match value {
             PreDeliveryRetry::AccountRotation => json!({"kind":"account_rotation"}),
+            PreDeliveryRetry::SameAccountPoolRetry {max_retries} => json!({
+                "kind":"same_account_pool_retry","max_retries":max_retries.get(),
+            }),
             PreDeliveryRetry::SameAccountTransportFallback => json!({"kind":"same_account_transport_fallback"}),
             PreDeliveryRetry::SameAccountConnectionRetry {transport} => json!({"kind":"same_account_connection_retry","transport": match transport {
                 ovload_core::engine::AttemptTransport::Default => json!({"kind":"default"}),

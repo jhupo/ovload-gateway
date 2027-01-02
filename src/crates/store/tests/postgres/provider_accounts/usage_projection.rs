@@ -74,7 +74,6 @@ async fn quota_windows_reconcile_moved_requests_and_pending_deletions_without_wa
                 page_size: PageSize::new(1).unwrap(),
                 provider_kind: None,
                 group_filter: None,
-                quality_states: Vec::new(),
                 search: None,
                 status: None,
                 sort: Some(AccountSort {
@@ -119,7 +118,6 @@ async fn quota_windows_reconcile_moved_requests_and_pending_deletions_without_wa
                     page_size: PageSize::new(1).unwrap(),
                     provider_kind: None,
                     group_filter: None,
-                    quality_states: Vec::new(),
                     search: None,
                     status: None,
                     sort: Some(AccountSort {

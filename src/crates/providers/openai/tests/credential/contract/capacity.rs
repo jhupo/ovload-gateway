@@ -75,7 +75,7 @@ fn saturated_snapshot_is_capacity_unavailable_even_with_exhausted_accounts() {
     );
     let selector = selector(&store, leases.clone());
     let request_attempt = capacity_attempt(
-        AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap()),
+        AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap()),
         None,
     );
     let url = Url::parse(OFFICIAL_CODEX_BASE_URL).unwrap();
@@ -149,7 +149,7 @@ async fn affinity_queue_waits_for_the_original_account_for_local_capacity_blocke
         let key = bind_first(&affinity).await;
         let selector = selector_with_affinity(&store, leases.clone(), affinity.clone());
         let request_attempt = capacity_attempt(
-            AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+            AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap())
                 .with_openai_account_affinity(AccountAffinity::Strict)
                 .with_queue(ConcurrencyQueuePolicy {
                     max_waiting: 1,
@@ -333,7 +333,7 @@ async fn preferred_wait_uses_only_primary_capacity_and_rechecks_eligibility() {
         let key = bind_first(&affinity).await;
         let selector = selector_with_affinity(&store, leases.clone(), affinity);
         let mut policy =
-            AccountSelectionPolicy::new(RotationStrategy::Smart, AccountConcurrency::Unlimited);
+            AccountSelectionPolicy::new(AccountConcurrency::Unlimited);
         let wait = match scenario {
             "disabled_wait" => Duration::ZERO,
             "request_deadline" => Duration::from_secs(10),

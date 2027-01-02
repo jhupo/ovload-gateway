@@ -123,7 +123,7 @@ fn live_request_with_headers(
     );
     let snapshot = RuntimeSnapshot::new(
         ConfigRevision::new(1).unwrap(),
-        ovload_core::settings::SettingsValues::new(2, "smart", BTreeMap::new(), None, None),
+        ovload_core::settings::SettingsValues::new(2, BTreeMap::new(), None, None),
         vec![provider.clone()],
         Vec::new(),
         Vec::new(),
@@ -369,7 +369,7 @@ async fn live_bootstrap_rejects_missing_planned_model_before_upstream_send() {
     let provider_kind = ProviderKind::new("openai").unwrap();
     let snapshot = RuntimeSnapshot::new(
         ConfigRevision::new(1).unwrap(),
-        ovload_core::settings::SettingsValues::new(2, "smart", BTreeMap::new(), None, None),
+        ovload_core::settings::SettingsValues::new(2, BTreeMap::new(), None, None),
         vec![provider_kind.clone()],
         Vec::new(),
         Vec::new(),
@@ -767,7 +767,6 @@ async fn verify_live_call_identity() {
                     account.revision(),
                     ProviderAccountUpdate {
                         os_persona: None,
-                        quality_schedule_override: None,
                         account_id: account.id().clone(),
                         name: ACCOUNT.to_owned(),
                         email: None,

@@ -9,7 +9,6 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Postgres, Transaction};
 
-use ovload_core::account::RotationStrategy;
 use ovload_core::provider_ports::{
     ProviderFreezePolicy, ProviderRefreshPolicy, ProviderRuntimePolicyPort, ProviderStoreError,
     ProviderStoreErrorKind, ProviderWarmupPolicy,
@@ -26,8 +25,6 @@ pub(super) struct StoredSchedulingSettings {
     pub(super) weights: ovload_core::account::SmartSchedulingConfig,
     #[serde(default = "ovload_core::settings::default_openai_affinity_concurrency_wait_seconds")]
     pub(super) openai_affinity_concurrency_wait_seconds: u32,
-    #[serde(default)]
-    pub(super) retryable_http_statuses: Vec<u16>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -37,7 +34,6 @@ pub struct RuntimeSettings {
         BTreeMap<ovload_core::routing::ProviderKind, ovload_core::account::OpaqueProviderData>,
     pub config_revision: Revision,
     pub admin_api_key: Option<String>,
-    pub rotation_strategy: String,
     pub model_mappings: BTreeMap<String, String>,
     pub updated_at: DateTime<Utc>,
 }
@@ -53,7 +49,6 @@ impl fmt::Debug for RuntimeSettings {
                 &self.admin_api_key.as_ref().map(|_| "[REDACTED]"),
             )
             .field("values", &self.values)
-            .field("rotation_strategy", &self.rotation_strategy)
             .field("model_mappings", &self.model_mappings)
             .field("updated_at", &self.updated_at)
             .finish()
@@ -67,7 +62,6 @@ pub struct RuntimeSettingsUpdate {
         ovload_core::routing::ProviderKind,
         Option<ovload_core::account::OpaqueProviderData>,
     >,
-    pub rotation_strategy: String,
     pub model_mappings: BTreeMap<String, String>,
 }
 
@@ -75,7 +69,6 @@ impl fmt::Debug for RuntimeSettingsUpdate {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RuntimeSettingsUpdate")
-            .field("rotation_strategy", &self.rotation_strategy)
             .field(
                 "request_location_enabled",
                 &self.values.request_location_enabled,
@@ -95,7 +88,6 @@ impl RuntimeSettingsUpdate {
                     .map(|(requested, upstream)| (requested.as_str(), upstream.as_str())),
             )
             .is_err()
-            || RotationStrategy::parse(&self.rotation_strategy).is_none()
             || self.request_profile_updates.len() > 256
             || self
                 .request_profile_updates
@@ -164,7 +156,7 @@ pub(crate) async fn load_runtime_settings_from_pool(pool: &PgPool) -> StoreResul
     let row = sqlx::query_as::<_, RuntimeSettingsRow>(
             "select provider_request_profiles_json, config_revision, admin_api_key, refresh_margin_seconds, request_location_json, request_location_enabled, codex_privacy_policy_json,
                     refresh_concurrency, max_concurrent_per_account,
-                    rotation_strategy, soft_max_tenants_per_account, quality_probe_json, smart_scheduling_json, model_mappings_json, usage_retention_days, ops_event_retention_days,
+                    soft_max_tenants_per_account, smart_scheduling_json, model_mappings_json, usage_retention_days, ops_event_retention_days,
                     audit_retention_days, min_codex_desktop_version,
                     min_codex_cli_version, updated_at, responses_max_decompressed_body_bytes, max_waiting_per_key, max_waiting_per_account, concurrency_wait_timeout_seconds, openai_guardian_reserved_concurrency, openai_account_affinity, max_account_rotations, openai_session_affinity_ttl_hours,
                     account_auto_freeze_enabled, account_auto_freeze_threshold,
@@ -362,7 +354,7 @@ pub(crate) async fn load_runtime_settings_in_transaction(
     let row = sqlx::query_as::<_, RuntimeSettingsRow>(
         "select provider_request_profiles_json, config_revision, admin_api_key, refresh_margin_seconds, request_location_json, request_location_enabled, codex_privacy_policy_json,
                 refresh_concurrency, max_concurrent_per_account,
-                rotation_strategy, soft_max_tenants_per_account, quality_probe_json, smart_scheduling_json, model_mappings_json, usage_retention_days, ops_event_retention_days,
+                soft_max_tenants_per_account, smart_scheduling_json, model_mappings_json, usage_retention_days, ops_event_retention_days,
                 audit_retention_days, min_codex_desktop_version,
                 min_codex_cli_version, updated_at, responses_max_decompressed_body_bytes, max_waiting_per_key, max_waiting_per_account, concurrency_wait_timeout_seconds, openai_guardian_reserved_concurrency, openai_account_affinity, max_account_rotations, openai_session_affinity_ttl_hours,
                 account_auto_freeze_enabled, account_auto_freeze_threshold,
@@ -420,40 +412,38 @@ pub(crate) async fn update_runtime_settings_in_transaction(
 	                 refresh_margin_seconds = $1,
 	                 refresh_concurrency = $2,
 	                 max_concurrent_per_account = $3,
-	                 rotation_strategy = $4,
-	                 model_mappings_json = $5,
-	                 usage_retention_days = $6,
-	                 ops_event_retention_days = $7,
-	                 audit_retention_days = $8,
-	                 min_codex_desktop_version = $9,
-	                 min_codex_cli_version = $10,
-                     max_waiting_per_key = $11,
-                     max_waiting_per_account = $12,
-                     concurrency_wait_timeout_seconds = $13,
-                     account_auto_freeze_enabled = $14,
-                     account_auto_freeze_threshold = $15,
-                     account_auto_freeze_window_seconds = $16,
-                     account_auto_freeze_duration_seconds = $17,
-                     account_auto_freeze_probe_enabled = $18,
-                     account_auto_freeze_probe_model = $19,
-                     account_auto_freeze_adaptive_concurrency = $20,
-                     request_location_json = $21,
-                     request_location_enabled = $22,
-                     responses_max_decompressed_body_bytes = $23,
-	                 provider_request_profiles_json = (provider_request_profiles_json - $24::text[]) || $25::jsonb,
-                     account_warmup_enabled = $26,
-                     account_warmup_schedule_time = $27,
-                     account_warmup_model = $28,
-                     smart_scheduling_json = $29,
-                     openai_guardian_reserved_concurrency = $30,
-                     openai_account_affinity = $31,
-                     max_account_rotations = $32,
-                     openai_session_affinity_ttl_hours = $33,
-                     codex_privacy_policy_json = $34,
-                     reset_credit_lead_minutes = $35,
-                     reset_credit_max_weekly_remaining_percent = $36,
-                     soft_max_tenants_per_account = $37,
-                     quality_probe_json = $38,
+	                 model_mappings_json = $4,
+	                 usage_retention_days = $5,
+	                 ops_event_retention_days = $6,
+	                 audit_retention_days = $7,
+	                 min_codex_desktop_version = $8,
+	                 min_codex_cli_version = $9,
+                     max_waiting_per_key = $10,
+                     max_waiting_per_account = $11,
+                     concurrency_wait_timeout_seconds = $12,
+                     account_auto_freeze_enabled = $13,
+                     account_auto_freeze_threshold = $14,
+                     account_auto_freeze_window_seconds = $15,
+                     account_auto_freeze_duration_seconds = $16,
+                     account_auto_freeze_probe_enabled = $17,
+                     account_auto_freeze_probe_model = $18,
+                     account_auto_freeze_adaptive_concurrency = $19,
+                     request_location_json = $20,
+                     request_location_enabled = $21,
+                     responses_max_decompressed_body_bytes = $22,
+	                 provider_request_profiles_json = (provider_request_profiles_json - $23::text[]) || $24::jsonb,
+                     account_warmup_enabled = $25,
+                     account_warmup_schedule_time = $26,
+                     account_warmup_model = $27,
+                     smart_scheduling_json = $28,
+                     openai_guardian_reserved_concurrency = $29,
+                     openai_account_affinity = $30,
+                     max_account_rotations = $31,
+                     openai_session_affinity_ttl_hours = $32,
+                     codex_privacy_policy_json = $33,
+                     reset_credit_lead_minutes = $34,
+                     reset_credit_max_weekly_remaining_percent = $35,
+                     soft_max_tenants_per_account = $36,
 	                 updated_at = now()
 	             where id = 1
 	             returning config_revision",
@@ -461,7 +451,6 @@ pub(crate) async fn update_runtime_settings_in_transaction(
     .bind(refresh_margin_seconds)
     .bind(i64::from(update.values.refresh_concurrency))
     .bind(i64::from(update.values.max_concurrent_per_account))
-    .bind(&update.rotation_strategy)
     .bind(sqlx::types::Json(&update.model_mappings))
     .bind(i64::from(update.values.usage_retention_days))
     .bind(i64::from(update.values.ops_event_retention_days))
@@ -500,7 +489,6 @@ pub(crate) async fn update_runtime_settings_in_transaction(
     .bind(sqlx::types::Json(StoredSchedulingSettings {
         weights: update.values.smart_scheduling,
         openai_affinity_concurrency_wait_seconds: update.values.openai_affinity_concurrency_wait_seconds,
-        retryable_http_statuses: update.values.retryable_http_statuses.clone(),
     }))
     .bind(i64::from(update.values.openai_guardian_reserved_concurrency))
     .bind(update.values.openai_account_affinity.as_str())
@@ -510,7 +498,6 @@ pub(crate) async fn update_runtime_settings_in_transaction(
     .bind(i64::from(update.values.reset_credit_lead_minutes))
     .bind(update.values.reset_credit_max_weekly_remaining_percent.map(i64::from))
     .bind(i64::from(update.values.soft_max_tenants_per_account))
-    .bind(sqlx::types::Json(&update.values.quality_probe))
     .fetch_optional(&mut **transaction)
     .await
     .map_err(|source| postgres_unavailable("update runtime settings in transaction", source))?
@@ -575,7 +562,6 @@ pub(crate) async fn update_admin_api_key_in_transaction(
 #[derive(sqlx::FromRow)]
 struct RuntimeSettingsRow {
     soft_max_tenants_per_account: i32,
-    quality_probe_json: sqlx::types::Json<ovload_core::account::QualityProbePolicy>,
     provider_request_profiles_json: sqlx::types::Json<
         std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
     >,
@@ -585,7 +571,6 @@ struct RuntimeSettingsRow {
     refresh_concurrency: i64,
     max_concurrent_per_account: i64,
     smart_scheduling_json: sqlx::types::Json<StoredSchedulingSettings>,
-    rotation_strategy: String,
     codex_privacy_policy_json:
         sqlx::types::Json<ovload_core::settings::privacy::CodexPrivacyPolicy>,
     request_location_enabled: bool,
@@ -637,7 +622,6 @@ fn runtime_settings_from_row(row: RuntimeSettingsRow) -> StoreResult<RuntimeSett
         request_profiles,
         config_revision: Revision::new(to_u64(row.config_revision)?)?,
         admin_api_key: row.admin_api_key,
-        rotation_strategy: row.rotation_strategy,
         model_mappings: row.model_mappings_json.0,
         updated_at: row.updated_at,
         values: ovload_admin::model::settings::RuntimeSettingsValues {
@@ -646,7 +630,6 @@ fn runtime_settings_from_row(row: RuntimeSettingsRow) -> StoreResult<RuntimeSett
             max_concurrent_per_account: to_u32(row.max_concurrent_per_account)?,
             smart_scheduling: row.smart_scheduling_json.0.weights,
             soft_max_tenants_per_account: to_u32(i64::from(row.soft_max_tenants_per_account))?,
-            quality_probe: row.quality_probe_json.0,
             codex_privacy_policy: row.codex_privacy_policy_json.0,
             request_location_enabled: row.request_location_enabled,
             request_location: row
@@ -676,7 +659,6 @@ fn runtime_settings_from_row(row: RuntimeSettingsRow) -> StoreResult<RuntimeSett
                 .0
                 .openai_affinity_concurrency_wait_seconds,
             max_account_rotations: to_u32(row.max_account_rotations)?,
-            retryable_http_statuses: row.smart_scheduling_json.0.retryable_http_statuses,
             openai_session_affinity_ttl_hours: to_u32(row.openai_session_affinity_ttl_hours)?,
             responses_max_decompressed_body_bytes: to_u64(
                 row.responses_max_decompressed_body_bytes,

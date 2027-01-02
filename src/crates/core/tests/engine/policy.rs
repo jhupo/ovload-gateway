@@ -10,7 +10,6 @@ use ovload_core::{
         AccountCandidate, AccountEligibilityPolicy, AccountRuntimeSignals, AccountSelectionContext,
         AccountSelectionPolicy, AccountWeight, CredentialRevision, CredentialState,
         PreferredAccountSelection, ProviderAccount, ProviderAccountId, QuotaState,
-        RotationStrategy,
     },
     engine::{
         ModelRequestId,
@@ -110,7 +109,7 @@ fn context() -> AccountSelectionContext {
         client_os: None,
         tenant_tracker: None,
         caller_key: None,
-        policy: AccountSelectionPolicy::new(RotationStrategy::Sticky, NonZeroU32::new(2).unwrap()),
+        policy: AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap()),
         now: SystemTime::now(),
         excluded_accounts: BTreeSet::new(),
         busy_accounts: Default::default(),
@@ -183,7 +182,7 @@ fn explicit_plugin_choices_override_native_soft_affinity() {
             .with_scheduling(None, AccountWeight::new(10).unwrap());
         let mut selection_context = context();
         selection_context.policy =
-            AccountSelectionPolicy::new(RotationStrategy::Smart, NonZeroU32::new(2).unwrap())
+            AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap())
                 .with_smart_scheduling(
                     ovload_core::account::SmartSchedulingConfig::new([
                         1.0, 0.8, 1.0, 0.5, 0.0, 0.0,
@@ -250,36 +249,34 @@ fn filtered_delegation_preserves_native_weights_and_affinity_on_remaining_accoun
         let policy = policy_decision(AccountScheduleDecision::DelegateFiltered(BTreeSet::from([
             account_id("acct_a"),
         ])));
-        for strategy in [RotationStrategy::Smart, RotationStrategy::RoundRobin] {
-            let mut context = context();
-            context.policy = AccountSelectionPolicy::new(strategy, NonZeroU32::new(2).unwrap());
-            let selected = policy
-                .select_account(
-                    NonZeroU32::MIN,
-                    &ProviderKind::new("openai").unwrap(),
-                    None,
-                    &candidates,
-                    &mut context,
-                )
-                .await
+        let mut context = context();
+        context.policy = AccountSelectionPolicy::new(NonZeroU32::new(2).unwrap());
+        let selected = policy
+            .select_account(
+                NonZeroU32::MIN,
+                &ProviderKind::new("openai").unwrap(),
+                None,
+                &candidates,
+                &mut context,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.candidate().account.id(), &account_id("acct_c"));
+        assert!(!selected.is_policy_choice());
+        assert_eq!(
+            ovload_core::account::AccountSelector.wait_candidates(&candidates, &context),
+            [account_id("acct_c"), account_id("acct_b")]
+        );
+        assert_eq!(
+            ovload_core::account::AccountSelector
+                .select(&candidates, &context)
                 .unwrap()
-                .unwrap();
-            assert_eq!(selected.candidate().account.id(), &account_id("acct_c"));
-            assert!(!selected.is_policy_choice());
-            assert_eq!(
-                ovload_core::account::AccountSelector.wait_candidates(&candidates, &context),
-                [account_id("acct_c"), account_id("acct_b")]
-            );
-            assert_eq!(
-                ovload_core::account::AccountSelector
-                    .select(&candidates, &context)
-                    .unwrap()
-                    .candidate()
-                    .account
-                    .id(),
-                &account_id("acct_c")
-            );
-        }
+                .candidate()
+                .account
+                .id(),
+            &account_id("acct_c")
+        );
     });
 }
 

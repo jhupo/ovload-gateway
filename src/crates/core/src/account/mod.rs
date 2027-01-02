@@ -1,5 +1,11 @@
 //! Provider 账号领域、持久化端口与同一 target 内的账号选择
 
+mod api_retry;
+pub use api_retry::{
+    AccountApiRetryPolicy, ApiAccountFailureAction, DEFAULT_CUSTOM_ERROR_COOLDOWN,
+    DEFAULT_POOL_RETRY_STATUSES, DEFAULT_POOL_SAME_ACCOUNT_MAX_RETRIES, MAX_API_RETRY_STATUS_CODES,
+    MAX_POOL_SAME_ACCOUNT_RETRIES,
+};
 mod error;
 mod fast_mode;
 pub use fast_mode::FastMode;

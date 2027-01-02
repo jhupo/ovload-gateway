@@ -36,7 +36,7 @@ impl WorkspaceSettingsKind {
             }
             Self::Pages => json!({
                 "channelStatusEnabled":true,"lotteryEnabled":true,
-                "monitoring":{"version":1,"thresholds":{"samples":"20","errorWarning":"5","errorCritical":"10","ttftTarget":"1000","ttftWarning":"3000","ttftCritical":"5000","cacheWarning":"50","cacheCritical":"20"},"groupIds":[],"ignoredErrors":[]}
+                "monitoring":{"version":1,"thresholds":{"samples":"20","errorWarning":"5","errorCritical":"10","ttftTarget":"1000","ttftWarning":"3000","ttftCritical":"5000","cacheWarning":"50","cacheCritical":"20"},"groupIds":[],"ignoredErrors":[],"qualityProbe":{"enabled":false,"intervalHours":12}}
             }),
         }
     }
@@ -234,12 +234,29 @@ impl Default for ChannelMonitoringThresholds {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelQualityProbeSettings {
+    pub enabled: bool,
+    pub interval_hours: u32,
+}
+
+impl Default for ChannelQualityProbeSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_hours: 12,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ChannelMonitoringConfig {
     pub channel_status_enabled: bool,
     pub group_ids: Vec<String>,
     pub ignored_errors: Vec<String>,
     pub thresholds: ChannelMonitoringThresholds,
+    pub quality_probe: ChannelQualityProbeSettings,
 }
 
 impl ChannelMonitoringConfig {
@@ -278,6 +295,13 @@ impl ChannelMonitoringConfig {
                     .collect()
             })
             .unwrap_or_default();
+        let probe = &monitor["qualityProbe"];
+        let probe_defaults = ChannelQualityProbeSettings::default();
+        let interval_hours = probe["intervalHours"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| (1..=168).contains(v))
+            .unwrap_or(probe_defaults.interval_hours);
         Self {
             channel_status_enabled: pages["channelStatusEnabled"] == true,
             group_ids,
@@ -291,6 +315,10 @@ impl ChannelMonitoringConfig {
                 ttft_critical: parse_f64(&t["ttftCritical"], defaults.ttft_critical),
                 cache_warning: parse_f64(&t["cacheWarning"], defaults.cache_warning),
                 cache_critical: parse_f64(&t["cacheCritical"], defaults.cache_critical),
+            },
+            quality_probe: ChannelQualityProbeSettings {
+                enabled: probe["enabled"] == true,
+                interval_hours,
             },
         }
     }
@@ -602,9 +630,22 @@ fn validate_pages(value: &Value) -> IdentityResult<()> {
     let monitor = &value["monitoring"];
     object(
         monitor,
-        &["version", "thresholds", "groupIds", "ignoredErrors"],
+        &[
+            "version",
+            "thresholds",
+            "groupIds",
+            "ignoredErrors",
+            "qualityProbe",
+        ],
     )?;
     require(monitor["version"] == 1)?;
+    let quality_probe = &monitor["qualityProbe"];
+    object(quality_probe, &["enabled", "intervalHours"])?;
+    boolean(&quality_probe["enabled"])?;
+    let interval_hours = quality_probe["intervalHours"]
+        .as_u64()
+        .ok_or(IdentityError::Invalid)?;
+    require((1..=168).contains(&interval_hours))?;
     group_ids(&monitor["groupIds"], 200)?;
     let mut seen = std::collections::HashSet::new();
     for item in list(&monitor["ignoredErrors"], 20)? {
@@ -886,6 +927,22 @@ mod tests {
         pages = WorkspaceSettingsKind::Pages.defaults();
         pages["channelStatusEnabled"] = json!("false");
         assert!(WorkspaceSettingsKind::Pages.validate(&pages).is_err());
+        pages = WorkspaceSettingsKind::Pages.defaults();
+        pages["monitoring"]["qualityProbe"]["intervalHours"] = json!(0);
+        assert!(WorkspaceSettingsKind::Pages.validate(&pages).is_err());
+        pages["monitoring"]["qualityProbe"]["intervalHours"] = json!(169);
+        assert!(WorkspaceSettingsKind::Pages.validate(&pages).is_err());
+        pages["monitoring"]["qualityProbe"]["intervalHours"] = json!(6);
+        pages["monitoring"]["qualityProbe"]["enabled"] = json!(true);
+        assert!(WorkspaceSettingsKind::Pages.validate(&pages).is_ok());
+        let cfg = ChannelMonitoringConfig::from_pages(&pages);
+        assert_eq!(
+            cfg.quality_probe,
+            ChannelQualityProbeSettings {
+                enabled: true,
+                interval_hours: 6,
+            }
+        );
         let mut features = WorkspaceSettingsKind::Features.defaults();
         features["referral"]["rate"] = json!("100.01");
         assert!(WorkspaceSettingsKind::Features.validate(&features).is_err());

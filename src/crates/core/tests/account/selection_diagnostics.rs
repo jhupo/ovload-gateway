@@ -2,7 +2,7 @@
 
 //! 验证账号选择诊断保留选择依据，并限制候选记录数量
 
-use ovload_core::account::{AccountSelector, RotationStrategy};
+use ovload_core::account::AccountSelector;
 use ovload_core::diagnostics::TraceContext;
 use serde_json::json;
 
@@ -16,7 +16,7 @@ fn selection_trace_should_distinguish_load_quota_and_affinity() {
     ];
     candidates[0].signals.quota_remaining_rank = Some(2600);
     candidates[1].signals.quota_remaining_rank = Some(400);
-    let mut context = context(RotationStrategy::Smart);
+    let mut context = context();
     let trace = TraceContext::new("req_smart_trace");
     let selection = AccountSelector.select(&candidates, &context);
     trace.account_selection(&candidates, &context, selection.as_ref());
@@ -55,7 +55,7 @@ fn selection_trace_should_bound_candidates_and_preserve_the_selected_account() {
     for _ in 0..10 {
         trace.record("test.event", json!({}));
     }
-    let context = context(RotationStrategy::Smart);
+    let context = context();
     let selection = AccountSelector.select(&candidates, &context);
     trace.account_selection(&candidates, &context, selection.as_ref());
     for index in 0..400 {
@@ -85,7 +85,7 @@ fn selection_trace_should_bound_candidates_and_preserve_the_selected_account() {
 fn selection_trace_should_explain_when_all_accounts_are_busy() {
     let candidates = [candidate_with_concurrency("acct_busy", 10, 10)];
     let trace = TraceContext::new("req_no_candidate");
-    let context = context(RotationStrategy::Smart);
+    let context = context();
     let selection = AccountSelector.select(&candidates, &context);
     assert!(selection.is_none());
     trace.account_selection(&candidates, &context, selection.as_ref());

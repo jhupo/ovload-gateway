@@ -14,8 +14,7 @@ use ovload_admin::{
         AdminErrorKind, MutationContext, Revision,
         pricing::{PricingChange, PricingSyncMode, PricingSyncPreview, StoredPricing, SyncPricing, UpdatePricing},
         settings::{
-            AdminApiKey, AdminApiKeyMutation, ReplaceRuntimeSettings, RotationStrategy,
-            RuntimeSettings,
+            AdminApiKey, AdminApiKeyMutation, ReplaceRuntimeSettings, RuntimeSettings,
         },
     },
     ports::store::{AdminStoreError, AdminStoreErrorKind, AdminStoreResult, SettingsStore},
@@ -98,7 +97,7 @@ async fn pricing_worker_fetches_only_missing_models_and_cools_down_catalog_misse
     });
     let provider = ProviderKind::new("xai").unwrap();
     let snapshot = |names: &[&str]| RuntimeSnapshot::new(
-        ConfigRevision::new(1).unwrap(), SettingsValues::new(3, "smart", BTreeMap::new(), None, None),
+        ConfigRevision::new(1).unwrap(), SettingsValues::new(3, BTreeMap::new(), None, None),
         vec![provider.clone()], names.iter().map(|name| ProviderModel::new(
             provider.clone(), UpstreamModelId::new(*name).unwrap(),
             ModelCapabilities::new([OperationKind::Generate].into(), None),
@@ -477,7 +476,6 @@ async fn settings_should_reject_zero_refresh_margin_before_store_call() {
                 expected_revision: ovload_admin::model::Revision::new(1).unwrap(),
                 request_profile_updates: Default::default(),
                 model_mappings: Default::default(),
-                rotation_strategy: RotationStrategy::Smart,
                 values: ovload_admin::model::settings::RuntimeSettingsValues {
                     codex_privacy_policy: Default::default(),
                     request_location_enabled: false,
@@ -492,11 +490,9 @@ async fn settings_should_reject_zero_refresh_margin_before_store_call() {
                     openai_account_affinity: ovload_core::account::AccountAffinity::Relaxed,
                     openai_affinity_concurrency_wait_seconds: 3,
                     max_account_rotations: 3,
-                    retryable_http_statuses: Vec::new(),
                     openai_session_affinity_ttl_hours: 24,
                     responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
                     soft_max_tenants_per_account: 2,
-                    quality_probe: Default::default(),
                     smart_scheduling: ovload_core::account::SmartSchedulingConfig::default(),
                     min_codex_desktop_version: None,
                     min_codex_cli_version: None,

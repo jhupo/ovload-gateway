@@ -13,7 +13,7 @@ use std::{fmt, num::NonZeroU64};
 use ovload_admin::model::auth::{AdminAuditEvent as AdminAuditModel, AuthSession, SessionSubject};
 use ovload_admin::model::settings::{
     AdminApiKey, AdminApiKeyMutation, ModelMappings, ReplaceRuntimeSettings,
-    RotationStrategy as AdminRotationStrategy, RuntimeSettings as AdminRuntimeSettings,
+    RuntimeSettings as AdminRuntimeSettings,
 };
 use ovload_admin::model::{MutationContext, Revision as AdminRevision};
 use ovload_admin::ports::backup::BackupStorePorts;

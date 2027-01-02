@@ -285,7 +285,7 @@ async fn filtered_scheduling_covers_lease_retry_waiting_and_pinned_terminal_reje
         let kind = ProviderKind::new("xai").unwrap();
         let snapshot = RuntimeSnapshot::new(
             ConfigRevision::new(1).unwrap(),
-            ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None),
+            ovload_core::settings::SettingsValues::new(2, Default::default(), None, None),
             vec![kind.clone()],
             vec![ProviderModel::new(
                 kind,
@@ -487,7 +487,7 @@ async fn account_scoped_adapter_filters_candidates_by_adapter_and_native_request
         };
         let snapshot = RuntimeSnapshot::new(
             ConfigRevision::new(1).unwrap(),
-            ovload_core::settings::SettingsValues::new(2, "smart", Default::default(), None, None),
+            ovload_core::settings::SettingsValues::new(2, Default::default(), None, None),
             vec![kind.clone()],
             vec![ProviderModel::new(
                 kind,

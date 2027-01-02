@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { KeyRound, Link, Grid2X2, Info, Loader2 } from 'lucide-react'
+import { KeyRound, Link, Grid2X2, Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { UpstreamAccount } from '@/api/upstream-accounts'
 import { accountProviderLabel } from '@/lib/upstream-platforms'
@@ -100,16 +100,10 @@ export function canRecoverAccount(account: UpstreamAccount) {
     !!account.quota.rateLimitedUntil || account.quota.recoveryProbeRequired
 }
 
-const qualityVariants = {
-  normal: 'success',
-  suspected: 'warning',
-  degraded: 'destructive',
-} as const
-
 export function AccountStatus({ account }: { account: UpstreamAccount }) {
   const { t, i18n } = useTranslation()
   const timezone = useSiteTimezone()
-  const { quota, qualityStatus: quality } = account
+  const { quota } = account
   const terminal = account.status === 'error' || account.status === 'disabled'
   const status = !terminal && quota.rateLimitReason === 'capacity_freeze' ? 'frozen' : account.status
   const recovery = quota.rateLimitedUntil
@@ -122,39 +116,6 @@ export function AccountStatus({ account }: { account: UpstreamAccount }) {
         <span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
         {t(`upstreamAccounts.statuses.${status}`)}
       </Badge>
-      {!terminal && account.qualityProbing && (
-        <Badge variant='info'>
-          <Loader2 aria-hidden='true' className='size-3 animate-spin' />
-          {t('upstreamAccounts.probing')}
-        </Badge>
-      )}
-      {!terminal && !account.qualityProbing && quality && quality.state !== 'unknown' && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <Badge asChild variant={qualityVariants[quality.state]}>
-              <button type='button'>{t(`upstreamAccounts.qualityStates.${quality.state}`)}</button>
-            </Badge>
-          </PopoverTrigger>
-          <PopoverContent align='start'>
-            <dl className='grid gap-2 text-sm'>
-              {[
-                ['score', `${quality.score}/${quality.total}`],
-                ['model', quality.model],
-                ['reasoningTokens', quality.reasoningTokens?.toLocaleString(i18n.language)],
-                ['checkedAt', quality.checkedAt && new Intl.DateTimeFormat(i18n.language, {
-                  dateStyle: 'short', timeStyle: 'short', timeZone: timezone,
-                }).format(new Date(quality.checkedAt))],
-                ['lastProbeError', quality.lastProbeError],
-              ].map(([key, value]) => value != null && (
-                <div key={key} className='flex justify-between gap-3'>
-                  <dt className='shrink-0 text-muted-foreground'>{t(`upstreamAccounts.probe.${key}`)}</dt>
-                  <dd className='min-w-0 text-end break-all'>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </PopoverContent>
-        </Popover>
-      )}
       {status === 'error' && account.errorReason && (
         <span className='text-xs text-muted-foreground' title={account.errorMessage ?? undefined}>
           {t(`upstreamAccounts.errorReasons.${account.errorReason}`)}

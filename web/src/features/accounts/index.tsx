@@ -68,7 +68,7 @@ import {
 } from './presentation'
 import { invalidateAccountQueries } from './query-cache'
 
-type AccountAction = 'toggle' | 'refresh' | 'quota' | 'recover' | 'quality'
+type AccountAction = 'toggle' | 'refresh' | 'quota' | 'recover'
 type Command = { owner: string } & (
   | { action: AccountAction; account: UpstreamAccount }
   | { action: 'delete'; accounts: UpstreamAccount[] }
@@ -107,7 +107,6 @@ function AccountsContent() {
   const status = routeSearch.status ?? 'all'
   const group = routeSearch.group ?? 'all'
   const filters: ColumnFiltersState = [
-    ...(routeSearch.qualityStates?.length ? [{ id: 'qualityStates', value: routeSearch.qualityStates }] : []),
     ...(provider !== 'all' ? [{ id: 'provider', value: [provider] }] : []),
     ...(status !== 'all' ? [{ id: 'status', value: [status] }] : []),
   ]
@@ -160,10 +159,7 @@ function AccountsContent() {
     queryKey: ['upstream-accounts', owner, params.toString()],
     queryFn: ({ signal }) => upstreamAccounts.list(params, signal),
     enabled: !!owner && canRead,
-    refetchInterval: (query) =>
-      query.state.data?.items.some((account) => account.qualityProbing)
-        ? 3_000
-        : 15_000,
+    refetchInterval: 15_000,
     retry: false,
   })
   const counts = directory.data?.summary
@@ -181,8 +177,6 @@ function AccountsContent() {
       if (useIdentitySession.getState().session?.id !== command.owner)
         throw new Error(tr('sessionChanged'))
       switch (command.action) {
-        case 'quality':
-          return upstreamAccounts.runQualityProbe(command.account.id)
         case 'delete': {
           const byProvider = new Map<string, string[]>()
           for (const { provider, id } of command.accounts) {
@@ -224,9 +218,7 @@ function AccountsContent() {
         setRowSelection({})
         focusAccount()
       }
-      if (command.action === 'quality') {
-        toast.success(tr('probeStarted'), { id: 'upstream-account-command' })
-      } else toast.success(tr('saved'))
+      toast.success(tr('saved'))
     },
     onError: (error, command) => {
       if (useIdentitySession.getState().session?.id !== command.owner) return
@@ -234,7 +226,7 @@ function AccountsContent() {
         setDeleting([])
         setRowSelection({})
       }
-      if (command.action === 'delete' || command.action === 'refresh' || command.action === 'quality') {
+      if (command.action === 'delete' || command.action === 'refresh') {
         void invalidateAccountQueries(client, command.owner)
       }
       toast.error(
@@ -311,7 +303,7 @@ function AccountsContent() {
       pagination,
       sorting,
       columnFilters: filters,
-      columnVisibility: { ...columnVisibility, qualityStates: false },
+      columnVisibility,
       globalFilter: search,
     },
     onPaginationChange: setPagination,
@@ -331,7 +323,6 @@ function AccountsContent() {
           ...previous,
           provider: value('provider') as typeof previous.provider,
           status: value('status') as typeof previous.status,
-          qualityStates: next.find((filter) => filter.id === 'qualityStates')?.value as typeof previous.qualityStates,
         }),
         replace: true,
       })
@@ -450,13 +441,6 @@ function AccountsContent() {
                     'disabled',
                     'error',
                   ].map((value) => ({ value, label: tr(`statuses.${value}`) })),
-                },
-                {
-                  columnId: 'qualityStates',
-                  title: tr('quality'),
-                  options: ['normal', 'suspected', 'degraded'].map((value) => ({
-                    value, label: tr(`qualityStates.${value}`),
-                  })),
                 },
               ]}
             />
@@ -674,8 +658,6 @@ function AccountsContent() {
           <AccountDetails
             key={`${detail.account.id}-${detail.panel}`}
             account={detail.account}
-            probingDisabled={mutation.isPending || directory.isRefetchError}
-            onProbe={(account) => send('quality', account)}
             panel={detail.panel}
             onClose={() => {
               setDetail(null)

@@ -612,12 +612,6 @@ impl ProviderAccountStore for MemoryProviderAccountStore {
         if let Some(persona) = update.os_persona {
             stored.account = stored.account.clone().with_os_persona(persona);
         }
-        if let Some(schedule) = update.quality_schedule_override {
-            let mut quality = stored.account.quality().cloned().unwrap_or_default();
-            quality.schedule_override = schedule;
-            quality.revision += 1;
-            stored.account = stored.account.clone().with_quality(Some(quality));
-        }
         Ok(())
     }
 

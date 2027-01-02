@@ -1109,7 +1109,6 @@ impl CodexCredentialSelector {
                         tracing::info!(
                             request_id = %request.attempt.request_id(),
                             attempt_index = request.attempt.attempt_index().get(),
-                            rotation_strategy = policy.strategy().as_str(),
                             account_id = %account.id(),
                             affinity_hit = affinity_telemetry.affinity_hit,
                             escape_reason = affinity_telemetry

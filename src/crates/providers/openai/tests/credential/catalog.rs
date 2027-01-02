@@ -1240,7 +1240,6 @@ async fn api_key_client_catalog_cache_is_invalidated_by_credential_revision() {
                 account.revision(),
                 ProviderAccountUpdate {
                     os_persona: None,
-                    quality_schedule_override: None,
                     account_id: account.id().clone(),
                     name: account.name().to_owned(),
                     email: None,

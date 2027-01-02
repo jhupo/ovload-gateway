@@ -561,18 +561,55 @@ impl ClaudeProvider {
             return;
         }
         let update = async {
-            if let Some((state, reason, message)) =
-                credential_failure(failure, account.authentication_kind() == "oauth")
-            {
+            let oauth = account.authentication_kind() == "oauth";
+            let cred_failure = credential_failure(failure, oauth);
+            let default_cooldown = match failure.kind() {
+                ProviderErrorKind::RateLimited | ProviderErrorKind::UpstreamCapacityUnavailable => {
+                    failure.retry_after()
+                }
+                ProviderErrorKind::QuotaExhausted => {
+                    Some(failure.retry_after().unwrap_or(Duration::from_secs(3600)))
+                }
+                _ => None,
+            };
+            if account.authentication_kind() == "api_key" {
+                match account.effective_api_retry_policy().classify_failure(
+                    failure,
+                    cred_failure.is_some(),
+                    default_cooldown,
+                ) {
+                    ovload_core::account::ApiAccountFailureAction::Ignore => return Ok(()),
+                    ovload_core::account::ApiAccountFailureAction::MarkInvalid => {
+                        let (state, reason, message) = cred_failure.unwrap_or((
+                            CredentialState::Invalid,
+                            AccountErrorReason::CredentialInvalid,
+                            None,
+                        ));
+                        return self
+                            .write_state(account, state, false, Some((reason, message)))
+                            .await
+                            .map(|_| ());
+                    }
+                    ovload_core::account::ApiAccountFailureAction::Cooldown(delay) => {
+                        let until = SystemTime::now().checked_add(delay).ok_or(())?;
+                        self.ports
+                            .cooldowns()
+                            .put_if_later(ProviderCooldown::new(
+                                account.id().clone(),
+                                account.revision(),
+                                until,
+                            ))
+                            .await
+                            .map_err(|_| ())?;
+                        return Ok(());
+                    }
+                }
+            }
+            if let Some((state, reason, message)) = cred_failure {
                 return self.write_state(account, state, false, Some((reason, message)))
                     .await.map(|_| ());
             }
-            let delay = match failure.kind() {
-                ProviderErrorKind::RateLimited | ProviderErrorKind::UpstreamCapacityUnavailable => failure.retry_after(),
-                ProviderErrorKind::QuotaExhausted => Some(failure.retry_after().unwrap_or(Duration::from_secs(3600))),
-                _ => None,
-            };
-            let Some(delay) = delay else {
+            let Some(delay) = default_cooldown else {
                 return Ok(());
             };
             let until = SystemTime::now().checked_add(delay).ok_or(())?;

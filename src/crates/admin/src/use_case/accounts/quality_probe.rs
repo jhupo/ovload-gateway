@@ -4,10 +4,7 @@ use std::{
 };
 
 use super::*;
-use crate::model::{
-    AdminErrorKind, MutationActor, accounts::AccountRecord,
-    provider_credentials::AccountQualityProbeStart,
-};
+use crate::model::{AdminErrorKind, MutationActor, accounts::AccountRecord};
 use crate::ports::provider::ProviderAdmin;
 use ovload_core::account::{AccountQualitySnapshot, AccountQualityState};
 use ovload_core::error::GatewayErrorKind;
@@ -161,39 +158,48 @@ impl DefaultAccountsService {
         account: &AccountRecord,
         requested: Option<UpstreamModelId>,
     ) -> Result<UpstreamModelId, AdminError> {
-        let explicit = requested.is_some();
-        let candidate = match requested {
-            Some(model) => Some(model),
-            None => self.settings.load_runtime_settings().await
-                .map_err(|error| map_store_error(error, "quality policy"))?
-                .values.quality_probe.provider_models.remove(&account.provider_kind),
-        };
-        if let Some(model) = candidate {
-            if provider.resolve_connection_test_kind(id, account, model.as_str()).await
-                .map_err(|error| map_provider_error(error, "quality model"))? == Some("text")
+        if let Some(model) = requested {
+            if provider
+                .resolve_connection_test_kind(id, account, model.as_str())
+                .await
+                .map_err(|error| map_provider_error(error, "quality model"))?
+                == Some("text")
             {
-                if explicit {
-                    let models = provider.connection_test_models(id, account).await
-                        .map_err(|error| map_provider_error(error, "quality models"))?;
-                    if !models.is_empty()
-                        && !models.iter().any(|entry| entry.id == model.as_str() && entry.kind == "text")
-                    {
-                        return Err(AdminError::invalid("Unsupported quality probe model"));
-                    }
+                let models = provider
+                    .connection_test_models(id, account)
+                    .await
+                    .map_err(|error| map_provider_error(error, "quality models"))?;
+                if !models.is_empty()
+                    && !models
+                        .iter()
+                        .any(|entry| entry.id == model.as_str() && entry.kind == "text")
+                {
+                    return Err(AdminError::invalid("Unsupported quality probe model"));
                 }
                 return Ok(model);
             }
-            if explicit {
-                return Err(AdminError::invalid("Unsupported quality probe model"));
-            }
+            return Err(AdminError::invalid("Unsupported quality probe model"));
         }
-        let model = provider.connection_test_models(id, account).await
+        let model = provider
+            .connection_test_models(id, account)
+            .await
             .map_err(|error| map_provider_error(error, "quality models"))?
-            .into_iter().filter(|model| model.kind == "text")
+            .into_iter()
+            .filter(|model| model.kind == "text")
             .min_by_key(|model| {
                 let name = model.id.to_ascii_lowercase();
-                !["gpt-6", "o3", "o4", "opus", "sonnet", "gemini-2.5-pro", "gemini-3", "grok-4"]
-                    .iter().any(|pattern| name.contains(pattern))
+                ![
+                    "gpt-6",
+                    "o3",
+                    "o4",
+                    "opus",
+                    "sonnet",
+                    "gemini-2.5-pro",
+                    "gemini-3",
+                    "grok-4",
+                ]
+                .iter()
+                .any(|pattern| name.contains(pattern))
             })
             .ok_or_else(|| AdminError::invalid("No text model available"))?;
         UpstreamModelId::new(model.id).map_err(|_| AdminError::invalid("Invalid quality model"))
@@ -206,13 +212,17 @@ impl DefaultAccountsService {
         requested: Option<UpstreamModelId>,
         effort: Option<&str>,
     ) -> Result<AccountQualitySnapshot, AdminError> {
-        let Some(_guard) = QualityProbeGuard::try_acquire(&self.quality_probes_in_flight, id.as_str()) else {
+        let Some(_guard) =
+            QualityProbeGuard::try_acquire(&self.quality_probes_in_flight, id.as_str())
+        else {
             return Err(AdminError::conflict("Quality probe already in progress"));
         };
         let (item, provider) = self.provider_for_account(id).await?;
         let audit = (!matches!(context.actor, MutationActor::System)).then(|| context.clone());
         let manual_override = audit.is_some() && requested.is_some();
-        let model = self.quality_model(provider.as_ref(), id, &item.account, requested).await;
+        let model = self
+            .quality_model(provider.as_ref(), id, &item.account, requested)
+            .await;
         let snapshot = item.account.quality.unwrap_or_default();
         let model = match model {
             Ok(model) => model,
@@ -243,61 +253,6 @@ impl DefaultAccountsService {
             snapshot,
         )
         .await
-    }
-
-    pub(super) async fn begin_quality_probe(
-        &self,
-        context: &MutationContext,
-        id: &ProviderAccountId,
-        requested: Option<UpstreamModelId>,
-        effort: Option<String>,
-    ) -> Result<AccountQualityProbeStart, AdminError> {
-        let (item, provider) = self.provider_for_account(id).await?;
-        let audit = (!matches!(context.actor, MutationActor::System)).then(|| context.clone());
-        let manual_override = audit.is_some() && requested.is_some();
-        let model = self
-            .quality_model(provider.as_ref(), id, &item.account, requested)
-            .await?;
-        let current_quality = item.account.quality.clone();
-        let response = AccountQualityProbeStart {
-            account_id: id.as_str().to_owned(),
-            model: model.as_str().to_owned(),
-            probing: true,
-            quality_status: current_quality.clone(),
-        };
-        let Some(guard) =
-            QualityProbeGuard::try_acquire(&self.quality_probes_in_flight, id.as_str())
-        else {
-            return Ok(response);
-        };
-        let accounts = Arc::clone(&self.accounts);
-        let probe = Arc::clone(&self.probe);
-        let account_id = id.clone();
-        let snapshot = current_quality.unwrap_or_default();
-        tokio::spawn(async move {
-            let _guard = guard;
-            if let Err(error) = execute_probe_questions(
-                accounts,
-                probe,
-                provider,
-                account_id.clone(),
-                model,
-                effort,
-                audit,
-                manual_override,
-                snapshot,
-            )
-            .await
-            {
-                tracing::warn!(
-                    account_id = %account_id,
-                    kind = ?error.kind(),
-                    message = error.message(),
-                    "Background quality probe failed"
-                );
-            }
-        });
-        Ok(response)
     }
 }
 
@@ -476,7 +431,6 @@ mod tests {
             consecutive_errors: 3,
             last_probe_error: Some("timeout".into()),
             deferred_until: Some(Utc::now()),
-            schedule_override: Some(false),
             ..Default::default()
         };
         for (score, total, state, streak) in [
@@ -487,7 +441,6 @@ mod tests {
             record_score(&mut snapshot, score, total);
             assert_eq!((snapshot.state, snapshot.consecutive_suspected), (state, streak));
             assert_eq!(snapshot.consecutive_errors, 0);
-            assert_eq!(snapshot.schedule_override, Some(false));
             assert!(snapshot.last_probe_error.is_none() && snapshot.deferred_until.is_none());
         }
     }

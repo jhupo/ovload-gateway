@@ -84,13 +84,7 @@ async fn matching_publication_without_process_diagnostics_does_not_imply_running
         let published = RuntimeSnapshotHandle::new(
             ovload_core::routing::RuntimeSnapshot::new(
                 ConfigRevision::new(revision).unwrap(),
-                ovload_core::settings::SettingsValues::new(
-                    1,
-                    "round_robin",
-                    BTreeMap::new(),
-                    None,
-                    None,
-                ),
+                ovload_core::settings::SettingsValues::new(1, BTreeMap::new(), None, None),
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),

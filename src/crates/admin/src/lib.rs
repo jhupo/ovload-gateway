@@ -753,7 +753,6 @@ async fn initialize_inner(
                     accounts: accounts.clone(),
                     store: store.accounts(),
                     runtime: store.account_runtime(),
-                    settings: store.settings(),
                 }),
             },
         )

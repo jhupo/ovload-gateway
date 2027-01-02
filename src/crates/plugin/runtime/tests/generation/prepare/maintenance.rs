@@ -29,7 +29,7 @@ async fn publish(
     snapshots.publish(
         RuntimeSnapshot::new(
             revision,
-            ovload_core::settings::SettingsValues::new(1, "smart", Default::default(), None, None),
+            ovload_core::settings::SettingsValues::new(1, Default::default(), None, None),
             vec![],
             vec![],
             vec![],

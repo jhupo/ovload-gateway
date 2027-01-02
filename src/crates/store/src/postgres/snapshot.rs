@@ -229,8 +229,6 @@ struct SnapshotSettingsRow {
     max_concurrent_per_account: i64,
     smart_scheduling_json: sqlx::types::Json<StoredSchedulingSettings>,
     soft_max_tenants_per_account: i32,
-    quality_probe_json: sqlx::types::Json<ovload_core::account::QualityProbePolicy>,
-    rotation_strategy: String,
     model_mappings_json: sqlx::types::Json<BTreeMap<String, String>>,
     min_codex_desktop_version: Option<String>,
     min_codex_cli_version: Option<String>,
@@ -254,7 +252,7 @@ async fn load_settings(
     transaction: &mut Transaction<'_, Postgres>,
 ) -> StoreResult<(Revision, SettingsValues)> {
     let row = sqlx::query_as::<_, SnapshotSettingsRow>(
-        "select config_revision, max_concurrent_per_account, rotation_strategy, soft_max_tenants_per_account, quality_probe_json, smart_scheduling_json, model_mappings_json, min_codex_desktop_version, min_codex_cli_version, max_waiting_per_key, max_waiting_per_account, concurrency_wait_timeout_seconds, openai_guardian_reserved_concurrency, openai_account_affinity, max_account_rotations, openai_session_affinity_ttl_hours, request_location_json, request_location_enabled, codex_privacy_policy_json, responses_max_decompressed_body_bytes, provider_request_profiles_json, pricing_overrides_json, pricing_synced_json from runtime_settings where id = 1",
+        "select config_revision, max_concurrent_per_account, soft_max_tenants_per_account, smart_scheduling_json, model_mappings_json, min_codex_desktop_version, min_codex_cli_version, max_waiting_per_key, max_waiting_per_account, concurrency_wait_timeout_seconds, openai_guardian_reserved_concurrency, openai_account_affinity, max_account_rotations, openai_session_affinity_ttl_hours, request_location_json, request_location_enabled, codex_privacy_policy_json, responses_max_decompressed_body_bytes, provider_request_profiles_json, pricing_overrides_json, pricing_synced_json from runtime_settings where id = 1",
     )
     .fetch_optional(&mut **transaction)
     .await
@@ -264,12 +262,10 @@ async fn load_settings(
         entity: "runtime settings",
         id: "1".to_owned(),
     })?;
-    row.quality_probe_json.0.validate().map_err(invalid)?;
     Ok((
         revision_from_i64(row.config_revision)?,
         SettingsValues::new(
             to_u32(row.max_concurrent_per_account)?,
-            row.rotation_strategy,
             row.model_mappings_json.0,
             row.min_codex_desktop_version,
             row.min_codex_cli_version,
@@ -292,11 +288,7 @@ async fn load_settings(
                 .openai_affinity_concurrency_wait_seconds,
         )
         .with_smart_scheduling(row.smart_scheduling_json.0.weights)
-        .with_account_isolation(
-            to_u32(i64::from(row.soft_max_tenants_per_account))?,
-            row.quality_probe_json.0.degraded_action,
-        )
-        .with_retryable_http_statuses(row.smart_scheduling_json.0.retryable_http_statuses)
+        .with_soft_max_tenants_per_account(to_u32(i64::from(row.soft_max_tenants_per_account))?)
         .with_request_profiles(decode_request_profiles(
             row.provider_request_profiles_json.0,
         )?)

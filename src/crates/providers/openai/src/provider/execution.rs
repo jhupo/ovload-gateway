@@ -625,7 +625,7 @@ pub(super) fn cold_json_response_stream(request: ColdJsonResponse) -> EventStrea
                     yield ProviderEvent::observation(observation);
                 }
                 apply_failure(&failure_context, &active_account, &failure).await;
-                Err(failure.error)?;
+                Err(apply_api_retry_intent(&active_account, failure.error))?;
                 return;
             }
         };
@@ -854,10 +854,13 @@ pub(super) fn cold_response_stream(response: ColdResponse) -> EventStream {
                 }
                 apply_failure(&failure_context, &active_account, &failure)
                 .await;
-                Err(quota_continuation_replay_error(
-                    failure.error,
-                    &request,
-                    ReplayBoundary::BeforeSemanticOutput,
+                Err(apply_api_retry_intent(
+                    &active_account,
+                    quota_continuation_replay_error(
+                        failure.error,
+                        &request,
+                        ReplayBoundary::BeforeSemanticOutput,
+                    ),
                 ))?;
                 return;
             }
@@ -1053,10 +1056,13 @@ pub(super) fn cold_response_stream(response: ColdResponse) -> EventStream {
                     }
                     apply_failure(&failure_context, &active_account, &failure)
                     .await;
-                    Err(quota_continuation_replay_error(
-                        failure.error,
-                        &request,
-                        ReplayBoundary::from_semantic_output(client_events.replay_closed()),
+                    Err(apply_api_retry_intent(
+                        &active_account,
+                        quota_continuation_replay_error(
+                            failure.error,
+                            &request,
+                            ReplayBoundary::from_semantic_output(client_events.replay_closed()),
+                        ),
                     ))?;
                     return;
                 }

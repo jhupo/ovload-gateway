@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use ovload_core::account::{
     AccountAttemptFeedback, AccountCandidate, AccountFeedbackStats, AccountSelector,
-    ProviderAccountId, RotationStrategy,
+    ProviderAccountId,
 };
 use ovload_core::routing::ProviderKind;
 
@@ -16,7 +16,7 @@ const FAILURE_RATE_HALF_LIFE: Duration = Duration::from_secs(15 * 60);
 
 #[test]
 fn only_the_locally_busy_preferred_account_can_delay_fallback() {
-    let mut context = context(RotationStrategy::Smart);
+    let mut context = context();
     let mut candidates = [
         candidate_with_concurrency("acct_preferred", 1, 1),
         candidate_with_concurrency("acct_fallback", 0, 1),
@@ -52,53 +52,44 @@ fn only_the_locally_busy_preferred_account_can_delay_fallback() {
 fn unlimited_account_concurrency_preserves_overrides_and_finite_scores() {
     use ovload_core::account::{AccountConcurrency, AccountSelectionPolicy};
 
-    for strategy in [
-        RotationStrategy::Smart,
-        RotationStrategy::RoundRobin,
-        RotationStrategy::Sticky,
-        RotationStrategy::QuotaResetPriority,
-    ] {
-        let mut context = context(strategy);
-        context.policy = AccountSelectionPolicy::new(strategy, AccountConcurrency::Unlimited);
-        let candidates = [
-            candidate("acct_unlimited", u32::MAX, None),
-            candidate_with_concurrency("acct_limited", 2, 2),
-        ];
-        assert_eq!(
-            AccountSelector
-                .select(&candidates, &context)
-                .expect("unlimited remains eligible")
-                .candidate()
-                .account
-                .id()
-                .as_str(),
-            "acct_unlimited"
-        );
-        assert!(AccountSelector.select(&candidates[1..], &context).is_none());
-        assert!(
-            AccountSelector
-                .capacity_snapshot(&candidates, &context)
-                .is_none()
-        );
-        let trace = ovload_core::diagnostics::TraceContext::new("req_unlimited_concurrency");
-        trace.account_selection(
-            &candidates,
-            &context,
-            AccountSelector.select(&candidates, &context).as_ref(),
-        );
-        if strategy == RotationStrategy::Smart {
-            let snapshot = trace.snapshot().expect("trace");
-            assert!(
-                snapshot["events"][0]["data"]["candidates"][0]["smartScore"]
-                    .as_f64()
-                    .expect("finite score")
-                    .is_finite()
-            );
-        }
-        let mut recent = candidate("acct_unlimited", u32::MAX, None);
-        recent.signals.last_started_at = Some(context.now);
-        assert!(AccountSelector.select(&[recent], &context).is_some());
-    }
+    let mut context = context();
+    context.policy = AccountSelectionPolicy::new(AccountConcurrency::Unlimited);
+    let candidates = [
+        candidate("acct_unlimited", u32::MAX, None),
+        candidate_with_concurrency("acct_limited", 2, 2),
+    ];
+    assert_eq!(
+        AccountSelector
+            .select(&candidates, &context)
+            .expect("unlimited remains eligible")
+            .candidate()
+            .account
+            .id()
+            .as_str(),
+        "acct_unlimited"
+    );
+    assert!(AccountSelector.select(&candidates[1..], &context).is_none());
+    assert!(
+        AccountSelector
+            .capacity_snapshot(&candidates, &context)
+            .is_none()
+    );
+    let trace = ovload_core::diagnostics::TraceContext::new("req_unlimited_concurrency");
+    trace.account_selection(
+        &candidates,
+        &context,
+        AccountSelector.select(&candidates, &context).as_ref(),
+    );
+    let snapshot = trace.snapshot().expect("trace");
+    assert!(
+        snapshot["events"][0]["data"]["candidates"][0]["smartScore"]
+            .as_f64()
+            .expect("finite score")
+            .is_finite()
+    );
+    let mut recent = candidate("acct_unlimited", u32::MAX, None);
+    recent.signals.last_started_at = Some(context.now);
+    assert!(AccountSelector.select(&[recent], &context).is_some());
 }
 
 #[test]
@@ -106,9 +97,8 @@ fn unavailable_unlimited_account_does_not_hide_the_finite_pool_capacity() {
     use ovload_core::account::{
         AccountConcurrency, AccountSelectionPolicy, CredentialState, QuotaState,
     };
-    let mut context = context(RotationStrategy::Smart);
-    context.policy =
-        AccountSelectionPolicy::new(RotationStrategy::Smart, AccountConcurrency::Unlimited);
+    let mut context = context();
+    context.policy = AccountSelectionPolicy::new(AccountConcurrency::Unlimited);
     let mut unavailable = candidate("acct_disabled", 0, None);
     unavailable.account = unavailable.account.with_account_facts(
         false,
@@ -268,7 +258,7 @@ fn concurrent_account_failures_should_not_lose_samples() {
     assert_eq!(failure_rate, Some(8_322));
 }
 fn smart_selection_ids(candidates: &[AccountCandidate]) -> Vec<&str> {
-    let mut selection = context(RotationStrategy::Smart);
+    let mut selection = context();
     (0..20)
         .map(|cursor| {
             selection.round_robin_cursor = cursor;
@@ -316,7 +306,7 @@ fn smart_selector_should_keep_rotation_order_when_nearby_scores_cross() {
         candidate("acct_b", 0, Some(8_001)),
         candidate("acct_worse", 0, Some(2_000)),
     ];
-    let mut selection = context(RotationStrategy::Smart);
+    let mut selection = context();
     let mut selected = Vec::new();
     for cursor in 0..20 {
         selection.round_robin_cursor = cursor;

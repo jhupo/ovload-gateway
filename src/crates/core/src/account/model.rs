@@ -784,6 +784,7 @@ impl AccountHistorySnapshot {
 pub struct ProviderAccount {
     os_persona: super::AccountOsPersona,
     quality: Option<super::AccountQualitySnapshot>,
+    api_retry_policy: Option<super::AccountApiRetryPolicy>,
     id: ProviderAccountId,
     provider: ProviderKind,
     name: String,
@@ -818,6 +819,24 @@ impl ProviderAccount {
     pub fn with_quality(mut self, quality: Option<super::AccountQualitySnapshot>) -> Self {
         self.quality = quality;
         self
+    }
+
+    #[must_use]
+    pub fn with_api_retry_policy(mut self, policy: Option<super::AccountApiRetryPolicy>) -> Self {
+        self.api_retry_policy = policy;
+        self
+    }
+
+    #[must_use]
+    pub fn api_retry_policy(&self) -> Option<&super::AccountApiRetryPolicy> {
+        self.api_retry_policy.as_ref()
+    }
+
+    #[must_use]
+    pub fn effective_api_retry_policy(&self) -> &super::AccountApiRetryPolicy {
+        self.api_retry_policy
+            .as_ref()
+            .unwrap_or(&super::AccountApiRetryPolicy::DEFAULT)
     }
 
     pub fn needs_auto_os_lock(&self) -> bool {
@@ -859,6 +878,7 @@ impl ProviderAccount {
             plan_type: None,
             os_persona: super::AccountOsPersona::Auto(None),
             quality: None,
+            api_retry_policy: None,
             authentication_kind,
             revision,
             enabled: true,
@@ -1230,7 +1250,6 @@ impl fmt::Debug for NewProviderAccount {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderAccountUpdate {
     pub os_persona: Option<super::AccountOsPersona>,
-    pub quality_schedule_override: Option<Option<bool>>,
     pub account_id: ProviderAccountId,
     pub name: String,
     pub email: Option<String>,

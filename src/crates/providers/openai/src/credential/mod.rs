@@ -6,7 +6,6 @@ mod api_key;
 mod catalog;
 mod cookie;
 mod oauth;
-mod profile_statistics;
 mod quota;
 mod recovery_log;
 mod refresh;
@@ -46,9 +45,6 @@ pub use oauth::{
     CodexOAuthPendingClaimOutcome, CodexOAuthPendingStore, CodexOAuthPendingStoreError,
     CodexPendingAuthorization, CompleteCodexOAuthAuthorization, CompletedCodexOAuthAuthorization,
     CompletedCodexOAuthCredential, StartCodexOAuthAuthorization, StoredCodexPendingAuthorization,
-};
-pub use profile_statistics::{
-    CodexCredentialProfileService, CodexProfileAvatarError, CodexProfileStatisticsError,
 };
 pub use quota::{
     CodexAccountQuotaSnapshot, CodexCredentialQuotaError, CodexCredentialQuotaService,

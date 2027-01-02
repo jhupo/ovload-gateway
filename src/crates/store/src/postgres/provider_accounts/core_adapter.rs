@@ -44,6 +44,7 @@ impl ProviderAccountStore for PgProviderAccountRepository {
         self.insert_provider_account(NewProviderAccount {
             os_persona: account.account.os_persona(),
             quality: account.account.quality().cloned(),
+            api_retry_policy: account.account.api_retry_policy().cloned(),
             outbound_proxy: account.account.outbound_proxy().cloned(),
             id: account.account.id().as_str().to_owned(),
             provider_kind: account.account.provider().as_str().to_owned(),
@@ -448,7 +449,6 @@ impl ProviderAccountStore for PgProviderAccountRepository {
         let updated = self
             .update_provider_account(UpdateProviderAccount {
                 os_persona: update.os_persona,
-                quality_schedule_override: update.quality_schedule_override,
                 id: update.account_id.as_str().to_owned(),
                 name: update.name,
                 email: update.email,

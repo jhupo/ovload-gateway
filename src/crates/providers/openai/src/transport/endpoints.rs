@@ -19,8 +19,6 @@ pub(super) const WHAM_SETTINGS_USER_PATH: &str = "/wham/settings/user";
 pub(super) const WHAM_ACCOUNTS_CHECK_PATH: &str = "wham/accounts/check";
 pub(super) const PS_PLUGINS_INSTALLED_PATH: &str = "/ps/plugins/installed";
 pub(super) const PS_PLUGINS_SUGGESTED_CODEX_PATH: &str = "/ps/plugins/suggested/codex";
-/// Codex Desktop 当前账号个人资料与累计统计
-pub const WHAM_PROFILE_STATISTICS_PATH: &str = "/wham/profiles/me";
 /// Codex Desktop 主动额度重置卡列表
 pub const WHAM_RATE_LIMIT_RESET_CREDITS_PATH: &str = "/wham/rate-limit-reset-credits";
 /// Codex Desktop 主动消费额度重置卡

@@ -9,9 +9,12 @@ use super::*;
 pub(crate) fn admin_account_record(
     summary: ProviderAccountSummary,
 ) -> AdminStoreResult<AccountRecord> {
+    let api_retry_policy = (summary.authentication_kind == "api_key")
+        .then(|| summary.api_retry_policy.unwrap_or_default());
     Ok(AccountRecord {
         os_persona: summary.os_persona,
         quality: summary.quality,
+        api_retry_policy,
         outbound_proxy_id: summary.outbound_proxy_id,
         outbound_proxy_enabled: summary.outbound_proxy_enabled,
         outbound_proxy: summary.outbound_proxy,
@@ -55,6 +58,7 @@ pub(crate) fn prepared_account(
     Ok(NewProviderAccount {
         os_persona: Default::default(),
         quality: None,
+        api_retry_policy: None,
         outbound_proxy: credential.outbound_proxy,
         id: credential.account_id.as_str().to_owned(),
         provider_kind: credential.provider_kind.as_str().to_owned(),

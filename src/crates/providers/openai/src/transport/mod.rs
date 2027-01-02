@@ -15,14 +15,11 @@ pub mod endpoints;
 pub mod headers;
 mod outbound;
 pub mod profile;
-pub mod profile_avatar;
-pub mod profile_statistics;
 pub mod protocol;
 pub mod request;
 pub mod reset_credits;
 mod response_meta;
 pub(crate) mod session;
-pub mod subscription;
 pub(crate) use downstream::normalize_selected_codex_downstream_body;
 pub(crate) use endpoints::parse_upstream_base_url;
 pub mod tls;
@@ -48,19 +45,10 @@ pub use self::{
     endpoints::{
         CODEX_ALPHA_SEARCH_PATH, CODEX_IMAGE_EDITS_PATH, CODEX_IMAGE_GENERATIONS_PATH,
         CODEX_REALTIME_CALLS_PATH, CODEX_RESPONSES_PATH, CODEX_USAGE_API_PATH,
-        WHAM_PROFILE_STATISTICS_PATH, WHAM_RATE_LIMIT_RESET_CREDITS_CONSUME_PATH,
+        WHAM_RATE_LIMIT_RESET_CREDITS_CONSUME_PATH,
         WHAM_RATE_LIMIT_RESET_CREDITS_PATH, WHAM_USAGE_PATH, endpoint_url, usage_endpoint_url,
     },
     headers::build_codex_model_headers,
-    profile_avatar::{
-        CodexProfileAvatar, CodexProfileAvatarFetchError, CodexProfileAvatarStreamError,
-        fetch_profile_avatar,
-    },
-    profile_statistics::{
-        CodexProfileActivityInsights, CodexProfileDailyUsage, CodexProfileInvocation,
-        CodexProfileStatistics, CodexProfileStatisticsSummary,
-        MAX_CODEX_PROFILE_STATISTICS_BODY_BYTES,
-    },
     request::{CodexRequestEncodeError, encode_generate_request},
     reset_credits::{
         CodexRateLimitResetCredit, CodexRateLimitResetCredits,

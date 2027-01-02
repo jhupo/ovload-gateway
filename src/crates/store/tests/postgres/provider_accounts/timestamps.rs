@@ -197,7 +197,6 @@ async fn credential_and_admin_writes_preserve_existing_update_time_after_clock_r
         CredentialRevision::new(2).expect("revision"),
         ProviderAccountUpdate {
             os_persona: None,
-            quality_schedule_override: None,
             account_id: account_id.clone(),
             name: "refreshed".to_owned(),
             email: None,

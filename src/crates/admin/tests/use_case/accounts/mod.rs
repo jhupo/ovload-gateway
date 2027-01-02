@@ -49,20 +49,16 @@ use ovload_admin::{
             PreparedAuthorizationCredential, PreparedCredentialCreate, PreparedCredentialImport,
             PreparedCredentialRotation, PreparedCredentialRotationFacts, PreparedPluginAccountSave,
             ProviderDocument, ProviderExport, ProviderExportCredentialInput, ProviderModel, ProviderModels,
-            ProviderProfileActivityInsights, ProviderProfileStatistics,
-            ProviderProfileStatisticsSummary, ProviderQuota, ProviderQuotaRequest,
-            ProviderQuotaWindow, ProviderResetCreditResult, ProviderSubscription,
+            ProviderQuota, ProviderQuotaRequest, ProviderQuotaWindow, ProviderResetCreditResult,
             QuotaLocalUsageAttribution,
         },
         settings::{
-            AdminApiKey, AdminApiKeyMutation, ReplaceRuntimeSettings, RotationStrategy,
-            RuntimeSettings,
+            AdminApiKey, AdminApiKeyMutation, ReplaceRuntimeSettings, RuntimeSettings,
         },
     },
     ports::{
         provider::{
-            ProfileCredentialRevisions, ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind,
-            ProviderAdminRegistry,
+            ProviderAdmin, ProviderAdminError, ProviderAdminErrorKind, ProviderAdminRegistry,
         },
         store::{
             AccountRuntimeStore, AccountStore, AdminStoreError, AdminStoreErrorKind,
@@ -99,10 +95,6 @@ pub(super) struct FakeProviderAdmin {
     reset_credit_result: Mutex<String>,
     reset_credit_query_started: tokio::sync::Notify,
     reset_credit_query_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
-    profile_result: Mutex<Result<ProviderProfileStatistics, ProviderAdminErrorKind>>,
-    profile_revisions: Mutex<Option<ProfileCredentialRevisions>>,
-    subscription_result: Mutex<Result<Option<ProviderSubscription>, ProviderAdminErrorKind>>,
-    personal_info_barrier: Mutex<Option<Arc<tokio::sync::Barrier>>>,
 }
 
 impl FakeProviderAdmin {
@@ -132,10 +124,6 @@ impl FakeProviderAdmin {
             reset_credit_result: Mutex::new("reset".into()),
             reset_credit_query_started: tokio::sync::Notify::new(),
             reset_credit_query_gate: Mutex::new(None),
-            profile_result: Mutex::new(Ok(empty_profile_statistics())),
-            profile_revisions: Mutex::default(),
-            subscription_result: Mutex::new(Ok(None)),
-            personal_info_barrier: Mutex::new(None),
         })
     }
 
@@ -147,14 +135,6 @@ impl FakeProviderAdmin {
 
     pub(super) fn fail_next(&self, kind: ProviderAdminErrorKind) {
         *self.failure.lock().expect("provider failure") = Some(ProviderAdminError::new(kind));
-    }
-
-    async fn wait_personal_info_queries(&self) {
-        let barrier = self.personal_info_barrier.lock().unwrap().clone();
-        if let Some(barrier) = barrier {
-            barrier.wait().await;
-            barrier.wait().await;
-        }
     }
 
     fn fail_next_with_message(&self, kind: ProviderAdminErrorKind, message: &str) {
@@ -297,46 +277,6 @@ impl ProviderAdmin for FakeProviderAdmin {
     }
     fn provider_kind(&self) -> &ProviderKind {
         &self.kind
-    }
-
-    async fn profile_statistics(
-        &self,
-        _: &ProviderAccountId,
-    ) -> Result<ProviderProfileStatistics, ProviderAdminError> {
-        self.record("provider.profile_statistics");
-        self.wait_personal_info_queries().await;
-        self.profile_result
-            .lock()
-            .unwrap()
-            .clone()
-            .map_err(ProviderAdminError::new)
-    }
-
-    async fn profile_statistics_with_revision(
-        &self,
-        id: &ProviderAccountId,
-    ) -> Result<
-        (
-            ProviderProfileStatistics,
-            Option<ProfileCredentialRevisions>,
-        ),
-        ProviderAdminError,
-    > {
-        let profile = self.profile_statistics(id).await?;
-        Ok((profile, *self.profile_revisions.lock().unwrap()))
-    }
-
-    async fn subscription(
-        &self,
-        _: &ProviderAccountId,
-    ) -> Result<Option<ProviderSubscription>, ProviderAdminError> {
-        self.record("provider.subscription");
-        self.wait_personal_info_queries().await;
-        self.subscription_result
-            .lock()
-            .unwrap()
-            .clone()
-            .map_err(ProviderAdminError::new)
     }
 
     fn plan_type_display(&self, plan_type: &str) -> String {
@@ -1193,7 +1133,6 @@ impl SettingsStore for StaticSettingsStore {
             request_profiles: Default::default(),
             config_revision: revision(1),
             model_mappings: Default::default(),
-            rotation_strategy: RotationStrategy::Smart,
             updated_at: Utc::now(),
             values: ovload_admin::model::settings::RuntimeSettingsValues {
                 codex_privacy_policy: Default::default(),
@@ -1209,11 +1148,9 @@ impl SettingsStore for StaticSettingsStore {
                 openai_account_affinity: ovload_core::account::AccountAffinity::Relaxed,
                 openai_affinity_concurrency_wait_seconds: 3,
                 max_account_rotations: 3,
-                retryable_http_statuses: Vec::new(),
                 openai_session_affinity_ttl_hours: 24,
                 responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
                 soft_max_tenants_per_account: 2,
-                quality_probe: Default::default(),
                 smart_scheduling: ovload_core::account::SmartSchedulingConfig::default(),
                 min_codex_desktop_version: None,
                 min_codex_cli_version: None,
@@ -1893,7 +1830,7 @@ async fn accounts_update_should_commit_then_release_disabled_account_and_publish
             &context("update-request"),
             UpdateAccount {
                 os_persona: None,
-                quality_schedule_override: None,
+                api_retry_policy: None,
                 name: None,
                 expected_revision: revision(1),
                 notes: None,
@@ -1936,7 +1873,7 @@ async fn accounts_update_should_not_notify_provider_when_store_commit_fails() {
             &context("update-failure"),
             UpdateAccount {
                 os_persona: None,
-                quality_schedule_override: None,
+                api_retry_policy: None,
                 name: None,
                 expected_revision: revision(1),
                 notes: None,
@@ -2018,7 +1955,7 @@ async fn accounts_list_should_return_complete_directory_semantics() {
     let provider = FakeProviderAdmin::new("openai", events());
     let capabilities = ovload_admin::model::accounts::ProviderAccountCapabilities {
         quota: true,
-        profile: true,
+        quota_refresh: true,
         ..Default::default()
     };
     *provider.capabilities.lock().unwrap() = capabilities;
@@ -2033,7 +1970,6 @@ async fn accounts_list_should_return_complete_directory_semantics() {
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2122,7 +2058,6 @@ async fn accounts_should_fill_missing_plan_from_quota_without_overriding_known_s
                 page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
-                quality_states: Vec::new(),
                 search: None,
                 status: None,
                 sort: None,
@@ -2208,7 +2143,6 @@ async fn accounts_list_should_degrade_quota_failure_to_empty_window_without_drop
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2265,7 +2199,6 @@ async fn accounts_list_should_prefer_credential_error_over_quota_exhaustion() {
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2295,7 +2228,6 @@ async fn accounts_list_should_map_unknown_credential_to_error_not_normal() {
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2345,7 +2277,6 @@ async fn accounts_list_should_not_derive_rate_limited_from_provider_quota_view()
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2395,7 +2326,6 @@ async fn accounts_list_should_not_derive_exhaustion_from_provider_quota_view() {
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2430,7 +2360,6 @@ async fn api_key_list_and_detail_should_accumulate_local_usage_without_subscript
             page_size: ovload_admin::model::PageSize::new(20).unwrap(),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2477,7 +2406,6 @@ async fn oauth_list_and_detail_should_accumulate_lifetime_usage_without_quota_wi
             page_size: ovload_admin::model::PageSize::new(20).unwrap(),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2544,7 +2472,6 @@ async fn oauth_lifetime_usage_should_not_become_a_quota_window_when_reset_is_mis
             page_size: ovload_admin::model::PageSize::new(20).unwrap(),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2614,7 +2541,6 @@ async fn accounts_list_should_attach_local_usage_to_quota_windows() {
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -2704,7 +2630,6 @@ async fn accounts_list_and_quota_refresh_should_keep_lifetime_usage_separate_fro
                 page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
                 provider_kind: None,
                 group_filter: None,
-                quality_states: Vec::new(),
                 search: None,
                 status: None,
                 sort: None,
@@ -2815,7 +2740,6 @@ async fn accounts_list_should_not_attach_account_usage_to_model_specific_quota_w
             page_size: ovload_admin::model::PageSize::new(20).expect("page size"),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -3096,6 +3020,7 @@ pub(super) fn account_record(kind: &str) -> AccountRecord {
     AccountRecord {
         os_persona: Default::default(),
         quality: None,
+        api_retry_policy: None,
         outbound_proxy_id: None,
         outbound_proxy_enabled: true,
         notes: None,
@@ -3187,293 +3112,6 @@ fn plugin_rotation_facts(account: &AccountRecord) -> PreparedCredentialRotationF
         has_refresh_token: account.has_refresh_token,
         access_token_expires_at: account.access_token_expires_at,
         next_refresh_at: account.next_refresh_at,
-    }
-}
-
-fn empty_profile_statistics() -> ProviderProfileStatistics {
-    ProviderProfileStatistics {
-        display_name: Some("Preview user".to_owned()),
-        plan_type: None,
-        username: None,
-        image_url: None,
-        has_stats_error: false,
-        summary: ProviderProfileStatisticsSummary {
-            total_text_tokens: Some(123),
-            peak_tokens: None,
-            longest_task_duration_ms: None,
-            current_streak_days: None,
-            longest_streak_days: None,
-        },
-        daily_usage: None,
-        activity_insights: ProviderProfileActivityInsights {
-            fast_mode_percent: None,
-            reasoning_effort: None,
-            reasoning_effort_percent: None,
-            skills_explored: None,
-            total_skills_used: None,
-            total_threads: None,
-            invocations: None,
-        },
-    }
-}
-
-fn personal_info_subscription() -> ProviderSubscription {
-    ProviderSubscription {
-        starts_at: None,
-        expires_at: Utc::now(),
-        will_renew: Some(true),
-        billing_period: Some("monthly".to_owned()),
-        billing_currency: Some("USD".to_owned()),
-        observed_at: Utc::now(),
-    }
-}
-
-#[tokio::test]
-async fn personal_info_should_query_both_parts_concurrently_once_on_every_request() {
-    let events = events();
-    let provider = FakeProviderAdmin::new("openai", events.clone());
-    let subscription = personal_info_subscription();
-    *provider.subscription_result.lock().unwrap() = Ok(Some(subscription.clone()));
-    *provider.personal_info_barrier.lock().unwrap() = Some(Arc::new(tokio::sync::Barrier::new(2)));
-    let store = FakeAccountStore::new("openai", events.clone());
-    let services = accounts_service(provider, store).await;
-    let account_id = ProviderAccountId::new("acct_test").unwrap();
-
-    for _ in 0..2 {
-        let info = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            services.accounts().personal_info(&account_id),
-        )
-        .await
-        .expect("两项查询应并发执行")
-        .unwrap();
-        assert_eq!(info.profile.unwrap(), empty_profile_statistics());
-        assert_eq!(info.subscription, Some(subscription.clone()));
-    }
-    assert_eq!(
-        recorded(&events),
-        [
-            "store.load_account",
-            "provider.profile_statistics",
-            "provider.subscription",
-            "store.load_account",
-            "store.load_account",
-            "provider.profile_statistics",
-            "provider.subscription",
-            "store.load_account",
-        ]
-    );
-}
-
-#[tokio::test]
-async fn personal_info_should_keep_profile_when_subscription_is_missing_or_fails() {
-    for (subscription, failed) in [
-        (Ok(None), false),
-        (Err(ProviderAdminErrorKind::Unavailable), true),
-        (Err(ProviderAdminErrorKind::Unsupported), false),
-    ] {
-        let provider = FakeProviderAdmin::new("openai", events());
-        *provider.subscription_result.lock().unwrap() = subscription;
-        let services = accounts_service(provider, FakeAccountStore::new("openai", events())).await;
-        let info = services
-            .accounts()
-            .personal_info(&ProviderAccountId::new("acct_test").unwrap())
-            .await
-            .unwrap();
-        assert_eq!(info.profile.unwrap(), empty_profile_statistics());
-        assert_eq!(info.subscription, None);
-        assert_eq!(info.subscription_error.is_some(), failed);
-    }
-}
-
-#[tokio::test]
-async fn personal_info_uses_account_scoped_gateway_usage_only_when_provider_usage_is_missing() {
-    for (kind, upstream_daily, trend_succeeds) in [
-        ("openai", Some(Vec::new()), true),
-        ("gemini", None, true),
-        ("gemini", None, false),
-        ("claude", None, true),
-        ("xai", None, true),
-    ] {
-        let provider = FakeProviderAdmin::new(kind, events());
-        let mut original = empty_profile_statistics();
-        original.daily_usage = upstream_daily;
-        *provider.profile_result.lock().unwrap() = if matches!(kind, "claude" | "xai") {
-            Err(ProviderAdminErrorKind::Unsupported)
-        } else {
-            Ok(original.clone())
-        };
-        let now = Utc::now();
-        let point = |days, tokens| RequestMetricPoint {
-            bucket_start: now - chrono::Duration::days(days),
-            granularity: Granularity::Day,
-            metrics: RequestMetrics {
-                total_tokens: tokens,
-                ..Default::default()
-            },
-            cost_coverage: Default::default(),
-            costs: Vec::new(),
-        };
-        let observability = Arc::new(super::UnavailableStore {
-            usage_trend_points: trend_succeeds.then(|| vec![point(2, 20), point(1, 30)]),
-            ..Default::default()
-        });
-        let services = super::AdminHarness::new()
-            .accounts(FakeAccountStore::new(kind, events()))
-            .provider(provider)
-            .observability(observability.clone())
-            .build()
-            .await;
-        let profile = services
-            .accounts()
-            .personal_info(&ProviderAccountId::new("acct_test").unwrap())
-            .await
-            .unwrap()
-            .profile
-            .unwrap();
-        let queries = observability.usage_trend_queries.lock().unwrap();
-        if original.daily_usage.is_some() {
-            assert!(queries.is_empty());
-            assert_eq!(profile, original);
-            continue;
-        }
-        let [(range, filter, granularity)] = queries.as_slice() else {
-            panic!("expected one usage trend query");
-        };
-        assert!((364..=365).contains(&(range.end - range.start).num_days()));
-        assert_eq!(*granularity, Granularity::Day);
-        assert_eq!(filter.provider_account_ref.as_deref(), Some("acct_test"));
-        assert_eq!(filter.provider_kind.as_deref(), Some(kind));
-        if trend_succeeds {
-            let daily_usage = profile.daily_usage.unwrap();
-            assert_eq!(daily_usage.len(), 365);
-            assert_eq!(daily_usage.iter().map(|day| day.tokens).sum::<u64>(), 50);
-            assert_eq!(
-                profile.summary.total_text_tokens,
-                Some(if kind == "gemini" { 123 } else { 50 })
-            );
-            assert_eq!(profile.summary.peak_tokens, Some(30));
-            assert_eq!(profile.summary.current_streak_days, Some(2));
-            assert_eq!(profile.summary.longest_streak_days, Some(2));
-        } else {
-            assert_eq!(profile, original);
-        }
-    }
-}
-
-#[tokio::test]
-async fn personal_info_should_keep_subscription_when_profile_fails() {
-    let provider = FakeProviderAdmin::new("openai", events());
-    *provider.profile_result.lock().unwrap() = Err(ProviderAdminErrorKind::BadGateway);
-    let subscription = personal_info_subscription();
-    *provider.subscription_result.lock().unwrap() = Ok(Some(subscription.clone()));
-    let services = accounts_service(provider, FakeAccountStore::new("openai", events())).await;
-    let info = services
-        .accounts()
-        .personal_info(&ProviderAccountId::new("acct_test").unwrap())
-        .await
-        .unwrap();
-    assert_eq!(
-        info.profile.unwrap_err().kind(),
-        ovload_admin::model::AdminErrorKind::BadGateway
-    );
-    assert_eq!(info.subscription, Some(subscription));
-}
-
-#[tokio::test]
-async fn personal_info_should_reject_missing_account_before_querying_provider() {
-    let events = events();
-    let provider = FakeProviderAdmin::new("openai", events.clone());
-    let store = FakeAccountStore::new("openai", events.clone());
-    store.set_accounts(Vec::new());
-    let services = accounts_service(provider, store).await;
-    let error = services
-        .accounts()
-        .personal_info(&ProviderAccountId::new("acct_test").unwrap())
-        .await
-        .unwrap_err();
-    assert_eq!(error.kind(), ovload_admin::model::AdminErrorKind::NotFound);
-    assert_eq!(recorded(&events), ["store.load_account"]);
-}
-
-#[tokio::test]
-async fn personal_info_should_discard_results_when_account_changes_during_query() {
-    for change in 0..5 {
-        let provider = FakeProviderAdmin::new("openai", events());
-        let barrier = Arc::new(tokio::sync::Barrier::new(3));
-        *provider.personal_info_barrier.lock().unwrap() = Some(barrier.clone());
-        let store = FakeAccountStore::new("openai", events());
-        let services = accounts_service(provider, store.clone()).await;
-        let account_id = ProviderAccountId::new("acct_test").unwrap();
-        let mutate = async {
-            barrier.wait().await;
-            let mut accounts = store.accounts.lock().unwrap().clone();
-            match change {
-                0 => accounts[0].credential_revision = revision(99),
-                1 => accounts[0].upstream_account_id = Some("changed-account".to_owned()),
-                2 => accounts[0].upstream_user_id = Some("changed-user".to_owned()),
-                3 => accounts[0].provider_kind = ProviderKind::new("xai").unwrap(),
-                _ => accounts.clear(),
-            }
-            store.set_accounts(accounts);
-            barrier.wait().await;
-        };
-        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            tokio::join!(services.accounts().personal_info(&account_id), mutate)
-        })
-        .await
-        .unwrap();
-        let expected = if change == 4 {
-            ovload_admin::model::AdminErrorKind::NotFound
-        } else {
-            ovload_admin::model::AdminErrorKind::Conflict
-        };
-        assert_eq!(result.unwrap_err().kind(), expected);
-    }
-}
-
-#[tokio::test]
-async fn personal_info_accepts_the_verified_oauth_revision_with_the_same_identity() {
-    for (selected, initial_subject, updated_subject, should_succeed) in [
-        (1, Some("upstream-user"), Some("upstream-user"), true),
-        (1, None, None, true),
-        (1, Some("upstream-user"), Some("different-subject"), false),
-        (2, None, None, false),
-    ] {
-        let provider = FakeProviderAdmin::new("gemini", events());
-        let barrier = Arc::new(tokio::sync::Barrier::new(3));
-        *provider.personal_info_barrier.lock().unwrap() = Some(barrier.clone());
-        *provider.profile_revisions.lock().unwrap() = Some(ProfileCredentialRevisions {
-            selected: ovload_core::account::CredentialRevision::new(selected).unwrap(),
-            verified: ovload_core::account::CredentialRevision::new(2).unwrap(),
-        });
-        let store = FakeAccountStore::new("gemini", events());
-        let mut initial = account_record("gemini");
-        initial.upstream_user_id = initial_subject.map(str::to_owned);
-        store.set_accounts(vec![initial]);
-        let services = accounts_service(provider, store.clone()).await;
-        let account_id = ProviderAccountId::new("acct_test").unwrap();
-        let rotate = async {
-            barrier.wait().await;
-            let mut current = account_record("gemini");
-            current.credential_revision = revision(2);
-            current.upstream_user_id = updated_subject.map(str::to_owned);
-            store.set_accounts(vec![current]);
-            barrier.wait().await;
-        };
-        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            tokio::join!(services.accounts().personal_info(&account_id), rotate)
-        })
-        .await
-        .unwrap();
-        if should_succeed {
-            assert_eq!(result.unwrap().profile.unwrap(), empty_profile_statistics());
-        } else {
-            assert_eq!(
-                result.unwrap_err().kind(),
-                ovload_admin::model::AdminErrorKind::Conflict
-            );
-        }
     }
 }
 
@@ -3777,6 +3415,7 @@ pub(super) fn import_settings() -> ovload_admin::model::accounts::AccountImportS
             ovload_core::routing::AccountGroupId::new("grp_00000000000000000000000000000091")
                 .expect("group ID"),
         ],
+        api_retry_policy: None,
     }
 }
 
@@ -3792,7 +3431,6 @@ async fn unregistered_provider_accounts_have_no_live_management_capabilities() {
             page_size: ovload_admin::model::PageSize::new(20).unwrap(),
             provider_kind: None,
             group_filter: None,
-            quality_states: Vec::new(),
             search: None,
             status: None,
             sort: None,
@@ -3932,7 +3570,6 @@ async fn account_capacity_should_batch_page_ids_and_distinguish_idle_from_unavai
                     page_size: ovload_admin::model::PageSize::new(20).unwrap(),
                     provider_kind: None,
                     group_filter: None,
-                    quality_states: Vec::new(),
                     search: None,
                     status: None,
                     sort: None,
@@ -4001,17 +3638,21 @@ async fn quality_worker_skips_accounts_disabled_or_checked_during_an_earlier_pro
         ) -> BoxFuture<'_, Result<AccountProbeResult, AccountProbeError>> {
             assert_eq!(request.account_id.as_str(), "acct_test");
             let mut accounts = self.0.accounts.lock().unwrap();
-            accounts[1].quality.as_mut().unwrap().schedule_override = Some(false);
+            accounts[1].enabled = false;
             accounts[2].quality.as_mut().unwrap().checked_at = Some(Utc::now());
             FailingAccountProbe.probe(request, snapshot)
         }
     }
 
     let mut first = account_record("openai");
-    first.quality = Some(AccountQualitySnapshot {
-        schedule_override: Some(true),
-        ..Default::default()
-    });
+    first.groups = vec![ovload_admin::model::account_groups::AccountGroupRef {
+        id: ovload_core::routing::AccountGroupId::new("grp_00000000000000000000000000000001")
+            .unwrap(),
+        name: "monitored".into(),
+        color: ovload_admin::model::account_groups::AccountGroupColor::parse("#112233FF").unwrap(),
+        enabled: true,
+    }];
+    first.quality = Some(AccountQualitySnapshot::default());
     let store = FakeAccountStore::with_account(first.clone(), events());
     for id in ["acct_disabled", "acct_checked"] {
         store.accounts.lock().unwrap().push(AccountRecord { id: id.into(), ..first.clone() });
@@ -4024,7 +3665,7 @@ async fn quality_worker_skips_accounts_disabled_or_checked_during_an_earlier_pro
     run_quality_cycle(store.clone(), runtime, Arc::new(UpdateLaterAccounts(store.clone()))).await;
     let accounts = store.accounts.lock().unwrap();
     assert_eq!(accounts[0].quality.as_ref().unwrap().consecutive_errors, 1);
-    assert_eq!(accounts[1].quality.as_ref().unwrap().schedule_override, Some(false));
+    assert!(!accounts[1].enabled);
     assert!(accounts[2].quality.as_ref().unwrap().checked_at.is_some());
     for account in &accounts[1..] {
         assert_eq!(account.quality.as_ref().unwrap().revision, 0);
@@ -4036,10 +3677,16 @@ async fn quality_worker_defers_busy_accounts_without_consuming_a_check() {
     use ovload_core::account::{AccountQualitySnapshot, AccountQualityState};
 
     let mut account = account_record("openai");
+    account.groups = vec![ovload_admin::model::account_groups::AccountGroupRef {
+        id: ovload_core::routing::AccountGroupId::new("grp_00000000000000000000000000000001")
+            .unwrap(),
+        name: "monitored".into(),
+        color: ovload_admin::model::account_groups::AccountGroupColor::parse("#112233FF").unwrap(),
+        enabled: true,
+    }];
     let snapshot = AccountQualitySnapshot {
         state: AccountQualityState::Degraded,
         checked_at: Some(chrono::Utc::now() - chrono::Duration::days(1)),
-        schedule_override: Some(true),
         ..Default::default()
     };
     account.quality = Some(snapshot.clone());
@@ -4066,10 +3713,20 @@ async fn quality_worker_defers_busy_accounts_without_consuming_a_check() {
 
 #[async_trait]
 impl ovload_admin::ports::quality_probe::QualityProbeStore for FakeAccountStore {
+    async fn load_channel_quality_probe_schedule(
+        &self,
+    ) -> AdminStoreResult<ovload_admin::ports::quality_probe::ChannelQualityProbeSchedule> {
+        Ok(ovload_admin::ports::quality_probe::ChannelQualityProbeSchedule {
+            enabled: true,
+            interval_hours: 12,
+            group_ids: vec!["grp_00000000000000000000000000000001".to_owned()],
+        })
+    }
+
     async fn due_quality_probe_accounts(
         &self,
         _: chrono::DateTime<chrono::Utc>,
-        _: &ovload_core::account::QualityProbePolicy,
+        _: &ovload_admin::ports::quality_probe::ChannelQualityProbeSchedule,
         limit: u32,
     ) -> AdminStoreResult<Vec<String>> {
         assert_eq!(limit, 3);

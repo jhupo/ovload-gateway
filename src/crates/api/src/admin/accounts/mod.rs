@@ -6,11 +6,10 @@ use std::{collections::BTreeSet, convert::Infallible};
 
 use axum::{
     Router,
-    body::Body,
     extract::State,
-    http::{HeaderName, HeaderValue, StatusCode, header},
+    http::StatusCode,
     response::{
-        IntoResponse, Response,
+        IntoResponse,
         sse::{Event, KeepAlive, Sse},
     },
     routing::{get, post},
@@ -27,15 +26,13 @@ use ovload_admin::model::{
         AccountWeight, AccountsUpdateResult, BatchUpdateAccounts, SortDirection, UpdateAccount,
     },
     provider_credentials::{
-        AccountDirectoryItem, AccountDirectoryPage, AccountPersonalInfo, AccountRefreshResult,
-        AccountUsagePeriod, AuthorizationStarted, CompleteAuthorization,
-        ConsumeProviderResetCredit, CredentialDeletion, CredentialDeletionResult,
-        CredentialImportResult, CredentialMutation, CredentialMutationResult, ImportCredentials,
-        ProviderDocument, ProviderModelCatalogDocument, ProviderModels,
-        ProviderProfileActivityInsights, ProviderProfileAvatar, ProviderProfileDailyUsage,
-        ProviderProfileInvocation, ProviderProfileStatistics, ProviderProfileStatisticsSummary,
-        ProviderQuota, ProviderQuotaWindow, ProviderResetCredit, ProviderResetCreditResult,
-        ProviderResetCredits, ProviderSubscription, RotateCredential, StartAuthorization,
+        AccountDirectoryItem, AccountDirectoryPage, AccountRefreshResult, AccountUsagePeriod,
+        AuthorizationStarted, CompleteAuthorization, ConsumeProviderResetCredit,
+        CredentialDeletion, CredentialDeletionResult, CredentialImportResult, CredentialMutation,
+        CredentialMutationResult, ImportCredentials, ProviderDocument,
+        ProviderModelCatalogDocument, ProviderModels, ProviderQuota, ProviderQuotaWindow,
+        ProviderResetCredit, ProviderResetCreditResult, ProviderResetCredits, RotateCredential,
+        StartAuthorization,
     },
 };
 use ovload_core::{
@@ -61,7 +58,6 @@ const MAX_IMPORT_DATA_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CALLBACK_URL_BYTES: usize = 64 * 1024;
 const MAX_ACCOUNT_DELETE_BATCH: usize = 200;
 const MAX_ACCOUNT_GROUP_BATCH: usize = 1000;
-const MAX_AVATAR_VERSION_BYTES: usize = 32;
 
 mod concurrency;
 mod credentials;
@@ -71,7 +67,7 @@ mod presenter;
 mod wire;
 
 pub use credentials::*;
-pub use handlers::{profile_avatar_response, router};
+pub use handlers::router;
 pub(super) use presenter::quota_window_view;
 pub use wire::*;
 

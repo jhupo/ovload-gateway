@@ -259,10 +259,6 @@ fn sdk_settings_contract_matches_host_declarations() {
         ),
         ("../core/src/account/location.rs", &["RequestLocation"][..]),
         (
-            "../core/src/account/quality.rs",
-            &["DegradedAccountAction", "QualityProbePolicy"][..],
-        ),
-        (
             "../core/src/account/smart_scheduling.rs",
             &["SmartSchedulingValues"][..],
         ),
@@ -365,7 +361,6 @@ fn sdk_settings_contract_matches_host_declarations() {
         pub type ProviderRequestProfileUpdates = BTreeMap<String, Option<serde_json::Map<String, serde_json::Value>>>;
         pub type ModelMappings = BTreeMap<String, String>;
         pub type Revision = NonZeroU64;
-        pub type RotationStrategy = String;
         pub type AccountAffinity = String;
         #affinity_wait_default
         pub type PricingOverrides = BTreeMap<String, BTreeMap<String, ModelPriceOverride>>;

@@ -86,7 +86,7 @@ fn routing_plan(operation: &Operation, backup: bool) -> ovload_core::routing::Ro
     let directory = Arc::new(RuntimeAccountDirectory::new(entries));
     let snapshot = RuntimeSnapshot::new(
         ConfigRevision::new(1).unwrap(),
-        ovload_core::settings::SettingsValues::new(3, "smart", Default::default(), None, None),
+        ovload_core::settings::SettingsValues::new(3, Default::default(), None, None),
         kinds.clone(),
         kinds
             .iter()

@@ -6,7 +6,16 @@ import {
 } from '@/lib/upstream-platforms'
 import { useSettingsGroups } from '@/hooks/use-settings-options'
 import { errorCategories } from '@/api/contracts/channel-errors'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { SettingsControlCard } from '@/components/settings-control-card'
 import { SettingsSelectionTable } from '@/components/settings-selection-table'
+import { SwitchLabeled } from '@/components/shadcn-space/switch/switch-07'
 import { type ChannelMonitoringDraft } from './channel-monitoring-draft'
 
 export function ChannelMonitoringSettings({
@@ -43,6 +52,56 @@ export function ChannelMonitoringSettings({
   )
   return (
     <div className='min-w-0 space-y-6'>
+      <SettingsControlCard
+        title={t('channelMonitoringSettings.qualityProbe')}
+        compact
+      >
+        <div className='flex flex-wrap items-center gap-3'>
+          <Select
+            value={String(value.qualityProbe.intervalHours)}
+            onValueChange={(hours) =>
+              onChange({
+                ...value,
+                qualityProbe: {
+                  ...value.qualityProbe,
+                  intervalHours: Number(hours),
+                },
+              })
+            }
+          >
+            <SelectTrigger
+              size='sm'
+              aria-label={t('channelMonitoringSettings.intervalHours')}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Array.from(
+                new Set([6, 12, 24, value.qualityProbe.intervalHours])
+              )
+                .sort((a, b) => a - b)
+                .map((hours) => (
+                  <SelectItem key={hours} value={String(hours)}>
+                    {t('channelMonitoringSettings.hours', { hours })}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
+          <SwitchLabeled
+            size='sm'
+            containedMotion
+            aria-label={t('channelMonitoringSettings.qualityProbe')}
+            className='shrink-0'
+            checked={value.qualityProbe.enabled}
+            onCheckedChange={(enabled) =>
+              onChange({
+                ...value,
+                qualityProbe: { ...value.qualityProbe, enabled },
+              })
+            }
+          />
+        </div>
+      </SettingsControlCard>
       <SettingsSelectionTable
         title={t('channelConfig.monitorGroups')}
         addLabel={t('channelMonitoringSettings.addGroup')}

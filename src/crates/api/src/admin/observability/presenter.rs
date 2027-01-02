@@ -895,7 +895,6 @@ pub(crate) fn dashboard_view(
         health_timeline,
         wire_profiles,
         capacity,
-        rotation_strategy,
     } = result;
     let domain::DashboardObservation {
         analytics,
@@ -1042,7 +1041,6 @@ pub(crate) fn dashboard_view(
             used_slots: capacity.used_slots,
             available_slots: capacity.available_slots,
         },
-        rotation_strategy: rotation_strategy.as_str().to_owned(),
     }
 }
 

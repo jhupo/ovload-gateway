@@ -58,7 +58,7 @@ use ovload_admin::{
         },
         settings::{
             AdminApiKey, AdminApiKeyMutation, ModelMappings, ReplaceRuntimeSettings,
-            RotationStrategy, RuntimeSettings,
+            RuntimeSettings,
         },
         system::{SystemOperationAccepted, SystemUpdateDetail, SystemUpdateStatus, SystemVersion},
     },
@@ -663,7 +663,6 @@ impl SettingsStore for MemorySettingsStore {
             request_profiles,
             config_revision: next_revision(settings.config_revision),
             model_mappings: command.model_mappings,
-            rotation_strategy: command.rotation_strategy,
             updated_at: Utc::now(),
             values: ovload_admin::model::settings::RuntimeSettingsValues {
                 codex_privacy_policy: command.values.codex_privacy_policy,
@@ -683,14 +682,12 @@ impl SettingsStore for MemorySettingsStore {
                     .values
                     .openai_affinity_concurrency_wait_seconds,
                 max_account_rotations: command.values.max_account_rotations,
-                retryable_http_statuses: command.values.retryable_http_statuses,
                 openai_session_affinity_ttl_hours: command.values.openai_session_affinity_ttl_hours,
                 responses_max_decompressed_body_bytes: command
                     .values
                     .responses_max_decompressed_body_bytes,
                 smart_scheduling: command.values.smart_scheduling,
                 soft_max_tenants_per_account: command.values.soft_max_tenants_per_account,
-                quality_probe: command.values.quality_probe,
                 min_codex_desktop_version: command.values.min_codex_desktop_version,
                 min_codex_cli_version: command.values.min_codex_cli_version,
                 usage_retention_days: command.values.usage_retention_days,
@@ -1170,17 +1167,15 @@ impl AccountStore for UnusedStore {
 
     async fn list_accounts(
         &self,
-        query: AccountListQuery,
+        _query: AccountListQuery,
         _: AccountRuntimeSnapshot,
     ) -> AdminStoreResult<AccountPage> {
         if let Some(account) = self.account.lock().expect("account").as_ref() {
             let status = account.projection.status;
-            let quality = account.account.quality.as_ref().map(|s| s.state).unwrap_or_default();
-            let matches = query.quality_states.is_empty() || query.quality_states.contains(&quality);
             return Ok(AccountPage {
                 config_revision: Revision::new(1).unwrap(),
-                items: if matches { vec![account.clone()] } else { Vec::new() },
-                total: u64::from(matches),
+                items: vec![account.clone()],
+                total: 1,
                 summary: ovload_admin::model::accounts::AccountSummary {
                     total: 1,
                     normal: u64::from(status == ovload_core::account::AccountStatus::Normal),
@@ -1845,7 +1840,6 @@ fn test_runtime_settings() -> RuntimeSettings {
         request_profiles: Default::default(),
         config_revision: Revision::new(7).expect("revision"),
         model_mappings: mappings,
-        rotation_strategy: RotationStrategy::Smart,
         updated_at: Utc::now(),
         values: ovload_admin::model::settings::RuntimeSettingsValues {
             codex_privacy_policy: Default::default(),
@@ -1861,11 +1855,9 @@ fn test_runtime_settings() -> RuntimeSettings {
             openai_account_affinity: ovload_core::account::AccountAffinity::Relaxed,
             openai_affinity_concurrency_wait_seconds: 3,
             max_account_rotations: 3,
-            retryable_http_statuses: Vec::new(),
             openai_session_affinity_ttl_hours: 24,
             responses_max_decompressed_body_bytes: 64 * 1024 * 1024,
             soft_max_tenants_per_account: 2,
-            quality_probe: Default::default(),
             smart_scheduling: ovload_core::account::SmartSchedulingConfig::default(),
             min_codex_desktop_version: None,
             min_codex_cli_version: None,
@@ -1944,10 +1936,16 @@ fn unavailable_system() -> SystemOperationError {
 
 #[async_trait]
 impl ovload_admin::ports::quality_probe::QualityProbeStore for UnusedStore {
+    async fn load_channel_quality_probe_schedule(
+        &self,
+    ) -> AdminStoreResult<ovload_admin::ports::quality_probe::ChannelQualityProbeSchedule> {
+        Ok(Default::default())
+    }
+
     async fn due_quality_probe_accounts(
         &self,
         _: chrono::DateTime<chrono::Utc>,
-        _: &ovload_core::account::QualityProbePolicy,
+        _: &ovload_admin::ports::quality_probe::ChannelQualityProbeSchedule,
         _: u32,
     ) -> AdminStoreResult<Vec<String>> {
         Ok(Vec::new())

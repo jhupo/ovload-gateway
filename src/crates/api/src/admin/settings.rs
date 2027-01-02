@@ -18,7 +18,7 @@ use ovload_admin::model::client_distribution::{
     ClientDownloadPackage, CodexDesktopWindowsDownloads,
 };
 use ovload_admin::model::settings::{
-    ModelMappings as DomainModelMappings, ReplaceRuntimeSettings, RotationStrategy, RuntimeSettings,
+    ModelMappings as DomainModelMappings, ReplaceRuntimeSettings, RuntimeSettings,
 };
 use ovload_core::routing::{PublicModelId, UpstreamModelId};
 use serde::{Deserialize, Serialize};
@@ -39,7 +39,6 @@ pub type ProviderRequestProfileUpdates =
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeSettingsFields {
     pub soft_max_tenants_per_account: u32,
-    pub quality_probe: ovload_core::account::QualityProbePolicy,
     pub codex_privacy_policy: ovload_core::settings::privacy::CodexPrivacyPolicy,
     pub request_location_enabled: bool,
     pub request_location: ovload_core::account::RequestLocation,
@@ -54,8 +53,6 @@ pub struct RuntimeSettingsFields {
     #[serde(default = "ovload_core::settings::default_openai_affinity_concurrency_wait_seconds")]
     pub openai_affinity_concurrency_wait_seconds: u32,
     pub max_account_rotations: u32,
-    #[serde(default)]
-    pub retryable_http_statuses: Vec<u16>,
     pub openai_session_affinity_ttl_hours: u32,
     pub responses_max_decompressed_body_bytes: u64,
     pub smart_scheduling: ovload_core::account::SmartSchedulingConfig,
@@ -88,7 +85,6 @@ pub struct RuntimeSettingsView {
     pub smart_scheduling_defaults: ovload_core::account::SmartSchedulingConfig,
     pub provider_request_profiles: ProviderRequestProfiles,
     pub model_mappings: ModelMappings,
-    pub rotation_strategy: String,
     pub updated_at: DateTime<Utc>,
     pub updated_at_display: String,
 }
@@ -103,16 +99,12 @@ pub struct UpdateRuntimeSettingsRequest {
     #[serde(default)]
     pub provider_request_profiles: ProviderRequestProfileUpdates,
     pub model_mappings: ModelMappings,
-    pub rotation_strategy: String,
 }
 
 impl UpdateRuntimeSettingsRequest {
     /// 校验公共运行参数
     pub fn validate(&self) -> Result<(), WireValidationError> {
         validate_model_mappings(&self.model_mappings)?;
-        if RotationStrategy::parse(&self.rotation_strategy).is_none() {
-            return Err(WireValidationError::new("rotationStrategy"));
-        }
         self.values.clone().into_values().map(|_| ())
     }
 
@@ -125,8 +117,6 @@ impl UpdateRuntimeSettingsRequest {
                 .map_err(|_| WireValidationError::new("configRevision"))?,
             request_profile_updates,
             model_mappings: domain_model_mappings(self.model_mappings)?,
-            rotation_strategy: RotationStrategy::parse(&self.rotation_strategy)
-                .ok_or_else(|| WireValidationError::new("rotationStrategy"))?,
             values: self.values.into_values()?,
         })
     }
@@ -144,7 +134,6 @@ impl From<(RuntimeSettings, crate::time::TimePresenter)> for RuntimeSettingsView
             provider_request_profiles,
             model_mappings: wire_model_mappings(settings.model_mappings),
             smart_scheduling_defaults: ovload_core::account::SmartSchedulingConfig::default(),
-            rotation_strategy: settings.rotation_strategy.as_str().to_owned(),
             updated_at_display: time.datetime(&settings.updated_at),
             updated_at: settings.updated_at,
             values: settings.values.into(),
@@ -746,12 +735,10 @@ impl RuntimeSettingsFields {
             openai_account_affinity: self.openai_account_affinity,
             openai_affinity_concurrency_wait_seconds: self.openai_affinity_concurrency_wait_seconds,
             max_account_rotations: self.max_account_rotations,
-            retryable_http_statuses: self.retryable_http_statuses,
             openai_session_affinity_ttl_hours: self.openai_session_affinity_ttl_hours,
             responses_max_decompressed_body_bytes: self.responses_max_decompressed_body_bytes,
             smart_scheduling: self.smart_scheduling,
             soft_max_tenants_per_account: self.soft_max_tenants_per_account,
-            quality_probe: self.quality_probe,
             min_codex_desktop_version: self.min_codex_desktop_version,
             min_codex_cli_version: self.min_codex_cli_version,
             usage_retention_days: u32::try_from(self.usage_retention_days)
@@ -797,12 +784,10 @@ impl From<ovload_admin::model::settings::RuntimeSettingsValues> for RuntimeSetti
             openai_affinity_concurrency_wait_seconds: settings
                 .openai_affinity_concurrency_wait_seconds,
             max_account_rotations: settings.max_account_rotations,
-            retryable_http_statuses: settings.retryable_http_statuses,
             openai_session_affinity_ttl_hours: settings.openai_session_affinity_ttl_hours,
             responses_max_decompressed_body_bytes: settings.responses_max_decompressed_body_bytes,
             smart_scheduling: settings.smart_scheduling,
             soft_max_tenants_per_account: settings.soft_max_tenants_per_account,
-            quality_probe: settings.quality_probe,
             min_codex_desktop_version: settings.min_codex_desktop_version,
             min_codex_cli_version: settings.min_codex_cli_version,
             usage_retention_days: u64::from(settings.usage_retention_days),
@@ -843,7 +828,6 @@ fn settings_validation_error(field: &'static str) -> WireValidationError {
         "audit_retention_days" => "auditRetentionDays",
         "concurrency_wait_timeout_seconds" => "concurrencyWaitTimeoutSeconds",
         "max_account_rotations" => "maxAccountRotations",
-        "retryable_http_statuses" => "retryableHttpStatuses",
         "max_concurrent_per_account" => "maxConcurrentPerAccount",
         "max_waiting_per_account" => "maxWaitingPerAccount",
         "max_waiting_per_key" => "maxWaitingPerKey",
@@ -861,7 +845,6 @@ fn settings_validation_error(field: &'static str) -> WireValidationError {
         "responses_max_decompressed_body_bytes" => "responsesMaxDecompressedBodyBytes",
         "smart_scheduling" => "smartScheduling",
         "soft_max_tenants_per_account" => "softMaxTenantsPerAccount",
-        "quality_probe" => "qualityProbe",
         "usage_retention_days" => "usageRetentionDays",
         _ => "settings",
     })

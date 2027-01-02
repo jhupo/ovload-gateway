@@ -191,7 +191,6 @@ impl DefaultObservabilityService {
                     .zip(total_slots)
                     .map(|(used, total)| total.saturating_sub(used)),
             },
-            rotation_strategy: settings.rotation_strategy,
             observation,
             today,
             yesterday,

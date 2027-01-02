@@ -366,11 +366,11 @@ mod tests {
     use serde_json::json;
 
     fn selection_context(max_waiting: u32) -> AccountSelectionContext {
-        use ovload_core::account::{AccountSelectionPolicy, RotationStrategy};
+        use ovload_core::account::AccountSelectionPolicy;
         use ovload_core::concurrency::ConcurrencyQueuePolicy;
 
         AccountSelectionContext::new(
-            AccountSelectionPolicy::new(RotationStrategy::Smart, std::num::NonZeroU32::MIN)
+            AccountSelectionPolicy::new(std::num::NonZeroU32::MIN)
                 .with_queue(ConcurrencyQueuePolicy {
                     max_waiting,
                     timeout: std::time::Duration::from_secs(5),

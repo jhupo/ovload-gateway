@@ -31,6 +31,8 @@ pub struct AccountImportSettingsRequest {
     pub weight: u64,
     pub model_access: Option<ovload_core::account::AccountModelAccess>,
     pub group_ids: Vec<String>,
+    #[serde(default)]
+    pub api_retry_policy: Option<ovload_core::account::AccountApiRetryPolicy>,
 }
 
 impl AccountImportSettingsRequest {
@@ -39,6 +41,11 @@ impl AccountImportSettingsRequest {
         parse_concurrency_limit(self.concurrency_limit)?;
         parse_account_weight(self.weight)?;
         validate_wire_group_ids(&self.group_ids)?;
+        if let Some(policy) = &self.api_retry_policy {
+            policy
+                .validate()
+                .map_err(|_| WireValidationError::new("apiRetryPolicy"))?;
+        }
         Ok(())
     }
 
@@ -52,6 +59,14 @@ impl AccountImportSettingsRequest {
             weight: parse_account_weight(self.weight)?,
             model_access: self.model_access,
             group_ids: validate_wire_group_ids(&self.group_ids)?,
+            api_retry_policy: self
+                .api_retry_policy
+                .map(|policy| {
+                    policy
+                        .normalized()
+                        .map_err(|_| WireValidationError::new("apiRetryPolicy"))
+                })
+                .transpose()?,
         })
     }
 }
@@ -212,8 +227,8 @@ fn validate_authorization_flow(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateAccountRequest {
     pub client_os_persona: Option<ovload_core::account::AccountOsPersona>,
-    #[serde(default, deserialize_with = "super::wire::deserialize_optional_nullable")]
-    pub quality_schedule_override: Option<Option<bool>>,
+    #[serde(default)]
+    pub api_retry_policy: Option<ovload_core::account::AccountApiRetryPolicy>,
     pub name: Option<String>,
     pub config_revision: u64,
     pub connection: Option<AccountConnectionUpdateRequest>,
@@ -230,18 +245,30 @@ pub struct UpdateAccountRequest {
 }
 
 #[test]
-fn account_quality_override_distinguishes_missing_null_and_boolean() {
-    let mut body = serde_json::json!({
-        "configRevision": 1, "accountId": "acct_test", "enabled": true,
-        "concurrencyLimit": null, "weight": 1, "groupIds": [],
-        "clientOsPersona": {"mode": "auto"}
+fn update_account_request_validates_and_normalizes_api_retry_policy() {
+    let body = serde_json::json!({
+        "configRevision": 1,
+        "accountId": "acct_test",
+        "enabled": true,
+        "concurrencyLimit": null,
+        "weight": 1,
+        "groupIds": [],
+        "apiRetryPolicy": {
+            "poolMode": true,
+            "sameAccountMaxRetries": 5,
+            "sameAccountRetryStatuses": [429, 401, 429],
+            "customErrorCodesEnabled": true,
+            "customErrorCodes": [500, 403, 500]
+        }
     });
-    let parse = |body| serde_json::from_value::<UpdateAccountRequest>(body).unwrap().quality_schedule_override;
-    assert_eq!(parse(body.clone()), None);
-    body["qualityScheduleOverride"] = serde_json::Value::Null;
-    assert_eq!(parse(body.clone()), Some(None));
-    body["qualityScheduleOverride"] = false.into();
-    assert_eq!(parse(body), Some(Some(false)));
+    let request: UpdateAccountRequest = serde_json::from_value(body).unwrap();
+    let (settings, _) = request.into_command().unwrap();
+    let policy = settings.api_retry_policy.unwrap();
+    assert!(policy.pool_mode);
+    assert_eq!(policy.same_account_max_retries, 5);
+    assert_eq!(policy.same_account_retry_statuses, vec![401, 429]);
+    assert!(policy.custom_error_codes_enabled);
+    assert_eq!(policy.custom_error_codes, vec![403, 500]);
 }
 
 impl UpdateAccountRequest {
@@ -256,6 +283,11 @@ impl UpdateAccountRequest {
         require_account_id(&self.account_id, "accountId")?;
         if let Some(connection) = &self.connection {
             connection.validate()?;
+        }
+        if let Some(policy) = &self.api_retry_policy {
+            policy
+                .validate()
+                .map_err(|_| WireValidationError::new("apiRetryPolicy"))?;
         }
         validate_account_notes(self.notes.as_deref())?;
         parse_concurrency_limit(self.concurrency_limit)?;
@@ -273,7 +305,14 @@ impl UpdateAccountRequest {
             .map(AccountConnectionUpdateRequest::into_document);
         let settings = UpdateAccount {
             os_persona: self.client_os_persona,
-            quality_schedule_override: self.quality_schedule_override,
+            api_retry_policy: self
+                .api_retry_policy
+                .map(|policy| {
+                    policy
+                        .normalized()
+                        .map_err(|_| WireValidationError::new("apiRetryPolicy"))
+                })
+                .transpose()?,
             name: self.name,
             expected_revision: super::wire::account_config_revision(self.config_revision)?,
             outbound_proxy: super::wire::proxy_selection(
