@@ -60,7 +60,7 @@ async fn quality_probe_accepts_optional_overrides_and_filters_the_saved_state() 
         (None, json, "gpt-6"),
         (None, None, "gpt-6"),
         (Some(" \t\r\n"), json, "gpt-6"),
-        (Some(r#"{"model":"o3","reasoningEffort":"high"}"#), json, "o3"),
+        (Some(r#"{"model":"basic","reasoningEffort":"high"}"#), json, "basic"),
     ] {
         let response = router.clone().oneshot(probe(body, content_type)).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -76,6 +76,7 @@ async fn quality_probe_accepts_optional_overrides_and_filters_the_saved_state() 
         ("{", json, StatusCode::BAD_REQUEST),
         ("{}", None, StatusCode::UNSUPPORTED_MEDIA_TYPE),
         (r#"{"unexpected":1}"#, json, StatusCode::UNPROCESSABLE_ENTITY),
+        (r#"{"model":"o3"}"#, json, StatusCode::BAD_REQUEST),
         (r#"{"reasoningEffort":"invalid"}"#, json, StatusCode::BAD_REQUEST),
     ] {
         let response = router.clone().oneshot(probe(Some(body), content_type)).await.unwrap();
