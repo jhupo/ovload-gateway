@@ -110,14 +110,18 @@ async fn quality_probe<S>(
 where
     S: SessionState + Send + Sync,
 {
-    use axum::extract::FromRequest as _;
-    use http_body::Body as _;
+    use axum::extract::{FromRequest as _, Request};
 
     let id = AccountIdQuery { account_id: id }.into_id().map_err(map_wire_error)?;
-    let body = if request.body().is_end_stream() || request.body().size_hint().exact() == Some(0) {
+    let (parts, body) = request.into_parts();
+    let bytes = axum::body::to_bytes(body, 16 * 1024)
+        .await
+        .map_err(|_| AdminError::bad_request("Invalid request body"))?;
+    let body = if bytes.iter().all(u8::is_ascii_whitespace) {
         QualityProbeRequest::default()
     } else {
-        AdminJson::<QualityProbeRequest>::from_request(request, &state).await?.0
+        let rebuilt = Request::from_parts(parts, Body::from(bytes));
+        AdminJson::<QualityProbeRequest>::from_request(rebuilt, &state).await?.0
     };
     validate_reasoning_effort(body.reasoning_effort.as_deref()).map_err(map_wire_error)?;
     let result = state.admin_services().accounts()

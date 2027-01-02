@@ -48,13 +48,21 @@ async fn quality_probe_accepts_optional_overrides_and_filters_the_saved_state() 
         .unwrap();
     let response = router.clone().oneshot(missing_session).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    for (body, model) in [(None, "gpt-6"), (Some(r#"{"model":"o3","reasoningEffort":"high"}"#), "o3")] {
-        let builder = request().method("POST").uri(path);
-        let request = match body {
-            None => builder.header(header::CONTENT_TYPE, "application/json").body(Body::empty()),
-            Some(json) => builder.header(header::CONTENT_TYPE, "application/json").body(Body::from(json)),
-        }.unwrap();
-        let response = router.clone().oneshot(request).await.unwrap();
+    let probe = |body: Option<&'static str>, content_type: Option<&'static str>| {
+        let mut builder = request().method("POST").uri(path);
+        if let Some(content_type) = content_type {
+            builder = builder.header(header::CONTENT_TYPE, content_type);
+        }
+        builder.body(body.map_or_else(Body::empty, Body::from)).unwrap()
+    };
+    let json = Some("application/json");
+    for (body, content_type, model) in [
+        (None, json, "gpt-6"),
+        (None, None, "gpt-6"),
+        (Some(" \t\r\n"), json, "gpt-6"),
+        (Some(r#"{"model":"o3","reasoningEffort":"high"}"#), json, "o3"),
+    ] {
+        let response = router.clone().oneshot(probe(body, content_type)).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), 8192).await.unwrap();
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -64,10 +72,14 @@ async fn quality_probe_accepts_optional_overrides_and_filters_the_saved_state() 
         assert_eq!(status["total"], 2);
         assert_eq!(status["reasoningTokens"], 34);
     }
-    for json in [r#"{"unexpected":1}"#, r#"{"reasoningEffort":"invalid"}"#] {
-        let response = router.clone().oneshot(request().method("POST").uri(path)
-            .header(header::CONTENT_TYPE, "application/json").body(Body::from(json)).unwrap()).await.unwrap();
-        assert!(response.status().is_client_error());
+    for (body, content_type, expected) in [
+        ("{", json, StatusCode::BAD_REQUEST),
+        ("{}", None, StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        (r#"{"unexpected":1}"#, json, StatusCode::UNPROCESSABLE_ENTITY),
+        (r#"{"reasoningEffort":"invalid"}"#, json, StatusCode::BAD_REQUEST),
+    ] {
+        let response = router.clone().oneshot(probe(Some(body), content_type)).await.unwrap();
+        assert_eq!(response.status(), expected);
     }
     for (states, expected) in [("normal,degraded", Some(1)), ("unknown,suspected", Some(0)),
         ("normal,invalid", None), ("normal,", None)] {

@@ -58,8 +58,8 @@ impl VisitMut for WireTypes {
             }
             let last = path.path.segments.last().unwrap().clone();
             *ty = match last.ident.to_string().as_str() {
-                "DateTime" | "Tz" | "TokenPrice" | "AdminApiKey" | "ProviderKind"
-                | "UpstreamModelId" => parse_quote!(String),
+                "DateTime" | "Tz" | "TokenPrice" | "OperationFee" | "AdminApiKey"
+                | "ProviderKind" | "UpstreamModelId" => parse_quote!(String),
                 "Value" => parse_quote!(serde_json::Value),
                 "OpaqueProviderData" => parse_quote!(serde_json::Map<String, serde_json::Value>),
                 _ => Type::Path(syn::TypePath {
