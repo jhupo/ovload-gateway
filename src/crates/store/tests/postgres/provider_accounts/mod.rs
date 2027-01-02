@@ -147,7 +147,6 @@ async fn auto_os_lock_only_changes_unlocked_oauth_accounts() {
     let mut unlocked = account("acct_auto", "auto-user");
     unlocked.quality = Some(AccountQualitySnapshot {
         state: AccountQualityState::Suspected,
-        schedule_override: Some(false),
         ..Default::default()
     });
     let mut pinned = account("acct_pinned", "pinned-user");
@@ -4247,7 +4246,7 @@ async fn api_retry_policy_round_trips_for_api_key_accounts_and_rejects_oauth() {
     };
     api_key.api_retry_policy = Some(policy.clone());
     repository.insert_provider_account(api_key).await.unwrap();
-    let expected = policy.normalized();
+    let expected = policy.normalized().unwrap();
     let loaded = repository
         .get_account(&ProviderAccountId::new("acct_api_retry").unwrap())
         .await
