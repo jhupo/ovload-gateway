@@ -335,7 +335,8 @@ pub(super) async fn apply_failure(
             Some(
                 CodexAccountFailure::CredentialExpired
                     | CodexAccountFailure::PermissionDenied
-                    | CodexAccountFailure::AccountBanned
+                    | CodexAccountFailure::Banned
+                    | CodexAccountFailure::IdentityVerificationRequired
             )
         );
         let default_cooldown = match failure.account_failure {

@@ -219,17 +219,6 @@ impl GeminiProvider {
         self.refresh_oauth(account, force, false, true).await
     }
 
-    pub(crate) async fn refresh_profile_credential(
-        &self,
-        account: ProviderAccount,
-        force: bool,
-    ) -> Result<(ProviderAccount, GeminiCredentialEnvelope), ProviderError> {
-        // Legacy imports may lack a Google subject. Only adopt a rotation from the
-        // selected credential in that case.
-        let require_current = account.upstream_user_id().is_none();
-        self.refresh_oauth(account, force, require_current, true).await
-    }
-
     /// In-flight requests may adopt a token this call rotated from the selected credential.
     /// A concurrent credential replacement requires scheduling again.
     pub(crate) async fn refresh_attempt_credential(

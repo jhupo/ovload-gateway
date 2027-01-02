@@ -583,7 +583,7 @@ impl ClaudeProvider {
                         let (state, reason, message) = cred_failure.unwrap_or((
                             CredentialState::Invalid,
                             AccountErrorReason::CredentialInvalid,
-                            None,
+                            "Upstream account access was denied",
                         ));
                         return self
                             .write_state(account, state, false, Some((reason, message)))
