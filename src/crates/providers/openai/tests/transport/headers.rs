@@ -258,7 +258,7 @@ async fn backend_websocket_should_forward_context_headers_and_preserve_payload_f
     assert_eq!(opening_metadata["turn_id"], "");
     assert_eq!(opening_metadata["sandbox"], "seccomp");
     assert_eq!(opening_metadata["sandbox_mode"], "read-only");
-    assert_eq!(opening_metadata["analytics_enabled"], true);
+    assert_eq!(opening_metadata["analytics_enabled"], false);
     assert_eq!(opening_metadata["installation_id"], "install-123");
     for field in [
         "root_turn_id",

@@ -418,7 +418,7 @@ impl CodexBackendClient {
                 ("auto_review_enabled", serde_json::json!(false)),
                 ("node_repl_auto_review_required", serde_json::json!(true)),
                 ("node_repl_disabled", serde_json::json!(false)),
-                ("analytics_enabled", serde_json::json!(true)),
+                ("analytics_enabled", serde_json::json!(false)),
             ] {
                 metadata.entry(key).or_insert(value);
             }
@@ -826,7 +826,7 @@ fn turn_metadata_synthesis_matches_codex_on_http_and_websocket() {
             "root_turn_id":turn_id, "thread_source":"user", "turn_trigger":"user",
             "sandbox":"seccomp", "sandbox_mode":"read-only", "auto_review_enabled":false,
             "node_repl_auto_review_required":true, "node_repl_disabled":false,
-            "analytics_enabled":true, "model":"gpt-test", "reasoning_effort":"high"
+            "analytics_enabled":false, "model":"gpt-test", "reasoning_effort":"high"
         }));
         assert_eq!(body["client_metadata"], json!({
             "originator":profile.originator, "x-codex-installation-id":"test-installation",

@@ -105,7 +105,7 @@ pub fn build_grok_headers(
         .unwrap_or_else(|| Uuid::now_v7().to_string());
     let trace_id = Uuid::new_v4().simple().to_string();
     let span_source = Uuid::new_v4().simple().to_string();
-    let traceparent = format!("00-{trace_id}-{}-01", &span_source[..16]);
+    let traceparent = format!("00-{trace_id}-{}-00", &span_source[..16]);
 
     // Preserve the Grok CLI Responses header order.
     vec![

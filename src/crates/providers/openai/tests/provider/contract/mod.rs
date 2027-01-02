@@ -7223,7 +7223,7 @@ async fn account_change_drops_account_bound_headers_and_always_filters_unknown_h
     let metadata = captured_header_values(&cross_account, "x-codex-turn-metadata");
     assert_eq!(metadata.len(), 1);
     let metadata: Value = serde_json::from_slice(&metadata[0]).unwrap();
-    assert_eq!(metadata["analytics_enabled"], true);
+    assert_eq!(metadata["analytics_enabled"], false);
     assert!(metadata.get("safe").is_none(), "old account metadata must not carry over");
     assert!(captured_header_values(&cross_account, "x-openai-future").is_empty());
 }
@@ -7453,7 +7453,7 @@ async fn codex_oauth_http_anchors_session_headers_and_prompt_cache_key_across_tu
     assert_ne!(turn_meta["turn_id"], next_meta["turn_id"]);
     assert_eq!(turn_meta["thread_id"], session1);
     assert_eq!(turn_meta["model"], "gpt-5.4");
-    assert_eq!(turn_meta["analytics_enabled"], true);
+    assert_eq!(turn_meta["analytics_enabled"], false);
     let body1 = captured_request_body(req1);
     assert_eq!(body1["client_metadata"]["session_id"], session1);
     assert_eq!(body1["client_metadata"]["thread_id"], session1);

@@ -220,6 +220,7 @@ fn account_identities_are_stable_and_do_not_cross_accounts() {
         value(&build("acct_first", None), "x-grok-conv-group-id"),
         value(&build("acct_first", None), "x-grok-conv-group-id"),
     );
+    assert!(value(&first, "traceparent").ends_with("-00"));
     for header in ["x-grok-req-id", "traceparent"] {
         assert_ne!(value(&first, header), value(&retry, header));
     }
