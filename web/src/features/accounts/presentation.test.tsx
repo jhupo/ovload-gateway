@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
+import { userEvent } from 'vitest/browser'
 import type { UpstreamAccount } from '@/api/upstream-accounts'
 import { AccountQuotaCell, AccountStatus, QuotaWindows } from './presentation'
 
